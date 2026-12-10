@@ -1,6 +1,22 @@
 MinGent - what changed
 ======================
 
+Version 1.8.0
+- The built-in engine is llama.cpp b13145. It runs Qwen4 models, which
+  llama.cpp 0.7.0 could not load. If you already set up the engine, Models
+  offers the new release with an Update button (about 630 MB for the CUDA
+  13 build). Nothing is downloaded until you click it. The downloads are
+  checked against SHA-256 checksums built into MinGent, as before.
+- A model that is newer than the engine you have now says so, with a
+  button that opens Models to update the engine. Before, MinGent said the
+  model file might be incomplete or corrupt. A file that really is cut
+  short or damaged is still reported as one, and any other load error
+  shows the reason the engine gave.
+- A model whose thinking levels have no Medium, like Qwen4 (Off, Low,
+  High, Extra high), starts at High until you pick a level. Before, it
+  started at the highest level, Extra high, which can think for a very
+  long time.
+
 Version 1.7.0
 - MinGent now behaves the same whatever the Windows display language and
   regional format are. On a Turkish or Azeri Windows, checks that ignore

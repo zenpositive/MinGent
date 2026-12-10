@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.7.0. Report problems at
+This is version 1.8.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -95,7 +95,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.7.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.8.0.zip
 
 
 THE WINDOW
@@ -321,7 +321,7 @@ Gemini, then OpenRouter. When a provider has more models than fit on the
 screen, the menu shows the first few (and the one you use) plus "All N
 models..." for the full list.
 
-- Built-in engine: runs GGUF models on this PC with llama.cpp 0.7.0. Open
+- Built-in engine: runs GGUF models on this PC with llama.cpp b13145. Open
   Models in the sidebar and click "Set up the engine" once - MinGent picks the
   right build for your graphics card (NVIDIA CUDA, Vulkan or CPU; the CPU
   build for NVIDIA cards with less than about 3.5 GB of memory, where the
@@ -337,6 +337,10 @@ models..." for the full list.
   stable release when it starts and when you open Models, and offers it there
   (with the CUDA runtime that comes with it). Nothing is installed until you
   click Update, and the Engine button goes back to the tested release.
+- When a MinGent update moves to a newer tested llama.cpp, the engine you
+  have keeps working, and Models offers the new one with an Update button.
+  If a model is newer than the engine you have, the error says so and takes
+  you to Models.
 - Downloading models: Models > Download first suggests models that are popular
   right now and sized for this PC (for a 32 GB graphics card, roughly 13B to
   38B parameters), one copy of each from a trusted publisher. Type in the
