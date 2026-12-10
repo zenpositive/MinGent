@@ -661,6 +661,11 @@ namespace MinGent
                 if (r != null) UpdateEngine(r);
                 return;
             }
+            if (bannerMode == "tested")
+            {
+                UpdateToTested();
+                return;
+            }
             if (bannerMode == "failed" && failedRelease != null)
             {
                 if (EngineUpdates.Enabled) UpdateEngine(failedRelease);
@@ -699,6 +704,16 @@ namespace MinGent
                                   (local.Items.Count == 0 ? "Next, download a model, then pick it in the model menu under the message box." : "Pick a model below, or choose it in the model menu under the message box.");
                 bannerButton.Text = local.Items.Count == 0 ? "Find a model" : "OK";
                 bannerButton.Visible = true;
+            }
+            else if (e.OlderThanTested && (upd == null || Engine.TagNumber(upd.Tag) <= Engine.TagNumber(Engine.BuildTag)) && !updateDismissed)
+            {
+                bannerMode = "tested";
+                banner.Visible = true;
+                bannerText.Text = "MinGent now uses llama.cpp " + Engine.BuildVersion + ", which runs newer models that " + e.InstalledText + " can't load.\n" +
+                                  "The update (about " + ModelCatalog.Size(have.ApproxBytes) + ") is checked against checksums built into MinGent.";
+                bannerButton.Text = "Update";
+                bannerButton.Visible = true;
+                bannerSkip.Visible = true;
             }
             else if (upd != null && !updateDismissed)
             {
@@ -761,7 +776,9 @@ namespace MinGent
             if (upd != null || !e.OnTestedBuild) m.Items.Add(new ToolStripSeparator());
             if (upd != null)
                 m.Items.Add(Menus.Item("Update to llama.cpp " + upd.Version, false, delegate { UpdateEngine(upd); }));
-            if (!e.OnTestedBuild && cur != null)
+            if (!e.OnTestedBuild && cur != null && e.OlderThanTested)
+                m.Items.Add(Menus.Item("Update to llama.cpp " + Engine.BuildVersion + ", the tested release", false, delegate { UpdateToTested(); }));
+            else if (!e.OnTestedBuild && cur != null)
             {
                 string backend = cur;
                 m.Items.Add(Menus.Item("Go back to llama.cpp " + Engine.BuildVersion + ", the tested release", false, delegate
@@ -787,6 +804,13 @@ namespace MinGent
         {
             if (!Engine.Instance.Running && !Engine.Instance.Starting) return true;
             return Alert.Ask(this, Th, "The built-in engine is running a model. " + what, Text, action);
+        }
+
+        void UpdateToTested()
+        {
+            string backend = Engine.Instance.InstalledBackend;
+            if (backend == null || !StopFirst("Updating stops it.", "Update and stop it")) return;
+            Install(backend);
         }
 
         void UpdateEngine(EngineRelease r)

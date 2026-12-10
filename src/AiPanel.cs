@@ -1191,9 +1191,7 @@ namespace MinGent
                 if (near != null) return near;
             }
             if (m != null && (m.BudgetThinking || m.Provider == "anthropic") && opts.Contains("high")) return "high";
-            if (opts.Contains("medium")) return "medium";
-            if (opts.Contains("on")) return "on";
-            return opts[opts.Count - 1];
+            return EffortLevels.Nearest("medium", opts) ?? opts[opts.Count - 1];
         }
 
         string EffortLabel()

@@ -180,24 +180,24 @@ namespace MinGent
 
     class Engine
     {
-        public const string BuildTag = "b11669", BuildVersion = "0.7.0";
+        public const string BuildTag = "b13145", BuildVersion = "b13145";
         const string Downloads = "https://github.com/ggml-org/llama.cpp/releases/download/";
         const string VersionFile = "llama.cpp-version.txt";
         static readonly System.Text.RegularExpressions.Regex InstallName = new System.Text.RegularExpressions.Regex(@"^b(\d{3,7})-(cuda13|cuda12|vulkan|cpu)\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         public static readonly EngineBuild[] Builds = {
-            new EngineBuild("cuda13", "NVIDIA GPU (CUDA 13)", "Fastest on RTX 20/30/40/50 cards. Needs NVIDIA driver 580 or newer.", 551L * 1024 * 1024,
-                new string[] { "llama-" + BuildTag + "-bin-win-cuda-13.4-x64.zip", "cudart-llama-bin-win-cuda-13.4-x64.zip" },
-                new string[] { "3b92d5c064f5032e603e531d3ec8961f3bd6613e5dfad047399a92dec8e95dbc", "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668" }),
-            new EngineBuild("cuda12", "NVIDIA GPU (CUDA 12)", "For NVIDIA drivers older than 580.", 627L * 1024 * 1024,
+            new EngineBuild("cuda13", "NVIDIA GPU (CUDA 13)", "Fastest on RTX 20/30/40/50 cards. Needs NVIDIA driver 580 or newer.", 632L * 1024 * 1024,
+                new string[] { "llama-" + BuildTag + "-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip" },
+                new string[] { "e62075efea77fd7f5561a36dd8609fa03e86d7bc9ccafab9037d4e28582cb95c", "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba" }),
+            new EngineBuild("cuda12", "NVIDIA GPU (CUDA 12)", "For NVIDIA drivers older than 580.", 734L * 1024 * 1024,
                 new string[] { "llama-" + BuildTag + "-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip" },
-                new string[] { "c2da1f73ed176ae093ac5aceb978a7b167a16113f6d74c6789eeaee2135cb8dc", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6" }),
-            new EngineBuild("vulkan", "Any GPU (Vulkan)", "Works with NVIDIA, AMD and Intel graphics.", 31L * 1024 * 1024,
+                new string[] { "6f442388f1c6c97cebe249298d46b9b3dd34314b48532a1a2ab3c569b2c8d5ed", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6" }),
+            new EngineBuild("vulkan", "Any GPU (Vulkan)", "Works with NVIDIA, AMD and Intel graphics.", 37L * 1024 * 1024,
                 new string[] { "llama-" + BuildTag + "-bin-win-vulkan-x64.zip" },
-                new string[] { "2c07574e7bde71321cb785282b20cc821e951132149eeceeea32ddebdbf0598e" }),
-            new EngineBuild("cpu", "CPU only", "Slow for big models, but runs anywhere.", 19L * 1024 * 1024,
+                new string[] { "fb1c536678ac01fb08246789acf1d80010ff6be6b805fd429e0f13e64db8f0f9" }),
+            new EngineBuild("cpu", "CPU only", "Slow for big models, but runs anywhere.", 25L * 1024 * 1024,
                 new string[] { "llama-" + BuildTag + "-bin-win-cpu-x64.zip" },
-                new string[] { "37b3efcf962847ca869745fd4ccf7f5e7e8dacfeff9fa3523b4ca8cdc66d632b" })
+                new string[] { "133c17df7c92dca90e69a66f986448286f0fe83f79df602e4fef8f91f4bbb5e8" })
         };
 
         public static readonly Engine Instance = new Engine();
@@ -308,6 +308,15 @@ namespace MinGent
         public bool Installed { get { return InstalledBackend != null; } }
 
         public bool OnTestedBuild { get { return InstalledTag == BuildTag; } }
+
+        public bool OlderThanTested
+        {
+            get
+            {
+                int n = TagNumber(InstalledTag);
+                return n >= 0 && n < TagNumber(BuildTag);
+            }
+        }
 
         public bool Running
         {
@@ -635,7 +644,7 @@ namespace MinGent
                     if (p.HasExited)
                     {
                         Starting = false;
-                        string why = Explain(LogTail(40), ExitCode(p));
+                        string why = Explain(LogTail(40), ExitCode(p), inst[0]);
                         LastError = why;
                         return why;
                     }
@@ -699,7 +708,7 @@ namespace MinGent
             return null;
         }
 
-        static string Explain(string tail, int code)
+        static string Explain(string tail, int code, string tag)
         {
             if ((tail ?? "").Trim().Length == 0)
             {
@@ -709,18 +718,61 @@ namespace MinGent
                 if (u == 0xC000001D) return "The engine closed right away (" + hex + "): this processor doesn't support the instructions this build uses. Try the CPU build from the Engine button in the model library.";
                 return "The engine closed right away" + (code != 0 ? " (exit code " + hex + ")" : "") + " without saying why. Try another build from the Engine button in the model library.";
             }
-            return Explain(tail);
+            return Explain(tail, tag);
         }
 
-        static string Explain(string tail)
+        static readonly string[] NewerThanEngine = { "unknown pre-tokenizer type", "unknown model architecture", "unsupported model architecture", "unsupported model", "unknown tokenizer", "invalid ggml type", "but this software only supports up to version" };
+        static readonly string[] EngineFileMismatch = { "missing tensor", "wrong number of tensors", "has wrong shape" };
+        static readonly string[] DamagedFile = { "unexpectedly reached end of file", "failed to read magic", "invalid magic characters", "failed to read tensor data", "failed to read header", "failed to read key-value pairs", "failed to read tensor info", "incomplete model:", "corrupted model:" };
+
+        static bool Has(string low, string[] words) { return First(low, words) != null; }
+
+        static string First(string low, string[] words)
+        {
+            foreach (string w in words) if (low.Contains(w)) return w;
+            return null;
+        }
+
+        static string LoadReason(string tail)
+        {
+            System.Text.RegularExpressions.MatchCollection ms = System.Text.RegularExpressions.Regex.Matches(tail ?? "", @"error loading model:\s*(.+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            if (ms.Count == 0) return null;
+            string r = ms[ms.Count - 1].Groups[1].Value.Trim();
+            r = System.Text.RegularExpressions.Regex.Replace(r, @"^error loading model (vocabulary|hyperparameters|architecture):\s*", "", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            return r.Length > 200 ? r.Substring(0, 200) + "..." : r;
+        }
+
+        static string NeedsNewerEngine(string tag)
+        {
+            int have = TagNumber(tag);
+            string installed = Instance.InstalledText ?? Describe(null, tag);
+            if (have >= 0 && have < TagNumber(BuildTag))
+                return "This model is newer than the engine on this PC (" + installed + "). Update the engine in the model library, then try again.";
+            if (EngineUpdates.Enabled)
+                return "This model is newer than the engine on this PC (" + installed + "). It needs a newer llama.cpp release: update the engine in the model library once one is offered, then try again.";
+            return "This model is newer than the engine on this PC (" + installed + "). It needs a newer llama.cpp release: switch on Offer newer llama.cpp releases in Settings > Models, then update the engine.";
+        }
+
+        static string Explain(string tail, string tag)
         {
             string low = tail.ToLowerInvariant();
             if (low.Contains("out of memory") || low.Contains("failed to allocate") || low.Contains("cudamalloc failed"))
                 return "The model doesn't fit in memory. Pick a smaller quantization, or lower the context size in Settings.";
-            if (low.Contains("unknown model architecture") || low.Contains("unsupported model"))
-                return "This engine build doesn't support this model's architecture yet.";
+            if (Has(low, NewerThanEngine)) return NeedsNewerEngine(tag);
+            string damage = First(low, DamagedFile);
+            if (damage != null)
+                return "The model file is incomplete or damaged (" + damage.TrimEnd(':') + "). Download it again from the model library.";
+            if (Has(low, EngineFileMismatch))
+            {
+                int have = TagNumber(tag);
+                if (have >= 0 && have < TagNumber(BuildTag)) return NeedsNewerEngine(tag);
+                return "This model file doesn't match the engine (" + (LoadReason(tail) ?? "a part of the model is missing") + "). It may need a different llama.cpp release, or a copy from another publisher.";
+            }
             if (low.Contains("failed to load model") || low.Contains("error loading model"))
-                return "The engine could not load this model file (it may be incomplete or corrupt).";
+            {
+                string r = LoadReason(tail);
+                return "The engine could not load this model" + (r != null ? ": " + r : ".");
+            }
             if (low.Contains("cuda") && (low.Contains("driver") || low.Contains("insufficient")))
                 return "The NVIDIA driver is too old for this engine build. Update the driver, or install the Vulkan build in Settings.";
             string last = tail.Trim();
