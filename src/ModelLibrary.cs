@@ -27,7 +27,7 @@ namespace MinGent
         public long OffGpu, Lazy, InfoStart;
         public uint Align = 32;
         public int Count;
-        public bool Mtp, PerLayer;
+        public bool PerLayer;
         public string FirstName;
     }
 
@@ -305,7 +305,6 @@ namespace MinGent
             {
                 string name = list[i].Value;
                 long size = (i + 1 < list.Count ? list[i + 1].Key : fileSize - dataStart) - list[i].Key;
-                if (name.IndexOf(".nextn.eh_proj.", StringComparison.Ordinal) > 0) t.Mtp = true;
                 foreach (string h in HostTensors)
                     if (name.StartsWith(h, StringComparison.Ordinal))
                     {
@@ -609,7 +608,6 @@ namespace MinGent
         public string DisplayName = "", Quant = "", ParamsText = "", Architecture = "", SourceLabel = "";
         public long Bytes, TotalBytes, OffGpu, Lazy, ProjectorBytes, PartOffGpu, PartLazy;
         public int TrainContext, PartIndex, PartCount;
-        public bool Mtp, PartMtp;
         public bool IsProjector, Thinking, NativeEffort, CanStopThinking, ToolTemplate, OwnDownload, Helper, Incomplete;
         public string ProjectorPath, Error;
         public List<string> EffortNames;
@@ -857,7 +855,6 @@ namespace MinGent
                     if (m.PartCount > 1 && m.PartIndex == 1)
                     {
                         long total = 0, off = 0, lazy = 0;
-                        bool mtp = false;
                         HashSet<int> parts = new HashSet<int>();
                         foreach (LocalModel o in group)
                             if (o.PartCount == m.PartCount && Part.Replace(o.FileName, "") == Part.Replace(m.FileName, "") && parts.Add(o.PartIndex))
@@ -865,12 +862,10 @@ namespace MinGent
                                 total += o.Bytes;
                                 off += o.PartOffGpu;
                                 lazy += o.PartLazy;
-                                mtp |= o.PartMtp;
                             }
                         m.TotalBytes = total;
                         m.OffGpu = off;
                         m.Lazy = lazy;
-                        m.Mtp = mtp;
                         if (parts.Count < m.PartCount)
                         {
                             m.Incomplete = true;
@@ -941,7 +936,6 @@ namespace MinGent
             {
                 m.OffGpu = m.PartOffGpu = tensors.OffGpu;
                 m.Lazy = m.PartLazy = tensors.Lazy;
-                m.Mtp = m.PartMtp = tensors.Mtp;
             }
             if (m.PartIndex <= 1 && g == null) m.Error = "unreadable";
             bool proj = ModelTraits.IsProjectorName(fi.Name) || (g != null && (g.Type == "mmproj" || g.Architecture == "clip"));
