@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.8.0. Report problems at
+This is version 1.9.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -95,7 +95,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.8.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.9.0.zip
 
 
 THE WINDOW
@@ -332,6 +332,13 @@ models..." for the full list.
   itself (the CUDA builds use the NVIDIA cards, Vulkan every card except
   graphics built into the processor), and the model library adds up their
   memory when it says what fits.
+- Speed: when a model has MTP layers (every Qwen4 GGUF from unsloth has
+  them), the engine uses them to draft the next tokens, and the full model
+  checks the drafts in one pass. Text that repeats something already in the
+  chat, like code being edited, is drafted from the chat itself. Every
+  drafted token is checked by the full model, so replies are as good as
+  without drafting. On a graphics card with 16 GB or more and Auto context,
+  prompts are read 2048 tokens at a time.
 - Newer llama.cpp releases: off by default. With Settings > Models > "Offer
   newer llama.cpp releases" on, MinGent asks GitHub for llama.cpp's latest
   stable release when it starts and when you open Models, and offers it there
@@ -347,7 +354,9 @@ models..." for the full list.
   search box to search Hugging Face as you type; models that suit this PC come
   first and say "Suits this PC". Pick one and MinGent shows a single Download
   button for the size that fits best: it reads the start of the model file to
-  work out how much memory a long chat needs, picks the highest quality that
+  work out how much memory a long chat needs and which parts of the model the
+  engine keeps in system memory (such as Qwen4's large n-gram table), adds
+  the image file a model uses to see images, picks the highest quality that
   still leaves room for 128K tokens of chat (or the model's longest, if
   shorter), and says how many tokens fit. So a big card gets Q8, while a
   card where Q8 would squeeze the chat gets a smaller size; only when
@@ -368,6 +377,8 @@ models..." for the full list.
   Several models can download at once, and downloads keep going when you
   close the library; they show at the top of "On this PC". Pause one to let
   another finish first, then Resume it; Cancel deletes what it downloaded.
+  A download that was still running when MinGent closed, or that stopped
+  with an error, shows there as Unfinished, with Continue and Delete.
   Downloads also resume if interrupted, and are checked against the SHA-256
   checksum Hugging Face lists for the file, when it lists one; a file that
   does not match is deleted. Settings > Models > Model folder picks where

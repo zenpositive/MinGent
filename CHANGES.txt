@@ -1,6 +1,30 @@
 MinGent - what changed
 ======================
 
+Version 1.9.0
+- Faster replies with the built-in engine. When a model has MTP layers
+  (every Qwen4 GGUF from unsloth has them), the engine uses them to draft
+  the next tokens, and the full model checks the drafts in one pass. Text
+  that repeats something already in the chat, like code being edited or a
+  file being quoted, is drafted from the chat itself. Every drafted token
+  is checked by the full model, so the replies are as good as before. If
+  an engine build can't draft with a model, MinGent starts it without.
+- Long prompts are read faster on graphics cards with 16 GB or more when
+  the context is Auto: 2048 tokens per step instead of 512.
+- "Best for this PC" and the memory estimates work for Qwen4. llama.cpp
+  keeps Qwen4's large n-gram table in system memory, and MinGent counted
+  it as graphics memory, so a 32 GB card was offered the 2-bit IQ2_XS
+  and the 4-bit sizes were marked "Partly in RAM". MinGent now reads each
+  file's tensor list (only the first megabytes of it are downloaded) to
+  see which parts stay in system memory. It also counts the image file a
+  model uses to see images, which it left out before. On a 32 GB card,
+  Qwen4 35B A3B now gets UD-Q4_K_XL with room for 128K tokens.
+- A download that was still running when MinGent closed, or that stopped
+  with an error, shows under On this PC as Unfinished, with Continue and
+  Delete. Continue picks up where it stopped; Delete moves the files to
+  the Recycle Bin. Before, these files stayed in the model folder without
+  showing anywhere.
+
 Version 1.8.0
 - The built-in engine is llama.cpp b13145. It runs Qwen4 models, which
   llama.cpp 0.7.0 could not load. If you already set up the engine, Models
