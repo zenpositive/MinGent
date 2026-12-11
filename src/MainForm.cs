@@ -66,6 +66,7 @@ namespace MinGent
         public bool Offline, KeepNetLog, KeepErrorLog;
         public bool GeminiWeb;
         public string GeminiBrowser = "";
+        public string Dictation = "off", DictationModel = "", DictationCloud = "";
 
         static readonly string[] KeptOnReset = {
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
@@ -187,6 +188,9 @@ namespace MinGent
                         case "keyLmStudio": s.KeyLmStudio = v; break;
                         case "geminiWeb": s.GeminiWeb = v == "1"; break;
                         case "geminiBrowser": s.GeminiBrowser = v; break;
+                        case "dictation": s.Dictation = v == "local" || v == "cloud" ? v : "off"; break;
+                        case "dictationModel": s.DictationModel = v; break;
+                        case "dictationCloud": s.DictationCloud = v; break;
                         case "customUrl": s.CustomUrl = v; break;
                         case "customModel": s.CustomModel = v; break;
                         case "lmContext": if (int.TryParse(v, out iv) && iv >= 0 && iv <= 4194304) s.LmContext = iv; break;
@@ -301,6 +305,9 @@ namespace MinGent
                 if (KeyLmStudio.Length > 0) w("keyLmStudio", KeyLmStudio);
                 if (GeminiWeb) w("geminiWeb", "1");
                 if (GeminiBrowser.Length > 0) w("geminiBrowser", GeminiBrowser);
+                if (Dictation != "off") w("dictation", Dictation);
+                if (DictationModel.Length > 0) w("dictationModel", DictationModel);
+                if (DictationCloud.Length > 0) w("dictationCloud", DictationCloud);
                 w("customUrl", CustomUrl);
                 w("customModel", CustomModel);
                 w("lmContext", LmContext.ToString(CultureInfo.InvariantCulture));
@@ -1497,6 +1504,7 @@ namespace MinGent
                 ModelDownloads.PauseAll();
                 Shell.KillAll();
                 try { Engine.Instance.Stop(); } catch { }
+                try { Dictation.Shutdown(); } catch { }
                 foreach (PanelHost h in hosts.Values) if (h.Pane != null) { try { h.Pane.Release(); } catch { } }
                 GeminiBridge.Stop();
                 try { FileTypes.RemoveAll(); } catch { }
@@ -1537,6 +1545,7 @@ namespace MinGent
             settings.Save();
             settings.ApplyPrivacy();
             ModelLibrary.Apply(settings);
+            Dictation.Apply(settings);
             ApplyQuickEntry();
             findBar.MatchCase = settings.MatchCase;
             findBar.WholeWord = settings.WholeWord;
@@ -2123,6 +2132,7 @@ namespace MinGent
             if (Net.Offline && !wasOffline) ModelDownloads.PauseAll();
             if (Net.Offline != wasOffline) foreach (PanelHost h in hosts.Values) if (h.Pane != null) h.Pane.ApplyOffline();
             ModelLibrary.Apply(settings);
+            Dictation.Apply(settings);
             EngineUpdates.CheckSoon();
             if (settings.ThemeName != oldTheme || settings.AccentName != oldAccent) ApplyTheme();
             foreach (AiPanel p in panels) p.SettingsChanged();
@@ -3485,6 +3495,7 @@ namespace MinGent
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            Dictation.Apply(settings);
             editor.EnsureCaretVisible();
             editor.Invalidate();
             if ((openedFiles || !shell.AgentOn) && NotesShown) editor.Focus();
@@ -3784,6 +3795,7 @@ namespace MinGent
             if (library != null && !library.IsDisposed) { try { library.Hide(); } catch { } }
             Shell.KillAll();
             try { Engine.Instance.Stop(); } catch { }
+            try { Dictation.Shutdown(); } catch { }
             foreach (PanelHost h in hosts.Values) if (h.Pane != null) { try { h.Pane.Shutdown(); } catch { } }
             GeminiBridge.Stop();
             try { ModelCatalog.UnloadOurLmStudioModels(3000); } catch { }

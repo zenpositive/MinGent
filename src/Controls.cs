@@ -1679,9 +1679,10 @@ namespace MinGent
         public Size Measure(int minWidth)
         {
             int w = 0;
-            foreach (Choice c in items)
+            for (int i = 0; i < items.Count; i++)
             {
-                int line = Fonts.Width(c.Title, Font) + (c.Badge.Length > 0 ? UI.S(8) + BadgeW(c.Badge) : 0);
+                Choice c = items[i];
+                int line = Fonts.Width(c.Title, i == sel ? Fonts.Semi : Font) + (c.Badge.Length > 0 ? UI.S(8) + BadgeW(c.Badge) : 0);
                 if (c.Note.Length > 0)
                 {
                     int nw = Fonts.Width(c.Note, Fonts.Note);
@@ -1917,7 +1918,13 @@ namespace MinGent
                 bool twoLine = below && c.Note.Length > 0;
                 int ty = twoLine ? r.Y + (r.Height - titleH - noteH - UI.S(2)) / 2 : r.Y + (r.Height - titleH) / 2;
                 int right = r.Right - UI.S(12);
-                int noteW = !twoLine && c.Note.Length > 0 ? Math.Min(Fonts.Width(c.Note, Fonts.Note), Math.Max(0, (right - x) / 2)) : 0;
+                int noteW = 0;
+                if (!twoLine && c.Note.Length > 0)
+                {
+                    int want = Fonts.Width(c.Note, Fonts.Note);
+                    int room = right - x - Fonts.Width(c.Title, i == sel ? Fonts.Semi : Font) - UI.S(20) - (c.Badge.Length > 0 ? BadgeW(c.Badge) + UI.S(8) : 0);
+                    noteW = Math.Min(want, Math.Max(room, (right - x) / 2));
+                }
                 int titleMax = right - x - (noteW > 0 ? noteW + UI.S(20) : 0) - (c.Badge.Length > 0 ? BadgeW(c.Badge) + UI.S(8) : 0);
                 int tw = Math.Min(Fonts.Width(c.Title, i == sel ? Fonts.Semi : Font), Math.Max(UI.S(20), titleMax));
                 TextRenderer.DrawText(g, c.Title, i == sel ? Fonts.Semi : Font, new Rectangle(x, ty, tw + UI.S(2), titleH), fore, Fonts.Line);

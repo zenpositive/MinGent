@@ -110,6 +110,8 @@ namespace MinGent
                 if (ModelBytesIn(r, 0) > 0 && !l.Exists(delegate (string x) { return Same(x, r); })) l.Add(Norm(r));
             string engine = Engine.Root;
             if (DirBytes(engine, 0) > 0 && !l.Exists(delegate (string x) { return Under(engine, x); })) l.Add(Norm(engine));
+            string speech = SpeechEngine.Root;
+            if (DirBytes(speech, 0) > 0 && !l.Exists(delegate (string x) { return Under(speech, x); })) l.Add(Norm(speech));
             string data = Program.DataDir;
             if (!string.IsNullOrEmpty(data) && l.FindAll(delegate (string x) { return Under(x, data); }).Count > 1)
             {
@@ -139,6 +141,7 @@ namespace MinGent
             bool engineInsideModels = false;
             foreach (string r in roots) if (Under(Engine.Root, r)) engineInsideModels = true;
             if (!engineInsideModels) total += DirBytes(Engine.Root, 0);
+            total += DirBytes(SpeechEngine.Root, 0);
             return total;
         }
 
@@ -151,7 +154,8 @@ namespace MinGent
             else
             {
                 r.KeepDirs.Add(Norm(Engine.Root));
-                foreach (string d in Folders()) r.KeepDirs.Add(Norm(Path.Combine(d, "engine")));
+                r.KeepDirs.Add(Norm(SpeechEngine.Root));
+                foreach (string d in Folders()) { r.KeepDirs.Add(Norm(Path.Combine(d, "engine"))); r.KeepDirs.Add(Norm(Path.Combine(d, "speech"))); }
             }
             r.Roots.AddRange(Folders());
             if (!string.IsNullOrEmpty(outputs)) r.Roots.Add(outputs);

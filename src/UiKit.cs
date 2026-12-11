@@ -75,6 +75,11 @@ namespace MinGent
                         g.DrawEllipse(p, cx - 6f * u, cy - 6f * u, 12f * u, 12f * u);
                         g.DrawLines(p, new PointF[] { new PointF(cx, cy - 3.5f * u), new PointF(cx, cy), new PointF(cx + 2.8f * u, cy + 1.8f * u) });
                         break;
+                    case "mic":
+                        DrawRoundF(g, p, new RectangleF(cx - 2.6f * u, cy - 6.5f * u, 5.2f * u, 8.4f * u), 2.6f * u);
+                        g.DrawArc(p, cx - 5f * u, cy - 4f * u, 10f * u, 8f * u, 0, 180);
+                        g.DrawLine(p, cx, cy + 4f * u, cx, cy + 6.5f * u);
+                        break;
                     case "attach":
                         g.DrawLine(p, cx - 5.5f * u, cy, cx + 5.5f * u, cy);
                         g.DrawLine(p, cx, cy - 5.5f * u, cx, cy + 5.5f * u);

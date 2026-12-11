@@ -166,7 +166,8 @@ namespace MinGent
         SwitchRow geminiWeb;
         string geminiBrowser;
         string memoryOriginal = "";
-        ThemedCombo lmCtx, engineCtx, engineKv, quickKey;
+        ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud;
+        FieldRow dictRow;
         Segmented themeBox, accentBox;
         public Action DeleteAllChats;
         public Func<IWin32Window, Action<bool>, bool> WipeBrowser;
@@ -517,6 +518,43 @@ namespace MinGent
             engineUpdates = Switch(c, "Offer newer llama.cpp releases", "MinGent installs the llama.cpp release it was tested with. On: Models also offers newer releases from GitHub, checked only against GitHub's own checksums.", s.OfferEngineUpdates);
             Place(p, c);
 
+            Section(p, "Dictation", "Click the microphone in the message box and talk. Your words show up as you speak. On this PC, the speech model runs on the processor, so your graphics card stays free. It stays loaded while MinGent is open, so the microphone starts right away, and it uses the processor only while you dictate.");
+            c = NewCard(p);
+            dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
+            dictMode.SetNote(1, "free, works offline");
+            dictMode.SetNote(2, "your voice goes to the provider");
+            dictRow = Row(c, "Dictation", "", dictMode, UI.S(200));
+            string[] localNames = new string[SpeechModels.All.Length];
+            int li = 0;
+            for (int i = 0; i < localNames.Length; i++) { localNames[i] = SpeechModels.All[i].Title; if (SpeechModels.All[i].Id == s.DictationModel) li = i; }
+            dictModel = MakeCombo(localNames, li);
+            dictModel.NotesBelow = true;
+            for (int i = 0; i < localNames.Length; i++)
+            {
+                long miss = SpeechEngine.MissingBytes(SpeechModels.All[i]);
+                dictModel.SetNote(i, SpeechModels.All[i].Note + (miss > 0 ? ", " + ModelCatalog.Size(miss) + " download" : ", on this PC"));
+            }
+            dictModel.SetBadge(0, "Recommended");
+            Row(c, "Model on this PC", "Used with On this PC. Qwen3-ASR is one of the most accurate open speech models.", dictModel, UI.S(200));
+            int ci2 = Math.Max(0, Array.IndexOf(SpeechModels.CloudIds, s.DictationCloud));
+            dictCloud = MakeCombo(SpeechModels.CloudNames, ci2);
+            dictCloud.NotesBelow = true;
+            for (int i = 0; i < SpeechModels.CloudNotes.Length; i++) dictCloud.SetNote(i, SpeechModels.CloudNotes[i]);
+            dictCloud.SetBadge(0, "Recommended");
+            Row(c, "Model on OpenRouter", "Used with OpenRouter, with your OpenRouter key. OpenRouter bills by the length of the audio.", dictCloud, UI.S(200));
+            Place(p, c);
+            dictRow.SetNote(DictNote());
+            dictMode.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
+            dictModel.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
+            dictCloud.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
+            Action dictChanged = delegate
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                try { BeginInvoke(new Action(delegate { if (!IsDisposed) dictRow.SetNote(DictNote()); })); } catch { }
+            };
+            Dictation.Changed += dictChanged;
+            FormClosed += delegate { Dictation.Changed -= dictChanged; };
+
             cloudHeading = Section(p, "Cloud models", "With a cloud model, your messages and the files the agent reads go to that provider. Keys are encrypted with your Windows account and only sent to their own provider.");
             c = NewCard(p);
             anthropicKey = KeyRow(c, "Claude API key", "From platform.claude.com", "anthropic", "https://platform.claude.com/settings/keys", s.KeyAnthropic);
@@ -563,6 +601,17 @@ namespace MinGent
             lmUnload = Switch(c, "Unload other LM Studio models first", "Frees graphics memory when MinGent loads a model there.", s.LmUnloadOthers);
             Place(p, c);
             Finish(p);
+        }
+
+        string DictNote()
+        {
+            if (dictMode == null || dictMode.SelectedIndex <= 0) return "Off";
+            Settings t = new Settings();
+            t.Dictation = dictMode.SelectedIndex == 1 ? "local" : "cloud";
+            t.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
+            t.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
+            t.KeyOpenRouter = openrouterKey != null && !string.IsNullOrEmpty(openrouterKey.Value) ? "set" : s.KeyOpenRouter;
+            return Dictation.StatusText(t);
         }
 
         void BuildAgent()
@@ -1078,6 +1127,9 @@ namespace MinGent
             int[] ev = (int[])engineCtx.Tag;
             s.EngineContext = ev[Math.Max(0, engineCtx.SelectedIndex)];
             s.EngineKv = engineKv.SelectedIndex == 0 ? "f16" : engineKv.SelectedIndex == 2 ? "q4_0" : "q8_0";
+            s.Dictation = dictMode.SelectedIndex == 1 ? "local" : dictMode.SelectedIndex == 2 ? "cloud" : "off";
+            s.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
+            s.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
             s.KeyAnthropic = pAnthropic;
             s.KeyOpenAi = pOpenAi;
             s.KeyGemini = pGemini;

@@ -124,6 +124,11 @@ namespace MinGent
 
         public static HttpResult Send(string url, string method, Dictionary<string, string> headers, string body, int timeoutMs, CancelToken ct, long maxBytes)
         {
+            return SendBytes(url, method, headers, body != null ? Encoding.UTF8.GetBytes(body) : null, timeoutMs, ct, maxBytes);
+        }
+
+        public static HttpResult SendBytes(string url, string method, Dictionary<string, string> headers, byte[] body, int timeoutMs, CancelToken ct, long maxBytes)
+        {
             HttpResult r = new HttpResult();
             HttpWebRequest req = null;
             Action abort = null;
@@ -136,9 +141,8 @@ namespace MinGent
                 if (ct != null && ct.IsCancelled) { r.Cancelled = true; return r; }
                 if (body != null)
                 {
-                    byte[] b = Encoding.UTF8.GetBytes(body);
-                    req.ContentLength = b.Length;
-                    using (Stream s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+                    req.ContentLength = body.Length;
+                    using (Stream s = req.GetRequestStream()) s.Write(body, 0, body.Length);
                 }
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {

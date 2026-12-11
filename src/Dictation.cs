@@ -1,0 +1,916 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+namespace MinGent
+{
+    class SpeechModel
+    {
+        public readonly string Id, Title, Note, Repo;
+        public readonly string[] Files, Sha256;
+        public readonly long Bytes;
+
+        public SpeechModel(string id, string title, string note, string repo, string[] files, string[] sha256, long bytes)
+        {
+            Id = id;
+            Title = title;
+            Note = note;
+            Repo = repo;
+            Files = files;
+            Sha256 = sha256;
+            Bytes = bytes;
+        }
+    }
+
+    static class SpeechModels
+    {
+        public static readonly SpeechModel[] All = {
+            new SpeechModel("qwen3-asr-1.7b", "Qwen3-ASR 1.7B", "most accurate", "ggml-org/Qwen3-ASR-1.7B-GGUF",
+                new string[] { "Qwen3-ASR-1.7B-Q8_0.gguf", "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf" },
+                new string[] { "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d", "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883" },
+                2165035232L + 355709376L),
+            new SpeechModel("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", "faster on older processors", "ggml-org/Qwen3-ASR-0.6B-GGUF",
+                new string[] { "Qwen3-ASR-0.6B-Q8_0.gguf", "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf" },
+                new string[] { "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d" },
+                804749536L + 214392544L)
+        };
+
+        public static SpeechModel Find(string id)
+        {
+            foreach (SpeechModel m in All) if (m.Id == id) return m;
+            return All[0];
+        }
+
+        public static readonly string[] CloudIds = { "microsoft/mai-transcribe-2.5", "elevenlabs/scribe-v2", "mistralai/voxtral-small-transcribe-3-0", "qwen/qwen3-asr-1.7b" };
+        public static readonly string[] CloudNames = { "MAI-Transcribe 2.5", "ElevenLabs Scribe v2", "Voxtral Small Transcribe 3", "Qwen3-ASR 1.7B" };
+        public static readonly string[] CloudNotes = { "Microsoft, most accurate and one of the fastest", "ElevenLabs", "Mistral", "the same model as on this PC" };
+
+        public static string CloudName(string id)
+        {
+            int i = Array.IndexOf(CloudIds, id);
+            return i >= 0 ? CloudNames[i] : id;
+        }
+    }
+
+    class SpeechEngine
+    {
+        public static readonly SpeechEngine Instance = new SpeechEngine();
+        const string VersionFile = "llama.cpp-version.txt";
+
+        public static string Root { get { return Path.Combine(Program.DataDir ?? Path.GetTempPath(), "speech"); } }
+        static string EngineDir { get { return Path.Combine(Root, "engine"); } }
+        static string ModelDir { get { return Path.Combine(Root, "models"); } }
+
+        readonly object gate = new object();
+        readonly StringBuilder log = new StringBuilder();
+        Process proc;
+        string key = "", modelId = "";
+        volatile int port, listenPort;
+        int generation;
+        static readonly System.Text.RegularExpressions.Regex Listening = new System.Text.RegularExpressions.Regex(@"listening on https?://127\.0\.0\.1:(\d{1,5})\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        public static string ModelFile(SpeechModel m, int i) { return Path.Combine(ModelDir, m.Files[i]); }
+
+        public static bool EngineInstalled
+        {
+            get
+            {
+                try
+                {
+                    string v = Path.Combine(EngineDir, VersionFile);
+                    return File.Exists(Path.Combine(EngineDir, "llama-server.exe")) && File.Exists(v) && File.ReadAllText(v).Trim() == Engine.BuildTag;
+                }
+                catch { return false; }
+            }
+        }
+
+        public static bool ModelInstalled(SpeechModel m)
+        {
+            for (int i = 0; i < m.Files.Length; i++) if (!File.Exists(ModelFile(m, i))) return false;
+            return true;
+        }
+
+        public static bool Installed(SpeechModel m) { return EngineInstalled && ModelInstalled(m); }
+
+        public static long MissingBytes(SpeechModel m)
+        {
+            long n = ModelInstalled(m) ? 0 : m.Bytes;
+            if (!EngineInstalled) { EngineBuild b = Engine.BuildFor("cpu"); n += b != null ? b.ApproxBytes : 0; }
+            return n;
+        }
+
+        public string Setup(SpeechModel m, Action<long, long> progress, CancelToken ct)
+        {
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so MinGent can't download the speech model.";
+            long total = MissingBytes(m), done = 0;
+            try
+            {
+                Directory.CreateDirectory(ModelDir);
+                if (!EngineInstalled)
+                {
+                    EngineBuild b = Engine.BuildFor("cpu");
+                    if (b == null) return "Unknown engine build.";
+                    string tmp = Path.Combine(Root, "download-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    Directory.CreateDirectory(tmp);
+                    try
+                    {
+                        string zip = Path.Combine(tmp, b.Assets[0]);
+                        long start = done;
+                        string err = Engine.DownloadVerified("https://github.com/ggml-org/llama.cpp/releases/download/" + Engine.BuildTag + "/" + b.Assets[0], zip, b.Sha256[0], false, 256L * 1024 * 1024,
+                            delegate (long d, long t) { if (progress != null) progress(start + d, total); }, ct);
+                        if (err != null) return err;
+                        done += new FileInfo(zip).Length;
+                        string stage = Path.Combine(tmp, "x");
+                        Directory.CreateDirectory(stage);
+                        err = Engine.SafeExtract(zip, stage);
+                        if (err != null) return err;
+                        string server = null;
+                        foreach (string f in Directory.GetFiles(stage, "llama-server.exe", SearchOption.AllDirectories)) { server = f; break; }
+                        if (server == null) return "The download did not contain llama-server.exe.";
+                        Stop();
+                        if (Directory.Exists(EngineDir)) Directory.Delete(EngineDir, true);
+                        Directory.Move(Path.GetDirectoryName(server), EngineDir);
+                        File.WriteAllText(Path.Combine(EngineDir, VersionFile), Engine.BuildTag);
+                    }
+                    finally { try { Directory.Delete(tmp, true); } catch { } }
+                }
+                for (int i = 0; i < m.Files.Length; i++)
+                {
+                    string target = ModelFile(m, i);
+                    if (File.Exists(target)) continue;
+                    string part = target + ".part";
+                    long start = done;
+                    string err = Engine.DownloadVerified("https://huggingface.co/" + m.Repo + "/resolve/main/" + m.Files[i], part, m.Sha256[i], false, 4L * 1024 * 1024 * 1024,
+                        delegate (long d, long t) { if (progress != null) progress(start + d, total); }, ct);
+                    if (err != null) { try { File.Delete(part); } catch { } return err; }
+                    done += new FileInfo(part).Length;
+                    File.Move(part, target);
+                }
+                foreach (SpeechModel other in SpeechModels.All)
+                {
+                    if (other == m) continue;
+                    for (int i = 0; i < other.Files.Length; i++) { try { File.Delete(ModelFile(other, i)); File.Delete(ModelFile(other, i) + ".part"); } catch { } }
+                }
+                return null;
+            }
+            catch (Exception ex) { return "The speech model could not be set up: " + ex.Message; }
+        }
+
+        public bool Ready
+        {
+            get { lock (gate) { try { return proc != null && !proc.HasExited && port > 0; } catch { return false; } } }
+        }
+
+        public bool RunningModel(SpeechModel m)
+        {
+            lock (gate) { try { return proc != null && !proc.HasExited && modelId == m.Id; } catch { return false; } }
+        }
+
+        public string Start(SpeechModel m, CancelToken ct)
+        {
+            if (RunningModel(m) && Ready) return null;
+            Stop();
+            string exe = Path.Combine(EngineDir, "llama-server.exe");
+            if (!Installed(m)) return "The speech model is not downloaded yet.";
+            try
+            {
+                string k = NewKey();
+                StringBuilder args = new StringBuilder();
+                args.Append("-m ").Append(Q(ModelFile(m, 0)));
+                args.Append(" --mmproj ").Append(Q(ModelFile(m, 1)));
+                args.Append(" --host 127.0.0.1 --port 0 --no-webui --no-slots --offline --jinja -np 1 -c 4096 --cache-ram 0 --alias speech");
+                ProcessStartInfo psi = new ProcessStartInfo(exe, args.ToString());
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.RedirectStandardInput = true;
+                psi.WorkingDirectory = EngineDir;
+                List<string> drop = new List<string>();
+                foreach (string name in psi.EnvironmentVariables.Keys)
+                {
+                    string u = name.ToUpperInvariant();
+                    if (u.StartsWith("LLAMA_") || u.StartsWith("GGML_") || u.StartsWith("HF_") || u.StartsWith("MTMD_") || u == "HUGGING_FACE_HUB_TOKEN") drop.Add(name);
+                }
+                foreach (string name in drop) psi.EnvironmentVariables.Remove(name);
+                psi.EnvironmentVariables["LLAMA_API_KEY"] = k;
+                Process p = new Process();
+                p.StartInfo = psi;
+                int gen;
+                lock (gate) gen = ++generation;
+                lock (log) log.Length = 0;
+                listenPort = 0;
+                p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { AddLog(e.Data, gen); };
+                p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { AddLog(e.Data, gen); };
+                if (!p.Start()) return "Could not start the speech engine.";
+                try { p.StandardInput.Close(); } catch { }
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                Engine.AttachJob(p);
+                lock (gate)
+                {
+                    proc = p;
+                    key = k;
+                    modelId = m.Id;
+                    port = 0;
+                }
+                DateTime begin = DateTime.UtcNow;
+                while (true)
+                {
+                    if (ct != null && ct.IsCancelled) { Stop(); return "Cancelled."; }
+                    if (p.HasExited) return Failed();
+                    int lp = listenPort;
+                    if (lp > 0 && Http.Get("http://127.0.0.1:" + lp + "/health", null, 3000, ct).Status == 200)
+                    {
+                        lock (gate) { if (proc == p) port = lp; }
+                        return null;
+                    }
+                    if ((DateTime.UtcNow - begin).TotalMinutes > 5) { Stop(); return "The speech model took too long to load."; }
+                    Thread.Sleep(lp > 0 ? 200 : 300);
+                }
+            }
+            catch (Exception ex)
+            {
+                Stop();
+                if (Engine.BlockedByWindows(ex)) return "Windows blocked the speech engine (llama-server.exe). Smart App Control or an application control policy on this PC does not allow it to run.";
+                return "Could not start the speech engine: " + ex.Message;
+            }
+        }
+
+        string Failed()
+        {
+            string tail;
+            lock (log) tail = log.ToString();
+            string low = tail.ToLowerInvariant();
+            if (low.Contains("out of memory") || low.Contains("failed to allocate")) return "The speech model doesn't fit in memory.";
+            string[] lines = tail.Split('\n');
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string l = lines[i].Trim();
+                string ll = l.ToLowerInvariant();
+                if (l.Length > 0 && (ll.Contains("error") || ll.Contains("failed"))) return "The speech engine stopped: " + (l.Length > 200 ? l.Substring(0, 200) + "..." : l);
+            }
+            return "The speech engine stopped without saying why.";
+        }
+
+        void AddLog(string line, int gen)
+        {
+            if (line == null) return;
+            lock (log)
+            {
+                log.Append(line).Append('\n');
+                if (log.Length > 100000) log.Remove(0, log.Length - 50000);
+            }
+            if (line.IndexOf("listening on", StringComparison.Ordinal) < 0) return;
+            System.Text.RegularExpressions.Match mm = Listening.Match(line);
+            int v;
+            if (!mm.Success || !int.TryParse(mm.Groups[1].Value, out v) || v <= 0 || v > 65535) return;
+            lock (gate) if (gen == generation) listenPort = v;
+        }
+
+        public void Stop()
+        {
+            Process p;
+            lock (gate) { p = proc; proc = null; port = 0; modelId = ""; }
+            if (p == null) return;
+            try { if (!p.HasExited) p.Kill(); } catch { }
+            try { p.WaitForExit(3000); } catch { }
+            try { p.Dispose(); } catch { }
+        }
+
+        public string Transcribe(byte[] wav, CancelToken ct, out string text)
+        {
+            text = null;
+            int pt;
+            string k;
+            lock (gate) { pt = port; k = key; }
+            if (pt <= 0) return "The speech engine is not running.";
+            Dictionary<string, string> f = new Dictionary<string, string>();
+            f["response_format"] = "json";
+            f["temperature"] = "0";
+            f["max_tokens"] = "512";
+            return SpeechHttp.Post("http://127.0.0.1:" + pt + "/v1/audio/transcriptions", k, f, wav, ct, out text);
+        }
+
+        static string NewKey()
+        {
+            byte[] b = new byte[24];
+            using (RNGCryptoServiceProvider r = new RNGCryptoServiceProvider()) r.GetBytes(b);
+            StringBuilder sb = new StringBuilder("sp-");
+            foreach (byte x in b) sb.Append(x.ToString("x2"));
+            return sb.ToString();
+        }
+
+        static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "") + "\""; }
+    }
+
+    static class SpeechHttp
+    {
+        public static string Post(string url, string bearer, Dictionary<string, string> fields, byte[] wav, CancelToken ct, out string text)
+        {
+            text = null;
+            string boundary = "----mingent" + Guid.NewGuid().ToString("N");
+            MemoryStream ms = new MemoryStream();
+            Encoding enc = new UTF8Encoding(false);
+            foreach (KeyValuePair<string, string> kv in fields)
+            {
+                byte[] h = enc.GetBytes("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + kv.Key + "\"\r\n\r\n" + kv.Value + "\r\n");
+                ms.Write(h, 0, h.Length);
+            }
+            byte[] fh = enc.GetBytes("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
+            ms.Write(fh, 0, fh.Length);
+            ms.Write(wav, 0, wav.Length);
+            byte[] end = enc.GetBytes("\r\n--" + boundary + "--\r\n");
+            ms.Write(end, 0, end.Length);
+            return Send(url, bearer, "multipart/form-data; boundary=" + boundary, ms.ToArray(), ct, out text);
+        }
+
+        public static string PostJson(string url, string bearer, Dictionary<string, object> body, CancelToken ct, out string text)
+        {
+            return Send(url, bearer, "application/json", new UTF8Encoding(false).GetBytes(Json.Write(body)), ct, out text);
+        }
+
+        static string Send(string url, string bearer, string type, byte[] body, CancelToken ct, out string text)
+        {
+            text = null;
+            Dictionary<string, string> headers = new Dictionary<string, string>();
+            headers["Authorization"] = "Bearer " + bearer;
+            headers["Content-Type"] = type;
+            headers["Accept"] = "application/json";
+            HttpResult r = Http.SendBytes(url, "POST", headers, body, 120000, ct, 1024 * 1024);
+            if (r.Cancelled) return "Cancelled.";
+            if (r.Status != 200) return r.Error ?? ("HTTP " + r.Status);
+            object o = Json.TryParse(r.Text ?? "");
+            string t = Json.Str(o, "text");
+            if (t == null) return "The speech service sent an answer without text.";
+            text = Clean(t);
+            return null;
+        }
+
+        public static string Clean(string t)
+        {
+            t = t ?? "";
+            int i = t.LastIndexOf("<asr_text>", StringComparison.Ordinal);
+            if (i >= 0) t = t.Substring(i + "<asr_text>".Length);
+            t = t.Replace("</asr_text>", "");
+            return t.Trim();
+        }
+
+        public static byte[] Wav(short[] pcm, int offset, int count, int rate)
+        {
+            byte[] b = new byte[44 + count * 2];
+            Encoding a = Encoding.ASCII;
+            a.GetBytes("RIFF").CopyTo(b, 0);
+            BitConverter.GetBytes(36 + count * 2).CopyTo(b, 4);
+            a.GetBytes("WAVEfmt ").CopyTo(b, 8);
+            BitConverter.GetBytes(16).CopyTo(b, 16);
+            BitConverter.GetBytes((short)1).CopyTo(b, 20);
+            BitConverter.GetBytes((short)1).CopyTo(b, 22);
+            BitConverter.GetBytes(rate).CopyTo(b, 24);
+            BitConverter.GetBytes(rate * 2).CopyTo(b, 28);
+            BitConverter.GetBytes((short)2).CopyTo(b, 32);
+            BitConverter.GetBytes((short)16).CopyTo(b, 34);
+            a.GetBytes("data").CopyTo(b, 36);
+            BitConverter.GetBytes(count * 2).CopyTo(b, 40);
+            Buffer.BlockCopy(pcm, offset * 2, b, 44, count * 2);
+            return b;
+        }
+    }
+
+    class MicCapture : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEFORMATEX { public short wFormatTag, nChannels; public int nSamplesPerSec, nAvgBytesPerSec; public short nBlockAlign, wBitsPerSample, cbSize; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEHDR { public IntPtr lpData; public int dwBufferLength, dwBytesRecorded; public IntPtr dwUser; public int dwFlags, dwLoops; public IntPtr lpNext, reserved; }
+
+        [DllImport("winmm.dll")] static extern int waveInGetNumDevs();
+        [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, int device, ref WAVEFORMATEX fmt, IntPtr callback, IntPtr instance, int flags);
+        [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr hdr, int size);
+        [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr h, IntPtr hdr, int size);
+        [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr hdr, int size);
+        [DllImport("winmm.dll")] static extern int waveInStart(IntPtr h);
+        [DllImport("winmm.dll")] static extern int waveInReset(IntPtr h);
+        [DllImport("winmm.dll")] static extern int waveInClose(IntPtr h);
+
+        public const int Rate = 16000;
+        const int Buffers = 12, Samples = 800;
+        static readonly int HdrSize = Marshal.SizeOf(typeof(WAVEHDR));
+        static readonly int FlagsAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwFlags");
+        static readonly int RecordedAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwBytesRecorded");
+
+        IntPtr handle = IntPtr.Zero;
+        readonly IntPtr[] headers = new IntPtr[Buffers], data = new IntPtr[Buffers];
+        Thread pump;
+        volatile bool running;
+        readonly Action<short[]> sink;
+
+        public MicCapture(Action<short[]> sink) { this.sink = sink; }
+
+        public string Start()
+        {
+            if (waveInGetNumDevs() <= 0) return NoMic;
+            WAVEFORMATEX f = new WAVEFORMATEX();
+            f.wFormatTag = 1;
+            f.nChannels = 1;
+            f.nSamplesPerSec = Rate;
+            f.wBitsPerSample = 16;
+            f.nBlockAlign = 2;
+            f.nAvgBytesPerSec = Rate * 2;
+            int r = waveInOpen(out handle, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
+            if (r != 0) { handle = IntPtr.Zero; return r == 4 ? "Another program is using the microphone right now." : NoMic; }
+            for (int i = 0; i < Buffers; i++)
+            {
+                data[i] = Marshal.AllocHGlobal(Samples * 2);
+                headers[i] = Marshal.AllocHGlobal(HdrSize);
+                WAVEHDR h = new WAVEHDR();
+                h.lpData = data[i];
+                h.dwBufferLength = Samples * 2;
+                Marshal.StructureToPtr(h, headers[i], false);
+                waveInPrepareHeader(handle, headers[i], HdrSize);
+                waveInAddBuffer(handle, headers[i], HdrSize);
+            }
+            if (waveInStart(handle) != 0) { Dispose(); return NoMic; }
+            running = true;
+            pump = new Thread(Pump);
+            pump.IsBackground = true;
+            pump.Name = "Microphone";
+            pump.Start();
+            return null;
+        }
+
+        public const string NoMic = "MinGent can't use the microphone. Check that one is connected, and that Windows Settings > Privacy & security > Microphone lets desktop apps use it.";
+
+        void Pump()
+        {
+            int next = 0;
+            while (running)
+            {
+                bool any = false;
+                for (int n = 0; n < Buffers && running; n++)
+                {
+                    IntPtr h = headers[next];
+                    if ((Marshal.ReadInt32(h, FlagsAt) & 1) == 0) break;
+                    int bytes = Marshal.ReadInt32(h, RecordedAt);
+                    if (bytes > 0)
+                    {
+                        short[] s = new short[bytes / 2];
+                        Marshal.Copy(data[next], s, 0, s.Length);
+                        try { sink(s); } catch { }
+                    }
+                    Marshal.WriteInt32(h, RecordedAt, 0);
+                    Marshal.WriteInt32(h, FlagsAt, Marshal.ReadInt32(h, FlagsAt) & ~1);
+                    if (running) waveInAddBuffer(handle, h, HdrSize);
+                    next = (next + 1) % Buffers;
+                    any = true;
+                }
+                if (!any) Thread.Sleep(15);
+            }
+        }
+
+        public void Dispose()
+        {
+            running = false;
+            Thread t = pump;
+            if (t != null && t != Thread.CurrentThread) { try { t.Join(1000); } catch { } }
+            pump = null;
+            IntPtr h = handle;
+            handle = IntPtr.Zero;
+            if (h != IntPtr.Zero)
+            {
+                try { waveInReset(h); } catch { }
+                for (int i = 0; i < Buffers; i++) if (headers[i] != IntPtr.Zero) { try { waveInUnprepareHeader(h, headers[i], HdrSize); } catch { } }
+                try { waveInClose(h); } catch { }
+            }
+            for (int i = 0; i < Buffers; i++)
+            {
+                if (headers[i] != IntPtr.Zero) { Marshal.FreeHGlobal(headers[i]); headers[i] = IntPtr.Zero; }
+                if (data[i] != IntPtr.Zero) { Marshal.FreeHGlobal(data[i]); data[i] = IntPtr.Zero; }
+            }
+        }
+    }
+
+    delegate string SpeechToText(byte[] wav, CancelToken ct, out string text);
+
+    class DictationSession
+    {
+        const int Rate = MicCapture.Rate, Frame = 480;
+        const int PreRoll = Rate * 3 / 10, PauseFrames = 37, ShortPauseFrames = 10;
+        const int LongSegment = Rate * 16, MaxSegment = Rate * 28;
+
+        readonly object gate = new object();
+        readonly SpeechToText stt;
+        readonly Func<string> readiness;
+        readonly int partialStep, partialGapMs;
+        readonly CancelToken ct = new CancelToken();
+        MicCapture mic;
+        Thread worker;
+
+        readonly List<short> live = new List<short>();
+        readonly Queue<short[]> finals = new Queue<short[]>();
+        readonly List<string> committed = new List<string>();
+        short[] frameBuf = new short[Frame];
+        int frameFill, speechFrames, silenceRun, firstSpeech = -1, liveId, partialLen;
+        long heard, loudSamples;
+        double floor = -60, level;
+        readonly double[] recent = new double[100];
+        int recentCount, recentAt;
+        string partial = "";
+        volatile bool stopping, ended;
+        string error;
+        CancelToken partialCt;
+
+        public event Action<string> TextChanged;
+        public event Action<string> Ended;
+        public event Action Changed;
+
+        public DictationSession(SpeechToText stt, Func<string> readiness, bool cloud)
+        {
+            this.stt = stt;
+            this.readiness = readiness;
+            partialStep = cloud ? Rate * 6 / 5 : Rate * 2 / 5;
+            partialGapMs = cloud ? 1500 : 250;
+        }
+
+        public double Level { get { return level; } }
+        public bool Stopping { get { return stopping; } }
+        public volatile bool Waiting;
+
+        public string Text
+        {
+            get
+            {
+                lock (gate)
+                {
+                    StringBuilder sb = new StringBuilder();
+                    foreach (string c in committed) Join(sb, c);
+                    Join(sb, partial);
+                    return sb.ToString();
+                }
+            }
+        }
+
+        static void Join(StringBuilder sb, string t)
+        {
+            if (string.IsNullOrEmpty(t)) return;
+            if (sb.Length > 0 && !char.IsWhiteSpace(sb[sb.Length - 1])) sb.Append(' ');
+            sb.Append(t);
+        }
+
+        public string Start()
+        {
+            mic = new MicCapture(OnSamples);
+            string err = mic.Start();
+            if (err != null) { mic = null; return err; }
+            worker = new Thread(Work);
+            worker.IsBackground = true;
+            worker.Name = "Dictation";
+            worker.Start();
+            return null;
+        }
+
+        public void Stop()
+        {
+            lock (gate)
+            {
+                if (!stopping)
+                {
+                    stopping = true;
+                    PushLive(true);
+                }
+                if (partialCt != null) partialCt.Cancel();
+            }
+            ReleaseMic();
+            Fire(Changed);
+        }
+
+        public void Abort()
+        {
+            ended = true;
+            stopping = true;
+            ct.Cancel();
+            lock (gate) { if (partialCt != null) partialCt.Cancel(); }
+            ReleaseMic();
+        }
+
+        void ReleaseMic()
+        {
+            MicCapture m = mic;
+            mic = null;
+            if (m != null) ThreadPool.QueueUserWorkItem(delegate { m.Dispose(); });
+        }
+
+        void OnSamples(short[] s)
+        {
+            if (stopping) return;
+            lock (gate)
+            {
+                double peak = 0;
+                foreach (short x in s)
+                {
+                    live.Add(x);
+                    heard++;
+                    if (x != 0) loudSamples++;
+                    double a = Math.Abs((int)x) / 32768.0;
+                    if (a > peak) peak = a;
+                    frameBuf[frameFill++] = x;
+                    if (frameFill == Frame) { frameFill = 0; OnFrame(); }
+                }
+                level = Math.Max(peak > 0 ? Math.Min(1.0, Math.Max(0, (20 * Math.Log10(peak) + 50) / 44)) : 0, level * 0.6);
+                if (heard > Rate * 3 && loudSamples == 0) { error = MicCapture.NoMic; stopping = true; }
+            }
+            Fire(Changed);
+        }
+
+        void OnFrame()
+        {
+            double sum = 0;
+            for (int i = 0; i < Frame; i++) { double v = frameBuf[i]; sum += v * v; }
+            double rms = Math.Sqrt(sum / Frame) / 32768.0;
+            double db = rms > 0 ? 20 * Math.Log10(rms) : -100;
+            recent[recentAt] = db;
+            recentAt = (recentAt + 1) % recent.Length;
+            if (recentCount < recent.Length) recentCount++;
+            double[] sorted = new double[recentCount];
+            Array.Copy(recent, sorted, recentCount);
+            Array.Sort(sorted);
+            floor = Math.Max(-85, Math.Min(-35, sorted[recentCount * 15 / 100]));
+            bool speech = db > floor + 12 && db > -52;
+            if (speech)
+            {
+                speechFrames++;
+                silenceRun = 0;
+                if (firstSpeech < 0) firstSpeech = Math.Max(0, live.Count - Frame);
+            }
+            else silenceRun++;
+            if (speechFrames >= 4)
+            {
+                if (silenceRun >= PauseFrames || (live.Count >= LongSegment && silenceRun >= ShortPauseFrames) || live.Count >= MaxSegment) PushLive(false);
+            }
+            else if (firstSpeech < 0 && live.Count > Rate * 2)
+            {
+                live.RemoveRange(0, live.Count - PreRoll);
+            }
+            else if (firstSpeech >= 0 && speechFrames < 4 && silenceRun > PauseFrames)
+            {
+                firstSpeech = -1;
+                speechFrames = 0;
+            }
+        }
+
+        void PushLive(bool all)
+        {
+            if (speechFrames >= 4 || (all && speechFrames >= 2))
+            {
+                int from = Math.Max(0, firstSpeech - PreRoll);
+                short[] seg = live.GetRange(from, live.Count - from).ToArray();
+                finals.Enqueue(seg);
+            }
+            live.Clear();
+            speechFrames = 0;
+            silenceRun = 0;
+            firstSpeech = -1;
+            liveId++;
+            partial = "";
+            partialLen = 0;
+        }
+
+        void Work()
+        {
+            DateTime lastPartial = DateTime.MinValue, waitFrom = DateTime.MinValue;
+            try
+            {
+                while (!ended)
+                {
+                    string ready = readiness != null ? readiness() : null;
+                    if (ready == "")
+                    {
+                        if (!Waiting) { Waiting = true; waitFrom = DateTime.UtcNow; Fire(Changed); }
+                        if (stopping && finals.Count == 0) break;
+                        if (stopping && (DateTime.UtcNow - waitFrom).TotalSeconds > 60) { error = "The speech model did not finish loading."; break; }
+                        Thread.Sleep(100);
+                        continue;
+                    }
+                    if (ready != null) { error = ready; break; }
+                    if (Waiting) { Waiting = false; Fire(Changed); }
+                    short[] seg = null;
+                    short[] snap = null;
+                    int id = 0;
+                    CancelToken pct = null;
+                    lock (gate)
+                    {
+                        if (error != null) break;
+                        if (finals.Count > 0) seg = finals.Dequeue();
+                        else if (!stopping && speechFrames >= 2 && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
+                        {
+                            int from = Math.Max(0, firstSpeech - PreRoll);
+                            snap = live.GetRange(from, live.Count - from).ToArray();
+                            id = liveId;
+                            partialLen = live.Count;
+                            pct = partialCt = new CancelToken();
+                        }
+                        else if (stopping) break;
+                    }
+                    if (seg != null)
+                    {
+                        string text;
+                        string err = stt(SpeechHttp.Wav(seg, 0, seg.Length, Rate), ct, out text);
+                        if (err != null) { if (!ct.IsCancelled) error = err; break; }
+                        lock (gate) { if (!string.IsNullOrEmpty(text)) committed.Add(text); }
+                        Fire(TextChanged, Text);
+                        continue;
+                    }
+                    if (snap != null)
+                    {
+                        lastPartial = DateTime.UtcNow;
+                        string text;
+                        string err = stt(SpeechHttp.Wav(snap, 0, snap.Length, Rate), pct, out text);
+                        lock (gate) partialCt = null;
+                        if (err != null && pct.IsCancelled && !ct.IsCancelled) continue;
+                        if (err != null) { if (!ct.IsCancelled) error = err; break; }
+                        bool show = false;
+                        lock (gate) { if (id == liveId && !stopping) { partial = text ?? ""; show = true; } }
+                        if (show) Fire(TextChanged, Text);
+                        continue;
+                    }
+                    Thread.Sleep(40);
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            bool aborted = ended;
+            ended = true;
+            stopping = true;
+            ReleaseMic();
+            lock (gate) partial = "";
+            if (!aborted) { Fire(TextChanged, Text); Fire(Ended, error); }
+        }
+
+        void Fire(Action a) { if (a == null) return; try { a(); } catch { } }
+        void Fire(Action<string> a, string v) { if (a == null) return; try { a(v); } catch { } }
+    }
+
+    static class Dictation
+    {
+        static readonly object gate = new object();
+        static string mode = "off", modelId = "", cloudModel = "", cloudKey = "";
+        static int generation;
+        static volatile string problem;
+        static volatile bool preparing;
+        static double progress = -1;
+
+        public static event Action Changed;
+
+        public static bool On { get { return mode != "off"; } }
+        public static bool Local { get { return mode == "local"; } }
+        public static SpeechModel Model { get { return SpeechModels.Find(modelId); } }
+        public static bool Preparing { get { return preparing; } }
+        public static double Progress { get { return progress; } }
+        public static string Problem { get { return problem; } }
+
+        public static void Apply(Settings s)
+        {
+            string m = s.Dictation == "local" || s.Dictation == "cloud" ? s.Dictation : "off";
+            int gen;
+            lock (gate)
+            {
+                mode = m;
+                modelId = SpeechModels.Find(s.DictationModel).Id;
+                cloudModel = string.IsNullOrEmpty(s.DictationCloud) ? SpeechModels.CloudIds[0] : s.DictationCloud;
+                cloudKey = s.KeyOpenRouter ?? "";
+                gen = ++generation;
+            }
+            problem = null;
+            if (m != "local")
+            {
+                preparing = false;
+                progress = -1;
+                ThreadPool.QueueUserWorkItem(delegate { SpeechEngine.Instance.Stop(); });
+                Fire();
+                return;
+            }
+            SpeechModel model = Model;
+            preparing = true;
+            progress = SpeechEngine.Installed(model) ? -1 : 0;
+            Fire();
+            Thread t = new Thread(delegate ()
+            {
+                string err = null;
+                CancelToken ct = new CancelToken();
+                if (!SpeechEngine.Installed(model))
+                    err = SpeechEngine.Instance.Setup(model, delegate (long d, long total)
+                    {
+                        if (Current(gen)) { progress = total > 0 ? Math.Min(1.0, d / (double)total) : 0; Fire(); }
+                        else ct.Cancel();
+                    }, ct);
+                if (err == null && Current(gen)) { progress = -1; Fire(); err = SpeechEngine.Instance.Start(model, ct); }
+                if (!Current(gen)) return;
+                preparing = false;
+                progress = -1;
+                problem = err;
+                Fire();
+            });
+            t.IsBackground = true;
+            t.Name = "Speech setup";
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        static bool Current(int gen) { lock (gate) return gen == generation; }
+
+        static void Fire()
+        {
+            Action a = Changed;
+            if (a != null) { try { a(); } catch { } }
+        }
+
+        public static string StatusText(Settings s)
+        {
+            if (s.Dictation == "cloud") return string.IsNullOrEmpty(s.KeyOpenRouter) ? "Add your OpenRouter key under Cloud models below." : "Uses " + SpeechModels.CloudName(string.IsNullOrEmpty(s.DictationCloud) ? SpeechModels.CloudIds[0] : s.DictationCloud) + " on OpenRouter.";
+            SpeechModel m = SpeechModels.Find(s.DictationModel);
+            if (mode == "local" && m.Id == modelId)
+            {
+                if (preparing && progress >= 0) return "Downloading the speech model: " + (int)Math.Round(progress * 100) + "%";
+                if (preparing) return "Loading the speech model...";
+                if (problem != null) return problem;
+                if (SpeechEngine.Instance.Ready) return "Ready. " + m.Title + " is loaded.";
+            }
+            if (SpeechEngine.Installed(m)) return "Downloaded. It loads when you save.";
+            return "Not downloaded yet. It downloads when you save (" + ModelCatalog.Size(SpeechEngine.MissingBytes(m)) + ").";
+        }
+
+        public static string Tip
+        {
+            get
+            {
+                if (!On) return null;
+                if (Local)
+                {
+                    if (preparing && progress >= 0) return "Dictate. The speech model is downloading: " + (int)Math.Round(progress * 100) + "%";
+                    if (preparing) return "Dictate. The speech model is loading.";
+                    if (problem != null) return "Dictation is not working: " + problem;
+                }
+                return "Dictate";
+            }
+        }
+
+        public static DictationSession Begin(out string err)
+        {
+            err = null;
+            string m, cm, ck;
+            lock (gate) { m = mode; cm = cloudModel; ck = cloudKey; }
+            if (m == "off") { err = "Dictation is off. Switch it on in Settings > Models."; return null; }
+            DictationSession s;
+            if (m == "cloud")
+            {
+                if (Net.Offline) { err = "Offline mode is on (Settings > Privacy), so dictation through OpenRouter is off. Choose On this PC in Settings > Models to dictate offline."; return null; }
+                string key = Secret.Unprotect(ck);
+                if (string.IsNullOrEmpty(key)) { err = "Dictation through OpenRouter needs your OpenRouter key. Add it in Settings > Models."; return null; }
+                string model = cm;
+                s = new DictationSession(delegate (byte[] wav, CancelToken ct, out string text)
+                {
+                    Dictionary<string, object> body = Json.O(
+                        "model", model,
+                        "input_audio", Json.O("data", Convert.ToBase64String(wav), "format", "wav"),
+                        "response_format", "json",
+                        "provider", Json.O("options", Json.O("azure", Json.O("profanityFilterMode", "None"))));
+                    return SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
+                }, null, true);
+            }
+            else
+            {
+                if (preparing && progress >= 0) { err = "The speech model is still downloading (" + (int)Math.Round(progress * 100) + "%). Dictation works as soon as it's done."; return null; }
+                if (!preparing && !SpeechEngine.Instance.Ready)
+                {
+                    if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Models."; return null; }
+                    Revive();
+                }
+                s = new DictationSession(SpeechEngine.Instance.Transcribe, delegate
+                {
+                    if (SpeechEngine.Instance.Ready) return null;
+                    if (preparing) return "";
+                    return problem ?? "The speech engine is not running. Check Settings > Models.";
+                }, false);
+            }
+            return s;
+        }
+
+        static void Revive()
+        {
+            Settings s = new Settings();
+            lock (gate) { s.Dictation = mode; s.DictationModel = modelId; s.DictationCloud = cloudModel; s.KeyOpenRouter = cloudKey; }
+            Apply(s);
+        }
+
+        public static void Shutdown()
+        {
+            lock (gate) generation++;
+            SpeechEngine.Instance.Stop();
+        }
+    }
+}

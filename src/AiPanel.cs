@@ -152,6 +152,12 @@ namespace MinGent
             composer.HeightChanged += delegate { PerformLayout(); };
             composer.ContextCleared += delegate { };
             composer.AttachClicked += delegate { Attach(); };
+            composer.MicClicked += delegate { ToggleDictation(); };
+            composer.MicLevel = delegate { DictationSession d = dictation; return d != null ? d.Level : 0; };
+            composer.MicProgress = delegate { return Dictation.Local && Dictation.Preparing ? Dictation.Progress : -1; };
+            composer.MicTip = delegate { return Dictation.Tip; };
+            composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
+            Dictation.Changed += OnDictationState;
             scheduleTimer.Interval = 20000;
             scheduleTimer.Tick += delegate { ScheduleTick(); };
             scheduleTimer.Start();
@@ -314,8 +320,103 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { GeminiWeb.UsageChanged -= OnGeminiUsage; pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
+            if (disposing) { GeminiWeb.UsageChanged -= OnGeminiUsage; Dictation.Changed -= OnDictationState; AbortDictation(); pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
             base.Dispose(disposing);
+        }
+
+        DictationSession dictation;
+        string dictBefore = "", dictAfter = "", dictShown;
+        bool dictSend;
+
+        void OnDictationState()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(delegate { if (!IsDisposed) composer.UpdateMicTimer(); })); } catch { }
+        }
+
+        void ToggleDictation()
+        {
+            if (dictation != null)
+            {
+                if (!dictation.Stopping) dictation.Stop();
+                UpdateMic();
+                return;
+            }
+            string err;
+            DictationSession d = Dictation.Begin(out err);
+            if (d == null) { Notice(err, 1); return; }
+            CueTextBox box = composer.Box;
+            string t = box.Text;
+            int at = Math.Max(0, Math.Min(t.Length, box.SelectionStart));
+            int len = Math.Max(0, Math.Min(t.Length - at, box.SelectionLength));
+            dictBefore = t.Substring(0, at);
+            dictAfter = t.Substring(at + len);
+            dictShown = null;
+            dictSend = false;
+            d.TextChanged += delegate (string text) { OnUiThread(delegate { if (dictation == d) ShowDictated(text); }); };
+            d.Ended += delegate (string error) { OnUiThread(delegate { if (dictation == d) EndDictation(error); }); };
+            d.Changed += delegate { OnUiThread(delegate { if (dictation == d) UpdateMic(); }); };
+            dictation = d;
+            err = d.Start();
+            if (err != null)
+            {
+                dictation = null;
+                Notice(err, 1);
+                return;
+            }
+            composer.Dictating = true;
+            box.ReadOnly = true;
+            UpdateMic();
+        }
+
+        void OnUiThread(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(a); } catch { }
+        }
+
+        void UpdateMic()
+        {
+            DictationSession d = dictation;
+            composer.MicState = d == null ? 0 : d.Stopping ? 2 : 1;
+        }
+
+        void ShowDictated(string text)
+        {
+            CueTextBox box = composer.Box;
+            if (dictShown != null && box.Text != dictShown) { AbortDictation(); return; }
+            text = text ?? "";
+            string a = text.Length > 0 && dictBefore.Length > 0 && !char.IsWhiteSpace(dictBefore[dictBefore.Length - 1]) ? " " : "";
+            string b = text.Length > 0 && dictAfter.Length > 0 && !char.IsWhiteSpace(dictAfter[0]) ? " " : "";
+            string head = dictBefore + a + text;
+            box.Text = head + b + dictAfter;
+            box.SelectionStart = head.Length;
+            box.SelectionLength = 0;
+            box.ScrollToCaret();
+            dictShown = box.Text;
+        }
+
+        void EndDictation(string error)
+        {
+            dictation = null;
+            composer.Dictating = false;
+            composer.Box.ReadOnly = false;
+            UpdateMic();
+            if (error != null) Notice(error, 1);
+            composer.FocusInput();
+            if (dictSend) { dictSend = false; Send(); }
+        }
+
+        void AbortDictation()
+        {
+            DictationSession d = dictation;
+            if (d == null) return;
+            dictation = null;
+            d.Abort();
+            dictSend = false;
+            composer.Dictating = false;
+            composer.Box.ReadOnly = false;
+            UpdateMic();
         }
 
         void OnGeminiUsage()
@@ -1756,6 +1857,13 @@ namespace MinGent
 
         void Send()
         {
+            if (dictation != null)
+            {
+                dictSend = true;
+                if (!dictation.Stopping) dictation.Stop();
+                UpdateMic();
+                return;
+            }
             if (running)
             {
                 string q = composer.Text.Trim();
@@ -4483,6 +4591,9 @@ namespace MinGent
             session.Perms.WebGuard = settings.AiWebGuard;
             session.Perms.SetAutoAllows(settings.AutoAllowList);
             composer.Level = level;
+            composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
+            if (!composer.MicVisible) AbortDictation();
+            composer.UpdateMicTimer();
             UpdateEmptyState();
             UpdateModelChip();
             RefreshConnection(true);
@@ -4490,6 +4601,7 @@ namespace MinGent
 
         public void Shutdown()
         {
+            AbortDictation();
             scheduleTimer.Stop();
             if (running && cancel != null) cancel.Cancel();
             while (afterStop.Count > 0)
@@ -4916,7 +5028,40 @@ namespace MinGent
         readonly ToggleChip plan = new ToggleChip("Plan", "map");
         readonly ThemedTip tip = new ThemedTip();
         Theme th = Theme.Light(Color.SteelBlue);
-        bool running, hoverSend, hoverEffort, hoverAttach, hoverCtx, hoverMeter;
+        bool running, hoverSend, hoverEffort, hoverAttach, hoverCtx, hoverMeter, hoverMic, micVisible;
+        int micState;
+        readonly System.Windows.Forms.Timer micTimer = new System.Windows.Forms.Timer();
+        public Func<double> MicLevel, MicProgress;
+        public Func<string> MicTip;
+        public bool Dictating;
+
+        public bool MicVisible
+        {
+            get { return micVisible; }
+            set { if (micVisible == value) return; micVisible = value; PerformLayout(); Invalidate(); }
+        }
+
+        public int MicState
+        {
+            get { return micState; }
+            set
+            {
+                if (micState != value) { micState = value; Invalidate(); }
+                UpdateMicTimer();
+            }
+        }
+
+        public void UpdateMicTimer()
+        {
+            bool on = micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0));
+            if (on && !micTimer.Enabled) micTimer.Start();
+            else if (!on && micTimer.Enabled) micTimer.Stop();
+            if (micVisible) Invalidate(Rectangle.Inflate(MicRect, UI.S(6), UI.S(6)));
+        }
+
+        Rectangle MicRect { get { if (!micVisible) return Rectangle.Empty; Rectangle sr = SendRect; return new Rectangle(sr.Left - UI.S(4) - sr.Width, sr.Y, sr.Width, sr.Height); } }
+
+        int RightEdge { get { return micVisible ? MicRect.Left - UI.S(4) : SendRect.Left - UI.S(6); } }
         int usedTok, ctxTok;
         int hoverTile = -1, hiddenTiles;
         bool hoverRemove;
@@ -5084,7 +5229,7 @@ namespace MinGent
             if (Box.Cue != cue) { Box.Cue = cue; Box.Invalidate(); }
         }
 
-        public event EventHandler SendRequested, StopRequested, EffortClicked, HeightChanged, ContextCleared, AttachClicked, ModelClicked;
+        public event EventHandler SendRequested, StopRequested, EffortClicked, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked;
         public event Action<bool> AutoChanged, PlanChanged;
         public event Action<string> LevelChosen;
         public event EventHandler CustomizeAuto;
@@ -5099,6 +5244,8 @@ namespace MinGent
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
+            micTimer.Interval = 50;
+            micTimer.Tick += delegate { UpdateMicTimer(); };
             Font = UI.Font;
             Box.Multiline = true;
             Box.BorderStyle = BorderStyle.None;
@@ -5364,7 +5511,7 @@ namespace MinGent
             Rectangle sr = SendRect;
             int aw = auto.PreferredWidth, pw = plan.PreferredWidth, pc = UI.S(ToggleChip.CompactWidth);
             int ew = ShowEffort && EffortText.Length > 0 ? TextRenderer.MeasureText(EffortText, Font).Width + UI.S(30) : 0;
-            int room = sr.Left - UI.S(6) - (ar.Right + UI.S(6));
+            int room = RightEdge - (ar.Right + UI.S(6));
             int ringW = UsageFraction >= 0 ? UI.S(28) : 0, gaugeW = geminiUsage != null ? UI.S(28) : 0, meter = ringW + gaugeW;
             bool autoFits = room >= aw + UI.S(8) + UI.S(70);
             bool planFull = autoFits && room >= aw + UI.S(2) + pw + UI.S(8) + Math.Max(UI.S(70), Math.Min(Model.PreferredWidth, UI.S(130)));
@@ -5378,13 +5525,13 @@ namespace MinGent
             plan.SetBounds(auto.Right + UI.S(2), RowY, pw, UI.S(30));
             int left = !autoFits ? ar.Right + UI.S(8) : effortFits ? EffortRect.Right + UI.S(8) : planFits ? plan.Right + UI.S(8) : auto.Right + UI.S(8);
             int mw = Math.Min(Model.PreferredWidth, Math.Max(UI.S(90), (Width - UI.S(20)) / 2 - UI.S(30)));
-            int space = sr.Left - UI.S(6) - left;
+            int space = RightEdge - left;
             if (gaugeW > 0 && space - gaugeW >= Math.Min(mw, UI.S(80))) space -= gaugeW;
             if (ringW > 0 && space - ringW >= Math.Min(mw, UI.S(90))) space -= ringW;
             mw = Math.Min(mw, space);
             bool showModel = mw >= UI.S(44);
             Model.Visible = showModel;
-            if (showModel) Model.SetBounds(sr.Left - UI.S(6) - mw, RowY, mw, UI.S(30));
+            if (showModel) Model.SetBounds(RightEdge - mw, RowY, mw, UI.S(30));
             string modelTip = showModel && mw < Model.PreferredWidth && !string.IsNullOrEmpty(Model.AccessibleDescription) ? Model.AccessibleDescription : "Choose the model";
             if (tip.GetToolTip(Model) != modelTip) tip.SetToolTip(Model, modelTip);
         }
@@ -5510,6 +5657,7 @@ namespace MinGent
                         TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                 }
             }
+            if (micVisible) PaintMic(g);
             bool stopMode = running && Box.TextLength == 0 && attachments.Count == 0;
             bool can = stopMode || Box.TextLength > 0 || attachments.Count > 0;
             Color fill = stopMode ? th.Fore : can ? th.Accent : th.ButtonHover;
@@ -5517,6 +5665,61 @@ namespace MinGent
             Glyphs.FillRound(g, fill, sr, sr.Height / 2);
             Color fg = stopMode ? th.Back : can ? (th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White) : th.ChromeDim;
             Glyphs.Draw(stopMode ? "stop" : "send", g, sr, fg);
+        }
+
+        void PaintMic(Graphics g)
+        {
+            Rectangle r = MicRect;
+            Color contrast = th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White;
+            SmoothingMode sm = g.SmoothingMode;
+            if (micState == 1)
+            {
+                double lv = MicLevel != null ? Math.Max(0, Math.Min(1, MicLevel())) : 0;
+                int grow = (int)Math.Round(lv * UI.S(5));
+                if (grow > 0)
+                {
+                    Rectangle halo = Rectangle.Inflate(r, grow, grow);
+                    Glyphs.FillRound(g, Theme.Blend(th.Accent, th.InputBack, 0.7), halo, halo.Height / 2);
+                }
+                Color fill = hoverMic ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.12) : th.Accent;
+                Glyphs.FillRound(g, fill, r, r.Height / 2);
+                Glyphs.Draw("mic", g, r, contrast);
+                return;
+            }
+            if (micState == 2)
+            {
+                Glyphs.FillRound(g, th.ButtonHover, r, r.Height / 2);
+                Glyphs.Draw("mic", g, r, th.ChromeDim);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float pw = Math.Max(1.6f, 2f * UI.Scale);
+                RectangleF arc = new RectangleF(r.X + pw, r.Y + pw, r.Width - pw * 2, r.Height - pw * 2);
+                using (Pen p = new Pen(th.Accent, pw)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawArc(p, arc, (Environment.TickCount / 3) % 360, 90); }
+                g.SmoothingMode = sm;
+                return;
+            }
+            if (hoverMic) Glyphs.Hover(g, th, th.ButtonHover, r, r.Height / 2);
+            Glyphs.Draw("mic", g, r, th.ChromeFore);
+            double pr = MicProgress != null ? MicProgress() : -1;
+            if (pr >= 0)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float pw = Math.Max(1.6f, 2f * UI.Scale);
+                RectangleF arc = new RectangleF(r.X + pw, r.Y + pw, r.Width - pw * 2, r.Height - pw * 2);
+                Color track = Theme.Blend(th.ChromeDim, th.InputBack, th.Dark ? 0.62 : 0.7);
+                using (Pen tp = new Pen(track, pw)) g.DrawEllipse(tp, arc);
+                using (Pen p = new Pen(th.Accent, pw)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawArc(p, arc, -90f, (float)Math.Max(6, 360 * Math.Min(1, pr))); }
+                g.SmoothingMode = sm;
+            }
+        }
+
+        string MicTipText
+        {
+            get
+            {
+                if (micState == 1) return "Stop dictating (Esc)";
+                if (micState == 2) return Dictating ? "Writing down the last words..." : "Getting ready...";
+                return MicTip != null ? MicTip() : "Dictate";
+            }
         }
 
         int TileAt(Point p, out bool remove)
@@ -5530,7 +5733,7 @@ namespace MinGent
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            bool s = SendRect.Contains(e.Location), ef = EffortRect.Contains(e.Location), at = AttachRect.Contains(e.Location);
+            bool s = SendRect.Contains(e.Location), ef = EffortRect.Contains(e.Location), at = AttachRect.Contains(e.Location), mi = micVisible && MicRect.Contains(e.Location);
             bool cx = ShowContextLine && CtxCloseRect.Contains(e.Location);
             bool rm;
             int ti = TileAt(e.Location, out rm);
@@ -5540,12 +5743,12 @@ namespace MinGent
             Rectangle ur;
             bool ut;
             bool us = UsageLayout(out ur, out ut) && ur.Contains(e.Location);
-            if (s != hoverSend || ef != hoverEffort || at != hoverAttach || cx != hoverCtx || ti != hoverTile || rm != hoverRemove || me != hoverMeter || us != hoverUsage)
+            if (s != hoverSend || ef != hoverEffort || at != hoverAttach || cx != hoverCtx || ti != hoverTile || rm != hoverRemove || me != hoverMeter || us != hoverUsage || mi != hoverMic)
             {
-                hoverSend = s; hoverEffort = ef; hoverAttach = at; hoverCtx = cx; hoverTile = ti; hoverRemove = rm; hoverMeter = me; hoverUsage = us;
-                Cursor = s || ef || at || cx || rm || me || us ? Cursors.Hand : ti >= 0 ? Cursors.Default : Cursors.IBeam;
+                hoverSend = s; hoverEffort = ef; hoverAttach = at; hoverCtx = cx; hoverTile = ti; hoverRemove = rm; hoverMeter = me; hoverUsage = us; hoverMic = mi;
+                Cursor = s || ef || at || cx || rm || me || us || mi ? Cursors.Hand : ti >= 0 ? Cursors.Default : Cursors.IBeam;
                 tip.Hide(this);
-                tip.SetToolTip(this, s ? (running && Box.TextLength == 0 && attachments.Count == 0 ? "Stop (Esc)" : running ? "Send to the agent while it works" : "Send (Enter)") : at ? "Attach files or images" : rm ? "Remove" : ti >= 0 ? Attachments.Tip(attachments[ti]) : me ? MeterTip : us ? geminiUsage.Tip(DateTime.UtcNow) : null);
+                tip.SetToolTip(this, s ? (running && Box.TextLength == 0 && attachments.Count == 0 ? "Stop (Esc)" : running ? "Send to the agent while it works" : "Send (Enter)") : mi ? MicTipText : at ? "Attach files or images" : rm ? "Remove" : ti >= 0 ? Attachments.Tip(attachments[ti]) : me ? MeterTip : us ? geminiUsage.Tip(DateTime.UtcNow) : null);
                 Invalidate();
             }
         }
@@ -5553,7 +5756,7 @@ namespace MinGent
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            hoverSend = hoverEffort = hoverAttach = hoverCtx = hoverMeter = hoverRemove = hoverUsage = false;
+            hoverSend = hoverEffort = hoverAttach = hoverCtx = hoverMeter = hoverRemove = hoverUsage = hoverMic = false;
             hoverTile = -1;
             Invalidate();
         }
@@ -5568,6 +5771,7 @@ namespace MinGent
                 else if (SendRequested != null) SendRequested(this, EventArgs.Empty);
                 return;
             }
+            if (micVisible && MicRect.Contains(e.Location)) { if (MicClicked != null) MicClicked(this, EventArgs.Empty); return; }
             if (EffortRect.Contains(e.Location)) { if (EffortClicked != null) EffortClicked(this, EventArgs.Empty); return; }
             if (AttachRect.Contains(e.Location)) { if (AttachClicked != null) AttachClicked(this, EventArgs.Empty); return; }
             Rectangle mr;
@@ -5594,6 +5798,11 @@ namespace MinGent
             {
                 e.Handled = e.SuppressKeyPress = true;
                 if (SendRequested != null) SendRequested(this, EventArgs.Empty);
+            }
+            else if (e.KeyCode == Keys.Escape && Dictating)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                if (MicClicked != null) MicClicked(this, EventArgs.Empty);
             }
             else if (e.KeyCode == Keys.Escape && running)
             {

@@ -431,6 +431,11 @@ namespace MinGent
 
         static string DownloadVerified(string url, string target, string sha256, bool listed, Action<long, long> progress, CancelToken ct)
         {
+            return DownloadVerified(url, target, sha256, listed, 2L * 1024 * 1024 * 1024, progress, ct);
+        }
+
+        public static string DownloadVerified(string url, string target, string sha256, bool listed, long maxBytes, Action<long, long> progress, CancelToken ct)
+        {
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
@@ -459,7 +464,7 @@ namespace MinGent
                                 fs.Write(buf, 0, n);
                                 sha.TransformBlock(buf, 0, n, null, 0);
                                 got += n;
-                                if (got > 2L * 1024 * 1024 * 1024) return "The download was larger than expected, so it was stopped.";
+                                if (got > maxBytes) { fs.Close(); try { File.Delete(target); } catch { } return "The download was larger than expected, so it was stopped."; }
                                 if (progress != null && (DateTime.UtcNow - last).TotalMilliseconds > 200) { last = DateTime.UtcNow; progress(got, len); }
                             }
                             sha.TransformFinalBlock(new byte[0], 0, 0);
@@ -892,7 +897,7 @@ namespace MinGent
             }
         }
 
-        static void AttachJob(Process p)
+        public static void AttachJob(Process p)
         {
             try
             {
