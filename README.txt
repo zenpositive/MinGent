@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.9.0. Report problems at
+This is version 1.10.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -95,7 +95,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.9.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.10.0.zip
 
 
 THE WINDOW
@@ -332,13 +332,6 @@ models..." for the full list.
   itself (the CUDA builds use the NVIDIA cards, Vulkan every card except
   graphics built into the processor), and the model library adds up their
   memory when it says what fits.
-- Speed: when a model has MTP layers (every Qwen4 GGUF from unsloth has
-  them), the engine uses them to draft the next tokens, and the full model
-  checks the drafts in one pass. Text that repeats something already in the
-  chat, like code being edited, is drafted from the chat itself. Every
-  drafted token is checked by the full model, so replies are as good as
-  without drafting. On a graphics card with 16 GB or more and Auto context,
-  prompts are read 2048 tokens at a time.
 - Newer llama.cpp releases: off by default. With Settings > Models > "Offer
   newer llama.cpp releases" on, MinGent asks GitHub for llama.cpp's latest
   stable release when it starts and when you open Models, and offers it there

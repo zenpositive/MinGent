@@ -1,6 +1,15 @@
 MinGent - what changed
 ======================
 
+Version 1.10.0
+- The built-in engine starts with the same settings as in 1.8.0 again.
+  1.9.0 added MTP drafting, n-gram drafting and a bigger prompt step.
+  MTP drafting and the bigger step need extra graphics memory, so on a
+  full graphics card the engine made room by shrinking the context:
+  Qwen4 35B A3B at Q6 on a 32 GB card went from about 120K tokens to
+  17K. None of the three made replies faster on that model, so all
+  three are gone.
+
 Version 1.9.0
 - Faster replies with the built-in engine. When a model has MTP layers
   (every Qwen4 GGUF from unsloth has them), the engine uses them to draft
