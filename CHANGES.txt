@@ -1,6 +1,38 @@
 MinGent - what changed
 ======================
 
+Version 1.12.0
+- The agent researches, plans and checks its work more thoroughly:
+  - For anything that changes (versions, prices, who runs what, rules), it
+    looks things up instead of trusting what the model learned in training.
+    It searches as much as the question needs, reads the pages that matter,
+    checks every part of the request against what it found, and ends with
+    links to its sources.
+  - Its checklist ends with checking the work, and checking now covers
+    facts against their sources, calculations by running them, and
+    documents by reading them back, as well as programs and pages.
+  - For reports, documents and presentations it gathers the material first,
+    then outlines, then writes section by section.
+  - It asks before costly work only when a wrong guess would cost a lot, and
+    then asks up to four questions at once, with the option it recommends
+    first. Simple questions get direct answers, and its last message no
+    longer retells the steps you already saw.
+- Send now: a message you send while the agent works has a "Send now" button.
+  It stops what the agent is doing at once and hands it your message, instead
+  of waiting for the next step. The agent is told what was cut short.
+- Update available: MinGent looks for a newer signed release when it starts
+  and twice a day, and shows "Update available" in the sidebar (or an arrow
+  on the narrow sidebar). Clicking it shows what's new and installs only when
+  you click Install. The same row offers an engine update when the built-in
+  engine is older than the one MinGent was tested with. Switch it off in
+  Settings > General.
+- Settings > Safety > "Let the agent run any code in the console": off by
+  default. With it on, MinGent no longer refuses console code that clicks,
+  types, submits forms or opens pages.
+- The microphone's level ring now stays inside the button and moves smoothly.
+- A question card's answer row no longer shows a blinking cursor until you
+  click it.
+
 Version 1.11.0
 - Dictation. Click the microphone in the message box and talk: the words
   show up as you speak, and each sentence is written down again in full

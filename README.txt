@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.11.0. Report problems at
+This is version 1.12.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -72,8 +72,11 @@ sign-ins. MinGent has none of that.
 - No prebuilt programs. A release is the source code and Build-MinGent.bat,
   which compiles it with csc.exe from Windows itself.
 - No automatic updates, plugins, extensions or telemetry. A new version
-  arrives only when you download and build it, or when you click "Check for
-  updates" in Settings > General and then Install.
+  arrives only when you download and build it, or when you click Install:
+  MinGent looks for a newer signed release when it starts and twice a day
+  while it runs, and shows "Update available" in the sidebar; "Check for
+  updates" in Settings > General does the same on demand. "Look for updates
+  when MinGent starts" there turns the automatic look off.
 - "Check for updates" installs a release only if both release keys pinned
   in your version signed it: one locked in the TPM chip of the developer's
   PC, and a security key that has to be touched for each signature. One key
@@ -95,7 +98,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.11.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.12.0.zip
 
 
 THE WINDOW
@@ -167,8 +170,14 @@ CHATS
   message, or the ones after it, until you save. If it finishes in the
   meantime, the message goes out when you save. Stop puts queued messages back
   in the message box.
+- "Send now" on a waiting message doesn't wait for the next step: it stops
+  what the agent is doing at once (its reply, or the tool that is running)
+  and hands it your message right away. The agent is told what was cut
+  short, so it can check a step that may have done only part of its work.
 - When the agent asks you something, the question card lists its suggested
-  answers; the last row of the card takes an answer of your own. When it
+  answers, the one it recommends first; the last row of the card takes an
+  answer of your own. It can ask up to four questions in a row, and gets the
+  answers together. When it
   offers a plan, type there what to change.
 - Select any text in the chat with the mouse and copy it (Ctrl+C), or use the
   Copy button under an answer or a code block. Right-click for "Copy the whole
@@ -486,6 +495,11 @@ Made for local models
   another key press, always goes through. Runs that only update the
   checklist or repeat an approved plan, and research in plan mode that never
   ends, are stopped after a few rounds, and the agent says where it is.
+- For anything that changes (versions, prices, who runs what, rules), the
+  agent looks it up instead of trusting what the model learned in training:
+  one search for a simple fact, many for research, reading the pages that
+  matter rather than the snippets. It checks its answer against what it
+  read, and ends with links to its sources.
 - Web search happens in the built-in browser, so you see it: Google first,
   then Bing, then DuckDuckGo when Google has nothing. When Google answers with
   a CAPTCHA, MinGent asks you to solve it in the browser pane and carries on
@@ -1052,6 +1066,12 @@ THE BROWSER
   CAPTCHAs are only ever solved by looking at them and clicking or typing.
   Like the command checks, this reads the code: it catches the common
   cases, not every possible trick.
+- Settings > Safety > "Let the agent run any code in the console", off until
+  you switch it on (MinGent asks you to confirm), turns these refusals off,
+  except the CAPTCHA ones: the agent's code can then click, type, submit forms,
+  open pages and read what it needs, many steps at once, without the
+  step-by-step view the other browser tools give. Whether MinGent asks before
+  code runs still follows Ask, Auto and Full auto.
 
 
 NOTES
@@ -1191,9 +1211,10 @@ yourself: remove Open with first if you added it.
 
 PRIVACY
 -------
-- MinGent sends nothing about you anywhere: no account, no telemetry, no
-  crash reports, and no update checks except when you click "Check for
-  updates" or switch on newer llama.cpp releases. With a local model your
+- MinGent sends nothing about you anywhere: no account, no telemetry and no
+  crash reports. Looking for a MinGent update asks GitHub for the list of
+  releases and sends nothing about you; switch it off in Settings > General.
+  With a local model your
   chats stay on your PC; only the web searches and pages the agent uses go
   out.
 - Settings > Privacy > Offline mode: MinGent makes no internet connections -
@@ -1263,8 +1284,9 @@ SECURITY / ATTACK SURFACE
   dictation, github.com and its download server when you set up, switch or
   update the engine or dictation or install a MinGent update, OpenRouter's
   speech models when you dictate through OpenRouter, gemini.google.com through your own browser
-  when you use Gemini web, and api.github.com only with "Offer newer
-  llama.cpp releases" on or when you click "Check for updates". Notes itself
+  when you use Gemini web, and api.github.com when MinGent looks for an update
+  (when it starts and twice a day, unless you switched that off), with "Offer
+  newer llama.cpp releases" on, or when you click "Check for updates". Notes itself
   makes no network connections. Settings > Privacy > Connections shows each
   one.
 - Gemini web, off until you set it up: MinGent listens on one port on
