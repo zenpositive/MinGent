@@ -430,6 +430,7 @@ namespace MinGent
         readonly Button close, folderButton;
         HubRepo shownRepo;
         GgufShape shownShape;
+        CancelToken variantsCt;
         volatile bool installing;
         bool justInstalled, updateDismissed;
         string bannerMode = "";
@@ -917,9 +918,11 @@ namespace MinGent
                     if (m.IsProjector || m.Helper || m.PartIndex > 1) continue;
                     try { GgufShape g = ModelLibrary.ShapeOf(m.Path); if (g != null) found[m.Path] = g; } catch { }
                 }
+                List<Leftover> left;
+                try { left = ModelDownloads.Leftovers(); } catch { left = new List<Leftover>(); }
                 Post(delegate
                 {
-                    FillLocal(list, found);
+                    FillLocal(list, found, left);
                     localBusy = false;
                     if (localAgain)
                     {
@@ -945,12 +948,28 @@ namespace MinGent
             return new KeyValuePair<string, int>("Too big for this PC", 2);
         }
 
-        void FillLocal(List<LocalModel> list, Dictionary<string, GgufShape> shapes)
+        void FillLocal(List<LocalModel> list, Dictionary<string, GgufShape> shapes, List<Leftover> left)
         {
             string keep = null;
             foreach (RowItem r in local.Items) if (r.Selected && r.Tag is LocalModel) keep = ((LocalModel)r.Tag).Path;
             local.Items.Clear();
             string cur = s.AiModel ?? "";
+            HashSet<string> unfinished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DownloadJob j in ModelDownloads.Listed())
+                foreach (string t in Downloader.Targets(j.RepoId, j.Variant))
+                    try { unfinished.Add(Path.GetFullPath(t)); } catch { }
+            foreach (Leftover u in left)
+            {
+                foreach (string f in u.Files) unfinished.Add(f);
+                RowItem lr = new RowItem();
+                lr.Title = u.Title;
+                lr.Badges.Add(new KeyValuePair<string, int>("Unfinished", 0));
+                lr.Sub = LeftoverText(u);
+                if (u.CanContinue) lr.Buttons.Add("Continue");
+                lr.Buttons.Add("Delete");
+                lr.Tag = u;
+                local.Items.Add(lr);
+            }
             foreach (DownloadJob j in ModelDownloads.Listed())
             {
                 RowItem jr = new RowItem();
@@ -966,15 +985,16 @@ namespace MinGent
             foreach (LocalModel m in list)
             {
                 if (m.IsProjector || m.Helper || m.PartIndex > 1) continue;
+                if (m.Incomplete && unfinished.Contains(m.Path)) continue;
                 RowItem it = new RowItem();
                 it.Title = m.DisplayName;
                 GgufShape shape;
                 shapes.TryGetValue(m.Path, out shape);
-                it.Sub = ModelCatalog.Join("  \u00B7  ", m.ParamsText, m.Quant, ModelCatalog.Size(m.TotalBytes), Needs(m.TotalBytes, shape), m.TrainContext > 0 ? "up to " + Tokens(m.TrainContext) + " context" : null,
+                it.Sub = ModelCatalog.Join("  \u00B7  ", m.ParamsText, m.Quant, ModelCatalog.Size(m.TotalBytes), Needs(Hub.Mem(m), shape), m.TrainContext > 0 ? "up to " + Tokens(m.TrainContext) + " context" : null,
                                            m.SourceLabel, m.Modified > DateTime.MinValue ? "added " + Day(m.Modified) : null, m.Error);
                 bool inUse = string.Equals(cur, "engine:" + m.Path, StringComparison.OrdinalIgnoreCase);
                 if (inUse) it.Badges.Add(new KeyValuePair<string, int>("In use", 1));
-                if (!m.Incomplete) it.Badges.Add(FitBadge(m.TotalBytes, shape));
+                if (!m.Incomplete) it.Badges.Add(FitBadge(Hub.Mem(m), shape));
                 it.Traits.Add(m.ToolTemplate ? "tools" : "notools");
                 if (m.ProjectorPath != null) it.Traits.Add("vision");
                 if (m.Thinking) it.Traits.Add("thinking");
@@ -989,8 +1009,58 @@ namespace MinGent
             PerformLayout();
         }
 
+        static string LeftoverText(Leftover u)
+        {
+            if (u.Busy) return "Finding the files on Hugging Face...";
+            return ModelCatalog.Join("  \u00B7  ", ModelCatalog.Size(u.Bytes) + " downloaded so far", u.CanContinue ? null : "in an earlier model folder");
+        }
+
+        void LeftoverButton(RowItem it, Leftover u, string b)
+        {
+            if (u.Busy) return;
+            if (b == "Delete")
+            {
+                if (!Alert.Confirm(this, Th, "Delete the unfinished download of " + u.Title + " (" + ModelCatalog.Size(u.Bytes) + ")?", Text, "Delete", true)) return;
+                ModelDownloads.Forget(u);
+                RefreshLocal(true);
+                return;
+            }
+            if (b != "Continue") return;
+            u.Busy = true;
+            it.Sub = LeftoverText(u);
+            local.Invalidate();
+            Thread t = new Thread(delegate ()
+            {
+                string err = null;
+                List<HubVariant> vs;
+                try { vs = Hub.Variants(u.RepoId, null, out err); } catch (Exception ex) { vs = new List<HubVariant>(); err = ex.Message; }
+                HubVariant v = vs.Count > 0 ? ModelDownloads.Match(u, vs) : null;
+                Post(delegate
+                {
+                    u.Busy = false;
+                    if (IsDisposed) return;
+                    it.Sub = LeftoverText(u);
+                    local.Invalidate();
+                    if (v == null)
+                    {
+                        Alert.Show(this, Th, vs.Count == 0 ? "MinGent could not reach Hugging Face to continue this download: " + (err ?? "no answer").TrimEnd('.', ' ') + "." : "These files are no longer on Hugging Face, so this download can't be continued. You can delete it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (!CanStore(v, u.Bytes)) return;
+                    HubRepo repo = new HubRepo();
+                    repo.Id = u.RepoId;
+                    ModelDownloads.Start(repo, v);
+                    RefreshLocal(false);
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         void OnLocalButton(RowItem it, string b)
         {
+            Leftover u = it.Tag as Leftover;
+            if (u != null) { LeftoverButton(it, u, b); return; }
             DownloadJob job = it.Tag as DownloadJob;
             if (job != null)
             {
@@ -1166,6 +1236,9 @@ namespace MinGent
             variants.Items.Clear();
             variants.EmptyText = "Loading the file list...";
             variants.Visible = true;
+            if (variantsCt != null) variantsCt.Cancel();
+            CancelToken ct = new CancelToken();
+            variantsCt = ct;
             variants.Changed();
             UpdateMore();
             PerformLayout();
@@ -1178,7 +1251,13 @@ namespace MinGent
                 catch (Exception ex) { vs = new List<HubVariant>(); err = ex.Message; }
                 try { have = ModelLibrary.Scan(false); } catch { have = new List<LocalModel>(); }
                 GgufShape shape = null;
-                try { shape = Hub.Shape(repo.Id, vs, new CancelToken()); } catch { }
+                try { shape = Hub.Shape(repo.Id, vs, ct); } catch { }
+                if (shape != null && shape.PerLayer && !ct.IsCancelled)
+                {
+                    Post(delegate { if (shownRepo == repo) { variants.EmptyText = "Checking which sizes fit this PC..."; variants.Changed(); } });
+                    try { Hub.Measure(repo.Id, vs, ct); } catch { }
+                }
+                if (ct.IsCancelled) return;
                 Thread side = new Thread(delegate ()
                 {
                     string desc = null;
@@ -1206,7 +1285,7 @@ namespace MinGent
                     reco.Visible = reco.Items.Count > 0;
                     if (best != null)
                     {
-                        string fit = Hub.Fit(best.TotalBytes, shape, bpe);
+                        string fit = Hub.Fit(Hub.Mem(best), shape, bpe);
                         string roomText = room <= 0 ? null : shape != null && shape.Context > 0 && room >= shape.Context ? "its full " + Tokens(shape.Context) + " context" : "about " + Tokens(room) + " tokens of chat";
                         recoHint.Text = (fit == "fits" || fit == "fitsram") && roomText != null ? (fit == "fits" ? "Best for this PC: the highest quality that fits in your graphics memory, with room for " : "Best for this PC: a good balance of speed and quality on the processor, with room for ") + roomText + "." :
                                         fit == "fits" || fit == "fitsram" ? "Recommended for this PC: the best quality that still leaves room for a long chat." :
@@ -1242,9 +1321,9 @@ namespace MinGent
         {
             RowItem r = new RowItem();
             r.Title = v.Name;
-            r.Sub = ModelCatalog.Join("  \u00B7  ", ModelCatalog.Size(v.TotalBytes), Needs(v.TotalBytes, shape), QuantNote(v.Quant), v.Projector != null ? "can see images" : null);
+            r.Sub = ModelCatalog.Join("  \u00B7  ", ModelCatalog.Size(v.TotalBytes), Needs(Hub.Mem(v), shape), QuantNote(v.Quant), v.Projector != null ? "can see images" : null);
             if (recommended) r.Badges.Add(new KeyValuePair<string, int>("Best for this PC", 1));
-            r.Badges.Add(FitBadge(v.TotalBytes, shape));
+            r.Badges.Add(FitBadge(Hub.Mem(v), shape));
             bool verified = true;
             foreach (HubFile f in v.Files) if (f.Sha256.Length == 0) verified = false;
             if (!verified) r.Badges.Add(new KeyValuePair<string, int>("No checksum", 2));
@@ -1373,37 +1452,43 @@ namespace MinGent
                 return;
             }
             if (b != "Download") return;
-            string fit = Hub.Fit(v.TotalBytes, shownRepo == repo ? shownShape : null, KvPerElem);
+            string fit = Hub.Fit(Hub.Mem(v), shownRepo == repo ? shownShape : null, KvPerElem);
             if (fit == "toobig" && !Alert.Ask(this, Th, "This file (" + ModelCatalog.Size(v.TotalBytes) + ") is larger than this PC's graphics and system memory can hold, so it will likely not run.", Text, "Download anyway")) return;
+            if (!CanStore(v, 0)) return;
+            DownloadJob job = ModelDownloads.Start(repo, v);
+            ApplyJob(it, job);
+            RefreshRowsFor(it);
+            RefreshLocal(false);
+        }
+
+        bool CanStore(HubVariant v, long have)
+        {
             try
             {
                 Directory.CreateDirectory(ModelLibrary.OwnRoot);
                 DriveInfo di = new DriveInfo(Path.GetPathRoot(ModelLibrary.OwnRoot));
-                long need = v.TotalBytes + (v.Projector != null ? v.Projector.Size : 0);
+                long need = Math.Max(0, v.TotalBytes + (v.Projector != null ? v.Projector.Size : 0) - have);
                 long pending = ModelDownloads.PendingBytes();
                 if (di.AvailableFreeSpace < need + pending + 512L * 1024 * 1024)
                 {
                     Alert.Show(this, Th, "There is not enough free disk space on " + di.Name + " (" + ModelCatalog.Size(di.AvailableFreeSpace) + " free, " + ModelCatalog.Size(need) + " needed" +
                                (pending > 0 ? ", plus " + ModelCatalog.Size(pending) + " for the downloads already running" : "") + "). You can pick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                    return false;
                 }
                 long biggest = v.Projector != null ? v.Projector.Size : 0;
                 foreach (HubFile f in v.Files) biggest = Math.Max(biggest, f.Size);
                 if (biggest >= 4L * 1024 * 1024 * 1024 && string.Equals(di.DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase))
                 {
                     Alert.Show(this, Th, di.Name + " uses FAT32, which can't hold a file over 4 GB, and this model has a " + ModelCatalog.Size(biggest) + " file. Pick a folder on another drive with Change folder, or use a drive formatted as exFAT or NTFS.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                    return false;
                 }
             }
             catch (Exception ex)
             {
                 Alert.Show(this, Th, "MinGent can't use the model folder " + ModelLibrary.OwnRoot + ": " + ex.Message + "\n\nPick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                return false;
             }
-            DownloadJob job = ModelDownloads.Start(repo, v);
-            ApplyJob(it, job);
-            RefreshRowsFor(it);
-            RefreshLocal(false);
+            return true;
         }
 
         void RefreshRowsFor(RowItem it)

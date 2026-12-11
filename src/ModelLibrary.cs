@@ -22,12 +22,22 @@ namespace MinGent
         public long ParameterCount;
     }
 
+    class GgufTensors
+    {
+        public long OffGpu, Lazy, InfoStart;
+        public uint Align = 32;
+        public int Count;
+        public bool Mtp, PerLayer;
+        public string FirstName;
+    }
+
     class GgufShape
     {
         public string Architecture = "";
         public int Layers, Context, HeadKv, Heads, Embed, KeyLength, ValueLength, Window, Interval, LoraRank, RopeDims, SwaPeriod = -1, KeyLengthSwa, ValueLengthSwa, SharedKv;
         public int[] HeadKvLayers, SwaLayers, RecurrentLayers;
         public long Params;
+        public bool PerLayer;
 
         public bool Known
         {
@@ -149,12 +159,213 @@ namespace MinGent
             return null;
         }
 
+        public static GgufTensors Tensors(string path)
+        {
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+                using (BinaryReader br = new BinaryReader(fs, Encoding.UTF8))
+                    return ReadTensors(br, fs, fs.Length);
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static GgufTensors ReadTensors(BinaryReader br, Stream s, long fileSize)
+        {
+            long kvEnd, nTensors;
+            uint align;
+            return ReadAll(br, s, fileSize, out kvEnd, out nTensors, out align);
+        }
+
+        public static GgufTensors Parse(byte[] buf, long fileSize, out long kvEnd, out long nTensors, out uint align)
+        {
+            kvEnd = -1;
+            nTensors = 0;
+            align = 32;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(buf, false))
+                using (BinaryReader br = new BinaryReader(ms, Encoding.UTF8))
+                    return ReadAll(br, ms, fileSize, out kvEnd, out nTensors, out align);
+            }
+            catch (EndOfStreamException) { }
+            catch (IOException) { }
+            catch (InvalidDataException) { }
+            catch (ArgumentException) { }
+            return null;
+        }
+
+        static GgufTensors ReadAll(BinaryReader br, Stream s, long fileSize, out long kvEnd, out long nTensors, out uint align)
+        {
+            kvEnd = -1;
+            nTensors = 0;
+            align = 32;
+            if (s.Length - s.Position < 24 || br.ReadUInt32() != Magic) return null;
+            uint version = br.ReadUInt32();
+            if (version < 2 || version > 3) return null;
+            ulong nt = br.ReadUInt64(), nKv = br.ReadUInt64();
+            if (nt > 1000000 || nKv > 100000) return null;
+            nTensors = (long)nt;
+            bool perLayer = false;
+            for (ulong i = 0; i < nKv; i++)
+            {
+                string key = SkipString(br, s, 4096);
+                uint type = br.ReadUInt32();
+                if (key == "general.alignment" && type == 4)
+                {
+                    align = br.ReadUInt32();
+                    continue;
+                }
+                if (key != null && (key.EndsWith(".embedding_length_per_layer_input", StringComparison.Ordinal) || key.IndexOf(".ple.", StringComparison.Ordinal) > 0)) perLayer = true;
+                SkipValue(br, s, type, 0);
+            }
+            if (align == 0 || (align & (align - 1)) != 0 || align > 1 << 20) return null;
+            kvEnd = s.Position;
+            GgufTensors t = ReadInfos(br, s, nTensors, align, fileSize, 0, false, null);
+            if (t != null)
+            {
+                t.PerLayer = perLayer;
+                t.Align = align;
+            }
+            return t;
+        }
+
+        public static GgufTensors Resync(byte[] w, long wStart, long nTensors, uint align, long fileSize, string firstName)
+        {
+            if (w == null || string.IsNullOrEmpty(firstName)) return null;
+            byte[] nb = Encoding.ASCII.GetBytes(firstName);
+            for (int p = 0; p + 8 + nb.Length <= w.Length; p++)
+            {
+                if (BitConverter.ToUInt64(w, p) != (ulong)nb.Length) continue;
+                bool same = true;
+                for (int k = 0; k < nb.Length && same; k++) if (w[p + 8 + k] != nb[k]) same = false;
+                if (!same) continue;
+                try
+                {
+                    using (MemoryStream ms = new MemoryStream(w, p, w.Length - p, false))
+                    using (BinaryReader br = new BinaryReader(ms, Encoding.UTF8))
+                    {
+                        GgufTensors t = ReadInfos(br, ms, nTensors, align, fileSize, wStart + p, true, firstName);
+                        if (t != null)
+                        {
+                            t.Align = align;
+                            return t;
+                        }
+                    }
+                }
+                catch (EndOfStreamException) { return null; }
+                catch (IOException) { }
+                catch (ArgumentException) { }
+            }
+            return null;
+        }
+
+        static readonly string[] HostTensors = { "per_layer_token_embd.", "position_embd.", "token_types.", "value_embd." };
+
+        public static GgufTensors ReadInfos(BinaryReader br, Stream s, long nTensors, uint align, long fileSize, long baseOffset, bool strict, string firstName)
+        {
+            long start = baseOffset + s.Position;
+            List<KeyValuePair<long, string>> list = new List<KeyValuePair<long, string>>((int)Math.Min(nTensors, 100000));
+            long prev = -1;
+            string first = null;
+            for (long i = 0; i < nTensors; i++)
+            {
+                ulong len = br.ReadUInt64();
+                if (len == 0 || len > 256) return null;
+                if ((long)len > s.Length - s.Position) throw new EndOfStreamException();
+                byte[] nb = br.ReadBytes((int)len);
+                foreach (byte b in nb) if (b < 0x20 || b > 0x7E) return null;
+                string name = Encoding.ASCII.GetString(nb);
+                if (i == 0 && firstName != null && name != firstName) return null;
+                if (i == 0) first = name;
+                uint dims = br.ReadUInt32();
+                if (dims == 0 || dims > 4) return null;
+                for (uint d = 0; d < dims; d++)
+                {
+                    ulong n = br.ReadUInt64();
+                    if (n == 0 || n > (1UL << 40)) return null;
+                }
+                uint type = br.ReadUInt32();
+                if (type > 255) return null;
+                ulong off = br.ReadUInt64();
+                if (off % align != 0 || (long)off < 0 || (long)off >= fileSize) return null;
+                if (strict && (i == 0 ? off != 0 : (long)off <= prev)) return null;
+                prev = (long)off;
+                list.Add(new KeyValuePair<long, string>((long)off, name));
+            }
+            long end = baseOffset + s.Position;
+            long dataStart = (end + align - 1) / align * align;
+            list.Sort(delegate (KeyValuePair<long, string> a, KeyValuePair<long, string> b) { return a.Key.CompareTo(b.Key); });
+            if (list.Count > 0 && dataStart + list[list.Count - 1].Key > fileSize) return null;
+            GgufTensors t = new GgufTensors();
+            t.InfoStart = start;
+            t.FirstName = first;
+            t.Count = list.Count;
+            for (int i = 0; i < list.Count; i++)
+            {
+                string name = list[i].Value;
+                long size = (i + 1 < list.Count ? list[i + 1].Key : fileSize - dataStart) - list[i].Key;
+                if (name.IndexOf(".nextn.eh_proj.", StringComparison.Ordinal) > 0) t.Mtp = true;
+                foreach (string h in HostTensors)
+                    if (name.StartsWith(h, StringComparison.Ordinal))
+                    {
+                        t.OffGpu += size;
+                        if (h == "per_layer_token_embd." && size > (4L << 30)) t.Lazy += size;
+                    }
+            }
+            return t;
+        }
+
+        public static string FirstTensorName(BinaryReader br, Stream s)
+        {
+            ulong len = br.ReadUInt64();
+            if (len == 0 || len > 256 || (long)len > s.Length - s.Position) return null;
+            return Encoding.ASCII.GetString(br.ReadBytes((int)len));
+        }
+
+        static string SkipString(BinaryReader br, Stream s, int keep)
+        {
+            ulong len = br.ReadUInt64();
+            if (len > (ulong)MaxString) throw new InvalidDataException("corrupt string length");
+            if ((long)len > s.Length - s.Position) throw new EndOfStreamException();
+            if ((long)len <= keep) return Encoding.UTF8.GetString(br.ReadBytes((int)len));
+            s.Seek((long)len, SeekOrigin.Current);
+            return null;
+        }
+
+        static void SkipValue(BinaryReader br, Stream s, uint type, int depth)
+        {
+            if (depth > 4) throw new InvalidDataException("arrays nested too deeply");
+            if (type == 8) { SkipString(br, s, 0); return; }
+            if (type == 9)
+            {
+                uint et = br.ReadUInt32();
+                ulong n = br.ReadUInt64();
+                if (n > (ulong)MaxArray) throw new InvalidDataException("corrupt array length");
+                int size = FixedSize(et);
+                if (size > 0)
+                {
+                    long skip = (long)n * size;
+                    if (skip > s.Length - s.Position) throw new EndOfStreamException();
+                    s.Seek(skip, SeekOrigin.Current);
+                    return;
+                }
+                for (ulong i = 0; i < n; i++) SkipValue(br, s, et, depth + 1);
+                return;
+            }
+            int fixedSize = FixedSize(type);
+            if (fixedSize == 0) throw new InvalidDataException("unknown GGUF value type " + type);
+            if (fixedSize > s.Length - s.Position) throw new EndOfStreamException();
+            s.Seek(fixedSize, SeekOrigin.Current);
+        }
+
         public static GgufShape ReadShape(byte[] data)
         {
             GgufShape g = new GgufShape();
             if (data == null || data.Length < 24) return g;
             Dictionary<string, object> kv = new Dictionary<string, object>();
             string arch = null;
+            bool perLayer = false;
             try
             {
                 using (MemoryStream ms = new MemoryStream(data, false))
@@ -171,6 +382,7 @@ namespace MinGent
                         ulong klen = br.ReadUInt64();
                         if (klen > 4096 || klen > (ulong)(ms.Length - ms.Position)) break;
                         string key = Encoding.UTF8.GetString(br.ReadBytes((int)klen));
+                        if (arch != null && key.StartsWith(arch + ".", StringComparison.Ordinal) && (key.EndsWith(".embedding_length_per_layer_input", StringComparison.Ordinal) || key.StartsWith(arch + ".ple.", StringComparison.Ordinal))) perLayer = true;
                         uint type = br.ReadUInt32();
                         bool want = key == "general.architecture" || key == "general.parameter_count" || (arch != null && key.StartsWith(arch + ".", StringComparison.Ordinal));
                         object v = ShapeValue(br, ms, type, want);
@@ -186,6 +398,7 @@ namespace MinGent
             catch (OverflowException) { }
             if (string.IsNullOrEmpty(arch)) return g;
             g.Architecture = arch;
+            g.PerLayer = perLayer;
             string a = arch + ".";
             g.Params = (long)ShapeNum(kv, "general.parameter_count");
             g.Layers = (int)ShapeNum(kv, a + "block_count");
@@ -394,8 +607,9 @@ namespace MinGent
     {
         public string Path = "", FileName = "", Folder = "", Publisher = "", Repo = "";
         public string DisplayName = "", Quant = "", ParamsText = "", Architecture = "", SourceLabel = "";
-        public long Bytes, TotalBytes;
+        public long Bytes, TotalBytes, OffGpu, Lazy, ProjectorBytes, PartOffGpu, PartLazy;
         public int TrainContext, PartIndex, PartCount;
+        public bool Mtp, PartMtp;
         public bool IsProjector, Thinking, NativeEffort, CanStopThinking, ToolTemplate, OwnDownload, Helper, Incomplete;
         public string ProjectorPath, Error;
         public List<string> EffortNames;
@@ -634,6 +848,7 @@ namespace MinGent
                 {
                     if (m.IsProjector || m.Helper) continue;
                     m.ProjectorPath = proj != null ? proj.Path : null;
+                    m.ProjectorBytes = proj != null ? proj.Bytes : 0;
                     if (m.Incomplete)
                     {
                         m.Incomplete = false;
@@ -641,11 +856,21 @@ namespace MinGent
                     }
                     if (m.PartCount > 1 && m.PartIndex == 1)
                     {
-                        long total = 0;
+                        long total = 0, off = 0, lazy = 0;
+                        bool mtp = false;
                         HashSet<int> parts = new HashSet<int>();
                         foreach (LocalModel o in group)
-                            if (o.PartCount == m.PartCount && Part.Replace(o.FileName, "") == Part.Replace(m.FileName, "")) { total += o.Bytes; parts.Add(o.PartIndex); }
+                            if (o.PartCount == m.PartCount && Part.Replace(o.FileName, "") == Part.Replace(m.FileName, "") && parts.Add(o.PartIndex))
+                            {
+                                total += o.Bytes;
+                                off += o.PartOffGpu;
+                                lazy += o.PartLazy;
+                                mtp |= o.PartMtp;
+                            }
                         m.TotalBytes = total;
+                        m.OffGpu = off;
+                        m.Lazy = lazy;
+                        m.Mtp = mtp;
                         if (parts.Count < m.PartCount)
                         {
                             m.Incomplete = true;
@@ -711,6 +936,13 @@ namespace MinGent
             }
             string err;
             GgufInfo g = m.PartIndex > 1 ? null : Gguf.Read(path, out err);
+            GgufTensors tensors = Gguf.Tensors(path);
+            if (tensors != null)
+            {
+                m.OffGpu = m.PartOffGpu = tensors.OffGpu;
+                m.Lazy = m.PartLazy = tensors.Lazy;
+                m.Mtp = m.PartMtp = tensors.Mtp;
+            }
             if (m.PartIndex <= 1 && g == null) m.Error = "unreadable";
             bool proj = ModelTraits.IsProjectorName(fi.Name) || (g != null && (g.Type == "mmproj" || g.Architecture == "clip"));
             m.IsProjector = proj;
@@ -750,6 +982,8 @@ namespace MinGent
             if (n >= 1000000) return (n / 1e6).ToString("0", CultureInfo.InvariantCulture) + "M";
             return n.ToString(CultureInfo.InvariantCulture);
         }
+
+        public static void Forget() { lock (gate) cache = null; }
 
         public static bool DeleteOwn(LocalModel m, out string error)
         {
@@ -1151,7 +1385,7 @@ namespace MinGent
         public string Name { get { return Quant.Length == 0 ? Label : Extra.Length > 0 ? Quant + " \u00B7 " + Extra : Quant; } }
         public List<HubFile> Files = new List<HubFile>();
         public HubFile Projector;
-        public long TotalBytes;
+        public long TotalBytes, OffGpu, Lazy;
     }
 
     static class Hub
@@ -1356,6 +1590,11 @@ namespace MinGent
 
         static byte[] Head(string repo, string path, int max, CancelToken ct)
         {
+            return Head(repo, path, 0, max, ct);
+        }
+
+        static byte[] Head(string repo, string path, long from, int max, CancelToken ct)
+        {
             HttpWebRequest req = null;
             Action abort = null;
             try
@@ -1363,7 +1602,7 @@ namespace MinGent
                 req = Http.Create(Api + "/" + repo + "/resolve/main/" + Downloader.EscapePath(path), "GET", 20000, null);
                 req.AllowAutoRedirect = true;
                 req.MaximumAutomaticRedirections = 8;
-                req.AddRange(0, max - 1);
+                req.AddRange(from, from + max - 1);
                 HttpWebRequest captured = req;
                 abort = delegate { try { captured.Abort(); } catch { } };
                 if (ct != null) ct.Register(abort);
@@ -1386,6 +1625,114 @@ namespace MinGent
             catch (Exception) { return null; }
             finally { if (ct != null && abort != null) ct.Unregister(abort); }
         }
+
+        static readonly Dictionary<string, GgufTensors> measured = new Dictionary<string, GgufTensors>(StringComparer.Ordinal);
+        static readonly Dictionary<string, GgufTensors> layouts = new Dictionary<string, GgufTensors>(StringComparer.OrdinalIgnoreCase);
+
+        public static void Measure(string repo, List<HubVariant> vs, CancelToken ct)
+        {
+            List<HubVariant> todo = new List<HubVariant>();
+            foreach (HubVariant v in vs) if (v.Files.Count > 0) todo.Add(v);
+            if (todo.Count == 0) return;
+            todo.Sort(delegate (HubVariant a, HubVariant b) { return a.TotalBytes.CompareTo(b.TotalBytes); });
+            MeasureOne(repo, todo[0], ct);
+            object gate = new object();
+            int next = 1;
+            List<Thread> workers = new List<Thread>();
+            for (int w = 0; w < Math.Min(4, todo.Count - 1); w++)
+            {
+                Thread t = new Thread(delegate ()
+                {
+                    while (true)
+                    {
+                        HubVariant v;
+                        lock (gate)
+                        {
+                            if (next >= todo.Count || (ct != null && ct.IsCancelled)) return;
+                            v = todo[next++];
+                        }
+                        try { MeasureOne(repo, v, ct); } catch { }
+                    }
+                });
+                t.IsBackground = true;
+                t.Name = "Model size check";
+                t.Start();
+                workers.Add(t);
+            }
+            DateTime until = DateTime.UtcNow.AddSeconds(90);
+            foreach (Thread t in workers) t.Join(Math.Max(0, (int)(until - DateTime.UtcNow).TotalMilliseconds));
+        }
+
+        static void MeasureOne(string repo, HubVariant v, CancelToken ct)
+        {
+            long off = 0, lazy = 0;
+            for (int i = 0; i < v.Files.Count; i++)
+            {
+                if (ct != null && ct.IsCancelled) return;
+                GgufTensors t = RemoteTensors(repo, v.Files[i], i == 0, ct);
+                if (t == null) return;
+                off += t.OffGpu;
+                lazy += t.Lazy;
+            }
+            v.OffGpu = off;
+            v.Lazy = lazy;
+        }
+
+        static GgufTensors RemoteTensors(string repo, HubFile f, bool first, CancelToken ct)
+        {
+            string key = repo + "|" + f.Path + "|" + f.Size.ToString(CultureInfo.InvariantCulture);
+            GgufTensors t;
+            lock (measured) if (measured.TryGetValue(key, out t)) return t;
+            if (f.Size <= 0) return null;
+            long kvEnd, nTensors;
+            uint align;
+            byte[] head = Head(repo, f.Path, (int)Math.Min(f.Size, 256 << 10), ct);
+            if (head == null) return null;
+            t = Gguf.Parse(head, f.Size, out kvEnd, out nTensors, out align);
+            if (t == null && kvEnd > 0 && head.Length < f.Size)
+            {
+                head = Head(repo, f.Path, (int)Math.Min(f.Size, Math.Min(64L << 20, kvEnd + nTensors * 320 + (64 << 10))), ct);
+                if (head != null) t = Gguf.Parse(head, f.Size, out kvEnd, out nTensors, out align);
+            }
+            else if (t == null && kvEnd < 0 && nTensors > 0 && head.Length < f.Size)
+            {
+                string layoutKey = repo + "|" + (first ? "first" : "part");
+                GgufTensors hint;
+                lock (layouts) layouts.TryGetValue(layoutKey, out hint);
+                if (hint != null)
+                {
+                    long from = Math.Max(0, hint.InfoStart - (1L << 20));
+                    int len = (int)Math.Min(f.Size - from, Math.Min(32L << 20, (2L << 20) + nTensors * 320));
+                    byte[] w = len > 0 ? Head(repo, f.Path, from, len, ct) : null;
+                    t = Gguf.Resync(w, from, nTensors, hint.Align, f.Size, hint.FirstName);
+                }
+                foreach (int cap in new int[] { 16 << 20, 64 << 20 })
+                {
+                    if (t != null || (ct != null && ct.IsCancelled)) break;
+                    head = Head(repo, f.Path, (int)Math.Min(f.Size, cap), ct);
+                    if (head == null) break;
+                    t = Gguf.Parse(head, f.Size, out kvEnd, out nTensors, out align);
+                    if (head.Length >= f.Size) break;
+                }
+                if (t != null && t.FirstName != null) lock (layouts) layouts[layoutKey] = t;
+            }
+            if (t != null) lock (measured) measured[key] = t;
+            return t;
+        }
+
+        public static long Mem(long total, long offGpu, long lazy, long projector)
+        {
+            long budget, fitsLimit, limit;
+            bool ramPool;
+            Pool(out budget, out fitsLimit, out limit, out ramPool);
+            long m = total - (ramPool ? lazy : offGpu);
+            if (m <= 0) m = total;
+            return m + Math.Max(0, projector);
+        }
+
+        public static long Mem(HubVariant v) { return Mem(v.TotalBytes, v.OffGpu, v.Lazy, v.Projector != null ? v.Projector.Size : 0); }
+
+        public static long Mem(LocalModel m) { return Mem(m.TotalBytes, m.OffGpu, m.Lazy, m.ProjectorBytes); }
 
         public static List<HubVariant> Variants(string repo, CancelToken ct, out string error)
         {
@@ -1525,8 +1872,9 @@ namespace MinGent
             foreach (HubVariant v in vs)
             {
                 int c = QuantClass(v.Quant);
-                if (c < minClass || c > maxClass || v.TotalBytes <= 0 || v.TotalBytes > max) continue;
-                if (best == null || v.TotalBytes > best.TotalBytes) best = v;
+                long m = Mem(v);
+                if (c < minClass || c > maxClass || v.TotalBytes <= 0 || m > max) continue;
+                if (best == null || m > Mem(best)) best = v;
             }
             return best;
         }
@@ -1576,12 +1924,13 @@ namespace MinGent
                     foreach (HubVariant v in vs)
                     {
                         if (QuantClass(v.Quant) != t || v.TotalBytes <= 0) continue;
-                        if (v.TotalBytes + Overhead(v.TotalBytes) + shape.KvBytes(ctx, bytesPerElem) > usable) continue;
-                        if (best == null || v.TotalBytes > best.TotalBytes) best = v;
+                        long m = Mem(v);
+                        if (m + Overhead(m) + shape.KvBytes(ctx, bytesPerElem) > usable) continue;
+                        if (best == null || m > Mem(best)) best = v;
                     }
                     if (best != null)
                     {
-                        room = Room(best.TotalBytes, shape, usable, bytesPerElem);
+                        room = Room(Mem(best), shape, usable, bytesPerElem);
                         return best;
                     }
                 }
@@ -1721,9 +2070,9 @@ namespace MinGent
             HubVariant least = null, anyLeast = null;
             foreach (HubVariant v in vs)
             {
-                if (anyLeast == null || v.TotalBytes < anyLeast.TotalBytes) anyLeast = v;
+                if (anyLeast == null || Mem(v) < Mem(anyLeast)) anyLeast = v;
                 int c = QuantClass(v.Quant);
-                if (c >= 1 && c <= 8 && (least == null || v.TotalBytes < least.TotalBytes)) least = v;
+                if (c >= 1 && c <= 8 && (least == null || Mem(v) < Mem(least))) least = v;
             }
             return least ?? anyLeast;
         }
@@ -1780,6 +2129,42 @@ namespace MinGent
         {
             string[] rp = (repo ?? "").Split('/');
             return System.IO.Path.Combine(System.IO.Path.Combine(ModelLibrary.OwnRoot, Safe(rp[0])), Safe(rp.Length > 1 ? rp[1] : "model"));
+        }
+
+        public static List<string> Targets(string repo, HubVariant v)
+        {
+            List<string> l = new List<string>();
+            if (v == null) return l;
+            string dir = FolderFor(repo);
+            foreach (HubFile f in v.Files) l.Add(System.IO.Path.Combine(dir, Safe(System.IO.Path.GetFileName(f.Path))));
+            if (v.Projector != null) l.Add(System.IO.Path.Combine(dir, Safe(System.IO.Path.GetFileName(v.Projector.Path))));
+            return l;
+        }
+
+        public static string NameOf(HubFile f) { return Safe(System.IO.Path.GetFileName(f.Path)); }
+
+        public static bool Owns(HubVariant v, string fileName)
+        {
+            if (v == null) return false;
+            foreach (HubFile f in v.Files) if (string.Equals(Safe(System.IO.Path.GetFileName(f.Path)), fileName, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        public static bool Complete(string repo, HubVariant v)
+        {
+            string dir = FolderFor(repo);
+            foreach (HubFile f in v.Files)
+            {
+                FileInfo fi = new FileInfo(System.IO.Path.Combine(dir, Safe(System.IO.Path.GetFileName(f.Path))));
+                if (!fi.Exists || (f.Size > 0 && fi.Length != f.Size)) return false;
+            }
+            return true;
+        }
+
+        public static bool InCurrentRoot(string folder)
+        {
+            try { return string.Equals(System.IO.Path.GetFullPath(System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(folder))).TrimEnd('\\', '/'), System.IO.Path.GetFullPath(ModelLibrary.OwnRoot).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
         }
 
         public static void Discard(string repo, HubVariant v)
@@ -1956,6 +2341,16 @@ namespace MinGent
         }
     }
 
+    class Leftover
+    {
+        public string RepoId = "", Folder = "", Title = "", Key = "";
+        public List<string> Files = new List<string>();
+        public List<string> PartNames = new List<string>();
+        public long Bytes;
+        public bool CanContinue;
+        public volatile bool Busy;
+    }
+
     class DownloadJob
     {
         public string RepoId = "", RepoName = "";
@@ -2054,6 +2449,110 @@ namespace MinGent
         }
 
         public static void PauseAll() { foreach (DownloadJob j in Active()) Pause(j); }
+
+        static readonly Regex PartName = new Regex(@"-(\d{5})-of-(\d{5})\.gguf$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static List<Leftover> Leftovers()
+        {
+            List<Leftover> res = new List<Leftover>();
+            HashSet<string> busy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DownloadJob j in Listed())
+                foreach (string t in Downloader.Targets(j.RepoId, j.Variant))
+                    try { busy.Add(System.IO.Path.GetFullPath(t)); } catch { }
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string root in ModelLibrary.OwnRoots())
+            {
+                string[] owners;
+                try { if (!Directory.Exists(root)) continue; owners = Directory.GetDirectories(root); } catch { continue; }
+                foreach (string od in owners)
+                {
+                    string[] repos;
+                    try { repos = Directory.GetDirectories(od); } catch { continue; }
+                    foreach (string rd in repos)
+                    {
+                        string dir;
+                        try { dir = System.IO.Path.GetFullPath(rd); } catch { continue; }
+                        if (!seen.Add(dir)) continue;
+                        string[] parts;
+                        try { parts = Directory.GetFiles(dir, "*.gguf.part"); } catch { continue; }
+                        if (parts.Length == 0) continue;
+                        Array.Sort(parts, StringComparer.OrdinalIgnoreCase);
+                        Dictionary<string, Leftover> units = new Dictionary<string, Leftover>(StringComparer.OrdinalIgnoreCase);
+                        List<Leftover> order = new List<Leftover>();
+                        List<string> projs = new List<string>();
+                        string repoId = System.IO.Path.GetFileName(od) + "/" + System.IO.Path.GetFileName(dir);
+                        foreach (string p in parts)
+                        {
+                            string target = p.Substring(0, p.Length - 5);
+                            if (busy.Contains(target)) continue;
+                            string name = System.IO.Path.GetFileName(target);
+                            if (ModelTraits.IsProjectorName(name)) { projs.Add(p); continue; }
+                            string key = PartName.Replace(name, ".gguf");
+                            Leftover u;
+                            if (!units.TryGetValue(key, out u))
+                            {
+                                u = new Leftover();
+                                u.Key = key;
+                                units[key] = u;
+                                order.Add(u);
+                            }
+                            u.Files.Add(p);
+                            u.PartNames.Add(name);
+                        }
+                        if (order.Count == 0 && projs.Count > 0)
+                        {
+                            Leftover u = new Leftover();
+                            u.Key = System.IO.Path.GetFileName(projs[0].Substring(0, projs[0].Length - 5));
+                            u.Title = new HubRepo { Id = repoId }.Name + " image support";
+                            order.Add(u);
+                        }
+                        if (order.Count == 0) continue;
+                        foreach (string p in projs) { order[0].Files.Add(p); order[0].PartNames.Add(System.IO.Path.GetFileName(p.Substring(0, p.Length - 5))); }
+                        foreach (Leftover u in order)
+                        {
+                            if (PartName.IsMatch(u.PartNames[0]))
+                                try
+                                {
+                                    foreach (string f in Directory.GetFiles(dir, "*.gguf"))
+                                        if (PartName.IsMatch(f) && string.Equals(PartName.Replace(System.IO.Path.GetFileName(f), ".gguf"), u.Key, StringComparison.OrdinalIgnoreCase) && !busy.Contains(f)) u.Files.Add(f);
+                                }
+                                catch { }
+                            foreach (string f in u.Files) try { u.Bytes += new FileInfo(f).Length; } catch { }
+                            u.RepoId = repoId;
+                            u.Folder = dir;
+                            string quant = Gguf.QuantName(null, u.Key);
+                            if (u.Title.Length == 0) u.Title = new HubRepo { Id = repoId }.Name + (quant.Length > 0 ? " " + quant : "");
+                            u.CanContinue = Downloader.InCurrentRoot(dir);
+                            res.Add(u);
+                        }
+                    }
+                }
+            }
+            return res;
+        }
+
+        public static HubVariant Match(Leftover u, List<HubVariant> vs)
+        {
+            foreach (HubVariant v in vs)
+                foreach (string n in u.PartNames)
+                    if (Downloader.Owns(v, n)) return v;
+            HubVariant any = null;
+            foreach (HubVariant v in vs)
+            {
+                if (v.Projector == null || !u.PartNames.Exists(delegate (string n) { return string.Equals(n, Downloader.NameOf(v.Projector), StringComparison.OrdinalIgnoreCase); })) continue;
+                if (Downloader.Complete(u.RepoId, v)) return v;
+                if (any == null) any = v;
+            }
+            return any;
+        }
+
+        public static void Forget(Leftover u)
+        {
+            foreach (string f in u.Files)
+                try { if (File.Exists(f) && !RecycleBin.Send(f)) File.Delete(f); } catch { }
+            try { if (Directory.Exists(u.Folder) && Directory.GetFileSystemEntries(u.Folder).Length == 0) Directory.Delete(u.Folder); } catch { }
+            ModelLibrary.Forget();
+        }
 
         static void Raise(DownloadJob j)
         {

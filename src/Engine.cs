@@ -553,11 +553,30 @@ namespace MinGent
             {
                 try { if (proc != null && !proc.HasExited && string.Equals(ModelPath, model.Path, StringComparison.OrdinalIgnoreCase) && ctx == requested && string.Equals(kvQuant ?? "", requestedKv ?? "", StringComparison.Ordinal)) return null; } catch { }
             }
-            string err = Launch(backend, model, ctx, kvQuant, true, progress, ct);
+            string err = Launch(backend, model, ctx, kvQuant, true, true, progress, ct);
+            if (err != null && SpecRejected(LogTail(60)))
+                err = Launch(backend, model, ctx, kvQuant, true, false, progress, ct);
             if (err != null && ArgsRejected(LogTail(60)))
-                err = Launch(backend, model, ctx > 0 ? ctx : 32768, kvQuant, false, progress, ct);
+                err = Launch(backend, model, ctx > 0 ? ctx : 32768, kvQuant, false, false, progress, ct);
             if (err == null) { requested = ctx; requestedKv = kvQuant; }
             return err;
+        }
+
+        static bool SpecRejected(string tail)
+        {
+            string low = (tail ?? "").ToLowerInvariant();
+            return low.Contains("speculative") || low.Contains("mtp context") || low.Contains("--spec") || low.Contains("draft-mtp") || low.Contains("ngram-mod");
+        }
+
+        public static string SpeedArgs(LocalModel model, string backend, int ctx)
+        {
+            StringBuilder a = new StringBuilder();
+            bool gpu = backend != "cpu";
+            a.Append(" --spec-type ngram-mod").Append(gpu && model.Mtp ? ",draft-mtp" : "");
+            a.Append(" --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 48 --spec-ngram-mod-n-max 64");
+            if (gpu && model.Mtp) a.Append(" --spec-draft-n-max 2");
+            if (gpu && ctx <= 0 && Hardware.TotalVram(Hardware.EngineGpus()) >= (16L << 30)) a.Append(" -b 2048 -ub 2048");
+            return a.ToString();
         }
 
         static bool ArgsRejected(string tail)
@@ -567,7 +586,7 @@ namespace MinGent
                    (low.Contains("fit") || low.Contains("cache-ram"));
         }
 
-        string Launch(string backend, LocalModel model, int ctx, string kvQuant, bool modern, Action<string> progress, CancelToken ct)
+        string Launch(string backend, LocalModel model, int ctx, string kvQuant, bool modern, bool speed, Action<string> progress, CancelToken ct)
         {
             string[] inst = Installation();
             if (inst == null) return "The built-in engine is not installed yet. Set it up from Models in the sidebar.";
@@ -588,6 +607,7 @@ namespace MinGent
                 if (modern) args.Append(" --cache-ram ").Append(PromptCacheMiB());
                 if (!string.IsNullOrEmpty(kvQuant) && (kvQuant == "q8_0" || kvQuant == "q4_0")) args.Append(" -ctk ").Append(kvQuant).Append(" -ctv ").Append(kvQuant);
                 if (model.ProjectorPath != null && File.Exists(model.ProjectorPath)) args.Append(" --mmproj ").Append(Q(model.ProjectorPath));
+                if (speed) args.Append(SpeedArgs(model, backend, ctx));
                 args.Append(" --alias local");
                 ProcessStartInfo psi = new ProcessStartInfo(exe, args.ToString());
                 psi.UseShellExecute = false;
