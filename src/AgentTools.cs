@@ -268,13 +268,24 @@ namespace MinGent
             {
                 using (Image img = Image.FromFile(full)) return ImageTools.Encode(img, 1568);
             }
-            catch (Exception ex) { error = "could not read the image: " + ex.Message; return null; }
+            catch (Exception ex)
+            {
+                try
+                {
+                    if (MinGent.Workspace.WinRt.Available)
+                        using (MinGent.Workspace.Picture p = MinGent.Workspace.Picture.Load(full)) return ImageTools.Encode(p.Bitmap, 1568);
+                }
+                catch (Exception) { }
+                error = "could not read the image: " + ex.Message;
+                return null;
+            }
         }
 
         public static bool IsImagePath(string p)
         {
             string e = System.IO.Path.GetExtension(p ?? "").ToLowerInvariant();
-            return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".gif" || e == ".bmp";
+            if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".gif" || e == ".bmp") return true;
+            return MinGent.Workspace.WinRt.Available && (e == ".webp" || e == ".heic" || e == ".heif" || e == ".avif" || e == ".tif" || e == ".tiff" || e == ".jxl" || e == ".ico" || e == ".jfif");
         }
     }
 
@@ -472,17 +483,53 @@ namespace MinGent
     class ReadFileTool : AgentTool
     {
         public override string Name { get { return "read_file"; } }
-        public override string Description { get { return "Read a text file or an open tab. Returns numbered lines (\"12\u2192text\"). For big files pass offset (first line, 1-based) and limit (number of lines). Accepts full paths, paths relative to the workspace, or the name of an open unsaved tab such as \"Untitled 2\". Image files are returned as images if the model can see them. PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, RTF and EPUB files are returned as their text (read-only)."; } }
+        public override string Description { get { return "Read a text file or an open tab. Returns numbered lines (\"12\u2192text\"). For big files pass offset (first line, 1-based) and limit (number of lines). Accepts full paths, paths relative to the workspace, or the name of an open unsaved tab such as \"Untitled 2\". Image files are returned as images if the model can see them. PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, RTF and EPUB files are returned as their text (read-only); for a PDF, pages returns those pages as pictures (drawings, scans, layout)."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
                 return Obj("path", P("string", "File path or tab name"), true,
                            "offset", P("integer", "First line to read (1-based)"), false,
-                           "limit", P("integer", "How many lines to read (default 2000)"), false);
+                           "limit", P("integer", "How many lines to read (default 2000)"), false,
+                           "pages", P("string", "PDF only: pages to see as pictures, like \"1-2\" (up to 6)"), false);
             }
         }
         public override string Label(Dictionary<string, object> a) { return "Read " + Short(S(a, "path")); }
+
+        static ToolOutcome PdfPictures(ToolContext ctx, string full, string pages, string note)
+        {
+            if (!ctx.Cfg.Vision) return ToolOutcome.Fail("The current model can't see pictures. Read the PDF without pages for its text, or use the pdf tool's ocr action for scanned pages.");
+            try
+            {
+                int count = MinGent.Workspace.WinRt.PdfPageCount(full, null);
+                List<int> l = MinGent.Workspace.Pdf.Range(pages, count);
+                if (l.Count > 6) l = l.GetRange(0, 6);
+                List<double[]> sizes;
+                List<byte[]> png = MinGent.Workspace.WinRt.PdfPages(full, null, l, 1400, out sizes);
+                List<ImageData> imgs = new List<ImageData>();
+                foreach (byte[] b in png)
+                    using (MemoryStream ms = new MemoryStream(b))
+                    using (Image img = Image.FromStream(ms)) imgs.Add(ImageTools.Encode(img, 1568));
+                List<string> nums = l.ConvertAll(delegate(int i) { return (i + 1).ToString(CultureInfo.InvariantCulture); });
+                ToolOutcome o = ToolOutcome.Ok(note + full + ": page" + (l.Count > 1 ? "s " : " ") + string.Join(", ", nums.ToArray()) + " of " + count + " (shown below).", "Viewed PDF pages");
+                o.Images = imgs;
+                o.Untrusted = true;
+                return o;
+            }
+            catch (Exception e) { return ToolOutcome.Fail("could not show the PDF pages: " + (e.InnerException ?? e).Message); }
+        }
+
+        static ToolOutcome PdfOcr(ToolContext ctx, string full, string note)
+        {
+            try
+            {
+                string text = MinGent.Workspace.Pdf.ReadScanned(full, "1-20", null);
+                ToolOutcome o = ToolOutcome.Ok(note + "This PDF has no text layer, so Windows text recognition read it (first 20 pages):\n" + text, "Read scanned " + Short(full));
+                o.Untrusted = true;
+                return o;
+            }
+            catch (Exception e) { return ToolOutcome.Fail("text recognition failed: " + (e.InnerException ?? e).Message); }
+        }
 
         public static string Short(string p)
         {
@@ -558,6 +605,8 @@ namespace MinGent
                         if (!ao.Error) ao.Text = note + "(This is a sound file, so here are its measurements instead of text.)\n" + ao.Text;
                         return ao;
                     }
+                    if (!string.IsNullOrEmpty(S(a, "pages")) && System.IO.Path.GetExtension(t.Full).ToLowerInvariant() == ".pdf")
+                        return PdfPictures(ctx, t.Full, S(a, "pages"), note);
                     if (DocText.IsDocument(t.Full))
                     {
                         lock (ctx.Session.DocSources)
@@ -567,6 +616,11 @@ namespace MinGent
                         }
                         doc = DocText.Read(t.Full, ctx.Ct, out err);
                         if (doc == null) return ToolOutcome.Fail(System.IO.Path.GetFileName(t.Full) + ": " + err);
+                        if (doc.NoText && System.IO.Path.GetExtension(t.Full).ToLowerInvariant() == ".pdf" && MinGent.Workspace.WinRt.Available)
+                        {
+                            ToolOutcome scanned = ctx.Cfg.Vision ? PdfPictures(ctx, t.Full, "1-" + Math.Min(4, Math.Max(1, doc.Pages)), note + "This PDF has no text layer (it is probably scanned), so here are its first pages as pictures. Use pages for others, or the pdf tool's ocr action to read the text.\n") : PdfOcr(ctx, t.Full, note);
+                            if (!scanned.Error) return scanned;
+                        }
                         if (doc.NoText)
                         {
                             ToolOutcome none = ToolOutcome.Ok(note + DocText.NoTextMessage(t.Full, doc), "No text in " + Short(t.Full));
@@ -1506,6 +1560,12 @@ namespace MinGent
         }
     }
 
+    class CodeRun
+    {
+        public string Source, Title, Danger, Category, Key, What;
+        public bool Network;
+    }
+
     class RunCommandTool : AgentTool
     {
         static readonly Dictionary<string, string> HelperEnv = new Dictionary<string, string> { { "BROWSER", "none" } };
@@ -1573,7 +1633,9 @@ namespace MinGent
             return "Run " + (c.Length > 60 ? c.Substring(0, 60) + "\u2026" : c);
         }
 
-        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a) { return Run(ctx, a, null); }
+
+        public ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a, CodeRun code)
         {
             string cmd = S(a, "command");
             if (string.IsNullOrEmpty(cmd) || cmd.Trim().Length == 0) return ToolOutcome.Fail("command is required");
@@ -1593,23 +1655,24 @@ namespace MinGent
             }
             else if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
             if (!Directory.Exists(cwd)) return ToolOutcome.Fail("folder not found: " + cwd + "." + PathHelp.Describe(PathHelp.Similar(cwd, ctx.Workspace, ctx.Ct, true), ctx.Workspace));
-            string docTool = ctx.Session.DocToolNudged ? null : CommandHelp.DocumentTool(cmd);
+            string docTool = code != null || ctx.Session.DocToolNudged ? null : CommandHelp.DocumentTool(cmd);
             if (docTool != null)
             {
                 ctx.Session.DocToolNudged = true;
                 return ToolOutcome.Fail("Not run. " + CommandHelp.BuiltInDocuments + " If the user asked for " + docTool + ", or wants something the built-in output can't do (custom fonts, colors or an exact layout), run the command again.");
             }
             string original = cmd, ranAs = null;
-            if (shell == "powershell" && Shell.PowerShellName != "PowerShell 7" && System.IO.Path.DirectorySeparatorChar == '\\')
+            if (code == null && shell == "powershell" && Shell.PowerShellName != "PowerShell 7" && System.IO.Path.DirectorySeparatorChar == '\\')
             {
                 string tr = CommandHelp.TranslateChain(cmd);
                 if (tr != null) { cmd = tr; ranAs = tr; }
             }
             string category;
             string danger = CommandSafety.Danger(cmd, ctx.Workspace, cwd, out category);
+            if (code != null) { danger = code.Danger; category = code.Category; }
             string sshRemote = null;
             bool sshPlain;
-            string sshHost = danger == null ? TerminalRules.SshTarget(cmd, out sshRemote, out sshPlain) : null;
+            string sshHost = danger == null && code == null ? TerminalRules.SshTarget(cmd, out sshRemote, out sshPlain) : null;
             string secretCat = "";
             string secret = sshHost != null && sshRemote != null ? CommandSafety.ServerDanger(sshRemote, out secretCat) : null;
             if (secret != null)
@@ -1624,8 +1687,8 @@ namespace MinGent
             }
             double waitFor = 0;
             string said = "";
-            bool plainWait = !bg && danger == null && CommandSafety.PlainWait(original, shell, out waitFor, out said);
-            string window = ctx.Session.IsHelper ? CommandSafety.WindowReason(cmd, ctx.Workspace, cwd) : null;
+            bool plainWait = !bg && danger == null && code == null && CommandSafety.PlainWait(original, shell, out waitFor, out said);
+            string window = ctx.Session.IsHelper && code == null ? CommandSafety.WindowReason(cmd, ctx.Workspace, cwd) : null;
             if (window != null)
             {
                 bool browser = ctx.Cfg.BrowserAllowed && ctx.Browser != null;
@@ -1636,13 +1699,13 @@ namespace MinGent
             }
             PermissionState ps = ctx.Session.Perms;
             PermissionAsk ask = null;
-            bool terminal = !ctx.Session.IsHelper && TerminalRules.OpensTerminal(cmd);
+            bool terminal = code == null && !ctx.Session.IsHelper && TerminalRules.OpensTerminal(cmd);
             bool askOut = Sandboxed && danger == null && (B(a, "outside_sandbox", false) || terminal);
             if (danger != null)
             {
                 ask = new PermissionAsk();
                 ask.High = true;
-                ask.Reason = "This command " + danger + ".";
+                ask.Reason = (code != null ? "This program " : "This command ") + danger + ".";
                 ask.AllowRemember = false;
                 if (category == PermissionCategory.Never) ask.Never = true;
                 else ctx.Guard(ask, category ?? "");
@@ -1663,7 +1726,7 @@ namespace MinGent
             else if (ps.WebGuard && ps.Tainted && !plainWait && (bg || !CommandSafety.OnlyReads(original, shell, cwd, ctx.Workspace)))
             {
                 ask = new PermissionAsk();
-                ask.Reason = ps.HasRead + " (" + ps.TaintSource + "), so commands need your OK in case " + ps.Planter + " tried to slip in instructions.";
+                ask.Reason = ps.HasRead + " (" + ps.TaintSource + "), so " + (code != null ? "programs" : "commands") + " need your OK in case " + ps.Planter + " tried to slip in instructions.";
             }
             else if (Sandboxed && !plainWait && !ps.Full && Sandbox.Unprotected != null)
             {
@@ -1681,9 +1744,18 @@ namespace MinGent
                 ask.Detail = cmd;
                 ask.Where = where;
                 ask.Key = danger != null ? "" : (askOut ? "sbx:" : "cmd:") + shell + ":" + cmd.Trim();
+                if (code != null)
+                {
+                    ask.Title = askOut ? code.Title + " outside the sandbox" : code.Title;
+                    ask.Summary = string.IsNullOrEmpty(S(a, "description")) ? code.What : S(a, "description");
+                    ask.Detail = code.Source;
+                    ask.Where = "Runs in " + cwd + (!Sandboxed ? "" : low ? ", in the sandbox" : ", outside the sandbox");
+                    ask.Key = danger != null ? "" : (askOut ? "sbx:" : "") + code.Key;
+                    if (danger == null) ask.AllowKey = (askOut ? "sbx:" : "") + (ps.WebGuard && ps.Tainted ? code.Key : code.Network ? "code:net" : "code:plain");
+                }
                 if (!ctx.Approve(ask))
                 {
-                    ToolOutcome d = ToolOutcome.Fail("The user chose not to run this command. Do not run it another way; continue without it or ask the user.");
+                    ToolOutcome d = ToolOutcome.Fail(code != null ? "The user chose not to run this program. Do not run it another way; continue without it or ask the user." : "The user chose not to run this command. Do not run it another way; continue without it or ask the user.");
                     d.Denied = true;
                     d.Summary = "Not run";
                     return d;
@@ -1710,12 +1782,12 @@ namespace MinGent
                 fb.Kind = "command";
                 fb.High = true;
                 fb.Category = "";
-                fb.Title = bg ? "Start a background command outside the sandbox" : "Run a command outside the sandbox";
+                fb.Title = code != null ? code.Title + " outside the sandbox" : bg ? "Start a background command outside the sandbox" : "Run a command outside the sandbox";
                 fb.Reason = "MinGent couldn't start the sandbox: " + err + ".";
-                fb.Summary = CommandWords.Explain(S(a, "description"), original);
-                fb.Detail = cmd;
+                fb.Summary = code != null ? (string.IsNullOrEmpty(S(a, "description")) ? code.What : S(a, "description")) : CommandWords.Explain(S(a, "description"), original);
+                fb.Detail = code != null ? code.Source : cmd;
                 fb.Where = "Runs in " + cwd + (shell == "cmd" ? " with cmd.exe" : " with " + Shell.PowerShellName) + ", outside the sandbox";
-                fb.Key = "sbx:" + shell + ":" + cmd.Trim();
+                fb.Key = code != null ? "sbx:" + code.Key : "sbx:" + shell + ":" + cmd.Trim();
                 if (!ctx.Approve(fb))
                 {
                     ToolOutcome d = ToolOutcome.Fail("Not run: MinGent couldn't start the sandbox (" + err + "), and the user chose not to run the command outside it. Do not run it another way; continue without it or ask the user.");
@@ -1730,7 +1802,7 @@ namespace MinGent
             if (j.Sandboxed) { j.SandboxNote = sandboxNote; j.GitWatch = gitWatch; }
             if (terminal) AppControl.WatchTerminals(launchAt, DateTime.UtcNow.AddSeconds(20));
             if (launch && bg) AppControl.LaunchWindow(launchAt, launchAt.AddSeconds(30));
-            bool network = CommandSafety.LooksNetwork(cmd);
+            bool network = code != null ? code.Network : CommandSafety.LooksNetwork(cmd);
             string prefix = ranAs != null ? "(" + Shell.PowerShellName + " has no && or ||, so this ran as: " + ranAs + ")\n" : "";
             if (bg)
             {
@@ -1792,7 +1864,9 @@ namespace MinGent
             ctx.Ui.ToolOutput(ctx.Call, Shell.Tail(Shell.StripAnsi(output), 4000));
             string status = j.Ending.Length > 0 ? j.Ending : "exit code " + j.ExitCode;
             string blockHost;
-            string block = BlockCheck.FromCommand(original, output, out blockHost);
+            string block = null;
+            blockHost = null;
+            if (code == null) block = BlockCheck.FromCommand(original, output, out blockHost);
             StringBuilder sb = new StringBuilder(prefix);
             sb.Append("(").Append(status).Append(")\n");
             if (block == "bot" && output.Length > 2000) sb.Append(Shell.ForModel(output, 1200)).Append("\n(the rest of the output was the bot-protection page's HTML, so it was left out)");
@@ -1800,7 +1874,7 @@ namespace MinGent
             if (j.Dropped > 0) sb.Append("\n(output was very long; ").Append(j.Dropped.ToString("N0", CultureInfo.InvariantCulture)).Append(" bytes were not captured)");
             bool timedOut = j.Ending.StartsWith("timed out");
             if (waitingForInput) sb.Append("\nThe command was waiting for someone to type an answer, which is not possible here. Use a non-interactive option (for example -y, --yes, --force or /quiet) or pass the answer in the command.");
-            string hint = CommandHelp.Hint(original, output, j.ExitCode, timedOut, shell);
+            string hint = code != null ? null : CommandHelp.Hint(original, output, j.ExitCode, timedOut, shell);
             if (hint != null) sb.Append('\n').Append(hint);
             else if (timedOut) sb.Append("\nThe command was stopped. For long-running processes use background=true.");
             string boxed = timedOut || waitingForInput ? null : SandboxHint(j, output);
@@ -5279,6 +5353,8 @@ namespace MinGent
             {
                 RunCommandTool r = t as RunCommandTool;
                 if (r != null) r.Sandboxed = on;
+                RunCodeTool c = t as RunCodeTool;
+                if (c != null) c.Sandboxed = on;
             }
         }
 
@@ -5295,7 +5371,7 @@ namespace MinGent
             l.Add(new ListDirTool());
             l.Add(new FindFilesTool());
             l.Add(new SearchTextTool());
-            if (kind != "explore") { l.Add(new RunCommandTool()); l.Add(new CommandStatusTool()); }
+            if (kind != "explore") { l.Add(new RunCommandTool()); l.Add(new CommandStatusTool()); l.Add(new RunCodeTool()); }
             if (web && !Net.Offline) l.Add(new WebSearchTool());
             l.Add(new WebFetchTool(browserOn && web && kind != "review"));
             if (browserOn) l.AddRange(BrowserTools(vision));
@@ -5326,6 +5402,8 @@ namespace MinGent
             l.Add(new SearchTextTool());
             l.Add(new RunCommandTool());
             l.Add(new CommandStatusTool());
+            l.Add(new RunCodeTool());
+            if (contextTokens >= 16000) { l.Add(new DataTool()); l.Add(new PdfTool()); l.Add(new ImageTool()); }
             if (web && !Net.Offline) l.Add(new WebSearchTool(browserOn));
             l.Add(new WebFetchTool(browserOn && web));
             if (browserOn) l.AddRange(BrowserTools(vision));

@@ -1596,7 +1596,7 @@ namespace MinGent
         {
             tail = "";
             HashSet<string> read = new HashSet<string>(), edit = new HashSet<string>(), made = new HashSet<string>(), gone = new HashSet<string>(), sound = new HashSet<string>(), programs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int cmd = 0, search = 0, web = 0, browse = 0, list = 0, help = 0, video = 0, app = 0, memory = 0, scheduled = 0, rescheduled = 0, other = 0;
+            int cmd = 0, code = 0, query = 0, search = 0, web = 0, browse = 0, list = 0, help = 0, video = 0, app = 0, memory = 0, scheduled = 0, rescheduled = 0, other = 0;
             bool thought = false, reviewed = false;
             if (a.Members != null)
                 foreach (ChatItem m in a.Members)
@@ -1604,7 +1604,7 @@ namespace MinGent
                     if (m.Kind == ChatKind.Thinking) { thought = true; continue; }
                     if (m.Kind != ChatKind.Tool || (m.Status == 3 && m.Summary != "stopped")) continue;
                     if (m.Status == 1 && m.Under == null && m.Label == AgentSession.ReviewLabel) { reviewed = true; continue; }
-                    bool tried = m.Icon == "terminal" || m.Icon == "cursor" || m.Icon == "console" || m.Icon == "branch";
+                    bool tried = m.Icon == "terminal" || m.Icon == "code" || m.Icon == "cursor" || m.Icon == "console" || m.Icon == "branch";
                     if (m.Status != 1 && !tried) continue;
                     switch (m.Icon)
                     {
@@ -1612,6 +1612,8 @@ namespace MinGent
                         case "pencil": if ((m.Summary ?? "").StartsWith("new", StringComparison.Ordinal)) made.Add(FileKey(m.Label)); else edit.Add(FileKey(m.Label)); break;
                         case "trash": gone.Add(FileKey(m.Label)); break;
                         case "terminal": cmd++; break;
+                        case "code": code++; break;
+                        case "chart": query++; break;
                         case "search": search++; break;
                         case "globe": web++; break;
                         case "cursor": case "console": browse++; break;
@@ -1636,7 +1638,7 @@ namespace MinGent
                 }
             edit.ExceptWith(made);
             List<string> parts = new List<string>();
-            if (!string.IsNullOrEmpty(a.Label) && read.Count + edit.Count + made.Count + gone.Count + sound.Count + cmd + search + web + browse + list + help + video + app + memory + scheduled + rescheduled + other == 0) { tail = Secs(a.Seconds); return a.Label; }
+            if (!string.IsNullOrEmpty(a.Label) && read.Count + edit.Count + made.Count + gone.Count + sound.Count + cmd + code + query + search + web + browse + list + help + video + app + memory + scheduled + rescheduled + other == 0) { tail = Secs(a.Seconds); return a.Label; }
             if (read.Count > 0) parts.Add("read " + Plural(read.Count, "file", "files"));
             if (made.Count > 0) parts.Add("created " + Plural(made.Count, "file", "files"));
             if (edit.Count > 0) parts.Add("edited " + Plural(edit.Count, "file", "files"));
@@ -1647,6 +1649,8 @@ namespace MinGent
             if (sound.Count > 0) parts.Add("analyzed " + Plural(sound.Count, "sound file", "sound files"));
             if (video > 0) parts.Add("watched a video");
             if (cmd > 0) parts.Add("ran " + Plural(cmd, "command", "commands"));
+            if (code > 0) parts.Add("ran " + Plural(code, "program", "programs"));
+            if (query > 0) parts.Add(query == 1 ? "queried data" : "ran " + query + " data queries");
             if (search > 0) parts.Add("searched " + (search == 1 ? "once" : search + " times"));
             if (web > 0) parts.Add("read " + Plural(web, "web page", "web pages"));
             if (browse > 0) parts.Add("used the browser");

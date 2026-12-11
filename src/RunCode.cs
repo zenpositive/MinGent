@@ -1,0 +1,466 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using MinGent.Workspace;
+
+namespace MinGent
+{
+    static class CodeBuild
+    {
+        const int Version = 1;
+        static readonly Regex HasMain = new Regex(@"\bstatic\s+(?:void|int)\s+Main\s*\(", RegexOptions.CultureInvariant);
+        static readonly Regex LeadingUsing = new Regex(@"^\s*using\s+(?:static\s+)?[A-Za-z_][\w.]*\s*(?:=\s*[\w.<>, ]+)?;\s*$", RegexOptions.CultureInvariant);
+        static readonly string[] Defaults = { "System", "System.Collections.Generic", "System.Globalization", "System.IO", "System.Linq", "System.Text", "System.Text.RegularExpressions", "MinGent.Workspace" };
+        static readonly string[] Refs = { "System.dll", "System.Core.dll", "System.Drawing.dll", "System.Xml.dll", "System.Xml.Linq.dll", "System.Data.dll", "System.Numerics.dll", "System.IO.Compression.dll", "System.IO.Compression.FileSystem.dll", "System.Net.Http.dll", "System.Windows.Forms.dll", "Microsoft.CSharp.dll", "System.Web.Extensions.dll" };
+
+        public static string Exe { get { return System.Reflection.Assembly.GetExecutingAssembly().Location; } }
+
+        public static string Folder
+        {
+            get
+            {
+                string root = Program.TempDir ?? Path.GetTempPath();
+                return Path.Combine(root, "code");
+            }
+        }
+
+        public static string Wrap(string code, out bool script)
+        {
+            script = !HasMain.IsMatch(code);
+            string[] lines = code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            List<string> usings = new List<string>(Defaults);
+            List<string> verbatim = new List<string>();
+            int i = 0;
+            for (; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length == 0 || t.StartsWith("//", StringComparison.Ordinal)) continue;
+                if (!LeadingUsing.IsMatch(lines[i])) break;
+                string u = Regex.Replace(t, @"^using\s+|;\s*$", "").Trim();
+                if (u.Contains("=") || u.StartsWith("static ", StringComparison.Ordinal)) verbatim.Add(t);
+                else if (!usings.Contains(u)) usings.Add(u);
+                lines[i] = "";
+            }
+            StringBuilder sb = new StringBuilder();
+            foreach (string u in usings) sb.Append("using ").Append(u).Append(";\n");
+            foreach (string v in verbatim) sb.Append(v).Append('\n');
+            if (script) sb.Append("static class Script\n{\n[STAThread]\nstatic void Main(string[] args)\n{\n");
+            sb.Append("#line 1 \"program.cs\"\n");
+            sb.Append(string.Join("\n", lines));
+            sb.Append("\n#line default\n");
+            if (script) sb.Append("}\n}\n");
+            return sb.ToString();
+        }
+
+        static string Runner()
+        {
+            return @"using System;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+static class MinGentRun
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+        System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        string home = Environment.GetEnvironmentVariable(""MINGENT_EXE"") ?? @""" + Exe.Replace("\"", "\"\"") + @""";
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object s, ResolveEventArgs e) { return new AssemblyName(e.Name).Name == ""MinGent"" ? Assembly.LoadFrom(home) : null; };
+        return Go(args);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Go(string[] args)
+    {
+        MethodInfo main = null;
+        foreach (Type t in typeof(MinGentRun).Assembly.GetTypes())
+        {
+            if (t == typeof(MinGentRun)) continue;
+            foreach (MethodInfo m in t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                if (m.Name == ""Main"" && (m.GetParameters().Length == 0 || m.GetParameters().Length == 1)) { main = m; break; }
+            if (main != null) break;
+        }
+        if (main == null) { Console.Error.WriteLine(""The program has no static Main method.""); return 2; }
+        try
+        {
+            object r = main.Invoke(null, main.GetParameters().Length == 1 ? new object[] { args } : null);
+            Console.Out.Flush();
+            return r is int ? (int)r : 0;
+        }
+        catch (TargetInvocationException e)
+        {
+            Exception x = e.InnerException ?? e;
+            Console.Out.Flush();
+            Console.Error.WriteLine(""Unhandled exception: "" + x.GetType().Name + "": "" + x.Message);
+            string line = null;
+            foreach (string f in (x.StackTrace ?? """").Split('\n'))
+                if (f.Contains(""program.cs:line "")) { line = f.Substring(f.LastIndexOf(""program.cs:line "") + 16).Trim(); break; }
+            if (line != null) Console.Error.WriteLine(""  at line "" + line + "" of the program"");
+            Exception inner = x.InnerException;
+            if (inner != null) Console.Error.WriteLine(""  caused by "" + inner.GetType().Name + "": "" + inner.Message);
+            return 1;
+        }
+    }
+}
+";
+        }
+
+        public static string Build(string code, out string exe, out bool script, out string errors)
+        {
+            exe = null;
+            errors = null;
+            string csc = Native.CSharpCompiler();
+            if (csc == null) { script = false; return "Windows' C# compiler (csc.exe in the .NET Framework 4 folder) was not found on this PC."; }
+            string source = Wrap(code, out script);
+            string stamp;
+            try { stamp = File.GetLastWriteTimeUtc(Exe).Ticks.ToString(CultureInfo.InvariantCulture); } catch (Exception) { stamp = "0"; }
+            string hash;
+            using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Version + "\n" + stamp + "\n" + source))).Replace("-", "").Substring(0, 20).ToLowerInvariant();
+            string dir = Path.Combine(Folder, hash);
+            exe = Path.Combine(dir, "program.exe");
+            if (File.Exists(exe)) return null;
+            Clean();
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "program.cs"), source, new UTF8Encoding(true));
+            File.WriteAllText(Path.Combine(dir, "runner.cs"), Runner(), new UTF8Encoding(true));
+            string fw = Path.GetDirectoryName(csc);
+            StringBuilder rsp = new StringBuilder();
+            rsp.Append("/nologo /noconfig /optimize+ /debug:pdbonly /target:exe /platform:anycpu /utf8output /codepage:65001 /warn:0 /main:MinGentRun\n");
+            rsp.Append("/out:\"").Append(exe).Append("\"\n");
+            foreach (string r in Refs) { string p = Path.Combine(fw, r); if (File.Exists(p)) rsp.Append("/r:\"").Append(p).Append("\"\n"); }
+            rsp.Append("/r:\"").Append(Exe).Append("\"\n");
+            rsp.Append("\"").Append(Path.Combine(dir, "program.cs")).Append("\"\n\"").Append(Path.Combine(dir, "runner.cs")).Append("\"\n");
+            File.WriteAllText(Path.Combine(dir, "build.rsp"), rsp.ToString());
+            ProcessStartInfo psi = new ProcessStartInfo(csc, "@\"" + Path.Combine(dir, "build.rsp") + "\"");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.WorkingDirectory = dir;
+            string output;
+            using (Process p = Process.Start(psi))
+            {
+                System.Threading.Tasks.Task<string> err = p.StandardError.ReadToEndAsync();
+                output = p.StandardOutput.ReadToEnd();
+                if (!p.WaitForExit(120000)) { try { p.Kill(); } catch (Exception) { } return "The C# compiler did not finish within 2 minutes."; }
+                output += err.Result;
+            }
+            if (File.Exists(exe)) return null;
+            errors = Errors(output);
+            try { Directory.Delete(dir, true); } catch (Exception) { }
+            return "The program did not compile.";
+        }
+
+        static string Errors(string output)
+        {
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            bool runner = false;
+            foreach (string line0 in output.Replace("\r", "").Split('\n'))
+            {
+                string line = line0.Trim();
+                if (line.Length == 0 || line.IndexOf(": error ", StringComparison.Ordinal) < 0) continue;
+                if (line.Contains("runner.cs")) { runner = true; continue; }
+                Match m = Regex.Match(line, @"program\.cs\((\d+),(\d+)\):\s*error\s+(CS\d+):\s*(.*)$");
+                if (m.Success) line = "line " + m.Groups[1].Value + ", column " + m.Groups[2].Value + ": " + m.Groups[3].Value + " " + m.Groups[4].Value;
+                else line = Regex.Replace(line, @"^.*?: error ", "error ");
+                if (++n > 25) { sb.Append("(more errors not shown)\n"); break; }
+                sb.Append(line).Append('\n');
+            }
+            if (n == 0) sb.Append(runner ? "MinGent's runner failed to compile, which points at a problem in MinGent itself.\n" : output.Trim().Length > 0 ? Shell.ForModel(output, 3000) + "\n" : "(the compiler printed nothing)\n");
+            string all = sb.ToString();
+            List<string> hints = new List<string>();
+            if (Regex.IsMatch(all, @"CS1056|CS1525|CS1002|CS1003|CS1513|CS1519|CS8|CS1061.*Deconstruct|CS1644|CS0246.*\(|\$""", RegexOptions.CultureInvariant))
+                hints.Add("Windows' compiler knows only C# 5: no $\"...\" strings, ?. or ??=, nameof, => bodies on methods or properties, out var, tuples, local functions, pattern matching or default literals.");
+            if (all.Contains("CS0246") || all.Contains("CS0103")) hints.Add("A name was not found: check the spelling and the using lines. MinGent's library is in namespace MinGent.Workspace (run_code with topic shows each part).");
+            if (all.Contains("CS0161")) hints.Add("Every code path of a method that returns a value must return one.");
+            foreach (string h in hints) all += h + "\n";
+            return all;
+        }
+
+        static DateTime lastClean = DateTime.MinValue;
+
+        static void Clean()
+        {
+            if ((DateTime.UtcNow - lastClean).TotalHours < 6) return;
+            lastClean = DateTime.UtcNow;
+            try
+            {
+                if (!Directory.Exists(Folder)) return;
+                foreach (string d in Directory.GetDirectories(Folder))
+                    if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d)).TotalDays > 3) try { Directory.Delete(d, true); } catch (Exception) { }
+            }
+            catch (Exception) { }
+        }
+
+        public static CodeRun Risk(string code, string source)
+        {
+            CodeRun r = new CodeRun();
+            r.Source = code;
+            r.Title = "Run a C# program";
+            r.What = "Runs a C# program the agent wrote";
+            string hash;
+            using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(code))).Replace("-", "").Substring(0, 24);
+            r.Key = "code:" + hash;
+            string c = Regex.Replace(source, @"//[^\n]*|/\*.*?\*/", "", RegexOptions.Singleline);
+            r.Network = Regex.IsMatch(c, @"\b(WebClient|HttpClient|HttpWebRequest|WebRequest|Socket|TcpClient|UdpClient|FtpWebRequest|SmtpClient|System\.Net)\b");
+            if (Regex.IsMatch(c, @"\b(Process\s*\.\s*Start|ProcessStartInfo)\b")) { r.Danger = "starts other programs"; r.Category = PermissionCategory.Launch; }
+            else if (Regex.IsMatch(c, @"\b(DllImport|extern\s|Marshal\s*\.\s*GetDelegateForFunctionPointer|Assembly\s*\.\s*(Load|LoadFrom|LoadFile|UnsafeLoadFrom)|Type\s*\.\s*GetTypeFromProgID|Activator\s*\.\s*CreateInstance\s*\(\s*Type\s*\.\s*GetTypeFromCLSID)\b")) { r.Danger = "calls into Windows or loads other code directly"; r.Category = PermissionCategory.System; }
+            else if (Regex.IsMatch(c, @"\bRegistry(Key)?\s*\.\s*\w*\s*\.?\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\b|\.\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\s*\(") && c.Contains("Registry")) { r.Danger = "changes Windows settings in the registry"; r.Category = PermissionCategory.System; }
+            else if (Regex.IsMatch(c, @"EnvironmentVariableTarget\s*\.\s*(Machine|User)")) { r.Danger = "changes environment variables for the whole user or PC"; r.Category = PermissionCategory.System; }
+            else if (Regex.IsMatch(c, @"\b(File|Directory|FileSystem)\s*\.\s*(Delete|DeleteDirectory|DeleteFile)\s*\(|\.\s*Delete\s*\(\s*(true)?\s*\)")) { r.Danger = "deletes files or folders"; r.Category = PermissionCategory.Delete; }
+            return r;
+        }
+
+        public static List<string> Pictures(string workspace, DateTime since, int most)
+        {
+            List<KeyValuePair<DateTime, string>> found = new List<KeyValuePair<DateTime, string>>();
+            Collect(workspace, since, found, 0);
+            found.Sort(delegate(KeyValuePair<DateTime, string> a, KeyValuePair<DateTime, string> b) { return b.Key.CompareTo(a.Key); });
+            List<string> l = new List<string>();
+            foreach (KeyValuePair<DateTime, string> kv in found) { if (l.Count >= most) break; l.Add(kv.Value); }
+            return l;
+        }
+
+        static readonly string[] Shown = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" };
+
+        static void Collect(string dir, DateTime since, List<KeyValuePair<DateTime, string>> found, int depth)
+        {
+            if (depth > 2 || found.Count > 200) return;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    if (Array.IndexOf(Shown, Path.GetExtension(f).ToLowerInvariant()) < 0) continue;
+                    DateTime t = File.GetLastWriteTimeUtc(f);
+                    if (t >= since) found.Add(new KeyValuePair<DateTime, string>(t, f));
+                }
+                foreach (string d in Directory.GetDirectories(dir))
+                {
+                    string n = Path.GetFileName(d);
+                    if (n.StartsWith(".") || n == "node_modules" || n == "bin" || n == "obj") continue;
+                    Collect(d, since, found, depth + 1);
+                }
+            }
+            catch (Exception) { }
+        }
+    }
+
+    class RunCodeTool : AgentTool
+    {
+        public bool Sandboxed;
+        static readonly Regex ShowMark = new Regex("\u0001show:([^\r\n]+)\r?\n?");
+
+        public override string Name { get { return "run_code"; } }
+        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, data analysis, statistics, charts, image editing, PDF work, text recognition and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with MinGent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
+
+        public override Dictionary<string, object> Schema
+        {
+            get
+            {
+                Dictionary<string, object> topic = P("string", "Read the reference for one part of the library instead of running code");
+                topic["enum"] = Json.A(WorkspaceDocs.Topics);
+                return Obj("code", P("string", "C# 5 source: statements, or a whole program with a static Main"), false,
+                           "topic", topic, false,
+                           "description", P("string", "A few plain words saying what the program does, shown to the user when MinGent asks before running it"), false,
+                           "timeout_seconds", P("integer", "Stop the program after this many seconds (default 300, max 1800)"), false);
+            }
+        }
+
+        public override string Label(Dictionary<string, object> a)
+        {
+            string t = S(a, "topic");
+            if (!string.IsNullOrEmpty(t) && string.IsNullOrEmpty(S(a, "code"))) return "Read the " + t + " reference";
+            string d = S(a, "description");
+            return string.IsNullOrEmpty(d) ? "Run a C# program" : "Run: " + (d.Length > 60 ? d.Substring(0, 60) + "\u2026" : d);
+        }
+
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        {
+            string code = S(a, "code"), topic = S(a, "topic");
+            if (string.IsNullOrEmpty(code) || code.Trim().Length == 0)
+            {
+                if (string.IsNullOrEmpty(topic)) return ToolOutcome.Fail("send code to run, or topic to read the library reference (" + string.Join(", ", WorkspaceDocs.Topics) + ")");
+                string doc = WorkspaceDocs.Get(topic);
+                if (doc == null) return ToolOutcome.Fail("unknown topic \"" + topic + "\". Topics: " + string.Join(", ", WorkspaceDocs.Topics));
+                return ToolOutcome.Ok(doc, "Read the " + topic + " reference");
+            }
+            if (code.Length > 200000) return ToolOutcome.Fail("the program is too long; split the work into smaller programs");
+            string bad = CommandSafety.Invisible(code);
+            if (bad != null) return ToolOutcome.Fail("refused: " + bad + ". Use plain characters only.");
+            if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
+            ctx.Ui.Phase("Compiling the program");
+            string exe, errors;
+            bool script;
+            string fail;
+            try { fail = CodeBuild.Build(code, out exe, out script, out errors); }
+            catch (Exception ex) { return ToolOutcome.Fail("could not compile the program: " + ex.Message); }
+            if (fail != null)
+            {
+                ToolOutcome f = ToolOutcome.Fail(fail + (errors != null ? "\n" + errors : ""));
+                f.Summary = "Did not compile";
+                return f;
+            }
+            string source = File.ReadAllText(Path.Combine(Path.GetDirectoryName(exe), "program.cs"));
+            CodeRun run = CodeBuild.Risk(code, source);
+            Dictionary<string, object> args = new Dictionary<string, object>();
+            args["command"] = "\"" + exe + "\"";
+            args["shell"] = "cmd";
+            args["timeout_seconds"] = (double)Math.Max(5, Math.Min(1800, I(a, "timeout_seconds", 300)));
+            string desc = S(a, "description");
+            if (!string.IsNullOrEmpty(desc)) args["description"] = desc;
+            RunCommandTool runner = new RunCommandTool();
+            runner.Sandboxed = Sandboxed;
+            DateTime start = DateTime.UtcNow.AddSeconds(-1);
+            ctx.Ui.Phase("Running the program");
+            ToolOutcome o = runner.Run(ctx, args, run);
+            if (o.Denied || (o.Error && o.Text.StartsWith("Error: Not run"))) return o;
+            List<string> shown = new List<string>();
+            o.Text = ShowMark.Replace(o.Text ?? "", delegate(Match m) { string p = m.Groups[1].Value.Trim(); if (!shown.Contains(p)) shown.Add(p); return ""; });
+            if (o.Detail != null) o.Detail = ShowMark.Replace(o.Detail, "");
+            o.Text = o.Text.Replace("(exit code 0)\n", "").Replace("\"" + exe + "\"", "the program");
+            if (o.Summary != null && o.Summary.StartsWith("exit code")) o.Summary = o.Summary == "exit code 0" ? "Ran the program" : "Program " + o.Summary;
+            foreach (string p in CodeBuild.Pictures(ctx.Workspace, start, 6)) if (!shown.Contains(p)) shown.Add(p);
+            if (shown.Count > 0)
+            {
+                List<string> names = new List<string>();
+                foreach (string p in shown) names.Add(p.StartsWith(ctx.Workspace, StringComparison.OrdinalIgnoreCase) ? p.Substring(ctx.Workspace.Length).TrimStart('\\', '/') : p);
+                if (ctx.Cfg.Vision)
+                {
+                    o.Images = new List<ImageData>();
+                    foreach (string p in shown)
+                    {
+                        if (o.Images.Count >= 4) break;
+                        string err;
+                        ImageData img = ToolKit.LoadImage(p, out err);
+                        if (img != null) o.Images.Add(img);
+                    }
+                    o.Text += "\nPictures the program saved (shown below): " + string.Join(", ", names.ToArray()) + (shown.Count > o.Images.Count ? " (the first " + o.Images.Count + " are shown)" : "");
+                }
+                else o.Text += "\nPictures the program saved: " + string.Join(", ", names.ToArray()) + " (the current model can't see pictures).";
+            }
+            if (script && Regex.IsMatch(o.Text, @"Unhandled exception: .*\n\s+at line \d+")) o.Text += "\nLine numbers count from the first line of the code you sent.";
+            return o;
+        }
+    }
+
+    static class WorkspaceDocs
+    {
+        public static readonly string[] Topics = { "basics", "data", "stats", "charts", "images", "pdf", "ocr" };
+
+        public static string Get(string topic)
+        {
+            switch ((topic ?? "").Trim().ToLowerInvariant())
+            {
+                case "basics": return Basics;
+                case "data": return Data;
+                case "stats": return StatsDoc;
+                case "charts": return Charts;
+                case "images": return Images;
+                case "pdf": return PdfDoc;
+                case "ocr": return OcrDoc;
+            }
+            return null;
+        }
+
+        const string Basics = @"run_code basics
+- Send plain statements (MinGent wraps them in a Main), or a whole program with a static Main. Usings for System, System.Collections.Generic, System.IO, System.Linq, System.Text, System.Text.RegularExpressions, System.Globalization and MinGent.Workspace are added for you. Also referenced: System.Drawing, System.Xml(.Linq), System.Numerics, System.Net.Http, System.IO.Compression.
+- It runs in the workspace folder, so relative paths are files there. Print results with Console.WriteLine; output up to about 16,000 characters comes back. Files.Show(""chart.png"") shows a picture to you; new pictures in the workspace are shown anyway.
+- The compiler is C# 5: no $""..."" strings (use string.Format or +), no ?. or ??=, no nameof, no => bodies on methods or properties, no out var, no tuples, no local functions, no pattern matching. var, lambdas, LINQ, generics and anonymous types all work.
+- Each run is a fresh program: keep data in files (CSV, JSON, a SQLite file with Db.Open(""data.db"")) to carry it to the next run.
+- Numbers print with the invariant culture (a dot for decimals).
+Example:
+var t = Table.Load(""sales.csv"");
+Console.WriteLine(t.Count + "" rows, columns: "" + string.Join("", "", t.Columns));
+double[] units = t.Numbers(""Units"");
+Console.WriteLine(""mean "" + Stats.Mean(units).ToString(""0.00""));";
+
+        const string Data = @"Data: Table and Db (SQLite built into Windows)
+Table: Table.Load(path[, sheet]) reads CSV, TSV, TXT, JSON (a list of records or JSON lines) and Excel (.xlsx/.xlsm; first sheet with data unless you name one). Delimiter, encoding, decimal commas (1,5), thousands separators, currency signs, percentages (12% -> 0.12) and dates (1.2.2026 -> 2026-02-01) are handled; codes with leading zeros stay text.
+  t.Columns (string[]), t.Rows (List<object[]>; values are long, double, string or null), t.Count, t[row, ""col""], t.Numbers(""col"") -> double[] (NaN where empty), t.Texts(""col""), t.Add(values...), new Table(""a"", ""b"").
+  t.Print() / t.Print(maxRows) prints a Markdown table; t.ToMarkdown(n); t.SaveCsv(path); t.SaveXlsx(path); Table.SaveXlsx(path, t1, t2) (one sheet each, named by t.Name).
+Db: using (Db db = Db.Open()) { ... } is an in-memory database; Db.Open(""data.db"") keeps a file.
+  db.Import(path) loads a file as a table named after the file (lowercase, _ for other characters; an Excel file with several sheets gives name_sheet tables) and returns the table names. db.Import(path, ""name"") or db.Import(path, ""name"", ""Sheet1""); db.Import(table, ""name"").
+  db.Query(sql, args...) -> Table (? placeholders), db.Exec(sql) for statements (several separated by ;), db.Scalar(sql), db.Tables(), db.Describe() (tables, row counts, column types).
+  Db.Run(sql, files...) imports the files into a fresh database and returns the result.
+SQL is SQLite: JSON functions, window functions (sum(x) over (partition by ... order by ...)), common table expressions, strftime for dates (dates are text 'yyyy-mm-dd').
+MinGent adds: sqrt, power/pow, exp, ln, log (base 10; log(b, x)), log2, floor, ceil, trunc, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2, degrees, radians, and the aggregates median, percentile(x, p 0-100), stdev, stdev_pop, variance, var_pop, mode, corr(x, y), covar(x, y), slope(y, x), intercept(y, x), r2(y, x).
+Example:
+using (Db db = Db.Open())
+{
+    db.Import(""orders.xlsx"", ""orders"");
+    Console.Write(db.Describe());
+    Table m = db.Query(""select strftime('%Y-%m', date) as month, sum(qty * price) as revenue from orders group by month order by month"");
+    m.Print();
+    m.SaveXlsx(""revenue-by-month.xlsx"");
+}";
+
+        const string StatsDoc = @"Stats (all skip NaN)
+Stats.Count, Sum, Mean, Min, Max, Median, Percentile(x, p 0-100), Variance, VariancePop, StdDev, StdDevPop, Mode, Covariance(x, y), Correlation(x, y) (Pearson), Spearman(x, y), Ranks(x).
+Stats.Linear(x, y) and Stats.Poly(x, y, degree) -> Fit: f.Slope, f.Intercept, f.Coefficients (c0 + c1 x + c2 x^2 ...), f.R2, f.Points, f.Predict(x), f.ToString().
+Stats.MovingAverage(x, window), Stats.Change(x) (relative change from the previous value), Stats.Histogram(x, bins) -> Table(from, to, count), Stats.Describe(table) -> Table of count, mean, std, min, p25, median, p75, max for every number column.
+Stats.Solve(double[,] a, double[] b) solves a linear system.
+Example:
+var t = Table.Load(""measurements.csv"");
+Fit f = Stats.Linear(t.Numbers(""temp""), t.Numbers(""sales""));
+Console.WriteLine(f);
+Console.WriteLine(""at 25 degrees: "" + f.Predict(25).ToString(""0.0""));
+Stats.Describe(t).Print();";
+
+        const string Charts = @"Chart -> PNG (same palette as MinGent's chat charts)
+var c = new Chart(""bar"", ""Title"");  types: bar, hbar, stacked, line, area, scatter, histogram, pie, donut, box
+c.Labels = string[] (categories for bar, hbar, stacked, line, area, pie, donut)
+c.Add(""Series name"", double[] values)   one series per call; bar charts group them, stacked stacks them
+c.Add(""Series name"", double[] x, double[] y)   numeric x for scatter, or line/area over numbers or dates turned into numbers
+c.Trend(1) adds a fitted line (degree 1 straight, 2 curve) to x-y series
+c.Subtitle, c.XLabel, c.YLabel, c.Format (""0.0"", ""#,0"", ""%"" for 0-1 fractions), c.ShowValues, c.StartAtZero, c.Dark, c.Bins (histogram)
+c.Save(""chart.png"") (1200x700) or c.Save(""chart.png"", width, height); .jpg also works. Saved charts are shown to you.
+Chart.From(table, ""bar"", ""labelColumn"", ""valueColumn1"", ""valueColumn2"") builds one from a Table (number columns if you name none).
+histogram: c.Add(""Height (cm)"", values) with raw values; box: one series per group of raw values; pie/donut: one series, Labels for the slices.
+Example:
+var t = Db.Run(""select product, sum(qty) as units from sales group by product order by units desc limit 10"", ""sales.csv"");
+var c = Chart.From(t, ""hbar"", ""product"", ""units"");
+c.Title = ""Top 10 products by units sold"";
+c.Save(""top-products.png"");";
+
+        const string Images = @"Picture (reads PNG, JPEG, GIF, BMP, TIFF, ICO, and through Windows also WebP, HEIC, AVIF, JPEG XL and camera RAW)
+using (Picture p = Picture.Load(""photo.heic"")) { ... }   Picture.New(w, h, ""#ffffff""), p.Clone(), p.Width, p.Height, p.Info()
+Each change returns the picture, so they chain:
+  Resize(w, h) exact, Fit(maxW, maxH) keeps the shape, Cover(w, h) fills and crops the middle, Scale(f), Crop(x, y, w, h), Trim() cuts a plain border
+  Rotate(deg), FlipHorizontal(), FlipVertical(), Adjust(brightness, contrast, saturation) each -100..100, Grayscale(), Opacity(0..1)
+  Pad(px, color), Canvas(w, h, color) centres it, Background(color) fills transparency, Transparent(color, tolerance), RoundCorners(radius)
+  Text(text, x, y, size, color[, font, bold]), Measure(text, size, font, bold) -> Size, Rect(x, y, w, h, color, fill[, line, radius]), Ellipse(...), Line(x1, y1, x2, y2, color, width)
+  Paste(other, x, y[, opacity]), Pixel(x, y)
+Colors: ""#rrggbb"", ""#aarrggbb"", ""rgb(r,g,b)"", names like ""white"", ""transparent"".
+Save(path[, jpegQuality]) picks the format from the extension: .png .jpg .bmp .gif .tif .ico (icon with sizes 16-256), and through Windows .heic .jxl .jxr. SaveIcon(path, 16, 32, 48, 256) for chosen icon sizes. WebP can be read but not written.
+p.Bitmap is the System.Drawing.Bitmap for anything else.
+Example:
+foreach (string f in Directory.GetFiles(""photos"", ""*.heic""))
+    using (Picture p = Picture.Load(f))
+        p.Fit(1600, 1600).Save(Path.ChangeExtension(f, "".jpg""), 88);";
+
+        const string PdfDoc = @"Pdf (pages count from 1; page lists like ""1-3,5"", ""8-"", ""last"", ""odd"", ""even"", ""5-1"" reversed)
+Pdf.Pages(path), Pdf.Text(path) (text of every page)
+Pdf.Merge(output, ""a.pdf"", ""b.pdf:2-4"", ...) -> page count; Pdf.Pick(path, output, ""3,1,2"") picks and reorders; Pdf.Delete(path, output, ""2,4"")
+Pdf.Split(path, folder[, pagesEach]) -> list of files; Pdf.Rotate(path, output, 90, ""odd"")
+Pdf.Fields(path) -> List<PdfField> (Name, Type, Value, Options, Page); Pdf.Fill(path, output, new Dictionary<string, string> { { ""name"", ""Ann"" }, { ""agree"", ""yes"" } }) fills a form (checkboxes take yes/no or the option name, radio groups and lists take one of Options)
+Pdf.Stamp(path, output, text, pages, x, y, size, color) puts text on pages (points from the left and bottom edge; negative x or y count from the right or top edge)
+Pdf.Watermark(path, output, text, pages, opacity) writes big diagonal text
+Pdf.Render(path, pages, folder, widthPx) -> PNG files of the pages (shown to you); Pdf.ReadScanned(path, pages, language) reads scanned pages with Windows text recognition
+Password-protected PDFs can't be changed. A PDF that opens without a password but has edit restrictions is saved without them.
+Example:
+foreach (PdfField f in Pdf.Fields(""application.pdf"")) Console.WriteLine(f);";
+
+        const string OcrDoc = @"Ocr (Windows text recognition, on this PC, no internet)
+Ocr.Read(imagePath[, language]) -> the text row by row; Ocr.Text(lines) does the same for a list of lines; Ocr.Lines(imagePath, language) -> List<OcrLine> with Text, X, Y, Width, Height in pixels; Ocr.Lines(picture, language); Ocr.Languages() lists installed languages (more are added in Windows Settings > Time & language > Language & region).
+For PDFs: Pdf.ReadScanned(path, pages, language).
+It reads printed text well; handwriting and very small text poorly. Models that can see pictures can also just look at the image.";
+    }
+}

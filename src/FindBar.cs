@@ -194,6 +194,19 @@ namespace MinGent
             SelectedText = "";
         }
 
+        bool PasteLines()
+        {
+            string clip;
+            try { if (!Clipboard.ContainsText()) return false; clip = Clipboard.GetText(); }
+            catch (Exception) { return false; }
+            if (string.IsNullOrEmpty(clip) || clip.Replace("\r\n", "").IndexOfAny(new[] { '\r', '\n' }) < 0) return false;
+            string fixedText = clip.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+            if (MaxLength > 0 && TextLength - SelectionLength + fixedText.Length > MaxLength) return false;
+            Native.ReplaceSelection(this, fixedText);
+            ScrollToCaret();
+            return true;
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x007B && MenuTheme != null && !IsDisposed)
@@ -206,6 +219,7 @@ namespace MinGent
                 PasteOther();
                 return;
             }
+            if (m.Msg == 0x0302 && !ReadOnly && Multiline && PasteLines()) return;
             bool cue = m.Msg == 0x000F && Multiline && TextLength == 0;
             Rectangle area = cue ? Native.UpdateArea(this) : Rectangle.Empty;
             base.WndProc(ref m);

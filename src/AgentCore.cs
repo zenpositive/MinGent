@@ -195,6 +195,7 @@ namespace MinGent
     class PermissionAsk
     {
         public string Kind = "", Title = "", Detail = "", Reason = "", Key = "", Where = "", Summary = "", Reading = "", Category = "", GuardedFrom = "";
+        public string AllowKey;
         public bool High, Never, EvenInFull;
         public bool AllowRemember = true;
 
@@ -933,12 +934,13 @@ namespace MinGent
                     (ps.Auto && ps.AutoAllows(ask.GuardedFrom) ? ", so Auto checks with you first in case " + ps.Planter + " tried to slip in this request." : ", so make sure " + ps.Planter + " didn't slip in this request.")).Trim();
             lock (ps.AskLock)
             {
+                string allowKey = ask.Key.Length > 0 && !string.IsNullOrEmpty(ask.AllowKey) ? ask.AllowKey : ask.Key;
                 if (ask.Key.Length > 0 && ps.DeniedKeys.Contains(ask.Key)) return false;
-                if (ask.Key.Length > 0 && (ps.AllowedKeys.Contains(ask.Key) || ps.TaskKeys.Contains(ask.Key))) return true;
+                if (allowKey.Length > 0 && (ps.AllowedKeys.Contains(allowKey) || ps.TaskKeys.Contains(allowKey))) return true;
                 if (Ct.IsCancelled) return false;
                 PermissionDecision d = Ui.Ask(ask, Ct);
-                if (d == PermissionDecision.AllowAlways && ask.Key.Length > 0) ps.AllowedKeys.Add(ask.Key);
-                if (d == PermissionDecision.Allow && ask.AllowRemember && ask.Key.Length > 0 && ForTask(ask)) ps.TaskKeys.Add(ask.Key);
+                if (d == PermissionDecision.AllowAlways && allowKey.Length > 0) ps.AllowedKeys.Add(allowKey);
+                if (d == PermissionDecision.Allow && ask.AllowRemember && allowKey.Length > 0 && ForTask(ask)) ps.TaskKeys.Add(allowKey);
                 if (d == PermissionDecision.Deny && ask.Key.Length > 0 && !Ct.IsCancelled) ps.DeniedKeys.Add(ask.Key);
                 return d != PermissionDecision.Deny;
             }
@@ -3712,7 +3714,7 @@ namespace MinGent
             if (browser) sb.Append("  - web pages: open them with browser_navigate and check the result with browser_read").Append(vision ? " or browser_screenshot" : "").Append(";\n");
             if (apps) sb.Append("  - desktop programs: start them with run_command background=true, then try them like a user with app_read").Append(vision ? ", app_screenshot" : "").Append(", app_click, app_type and app_key;\n");
             sb.Append("  - facts and figures in your answer: check them against the sources you read;\n");
-            sb.Append("  - calculations: run them with run_command instead of working them out in your head;\n");
+            sb.Append("  - calculations, statistics and comparisons of numbers: run them with run_code, even for a few numbers, instead of working them out in your head;\n");
             sb.Append("  - documents you made: read them back with read_file and check the content, the order and the numbers;\n");
             sb.Append("  then fix what is wrong and test again.\n");
             sb.Append("- When something fails, read the error, find the cause and change your approach. Don't repeat a call that failed the same way.\n");
@@ -3766,13 +3768,9 @@ namespace MinGent
             if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in MinGent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands MinGent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: MinGent asks the user first.\n");
             sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. MinGent builds the real file, with headings, lists, tables, pictures, math and page breaks. Don't install libraries or programs for documents. Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool, and use a tool the user names.\n");
             string csc = Native.CSharpCompiler();
-            if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language or runtime for one task.\n");
-            else
-            {
-                sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs");
-                if (csc != null) sb.Append(", and C# for heavy number crunching such as generating audio: compile with & \"").Append(csc).Append("\" /nologo /out:name.exe name.cs, then run the exe. That compiler knows only C# 5: no $\"...\" strings, ?., nameof, => on methods or properties, out var, tuples or local functions");
-                sb.Append(".\n");
-            }
+            if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with MinGent's library.\n");
+            if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
+            else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");
             if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): MinGent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
             else if (!cfg.WebAllowed) sb.Append("- Web access is switched off in Settings: there is no web search, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network.\n");
             else sb.Append("- web_fetch reads a YouTube video too: its title, description and transcript. Use it when the user wants to know what a video says.\n");
@@ -3828,7 +3826,7 @@ namespace MinGent
 
             sb.Append("# Style\n");
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
-            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click.\n");
+            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click; show a picture or chart you made with ![title](full path) on its own line.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
             if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and MinGent draws it in the chat.\n");
             sb.Append("- Don't paste whole files you wrote; the user can open them.\n");

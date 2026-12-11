@@ -648,9 +648,19 @@ namespace MinGent
             sb.Append('\n');
         }
 
-        static void Xlsx(ZipArchive zip, StringBuilder sb, Budget b, CancelToken ct)
+        class XlsxBook
         {
-            List<string> shared = new List<string>();
+            public List<string> Shared = new List<string>();
+            public List<bool> DateStyle = new List<bool>();
+            public List<int> PercentStyle = new List<int>();
+            public bool Date1904;
+            public List<KeyValuePair<string, string>> Sheets = new List<KeyValuePair<string, string>>();
+        }
+
+        static XlsxBook OpenBook(ZipArchive zip, Budget b)
+        {
+            XlsxBook book = new XlsxBook();
+            List<string> shared = book.Shared;
             byte[] ss = Entry(zip, "xl/sharedStrings.xml", b);
             if (ss != null)
             {
@@ -676,8 +686,8 @@ namespace MinGent
                     }
                 }
             }
-            List<bool> dateStyle = new List<bool>();
-            List<int> percentStyle = new List<int>();
+            List<bool> dateStyle = book.DateStyle;
+            List<int> percentStyle = book.PercentStyle;
             XmlDocument st = Load(Entry(zip, "xl/styles.xml", b));
             if (st != null)
             {
@@ -713,23 +723,52 @@ namespace MinGent
             if (wb == null) throw new InvalidDataException("no workbook part");
             bool date1904 = false;
             foreach (XmlNode n in wb.GetElementsByTagName("*")) if (n.LocalName == "workbookPr") date1904 = (Attr(n, "date1904") ?? "") == "1" || (Attr(n, "date1904") ?? "").ToLowerInvariant() == "true";
+            book.Date1904 = date1904;
             Dictionary<string, string> rels = Rels(zip, "xl/workbook.xml", b, null);
             foreach (XmlNode n in wb.GetElementsByTagName("*"))
             {
                 if (n.LocalName != "sheet") continue;
-                if (ct != null && ct.IsCancelled) return;
-                string name = Attr(n, "name") ?? "Sheet";
                 string rid = null;
                 foreach (XmlAttribute a in n.Attributes) if (a.LocalName == "id" && a.NamespaceURI.Contains("relationships")) rid = a.Value;
                 string target;
                 if (rid == null || !rels.TryGetValue(rid, out target)) continue;
-                byte[] data = Entry(zip, target, b);
+                book.Sheets.Add(new KeyValuePair<string, string>(Attr(n, "name") ?? "Sheet", target));
+            }
+            return book;
+        }
+
+        static void Xlsx(ZipArchive zip, StringBuilder sb, Budget b, CancelToken ct)
+        {
+            XlsxBook book = OpenBook(zip, b);
+            foreach (KeyValuePair<string, string> sh in book.Sheets)
+            {
+                if (ct != null && ct.IsCancelled) return;
+                byte[] data = Entry(zip, sh.Value, b);
                 if (data == null) continue;
-                sb.Append("## Sheet: ").Append(name).Append('\n');
-                Sheet(data, shared, dateStyle, percentStyle, date1904, sb);
+                sb.Append("## Sheet: ").Append(sh.Key).Append('\n');
+                Sheet(data, book.Shared, book.DateStyle, book.PercentStyle, book.Date1904, sb);
                 sb.Append('\n');
                 if (sb.Length > MaxChars) return;
             }
+        }
+
+        public static List<KeyValuePair<string, List<List<string>>>> XlsxSheets(string path, int maxRows)
+        {
+            List<KeyValuePair<string, List<List<string>>>> all = new List<KeyValuePair<string, List<List<string>>>>();
+            using (ZipArchive zip = ZipFile.OpenRead(path))
+            {
+                Budget b = new Budget();
+                XlsxBook book = OpenBook(zip, b);
+                foreach (KeyValuePair<string, string> sh in book.Sheets)
+                {
+                    byte[] data = Entry(zip, sh.Value, b);
+                    if (data == null) continue;
+                    int seen;
+                    List<List<string>> kinds;
+                    all.Add(new KeyValuePair<string, List<List<string>>>(sh.Key, SheetRows(data, book.Shared, book.DateStyle, book.PercentStyle, book.Date1904, maxRows, 16384, out seen, out kinds)));
+                }
+            }
+            return all;
         }
 
         static bool LooksDate(string code)
@@ -749,10 +788,24 @@ namespace MinGent
 
         static void Sheet(byte[] data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, StringBuilder sb)
         {
-            const int MaxCols = 60, MaxRows = 5000;
+            const int MaxRows = 5000;
+            int rowsSeen;
+            List<List<string>> kinds;
+            List<List<string>> rows = SheetRows(data, shared, dateStyle, percentStyle, date1904, MaxRows, 60, out rowsSeen, out kinds);
+            if (rows.Count == 0) { sb.Append("(empty)\n"); return; }
+            int lastCol = rows[0].Count - 1;
+            Table(rows, sb);
+            if (rowsSeen > rows.Count) sb.Append("(").Append(rowsSeen - rows.Count).Append(" more rows not shown)\n");
+            string holds = Holds(kinds, lastCol);
+            if (holds != null) sb.Append(holds).Append('\n');
+        }
+
+
+        static List<List<string>> SheetRows(byte[] data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, int MaxRows, int MaxCols, out int rowsSeen, out List<List<string>> kinds)
+        {
             List<List<string>> rows = new List<List<string>>();
-            List<List<string>> kinds = new List<List<string>>();
-            int rowsSeen = 0;
+            kinds = new List<List<string>>();
+            rowsSeen = 0;
             using (MemoryStream ms = new MemoryStream(data))
             using (XmlReader r = XmlReader.Create(ms, Safe()))
             {
@@ -822,7 +875,6 @@ namespace MinGent
                     }
                 }
             }
-            if (rows.Count == 0) { sb.Append("(empty)\n"); return; }
             int lastCol = 0;
             foreach (List<string> rw in rows) for (int i = rw.Count - 1; i >= 0; i--) if (rw[i].Length > 0) { lastCol = Math.Max(lastCol, i); break; }
             foreach (List<string> rw in rows)
@@ -830,10 +882,7 @@ namespace MinGent
                 while (rw.Count <= lastCol) rw.Add("");
                 if (rw.Count > lastCol + 1) rw.RemoveRange(lastCol + 1, rw.Count - lastCol - 1);
             }
-            Table(rows, sb);
-            if (rowsSeen > rows.Count) sb.Append("(").Append(rowsSeen - rows.Count).Append(" more rows not shown)\n");
-            string holds = Holds(kinds, lastCol);
-            if (holds != null) sb.Append(holds).Append('\n');
+            return rows;
         }
 
         static string CellKind(string type, string val, int style, List<bool> dateStyle, List<int> percentStyle)

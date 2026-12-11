@@ -122,6 +122,7 @@ namespace MinGent
             todo.Visible = false;
             todo.Toggled += delegate { PerformLayout(); };
             chat.LinkClicked += OpenChatLink;
+            MdRenderer.ResolvePicture = ChatPicture;
             chat.SuggestionClicked += delegate (string text) { UseStarter(text); };
             chat.FontsChanged += delegate (float size) { settings.ChatFontSize = size; };
             chat.TypeAhead += delegate (char c) { composer.FocusInput(); composer.Box.SelectedText = c.ToString(); };
@@ -1778,6 +1779,21 @@ namespace MinGent
             return false;
         }
 
+        string ChatPicture(string url)
+        {
+            string u = (url ?? "").Trim();
+            if (u.Length == 0 || u.StartsWith("#", StringComparison.Ordinal)) return null;
+            if (!u.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && System.Text.RegularExpressions.Regex.IsMatch(u, @"^[a-z][a-z0-9+-]+:(?!\d)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)) return null;
+            try
+            {
+                bool def;
+                string line;
+                string full = LinkTarget(u, WorkFolder(out def), out line);
+                return full != null && File.Exists(full) ? full : null;
+            }
+            catch (Exception) { return null; }
+        }
+
         void OpenChatLink(string url)
         {
             string u = (url ?? "").Trim();
@@ -2860,6 +2876,10 @@ namespace MinGent
                 case "list_directory": case "find_files": return "folder";
                 case "search_text": return "search";
                 case "run_command": case "command_status": return "terminal";
+                case "run_code": return "code";
+                case "query_data": return "chart";
+                case "pdf": return "pdf";
+                case "image": return "image";
                 case "web_search": return "search";
                 case "web_fetch": return "globe";
                 case "todo_write": return "checklist";

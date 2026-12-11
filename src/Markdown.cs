@@ -2,20 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace MinGent
 {
-    enum MdKind { Para, Heading, Code, Quote, Item, Rule, Table, Math }
+    enum MdKind { Para, Heading, Code, Quote, Item, Rule, Table, Math, Picture }
 
     class MdRun
     {
         public string Text = "";
         public int Style;
         public string Link;
-        public const int Bold = 1, Italic = 2, Code = 4, Strike = 8, Math = 16, Display = 32;
+        public const int Bold = 1, Italic = 2, Code = 4, Strike = 8, Math = 16, Display = 32, Picture = 64;
         public MdRun(string t, int style, string link) { Text = t; Style = style; Link = link; }
     }
 
@@ -394,6 +396,11 @@ namespace MinGent
             MdBlock b = new MdBlock();
             b.Kind = MdKind.Para;
             b.Runs = Inline(para.ToString());
+            bool pictures = false, other = false;
+            foreach (MdRun r in b.Runs)
+                if ((r.Style & MdRun.Picture) != 0 && r.Link != null) pictures = true;
+                else if (r.Text.Trim().Length > 0) other = true;
+            if (pictures && !other) b.Kind = MdKind.Picture;
             blocks.Add(b);
             para.Length = 0;
         }
@@ -415,6 +422,16 @@ namespace MinGent
             }
             while (j > start && ".,;:!?*_".IndexOf(s[j - 1]) >= 0) j--;
             return j - start >= 3 ? j - i : 0;
+        }
+
+        static string PictureName(string url)
+        {
+            string u = (url ?? "").Replace('\\', '/').TrimEnd('/');
+            int q = u.IndexOfAny(new[] { '?', '#' });
+            if (q > 0) u = u.Substring(0, q);
+            int slash = u.LastIndexOf('/');
+            string name = slash >= 0 ? u.Substring(slash + 1) : u;
+            return name.Length > 0 ? name : "picture";
         }
 
         public static string Destination(string raw)
@@ -500,9 +517,15 @@ namespace MinGent
                         {
                             string label = s.Substring(i + 1, close - i - 1);
                             string url = Destination(s.Substring(close + 2, paren - close - 2));
+                            bool picture = i > 0 && s[i - 1] == '!' && cur.Length > 0 && cur[cur.Length - 1] == '!';
+                            if (picture)
+                            {
+                                cur.Length--;
+                                if (label.Trim().Length == 0) label = PictureName(url);
+                            }
                             flush(style, null);
                             List<MdRun> inner = depth < 4 ? Inline(label, depth + 1) : new List<MdRun>(new MdRun[] { new MdRun(label, 0, null) });
-                            foreach (MdRun r in inner) { r.Link = url; r.Style |= style; runs.Add(r); }
+                            foreach (MdRun r in inner) { r.Link = url; r.Style |= style | (picture ? MdRun.Picture : 0); runs.Add(r); }
                             i = paren + 1;
                             continue;
                         }
@@ -707,7 +730,7 @@ namespace MinGent
         public bool NoSelect;
         public MBox Box;
         public int Base;
-        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KHeaderBand = 9, KMath = 10, KBar = 11, KSeg = 12, KDot = 13;
+        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KHeaderBand = 9, KMath = 10, KBar = 11, KSeg = 12, KDot = 13, KPicture = 14;
         public const int RFore = 0, RDim = 1, RLink = 2, RCodeFore = 3, RAccent = 4, RError = 5, RAdded = 6, RRemoved = 7, RSyntax = 100;
     }
 
@@ -819,10 +842,50 @@ namespace MinGent
                     case MdKind.Math:
                         y = MathBlock(g, b, width, y, f, th, L, dim ? DrawOp.RDim : DrawOp.RFore);
                         break;
+                    case MdKind.Picture:
+                        y = Pictures(g, b, width, y, f, L, dim);
+                        break;
                 }
             }
             L.Height = y;
             return L;
+        }
+
+        public static Func<string, string> ResolvePicture;
+
+        static int Pictures(Graphics g, MdBlock b, int width, int y, ChatFonts f, MdLayout L, bool dim)
+        {
+            int gap = UI.S(8), maxH = UI.S(460);
+            bool first = true;
+            int k = 0;
+            while (k < b.Runs.Count)
+            {
+                MdRun r = b.Runs[k];
+                if ((r.Style & MdRun.Picture) == 0 || r.Link == null) { k++; continue; }
+                List<MdRun> group = new List<MdRun>();
+                string url = r.Link;
+                while (k < b.Runs.Count && b.Runs[k].Link == url) { group.Add(b.Runs[k]); k++; }
+                string full = ResolvePicture != null ? ResolvePicture(url) : null;
+                Size size = full != null ? ChatPictures.Measure(full) : Size.Empty;
+                if (!first) y += gap;
+                first = false;
+                if (size.IsEmpty)
+                {
+                    y = Flow(g, group, 0, width, y, f, L.Ops, null, dim ? DrawOp.RDim : DrawOp.RFore, 3);
+                    continue;
+                }
+                double scale = Math.Min(1.0, Math.Min((double)width / size.Width, (double)maxH / size.Height));
+                int w = Math.Max(1, (int)Math.Round(size.Width * scale)), h = Math.Max(1, (int)Math.Round(size.Height * scale));
+                DrawOp op = new DrawOp();
+                op.Kind = DrawOp.KPicture;
+                op.R = new Rectangle(0, y, w, h);
+                op.Link = url;
+                op.Text = full;
+                op.NoSelect = true;
+                L.Ops.Add(op);
+                y += h;
+            }
+            return y;
         }
 
         static int Flow(Graphics g, List<MdRun> runs, int x0, int width, int y, ChatFonts f, List<DrawOp> ops, Font forced, int role, byte brk0)
@@ -1678,6 +1741,26 @@ namespace MinGent
                             if (op.Tag == 1) Glyphs.Draw("check", g, r, th.Accent);
                             break;
                         }
+                    case DrawOp.KPicture:
+                        {
+                            Image pic = ChatPictures.Get(op.Text, r.Size);
+                            SmoothingMode was = g.SmoothingMode;
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            using (GraphicsPath clipPath = Glyphs.RoundF(new RectangleF(r.X, r.Y, r.Width, r.Height), UI.S(6)))
+                            {
+                                if (pic != null) using (TextureBrush tb = new TextureBrush(pic, WrapMode.Clamp))
+                                {
+                                    tb.TranslateTransform(r.X, r.Y);
+                                    g.FillPath(tb, clipPath);
+                                }
+                                else using (SolidBrush b = new SolidBrush(SpanBack(th))) g.FillPath(b, clipPath);
+                            }
+                            using (GraphicsPath outline = Glyphs.RoundF(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), UI.S(6)))
+                            using (Pen pen = new Pen(op.Link == hoverLink ? th.ChromeDim : th.Border))
+                                g.DrawPath(pen, outline);
+                            g.SmoothingMode = was;
+                            break;
+                        }
                 }
             }
         }
@@ -1690,6 +1773,110 @@ namespace MinGent
                 if ((op.Link != null || op.Kind == DrawOp.KCopy) && op.R.Contains(p)) return op;
             }
             return null;
+        }
+    }
+    static class ChatPictures
+    {
+        sealed class Entry
+        {
+            public DateTime Written;
+            public long Length;
+            public Size Size;
+            public Bitmap Full, Shown;
+            public int Used;
+        }
+
+        static readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        static int clock;
+        const long MaxBytes = 80L * 1024 * 1024;
+
+        static Entry Find(string path)
+        {
+            FileInfo fi;
+            try { fi = new FileInfo(path); if (!fi.Exists || fi.Length == 0 || fi.Length > MaxBytes) return null; }
+            catch (Exception) { return null; }
+            Entry e;
+            if (cache.TryGetValue(path, out e) && e.Written == fi.LastWriteTimeUtc && e.Length == fi.Length) { e.Used = ++clock; return e; }
+            if (e != null) Drop(path, e);
+            Bitmap bmp = Load(path);
+            if (bmp == null) return null;
+            e = new Entry { Written = fi.LastWriteTimeUtc, Length = fi.Length, Size = bmp.Size, Full = bmp, Used = ++clock };
+            cache[path] = e;
+            Trim();
+            return e;
+        }
+
+        static Bitmap Load(string path)
+        {
+            try
+            {
+                using (MinGent.Workspace.Picture p = MinGent.Workspace.Picture.FromBytes(File.ReadAllBytes(path), Path.GetExtension(path)))
+                {
+                    Bitmap b = p.Bitmap;
+                    int side = Math.Max(b.Width, b.Height);
+                    double scale = side > 2400 ? 2400.0 / side : 1;
+                    Bitmap copy = new Bitmap(Math.Max(1, (int)(b.Width * scale)), Math.Max(1, (int)(b.Height * scale)), PixelFormat.Format32bppPArgb);
+                    using (Graphics g = Graphics.FromImage(copy))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(b, 0, 0, copy.Width, copy.Height);
+                    }
+                    if (scale < 1) copy.Tag = new Size(b.Width, b.Height);
+                    return copy;
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        static void Drop(string path, Entry e)
+        {
+            cache.Remove(path);
+            if (e.Shown != null && e.Shown != e.Full) e.Shown.Dispose();
+            if (e.Full != null) e.Full.Dispose();
+        }
+
+        static void Trim()
+        {
+            while (cache.Count > 24)
+            {
+                string oldest = null;
+                int at = int.MaxValue;
+                foreach (KeyValuePair<string, Entry> kv in cache) if (kv.Value.Used < at) { at = kv.Value.Used; oldest = kv.Key; }
+                if (oldest == null) break;
+                Drop(oldest, cache[oldest]);
+            }
+        }
+
+        public static Size Measure(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !ToolKit.IsImagePath(path)) return Size.Empty;
+            Entry e = Find(path);
+            if (e == null) return Size.Empty;
+            return e.Full.Tag is Size ? (Size)e.Full.Tag : e.Size;
+        }
+
+        public static Image Get(string path, Size want)
+        {
+            Entry e = string.IsNullOrEmpty(path) ? null : Find(path);
+            if (e == null || want.Width < 1 || want.Height < 1) return null;
+            if (e.Shown != null && e.Shown.Size == want) return e.Shown;
+            if (e.Shown != null && e.Shown != e.Full) e.Shown.Dispose();
+            if (want == e.Full.Size) { e.Shown = e.Full; return e.Shown; }
+            Bitmap shown = new Bitmap(want.Width, want.Height, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(shown))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(e.Full, new Rectangle(0, 0, want.Width, want.Height), 0, 0, e.Full.Width, e.Full.Height, GraphicsUnit.Pixel, ia);
+                }
+            }
+            e.Shown = shown;
+            return shown;
         }
     }
 }

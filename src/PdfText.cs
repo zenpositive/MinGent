@@ -383,6 +383,7 @@ namespace MinGent
         readonly Dictionary<int, object> objs = new Dictionary<int, object>();
         readonly Dictionary<int, int> where = new Dictionary<int, int>();
         readonly HashSet<int> packed = new HashSet<int>();
+        readonly Dictionary<int, int> gens = new Dictionary<int, int>();
         readonly List<KeyValuePair<int, Dictionary<string, object>>> tails = new List<KeyValuePair<int, Dictionary<string, object>>>();
         public readonly Dictionary<string, object> Trailer = new Dictionary<string, object>();
         public PdfCrypt Crypt;
@@ -465,6 +466,7 @@ namespace MinGent
                 }
                 objs[num] = o;
                 where[num] = k + 1;
+                gens[num] = gen;
                 i = Math.Max(i, next - 1);
             }
         }
@@ -564,6 +566,18 @@ namespace MinGent
                     packed.Add(num);
                 }
             }
+        }
+
+        public bool Packed(int num) { return packed.Contains(num); }
+
+        public int Gen(int num) { int g; return gens.TryGetValue(num, out g) && !packed.Contains(num) ? g : 0; }
+
+        public byte[] Raw(PdfStream s)
+        {
+            byte[] data = new byte[s.Length];
+            Buffer.BlockCopy(D, s.Start, data, 0, s.Length);
+            if (Crypt != null && Name(s.Dict, "Type") != "XRef") data = Crypt.Decrypt(data, s.Num, s.Gen, true);
+            return data;
         }
 
         public object Resolve(object o)
