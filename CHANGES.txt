@@ -1,6 +1,39 @@
 MinGent - what changed
 ======================
 
+Version 1.13.0
+- The agent works with data, PDFs and pictures and writes and runs its own
+  programs, with nothing installed:
+  - Tables: CSV, TSV, Excel and JSON files load into a database the agent
+    queries with SQL, with statistics built in (median, percentiles,
+    standard deviation, correlation, trend lines). Numbers and dates
+    written the Finnish, European or US way are read correctly. Charts are
+    saved as PNG pictures.
+  - PDFs: reading a PDF gives models that can see pictures the pages
+    themselves, so drawings, charts and scans are read too. Scanned pages
+    are read with Windows text recognition, row by row, so a label and its
+    value stay together. A new pdf tool merges, splits, picks, rotates,
+    stamps and watermarks PDFs and fills in forms.
+  - Pictures: a new image tool resizes, crops, converts, adjusts and writes
+    on pictures, makes .ico icons, reports size and transparency, and reads
+    the text in a picture. WebP, HEIC, AVIF, JPEG XL and camera RAW open
+    through Windows, and HEIC can be saved.
+  - Programs: run_code builds a C# program with Windows' own compiler and
+    runs it in its own process, with MinGent's data, PDF, picture and chart
+    library available. Compile errors point at the line, with hints for
+    what Windows' C# 5 compiler doesn't know, and a crash names the line
+    it happened on. In Ask mode the card shows the program, and Allow for
+    this chat covers the agent's later programs in that chat; a program
+    that starts other programs, calls Windows directly, changes the
+    registry or deletes files always asks.
+- Pictures and charts in the agent's answers are shown in the chat. Click
+  one to open it.
+- The line of steps counts programs and data queries ("ran 3 programs").
+- Text pasted into the message box keeps its line breaks when it comes from
+  a program that ends lines the Unix way.
+- Building a copy of MinGent no longer waits while a copy in another folder
+  is running.
+
 Version 1.12.0
 - The agent researches, plans and checks its work more thoroughly:
   - For anything that changes (versions, prices, who runs what, rules), it

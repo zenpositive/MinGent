@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.12.0. Report problems at
+This is version 1.13.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -526,6 +526,29 @@ Made for local models
   strict user / assistant turns (Mistral Small 3.2, Ministral 3) work after
   tool results, and tool output too dense for the context is cut to fit using
   the server's own token count.
+
+Data, PDFs, pictures and programs
+- Nothing gets installed for any of this: it uses parts of Windows and
+  MinGent's own code.
+- Tables: the agent loads CSV, TSV, Excel and JSON files into a database and
+  answers with SQL. Statistics are built in (median, percentiles, standard
+  deviation, correlation, trend lines), and it reads numbers and dates
+  written the Finnish, European or US way. Charts are saved as PNG pictures.
+- PDFs: it looks at pages as pictures when the model can see pictures, so it
+  can read drawings, charts and scans, and it reads scanned pages with
+  Windows text recognition. It merges, splits, picks, rotates, stamps and
+  watermarks PDFs and fills in their forms.
+- Pictures: it resizes, crops, converts, adjusts and writes on pictures,
+  makes .ico icons and reads the text in them. Through Windows it opens
+  WebP, HEIC, AVIF, JPEG XL and camera RAW files and saves HEIC.
+- Programs: for calculations and bigger jobs the agent writes a short C#
+  program. MinGent builds it with the C# compiler that is part of Windows
+  and runs it in its own process with a time limit. In Ask mode it asks
+  first and shows the program; Allow for this chat covers the agent's later
+  programs in that chat. A program that starts other programs, calls
+  Windows directly, changes the registry or deletes files always asks.
+- Pictures and charts the agent makes show up in its answer; click one to
+  open it.
 
 Helpers
 - For bigger jobs the agent can hand a focused task to a helper: an "explorer"
@@ -1338,7 +1361,10 @@ SECURITY / ATTACK SURFACE
 
 REQUIREMENTS
 ------------
-Windows 10 or Windows 11 (they include .NET Framework 4.8).
+Windows 10 or Windows 11 (they include .NET Framework 4.8). PDF pages as
+pictures, text recognition and the WebP, HEIC and AVIF formats use parts of
+Windows 10 and 11 that the build finds on its own; on a PC without them,
+MinGent builds without those features.
 For the browser: Microsoft Edge WebView2 Runtime (included in Windows 11 and
 current Windows 10; free download from Microsoft otherwise).
 For the agent: the built-in engine (a graphics card with enough memory for the
