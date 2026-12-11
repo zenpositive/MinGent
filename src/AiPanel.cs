@@ -131,6 +131,7 @@ namespace MinGent
             chat.EditCancelled += QueuedEditCancelled;
             chat.QueueEditRequested += EditQueued;
             chat.QueueRemoveRequested += RemoveQueued;
+            chat.QueueSendNowRequested += SendQueuedNow;
             chat.DeleteRequested += delegate (ChatItem it) { DeleteTurn(it); };
             chat.RetryRequested += delegate (ChatItem it) { RetryAnswer(it); };
             chat.EditEnded += delegate { composer.FocusInput(); };
@@ -1952,7 +1953,7 @@ namespace MinGent
             bool behind = false;
             foreach (ChatItem u in queued)
             {
-                string note = compacting ? ChatView.QueueCompacting : !running ? ChatView.QueueHeld : behind ? ChatView.QueueBehind : ChatView.QueueRunning;
+                string note = compacting ? ChatView.QueueCompacting : !running ? ChatView.QueueHeld : behind ? ChatView.QueueBehind : u.Summary == ChatView.QueueSending ? ChatView.QueueSending : ChatView.QueueRunning;
                 if (u == ed) behind = true;
                 if (u.Summary == note) continue;
                 u.Summary = note;
@@ -1997,6 +1998,24 @@ namespace MinGent
             if (u.InboxId > 0) session.HoldMessage(u.InboxId, false);
             Later(UpdateQueueNotes);
             if (!running) Later(FlushHeld);
+        }
+
+        void SendQueuedNow(ChatItem u)
+        {
+            if (u == null || !queued.Contains(u) || !running || compacting || QueuedEdit() != null) return;
+            if (u.InboxId <= 0 || !session.Undelivered(u.InboxId))
+            {
+                CheckInbox();
+                return;
+            }
+            session.SendNow();
+            foreach (ChatItem q in queued)
+            {
+                if (q.Summary != ChatView.QueueRunning && !string.IsNullOrEmpty(q.Summary)) continue;
+                q.Summary = ChatView.QueueSending;
+                chat.InvalidateItem(q);
+                if (q == u) break;
+            }
         }
 
         void RemoveQueued(ChatItem u)
@@ -2266,6 +2285,7 @@ namespace MinGent
                     cfg.SideBySide = settings.AiSideBySide;
                     AppHighlight.NewTask();
                     cfg.Sandbox = settings.AiSandbox && Sandbox.Supported;
+                    cfg.ConsoleFree = settings.AiConsoleFree;
                     cfg.OtherApps = appsOk && settings.AiOtherApps;
                     cfg.RestrictedApps = appsOk && settings.AiRestrictedApps;
                     AppControl.Unlocked = cfg.RestrictedApps;
@@ -2282,6 +2302,7 @@ namespace MinGent
                     List<AgentTool> tools = AgentToolbox.Create(settings.AiWeb, browserOk, cfg.Vision, cfg.ContextTokens, memoryOn, appsOk, helpersOk, Helpers.Parallel(cfg));
                     AgentToolbox.UseSandbox(tools, cfg.Sandbox);
                     if (cfg.OtherApps) AgentToolbox.UseOtherApps(tools);
+                    foreach (AgentTool at in tools) { BrowserConsoleTool bc = at as BrowserConsoleTool; if (bc != null) bc.Free = cfg.ConsoleFree; }
                     bool helperTools = false;
                     foreach (AgentTool at in tools) if (at.Name == "delegate") helperTools = true;
                     sess.AutoReview = helperTools && settings.AiAutoReview;
@@ -2731,7 +2752,7 @@ namespace MinGent
             EndThinking();
             if (curThinking != null && string.IsNullOrEmpty(curThinking.Text) && !string.IsNullOrEmpty(m.Reasoning)) { curThinking.Text = m.Reasoning; chat.Changed(curThinking); }
             string text = m.Text ?? "";
-            bool whole = m.ToolCalls == null || m.ToolCalls.Count == 0;
+            bool whole = (m.ToolCalls == null || m.ToolCalls.Count == 0) && !m.Cut;
             if (curActivity != null && running) curActivity.Note = whole || ChatView.Substantial(text) ? null : StatusWords.Note(text);
             if (curAssistant != null && curAssistant.Streaming)
             {
@@ -5051,12 +5072,17 @@ namespace MinGent
             }
         }
 
+        double micShown;
+
         public void UpdateMicTimer()
         {
             bool on = micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0));
             if (on && !micTimer.Enabled) micTimer.Start();
             else if (!on && micTimer.Enabled) micTimer.Stop();
-            if (micVisible) Invalidate(Rectangle.Inflate(MicRect, UI.S(6), UI.S(6)));
+            double target = micState == 1 && MicLevel != null ? Math.Max(0, Math.Min(1, MicLevel())) : 0;
+            micShown += (target - micShown) * (target > micShown ? 0.55 : 0.2);
+            if (micShown < 0.01) micShown = 0;
+            if (micVisible) Invalidate(Rectangle.Inflate(MicRect, UI.S(2), UI.S(2)));
         }
 
         Rectangle MicRect { get { if (!micVisible) return Rectangle.Empty; Rectangle sr = SendRect; return new Rectangle(sr.Left - UI.S(4) - sr.Width, sr.Y, sr.Width, sr.Height); } }
@@ -5674,15 +5700,15 @@ namespace MinGent
             SmoothingMode sm = g.SmoothingMode;
             if (micState == 1)
             {
-                double lv = MicLevel != null ? Math.Max(0, Math.Min(1, MicLevel())) : 0;
-                int grow = (int)Math.Round(lv * UI.S(5));
-                if (grow > 0)
-                {
-                    Rectangle halo = Rectangle.Inflate(r, grow, grow);
-                    Glyphs.FillRound(g, Theme.Blend(th.Accent, th.InputBack, 0.7), halo, halo.Height / 2);
-                }
+                float room = UI.S(4);
+                RectangleF core = new RectangleF(r.X + room, r.Y + room, r.Width - room * 2, r.Height - room * 2);
+                float pulse = (float)(micShown * room);
+                RectangleF halo = RectangleF.Inflate(core, pulse, pulse);
                 Color fill = hoverMic ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.12) : th.Accent;
-                Glyphs.FillRound(g, fill, r, r.Height / 2);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                if (pulse > 0.05f) using (SolidBrush b = new SolidBrush(Theme.Blend(th.Accent, th.InputBack, 0.6))) g.FillEllipse(b, halo);
+                using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, core);
+                g.SmoothingMode = sm;
                 Glyphs.Draw("mic", g, r, contrast);
                 return;
             }

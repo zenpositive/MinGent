@@ -4768,6 +4768,7 @@ namespace MinGent
 
     class BrowserConsoleTool : BrowserTool
     {
+        public bool Free;
         public override string Name { get { return "browser_console"; } }
         public override string Description
         {
@@ -4776,7 +4777,8 @@ namespace MinGent
                 return "Read the console of the page open in the browser (errors, warnings and logs), or run JavaScript in the page like in the developer tools, to look into it and debug it: " +
                        "variables, app state, storage, element details, or calling the page's own functions to test them. The value of the last expression comes back, and await works. " +
                        "Keep it efficient: check several things in one call, and return only the values you need. What the page says, read with browser_read. " +
-                       "Never use it to click, type, press keys, scroll, submit forms, navigate or open windows: the other browser tools do that, and MinGent refuses such code. " +
+                       (Free ? "It can also click, type, submit and navigate when code is the better way to do a job, such as many steps at once; the other browser tools do those one step at a time and show the user each one. "
+                             : "Never use it to click, type, press keys, scroll, submit forms, navigate or open windows: the other browser tools do that, and MinGent refuses such code. ") +
                        "On a website, code runs as the signed-in user; if the user asks you to run some there, tell them that.";
             }
         }
@@ -4834,7 +4836,7 @@ namespace MinGent
             string url = ctx.Browser.CurrentUrl ?? "";
             bool website = !BrowserPane.ThisPc(url);
             string captcha = website ? CaptchaRefusal(ctx, code) : null;
-            string no = captcha ?? ConsoleCheck.Refusal(code, website);
+            string no = captcha ?? (ctx.Cfg.ConsoleFree ? null : ConsoleCheck.Refusal(code, website));
             if (no != null)
             {
                 ctx.Browser.ConsoleRefused(code, no, captcha == null);
@@ -4925,18 +4927,23 @@ namespace MinGent
     class AskUserTool : AgentTool
     {
         public override string Name { get { return "ask_user"; } }
-        public override string Description { get { return "Ask the user a question and wait for the answer, then carry on with the task. Use it when you need a decision only the user can make, or when the user has to do something first (for example sign in to a site in the browser pane): ask them to do it and offer an option such as \"Done\". Give up to 4 short options when the answer is a choice; the user can also type a different answer. Don't use it to ask permission for tool calls (the app asks for those), and don't ask about things the user already told you."; } }
+        public override string Description { get { return "Ask the user up to 4 questions and wait for the answers, then carry on with the task. Use it when you need a decision only the user can make, when a costly piece of work could go in clearly different directions, or when the user has to do something first (for example sign in to a site in the browser pane): ask them to do it and offer an option such as \"Done\". Give 2 to 4 short options when the answer is a choice, put the one you recommend first and end its label with \" (Recommended)\"; the user can also type a different answer. Several questions are shown one after another and the answers come back together. Don't use it to ask permission for tool calls (the app asks for those), and don't ask about things the user already told you."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
-                Dictionary<string, object> opts = Json.O("type", "array", "items", Json.O("type", "string"), "description", "Up to 4 short answers the user can pick from");
-                return Obj("question", P("string", "The question, short and specific"), true,
-                           "options", opts, false,
-                           "details", P("string", "Context the user needs to answer, in one or two sentences"), false);
+                Dictionary<string, object> opts = Json.O("type", "array", "items", Json.O("type", "string"), "description", "2 to 4 short answers the user can pick from, the recommended one first");
+                Dictionary<string, object> one = Json.O("type", "object",
+                    "properties", Json.O("question", P("string", "The question, short and specific"), "options", opts, "details", P("string", "Context the user needs to answer, in one or two sentences")),
+                    "required", Json.A("question"));
+                Dictionary<string, object> many = Json.O("type", "array", "items", one, "description", "Up to 4 questions, asked one after another. Use this instead of question when you have more than one");
+                return Obj("question", P("string", "The question, short and specific"), false,
+                           "options", Json.O("type", "array", "items", Json.O("type", "string"), "description", "2 to 4 short answers the user can pick from, the recommended one first"), false,
+                           "details", P("string", "Context the user needs to answer, in one or two sentences"), false,
+                           "questions", many, false);
             }
         }
-        public override string Label(Dictionary<string, object> a) { return "Question for you"; }
+        public override string Label(Dictionary<string, object> a) { return Asked(a).Count > 1 ? "Questions for you" : "Question for you"; }
 
         public static List<string> Options(object raw)
         {
@@ -4970,40 +4977,77 @@ namespace MinGent
             return res;
         }
 
+        static List<UserQuestion> Asked(Dictionary<string, object> a)
+        {
+            List<UserQuestion> res = new List<UserQuestion>();
+            string question = (S(a, "question") ?? "").Trim();
+            if (question.Length > 0) res.Add(Make(question, a != null && a.ContainsKey("options") ? a["options"] : null, S(a, "details")));
+            List<object> many = a != null && a.ContainsKey("questions") ? a["questions"] as List<object> : null;
+            if (many != null)
+                foreach (object o in many)
+                {
+                    if (res.Count >= 4) break;
+                    string t = (Json.Str(o, "question") ?? Json.Str(o, "text") ?? Json.Str(o, "prompt") ?? (o as string) ?? "").Trim();
+                    if (t.Length == 0) continue;
+                    bool dup = false;
+                    foreach (UserQuestion x in res) if (string.Equals(x.Title, t, StringComparison.Ordinal)) dup = true;
+                    if (dup) continue;
+                    object raw = Json.Get(o, "options");
+                    if (raw == null && res.Count == 0 && a.ContainsKey("options")) raw = a["options"];
+                    res.Add(Make(t, raw, Json.Str(o, "details") ?? (res.Count == 0 ? S(a, "details") : null)));
+                }
+            return res;
+        }
+
+        static UserQuestion Make(string question, object rawOpts, string details)
+        {
+            UserQuestion q = new UserQuestion();
+            q.Title = question.Length > 600 ? question.Substring(0, 600).TrimEnd() + "..." : question;
+            details = (details ?? "").Trim();
+            q.Detail = details.Length > 1500 ? details.Substring(0, 1500).TrimEnd() + "..." : details;
+            q.Options.AddRange(Options(rawOpts));
+            return q;
+        }
+
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             if (ctx.Session.IsHelper) return ToolOutcome.Fail("helpers can't ask the user anything. Put the open question in your report instead.");
-            string question = (S(a, "question") ?? "").Trim();
-            object rawOpts = a != null && a.ContainsKey("options") ? a["options"] : null;
-            List<object> many = a != null && a.ContainsKey("questions") ? a["questions"] as List<object> : null;
-            if (question.Length == 0 && many != null && many.Count > 0)
+            List<UserQuestion> qs = Asked(a);
+            if (qs.Count == 0) return ToolOutcome.Fail("question is required: write the question you want the user to answer");
+            StringBuilder said = new StringBuilder();
+            List<string> shown = new List<string>();
+            bool stop = false;
+            for (int i = 0; i < qs.Count; i++)
             {
-                question = (Json.Str(many[0], "question") ?? Json.Str(many[0], "text") ?? (many[0] as string) ?? "").Trim();
-                if (rawOpts == null) rawOpts = Json.Get(many[0], "options");
+                UserQuestion q = qs[i];
+                q.Number = i + 1;
+                q.Of = qs.Count;
+                ctx.Ui.Phase(q.Of > 1 ? "Waiting for your answer (" + q.Number + " of " + q.Of + ")" : "Waiting for your answer");
+                UserAnswer ans = ctx.Ui.AskUser(q, ctx.Ct);
+                if (ans == null || ans.Cancelled || ctx.Ct.IsCancelled)
+                {
+                    if (i == 0)
+                    {
+                        ToolOutcome none = ToolOutcome.Fail("the user did not answer");
+                        none.Denied = true;
+                        return none;
+                    }
+                    said.Append("\n\nThe user did not answer the rest.");
+                    break;
+                }
+                string answer = ans.Choice >= 0 && ans.Choice < q.Options.Count ? q.Options[ans.Choice] : (ans.Text ?? "").Trim();
+                if (qs.Count == 1) said.Append("The user answered: ").Append(answer);
+                else said.Append(i > 0 ? "\n" : "").Append(i + 1).Append(". ").Append(q.Title).Append("\n   Answer: ").Append(answer);
+                shown.Add(answer.Replace('\n', ' '));
+                if (StopWords.Says(answer)) { stop = true; break; }
             }
-            if (question.Length == 0) return ToolOutcome.Fail("question is required: write the question you want the user to answer");
-            UserQuestion q = new UserQuestion();
-            q.Title = question.Length > 600 ? question.Substring(0, 600).TrimEnd() + "..." : question;
-            string details = (S(a, "details") ?? "").Trim();
-            q.Detail = details.Length > 1500 ? details.Substring(0, 1500).TrimEnd() + "..." : details;
-            q.Options.AddRange(Options(rawOpts));
-            ctx.Ui.Phase("Waiting for your answer");
-            UserAnswer ans = ctx.Ui.AskUser(q, ctx.Ct);
-            if (ans == null || ans.Cancelled || ctx.Ct.IsCancelled)
-            {
-                ToolOutcome stop = ToolOutcome.Fail("the user did not answer");
-                stop.Denied = true;
-                return stop;
-            }
-            string answer = ans.Choice >= 0 && ans.Choice < q.Options.Count ? q.Options[ans.Choice] : (ans.Text ?? "").Trim();
-            string shown = answer.Replace('\n', ' ');
-            string said = "The user answered: " + answer;
-            if (StopWords.Says(answer))
+            if (stop)
             {
                 string stopped = ctx.Session.StopWork();
-                said += "\n\n" + AgentSession.StopNote + (stopped.Length > 0 ? "\n\n" + stopped : "");
+                said.Append("\n\n").Append(AgentSession.StopNote).Append(stopped.Length > 0 ? "\n\n" + stopped : "");
             }
-            return ToolOutcome.Ok(said, shown.Length > 120 ? shown.Substring(0, 120) + "..." : shown);
+            string sum = string.Join("; ", shown.ToArray());
+            return ToolOutcome.Ok(said.ToString(), sum.Length > 120 ? sum.Substring(0, 120) + "..." : sum);
         }
     }
 

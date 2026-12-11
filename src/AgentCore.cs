@@ -227,6 +227,7 @@ namespace MinGent
         public bool PlanApproval;
         public readonly List<string> Options = new List<string>();
         public bool Wait, FreeText = true;
+        public int Number, Of;
         public Func<bool> DoneWhen;
     }
 
@@ -888,7 +889,7 @@ namespace MinGent
         public bool BrowserAllowed = true;
         public bool TryCaptchas;
         public bool SideBySide;
-        public bool Sandbox, OtherApps, RestrictedApps;
+        public bool Sandbox, OtherApps, RestrictedApps, ConsoleFree;
         public string CustomInstructions = "";
         public string GuidePath, Skills, SkillsFolder, MemoryOff;
         public int RunId;
@@ -901,7 +902,7 @@ namespace MinGent
         public IAgentUi Ui;
         public IEditorBridge Editor;
         public IBrowserBridge Browser;
-        public CancelToken Ct;
+        public CancelToken Ct, RunCt;
         public ToolCall Call;
         public RunChangeLog Changes;
         public int TabsOpened;
@@ -953,7 +954,7 @@ namespace MinGent
         public ToolContext CopyFor(ToolCall call)
         {
             ToolContext c = new ToolContext();
-            c.Cfg = Cfg; c.Session = Session; c.Ui = Ui; c.Editor = Editor; c.Browser = Browser; c.Ct = Ct; c.Changes = Changes;
+            c.Cfg = Cfg; c.Session = Session; c.Ui = Ui; c.Editor = Editor; c.Browser = Browser; c.Ct = Ct; c.RunCt = RunCt; c.Changes = Changes;
             c.Call = call;
             return c;
         }
@@ -1619,6 +1620,70 @@ namespace MinGent
 
         public bool MessageWaiting { get { lock (inboxGate) return inbox.Count > 0 && !inbox[0].Held; } }
 
+        public const string CutNote = "(interrupted: the user sent a new message)";
+        const string NotRunCut = "Not run: the user sent a new message first.";
+        const string NotAnsweredCut = "Not run: the user sent a new message instead of answering.";
+        const string CutTool = "The user sent a new message while this was running, and MinGent stopped the step there. If the tool was still working, it may have done only part of its work: check what it did before you rely on it.";
+
+        CancelToken stepCt, stepRun;
+        Action stepLink;
+        DateTime cutAt = DateTime.MaxValue;
+
+        public bool SendNow()
+        {
+            lock (inboxGate)
+            {
+                if (inbox.Count == 0 || inbox[0].Held || stepCt == null || stepCt.IsCancelled) return false;
+                cutAt = DateTime.UtcNow;
+                stepCt.Cancel();
+                return true;
+            }
+        }
+
+        CancelToken NextStep(CancelToken ct)
+        {
+            CancelToken s = new CancelToken();
+            Action link = s.Cancel;
+            lock (inboxGate)
+            {
+                if (stepLink != null) stepRun.Unregister(stepLink);
+                stepCt = s;
+                stepRun = ct;
+                stepLink = link;
+                cutAt = DateTime.MaxValue;
+            }
+            ct.Register(link);
+            return s;
+        }
+
+        void EndSteps()
+        {
+            lock (inboxGate)
+            {
+                if (stepLink != null) stepRun.Unregister(stepLink);
+                stepCt = null;
+                stepRun = null;
+                stepLink = null;
+            }
+        }
+
+        bool CutBy(DateTime t) { lock (inboxGate) return cutAt <= t; }
+
+        void Interrupted(LlmResult r, IAgentUi ui)
+        {
+            string said = (r.Text ?? "").Trim().Length > 0 ? r.Text + "\n\n" + CutNote : "";
+            if (said.Length > 0)
+            {
+                Msg kept = new Msg("assistant", said);
+                kept.Cut = true;
+                History.Add(kept);
+            }
+            Msg shown = new Msg("assistant", said);
+            shown.Reasoning = (r.Reasoning ?? "").Length > 0 ? r.Reasoning : null;
+            shown.Cut = true;
+            ui.AssistantDone(shown);
+        }
+
         readonly object jobGate = new object();
         readonly List<HelperJob> jobs = new List<HelperJob>();
 
@@ -1951,6 +2016,7 @@ namespace MinGent
             try { Steps(userMsg, cfg, tools, ui, ed, br, ct, changes, systemPrompt); }
             finally
             {
+                EndSteps();
                 if (!IsHelper)
                 {
                     DeliverHelpers();
@@ -1988,7 +2054,7 @@ namespace MinGent
             if (byName.ContainsKey("edit_file") && byName.ContainsKey("write_file") && byName.ContainsKey("delete_file"))
                 foreach (AgentTool t in AgentToolbox.Hidden()) if (!byName.ContainsKey(t.Name)) byName[t.Name] = t;
             ToolContext tc = new ToolContext();
-            tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Ct = ct; tc.Changes = changes;
+            tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Ct = ct; tc.RunCt = ct; tc.Changes = changes;
             RunCoach coach = new RunCoach();
             int besideInbox = inboxDelivered;
             coach.Helper = IsHelper;
@@ -2009,6 +2075,8 @@ namespace MinGent
             for (int step = 0; StepLimit <= 0 || step < StepLimit; step++)
             {
                 if (ct.IsCancelled) return;
+                CancelToken sct = NextStep(ct);
+                tc.Ct = sct;
                 if (!IsHelper)
                 {
                     if (!finalTurn) DeliverInbox(false);
@@ -2065,7 +2133,7 @@ namespace MinGent
                 sink.Tools = byName;
                 sink.Owner = this;
                 DateTime asked = DateTime.UtcNow;
-                LlmResult r = cfg.Backend.Stream(req, sink, ct);
+                LlmResult r = cfg.Backend.Stream(req, sink, sct);
                 if (r.Error == null && !r.Cancelled) pace.Add(r, sink.First, asked, DateTime.UtcNow, CharsPerToken);
                 if (r.InputTokens > 0)
                 {
@@ -2073,6 +2141,13 @@ namespace MinGent
                     int chars = CharsOf(req);
                     if (chars > 2000) CharsPerToken = Math.Max(1.5, Math.Min(6, chars / (double)r.InputTokens));
                     ui.Usage(r.InputTokens + r.OutputTokens, cfg.ContextTokens);
+                }
+                if (sct.IsCancelled && !ct.IsCancelled && (r.Cancelled || r.Error != null))
+                {
+                    Interrupted(r, ui);
+                    finalTurn = false;
+                    dropToolsOnFinal = false;
+                    continue;
                 }
                 if (r.Cancelled || ct.IsCancelled)
                 {
@@ -2107,7 +2182,7 @@ namespace MinGent
                         int wait = retries == 1 ? 2000 : retries == 2 ? 5000 : retries == 3 ? 12000 : 25000;
                         if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
                         ui.Phase((r.ParseFailure ? "The server could not read the model's reply" : r.Interrupted ? "The reply was cut off" : "The server is busy") + " - retrying in " + (wait / 1000) + " s");
-                        if (!ct.Sleep(wait)) return;
+                        if (!sct.Sleep(wait) && ct.IsCancelled) return;
                         step--;
                         continue;
                     }
@@ -2261,6 +2336,7 @@ namespace MinGent
                             History.Add(rv);
                             continue;
                         }
+                        if (sct.IsCancelled && !ct.IsCancelled) continue;
                     }
                     if (r.Truncated && r.Text.Trim().Length == 0 && r.Reasoning.Length > 0 && !IsHelper)
                         ui.Notice("The model used up its output limit while thinking and gave no answer. Choose a lower thinking level, then send your message again.", 2);
@@ -2282,9 +2358,9 @@ namespace MinGent
                         if (more != null && early == null) early = more;
                         else if (more != null) foreach (KeyValuePair<ToolCall, ToolOutcome> kv in more) early[kv.Key] = kv.Value;
                     }
-                    if (ct.IsCancelled && (early == null || !early.ContainsKey(call)))
+                    if ((ct.IsCancelled || sct.IsCancelled) && (early == null || !early.ContainsKey(call)))
                     {
-                        History.Add(Msg.ToolResult(call, "Not run: the user stopped the assistant.", true, null));
+                        History.Add(Msg.ToolResult(call, ct.IsCancelled ? "Not run: the user stopped the assistant." : NotRunCut, true, null));
                         continue;
                     }
                     bool added = false, ended = false;
@@ -2308,9 +2384,9 @@ namespace MinGent
                             }
                             else
                             {
-                                if (ct.IsCancelled && outcome.Denied)
+                                if ((ct.IsCancelled || sct.IsCancelled) && outcome.Denied)
                                 {
-                                    outcome = ToolOutcome.Fail("Not run: the user stopped the assistant.");
+                                    outcome = ToolOutcome.Fail(ct.IsCancelled ? "Not run: the user stopped the assistant." : NotAnsweredCut);
                                     outcome.Summary = "stopped";
                                 }
                                 if (side is AppTool || Learns.Contains(side.Name)) Perms.Learn(outcome.Text);
@@ -2372,14 +2448,24 @@ namespace MinGent
                                 tc.AppSeen = null;
                                 tc.Browser = !IsHelper && HelperHoldsBrowser ? null : br;
                                 ui.ToolStart(call, Named(tool, tool.Label(call.Args)));
-                                try { outcome = RunTool(tool, tc, call.Args, ui, ct); }
+                                try { outcome = RunTool(tool, tc, call.Args, ui, sct); }
                                 catch (Exception ex) { outcome = ToolOutcome.Fail(call.Name + " crashed: " + ex.Message); }
+                                DateTime finished = DateTime.UtcNow;
                                 tc.Browser = br;
                                 ran = true;
                                 if (ct.IsCancelled && outcome != null && outcome.Denied)
                                 {
                                     outcome = ToolOutcome.Fail("Not run: the user stopped the assistant.");
                                     outcome.Summary = "stopped";
+                                }
+                                else if (outcome != null && sct.IsCancelled && CutBy(finished))
+                                {
+                                    if (outcome.Denied)
+                                    {
+                                        outcome = ToolOutcome.Fail(NotAnsweredCut);
+                                        outcome.Summary = "stopped";
+                                    }
+                                    else if (!outcome.Background) outcome.AddNote(CutTool);
                                 }
                                 if (tool is AppTool || Learns.Contains(tool.Name)) Perms.Learn(outcome.Text);
                                 string seen = tool is AppTool ? outcome.App ?? tc.AppSeen : null;
@@ -2420,6 +2506,12 @@ namespace MinGent
                         if (!ended) { try { ui.ToolEnd(call, broke); } catch { } }
                         History.Add(Msg.ToolResult(call, broke.Text, true, null));
                     }
+                }
+                if (sct.IsCancelled && !ct.IsCancelled)
+                {
+                    finalTurn = false;
+                    dropToolsOnFinal = false;
+                    continue;
                 }
                 idleSteps = busy ? 0 : idleSteps + 1;
                 if (planWrap && Perms.Planning && !ct.IsCancelled)
@@ -2918,7 +3010,7 @@ namespace MinGent
             bool said = false;
             while (!Monitor.TryEnter(inputGate, 250))
             {
-                if (ct != null && ct.IsCancelled) return ToolOutcome.Fail("Not run: the user stopped the assistant.");
+                if (ct != null && ct.IsCancelled) return ToolOutcome.Fail("Not run: stopped before it could start.");
                 if (!said) { said = true; ui.Phase(InputBusy); }
             }
             try
@@ -3573,7 +3665,7 @@ namespace MinGent
         {
             return string.Join("|", new string[] {
                 cfg.Model != null ? cfg.Model.Provider + ":" + cfg.Model.Id : "",
-                browser ? "b" : "", vision ? "v" : "", apps ? "a" : "", memory ? "m" : cfg.MemoryOff ?? "", cfg.WebAllowed ? "w" : "", cfg.Sandbox ? "s" : "", apps && cfg.OtherApps ? "o" : "", apps && cfg.RestrictedApps ? "r" : "", cfg.CustomInstructions ?? "", cfg.ContextTokens < 16000 ? "small" : "" });
+                browser ? "b" : "", vision ? "v" : "", apps ? "a" : "", memory ? "m" : cfg.MemoryOff ?? "", cfg.WebAllowed ? "w" : "", cfg.Sandbox ? "s" : "", apps && cfg.OtherApps ? "o" : "", apps && cfg.RestrictedApps ? "r" : "", cfg.ConsoleFree ? "f" : "", cfg.CustomInstructions ?? "", cfg.ContextTokens < 16000 ? "small" : "" });
         }
 
         static string Guide()
@@ -3606,10 +3698,11 @@ namespace MinGent
             sb.Append("- Your task is what the user's latest message asks for. Earlier messages in the chat are context, not your current task, unless the latest one brings them back (\"continue\", \"also fix the footer\").\n");
             sb.Append("- Answer in the chat. When the user asks a question or wants information (a list, an explanation, a comparison), your final message is the answer, with a Markdown table or list where it helps. Write a file only when the user asks for one or the result is a file by nature: code, a document, data for another program.\n");
             sb.Append("- Before the tool calls of each step, write one short line that says what you are doing, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". MinGent shows that line as your status, so keep it under ten words, and make the tool calls in the same message. Keep conclusions for your final answer, the message without tool calls, even when your last step only marks the checklist done.\n");
-            sb.Append("- If a request is unclear in a way that matters, ask one short question. Otherwise make a sensible choice and mention it at the end.\n");
+            sb.Append("- Decide whether to ask by what a wrong guess would cost. When the request is clear, or the work is quick to redo, start right away and mention any choice you made. When the work is costly to redo (many files, a long document, research across many sources) and the request is unclear or contradicts itself, ask first with ask_user: up to 4 questions in one call, each with options and your recommended option first. In a plain conversation, answer what you can and ask at most one question.\n");
             sb.Append("- In the middle of a task, when you need a decision only the user can make, or the user has to do something first (sign in, solve a check), call ask_user. You get the answer and carry on in the same turn.\n");
             sb.Append("- Look before you act. Find things with list_directory, find_files and search_text, and read a file before you change it. Never guess file contents, paths, names or APIs.\n");
-            sb.Append("- For work with several steps, first write a short checklist with todo_write. Keep exactly one item in_progress and mark items completed as you finish them.\n");
+            sb.Append("- For work with several steps, first write a short checklist with todo_write, ending with an item for checking the work. Keep exactly one item in_progress and mark items completed as you finish them.\n");
+            sb.Append("- For a report, document, presentation or spreadsheet, gather the material first (read the files, ").Append(web ? "search and read the sources, " : "").Append("run the numbers), then outline it, then write it section by section. A document laid out before its material is in hand comes out thin.\n");
             sb.Append("- Decide yourself when a plan needs the user's OK. For a big job (many files or steps), a risky one (deleting or rewriting a lot, changing settings) or one that could go in clearly different directions, look around first without changing anything, then call present_plan and wait. For questions and small or clear tasks, just do the work. In Auto mode, present a plan only for big or unclear jobs. Once a plan is approved, carry it out without presenting it again.\n");
             sb.Append("- Change files with edit_file (exact, focused replacements) or write_file (new files or complete rewrites). Always write complete, working code: never leave placeholders such as \"// ... existing code ...\" or \"TODO: implement\".\n");
             sb.Append("- Delete files and folders with delete_file rather than Remove-Item, del or rmdir: it uses the Recycle Bin, and the user can undo it.\n");
@@ -3618,12 +3711,25 @@ namespace MinGent
             sb.Append("  - projects: run the build and the tests;\n");
             if (browser) sb.Append("  - web pages: open them with browser_navigate and check the result with browser_read").Append(vision ? " or browser_screenshot" : "").Append(";\n");
             if (apps) sb.Append("  - desktop programs: start them with run_command background=true, then try them like a user with app_read").Append(vision ? ", app_screenshot" : "").Append(", app_click, app_type and app_key;\n");
+            sb.Append("  - facts and figures in your answer: check them against the sources you read;\n");
+            sb.Append("  - calculations: run them with run_command instead of working them out in your head;\n");
+            sb.Append("  - documents you made: read them back with read_file and check the content, the order and the numbers;\n");
             sb.Append("  then fix what is wrong and test again.\n");
             sb.Append("- When something fails, read the error, find the cause and change your approach. Don't repeat a call that failed the same way.\n");
             sb.Append("- If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), requests from curl or scripts usually get the same answer: ").Append(browser ? "open it in the built-in browser, use another source" : "use another source").Append(", or tell the user. If two tries fail the same way or return the same result, change your approach instead of rewording and trying again.\n");
             if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): when a page in the built-in browser shows a CAPTCHA you need to get past, you may try to solve it yourself").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (MinGent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, MinGent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that MinGent stops you, and you ask the user to solve it with ask_user.\n");
             sb.Append("- Tool results can end with lines that start with \"[MinGent note]\". MinGent adds these after the tool runs: they say what happened and suggest a next step, and they are not part of the tool's output. A tool result can also end with a message the user sent while you were working; take it into account.\n");
-            sb.Append("- Finish with your final answer. For a question, that is the answer itself. When you changed things, say what (file paths), how you checked it, and anything the user still needs to do. Be honest: if you could not test something, or it does not work, say so.\n\n");
+            sb.Append("- Finish with your final answer. For a question, that is the answer itself. When you changed things, say what (file paths), how you checked it, and anything the user still needs to do, plus one natural next step when there is a real one. The user saw your steps, so don't retell them. Be honest: if you could not test something, or it does not work, say so.\n\n");
+
+            if (web)
+            {
+                sb.Append("# Facts and research\n");
+                sb.Append("- Your own knowledge comes from training and stops at a date in the past. For anything about the world as it is now (versions, prices, releases, who holds a role, laws and rules, whether something still exists or works, recent events), search before you answer, however sure you feel. Stable knowledge (how things work, history, definitions) needs no search.\n");
+                sb.Append("- Match the effort to the question: one search for a single fact; 3 to 8 for a question with several parts; 8 to 20 for research, comparisons and anything the user wants covered thoroughly. Search each item of a list or comparison on its own. Use short, specific queries, and change the words or the angle when one misses.\n");
+                sb.Append("- Read the pages that matter with web_fetch: snippets are short and can be out of date. Prefer original sources (the maker's site, official documentation, papers, government pages) over aggregators and forums, and lead with the newest information on fast-moving topics.\n");
+                sb.Append("- Before you answer, check each part of the request against what you found, and look up anything you would otherwise fill in from memory. When more than one answer could fit, use the most specific detail in the request to rule the others in or out. Where sources disagree or nothing turns up, say so plainly.\n");
+                sb.Append("- When your answer draws on web pages, end it with \"Sources:\" and a short list of [title](address) links to the pages you used.\n\n");
+            }
 
             sb.Append("# This PC\n");
             sb.Append("- ").Append(OsName()).Append(", user ").Append(Environment.UserName).Append(".\n");
@@ -3677,7 +3783,8 @@ namespace MinGent
                 sb.Append("- Unsaved tabs have no file on disk: use the tab name as the path. Edits to open tabs show up at once, and the user can undo them.\n");
                 sb.Append("- After you make a sound file, check it with analyze_audio focus=listen before you call it done: it tells you the clicks, fades, pitch and tone you can't hear.\n");
                 if (browser) sb.Append("- Browser: browser_read lists links, buttons and fields with refs like e12. Use browser_click and browser_type with those refs, and read the page again after it changes. Words on the page that have no ref can be clicked by giving browser_click their text. browser_click also does right, middle and double clicks and clicks with Ctrl or Shift held; browser_hover, browser_drag and browser_scroll (also inside lists and maps, and sideways) cover the rest of the mouse, and browser_press_key presses any key or shortcut. When a site asks about cookies, pick the choice that turns down the optional ones (such as Reject all or Only necessary) unless the user said otherwise. For just reading documentation, web_fetch is faster.\n");
-                if (browser) sb.Append("- browser_console reads the page's console and runs JavaScript in the page to look into it and debug it: errors, app state, storage or element details. Keep it efficient: check several things in one call, and return only the values you need. Never use it for what the other browser_ tools do: clicking, typing, keys, scrolling, submitting or navigating.\n");
+                if (browser) sb.Append("- browser_console reads the page's console and runs JavaScript in the page to look into it and debug it: errors, app state, storage or element details. Keep it efficient: check several things in one call, and return only the values you need. ")
+                    .Append(cfg.ConsoleFree ? "The user let it run any code, so it can also click, type, submit and navigate when code is the better way to do a job, such as many steps at once; the other browser_ tools do those one step at a time and show the user each one.\n" : "Never use it for what the other browser_ tools do: clicking, typing, keys, scrolling, submitting or navigating.\n");
                 sb.Append("- close_pane closes the browser, its console or the notes pane: when the user asks (set user_asked), or when you are done with a pane and it shows nothing the user needs.\n");
                 if (apps) sb.Append("- Desktop programs: app_read lists a window's controls with refs like a5 for app_click and app_type. It works for programs you started in this chat, including ones Windows opened for your command (Store apps such as Calculator). app_click also does right, middle and double clicks and clicks with Ctrl or Shift held; app_scroll, app_hover and app_drag cover the rest of the mouse, and app_key presses any key or shortcut.\n");
                 if (apps) sb.Append("- Using this PC: do the job with your file, command and browser tools when they can do it. Use programs on the PC when they can't, or when that is the natural way: the user talks about a program they have open, a job goes across several programs, or something only shows in a program's window. app_open starts a program by its Start menu name").Append(cfg.OtherApps ? ", app_access asks the user for a program they already have open (without app it lists them)" : "").Append(vision ? ", and screen_look shows the whole screen with the programs you may use" : "").Append(". Ask for what the job needs before you start on it, and say why. Many programs reopen the user's documents or tabs when they start, as Notepad does: unless the job is about those, make a new document or tab for your work (often Ctrl+N) and leave the user's as they are.").Append(cfg.OtherApps ? "" : " Programs the user already has open are off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools; tell them when a job needs one.")
@@ -3720,6 +3827,7 @@ namespace MinGent
             sb.Append("- If the user denies a permission, don't try to reach the same result another way; explain what you needed instead.\n\n");
 
             sb.Append("# Style\n");
+            sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
             sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
             if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and MinGent draws it in the chat.\n");

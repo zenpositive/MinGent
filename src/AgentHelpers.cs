@@ -289,7 +289,7 @@ namespace MinGent
             Label = DelegateTool.Title(call != null ? call.Args : null);
             Browser = browser;
             ui = ctx.Ui;
-            outer = ctx.Ct;
+            outer = ctx.RunCt ?? ctx.Ct;
             relay = delegate { Ct.Cancel(); };
             outer.Register(relay);
         }
@@ -304,6 +304,7 @@ namespace MinGent
         {
             ToolContext jc = ctx.CopyFor(Call);
             jc.Ct = Ct;
+            jc.RunCt = Ct;
             HelperUi hu = new HelperUi(ctx.Ui, Call);
             Thread t = new Thread(delegate ()
             {
@@ -437,6 +438,7 @@ namespace MinGent
             h.AutoSave = c.AutoSave;
             h.OpenFiles = c.OpenFiles;
             h.WebAllowed = c.WebAllowed;
+            h.ConsoleFree = c.ConsoleFree;
             h.BrowserAllowed = browser;
             h.CustomInstructions = "";
             h.RunId = c.RunId;
@@ -497,8 +499,8 @@ namespace MinGent
             if (away && ctx.Session.DetachUnder(job, 3)) return job.Started();
             while (!job.Wait(150))
             {
-                if (ctx.Ct.IsCancelled) { job.Wait(5000); break; }
-                if (ctx.Session.MessageWaiting && job.TryDetach())
+                if (ctx.Ct.IsCancelled && (ctx.RunCt == null || ctx.RunCt.IsCancelled)) { job.Wait(5000); break; }
+                if ((ctx.Session.MessageWaiting || ctx.Ct.IsCancelled) && job.TryDetach())
                 {
                     ctx.Session.Detach(job);
                     return job.Waiting();
@@ -810,6 +812,7 @@ namespace MinGent
                 sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and MinGent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
                   .Append("Judge a desktop program by reading its code, or run the parts that work without a window.\n");
             }
+            if (cfg.WebAllowed && !Net.Offline) sb.Append("- Your own knowledge stops at your training date: for anything about the world as it is now, search and read the pages with web_fetch instead of trusting memory. Check each part of the task against what you found, and give the addresses of the pages you used in your report.\n");
             sb.Append("- When something fails, find out why; don't repeat a call that failed the same way.\n");
             sb.Append("- If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), requests from curl or scripts usually get the same answer: use another source, or say in your report that it is blocked. If two tries fail the same way, change your approach.\n");
             sb.Append("- Tool results can end with lines that start with \"[MinGent note]\". MinGent adds these after the tool runs: they say what happened and suggest a next step.\n\n");

@@ -31,7 +31,7 @@ namespace MinGent
         public string AiAutoAllow = PermissionCategory.BalancedList;
         public string AiAutoLevel, AiAutoOwn;
         public bool AiCaptcha;
-        public bool AiSandbox;
+        public bool AiSandbox, AiConsoleFree;
         public bool AiOtherApps = true;
         public bool AiRestrictedApps;
         public bool AiWebGuard = true;
@@ -59,6 +59,7 @@ namespace MinGent
         public int EngineContext;
         public string EngineKv = "q8_0";
         public bool OfferEngineUpdates;
+        public bool UpdateCheck = true;
         public bool BrowserVisible;
         public int BrowserWidth = 560;
         public int BrowserConsoleHeight;
@@ -157,6 +158,7 @@ namespace MinGent
                         case "aiAutoOwn": s.AiAutoOwn = v; break;
                         case "aiCaptcha": s.AiCaptcha = v == "1"; break;
                         case "aiSandbox": s.AiSandbox = v == "1"; break;
+                        case "aiConsoleFree": s.AiConsoleFree = v == "1"; break;
                         case "aiOpenApps": s.AiOtherApps = v == "1"; break;
                         case "aiRestrictedApps": s.AiRestrictedApps = v == "1"; break;
                         case "aiWebGuard": s.AiWebGuard = v != "0"; break;
@@ -198,6 +200,7 @@ namespace MinGent
                         case "engineContext": if (int.TryParse(v, out iv) && (iv == 0 || (iv >= 2048 && iv <= 4194304))) s.EngineContext = iv; break;
                         case "engineKv": if (v == "f16" || v == "q8_0" || v == "q4_0") s.EngineKv = v; break;
                         case "engineUpdates": s.OfferEngineUpdates = v == "1"; break;
+                        case "updateCheck": s.UpdateCheck = v != "0"; break;
                         case "browserVisible": s.BrowserVisible = v == "1"; break;
                         case "modelsFolder": s.ModelsFolder = Program.FromStored(v); break;
                         case "modelsOld": s.ModelsOldFolders = StoredList(v, false); break;
@@ -276,6 +279,7 @@ namespace MinGent
                 if (AutoOwnList != null) w("aiAutoOwn", string.Join(",", AutoOwnList.ToArray()));
                 w("aiCaptcha", AiCaptcha ? "1" : "0");
                 w("aiSandbox", AiSandbox ? "1" : "0");
+                w("aiConsoleFree", AiConsoleFree ? "1" : "0");
                 w("aiOpenApps", AiOtherApps ? "1" : "0");
                 w("aiRestrictedApps", AiRestrictedApps ? "1" : "0");
                 w("aiWebGuard", AiWebGuard ? "1" : "0");
@@ -315,6 +319,7 @@ namespace MinGent
                 w("engineContext", EngineContext.ToString(CultureInfo.InvariantCulture));
                 w("engineKv", EngineKv);
                 w("engineUpdates", OfferEngineUpdates ? "1" : "0");
+                w("updateCheck", UpdateCheck ? "1" : "0");
                 w("browserVisible", BrowserVisible ? "1" : "0");
                 if (ModelsFolder.Length > 0) w("modelsFolder", Program.ToStored(ModelsFolder));
                 if (ModelsOldFolders.Length > 0) w("modelsOld", StoredList(ModelsOldFolders, true));
@@ -459,6 +464,73 @@ namespace MinGent
 
         string updateTo;
         bool closedForGood;
+        string appUpdate;
+        DateTime nextUpdateCheck = DateTime.MaxValue;
+        volatile bool updateChecking;
+        readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
+
+        void StartUpdateChecks()
+        {
+            nextUpdateCheck = DateTime.UtcNow.AddSeconds(8);
+            updateTimer.Interval = 4000;
+            updateTimer.Tick += delegate { if (DateTime.UtcNow >= nextUpdateCheck) CheckForUpdate(); };
+            updateTimer.Start();
+            RefreshUpdateRow();
+        }
+
+        void CheckForUpdate()
+        {
+            nextUpdateCheck = DateTime.UtcNow.AddHours(12);
+            if (!settings.UpdateCheck || Net.Offline || updateChecking || appUpdate != null) return;
+            updateChecking = true;
+            System.Threading.Thread t = new System.Threading.Thread(delegate ()
+            {
+                UpdateOffer offer = null;
+                string err;
+                try { err = Updater.Check(null, out offer); }
+                catch (Exception ex) { err = ex.Message; }
+                updateChecking = false;
+                if (err != null || offer == null || offer.Problem != null) return;
+                string version = offer.Version;
+                try { BeginInvoke(new Action(delegate { appUpdate = version; RefreshUpdateRow(); })); } catch { }
+            });
+            t.IsBackground = true;
+            t.Name = "MinGent update check";
+            t.Start();
+        }
+
+        void OnEngineUpdates()
+        {
+            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(RefreshUpdateRow)); } catch { }
+        }
+
+        void RefreshUpdateRow()
+        {
+            if (sidebar == null || sidebar.IsDisposed) return;
+            if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update available", "MinGent " + ReleaseVersion.Display(appUpdate)); return; }
+            Engine e = Engine.Instance;
+            EngineRelease newer = EngineUpdates.Available;
+            if (e.Installed && newer != null && Engine.TagNumber(newer.Tag) > Engine.TagNumber(Engine.BuildTag)) { sidebar.SetUpdate("Update the engine", "llama.cpp " + newer.Version); return; }
+            if (e.Installed && e.OlderThanTested) { sidebar.SetUpdate("Update the engine", "llama.cpp " + Engine.BuildVersion); return; }
+            sidebar.SetUpdate(null, null);
+        }
+
+        void UpdateClicked()
+        {
+            if (appUpdate == null) { ShowModelLibrary(); return; }
+            UpdateFlow.Run(this, theme, delegate (string version) { InstallUpdate(version); });
+        }
+
+        void InstallUpdate(string version)
+        {
+            updateTo = version;
+            Close();
+            if (!closedForGood)
+            {
+                updateTo = null;
+                Alert.Show(this, theme, "MinGent stayed open, so MinGent " + version + " was not installed. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
 
         public MainForm(string[] args, bool primary)
         {
@@ -559,6 +631,8 @@ namespace MinGent
             sidebar.RenameClicked += RenameChat;
             sidebar.SettingsClicked += delegate { ShowSettings(); };
             sidebar.LibraryClicked += delegate { ShowModelLibrary(); };
+            sidebar.UpdateClicked += delegate { UpdateClicked(); };
+            EngineUpdates.Changed += OnEngineUpdates;
             sidebar.CollapseClicked += delegate { ToggleSidebar(); };
 
             if (!settings.AgentVisible) settings.NotesVisible = true;
@@ -2116,13 +2190,7 @@ namespace MinGent
             if (reset) { ResetSettings(); return; }
             if (updateVersion != null)
             {
-                updateTo = updateVersion;
-                Close();
-                if (!closedForGood)
-                {
-                    updateTo = null;
-                    Alert.Show(this, theme, "MinGent stayed open, so MinGent " + updateVersion + " was not installed. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                InstallUpdate(updateVersion);
                 return;
             }
             if (!saved) { GeminiHelper.Apply(settings.GeminiWeb, settings.GeminiBrowser); return; }
@@ -2134,6 +2202,8 @@ namespace MinGent
             ModelLibrary.Apply(settings);
             Dictation.Apply(settings);
             EngineUpdates.CheckSoon();
+            if (settings.UpdateCheck && !Net.Offline && appUpdate == null) nextUpdateCheck = DateTime.UtcNow.AddSeconds(2);
+            RefreshUpdateRow();
             if (settings.ThemeName != oldTheme || settings.AccentName != oldAccent) ApplyTheme();
             foreach (AiPanel p in panels) p.SettingsChanged();
             if (fullAuto.HasValue && aiPanel != null) aiPanel.SetFullAuto(fullAuto.Value);
@@ -2162,7 +2232,7 @@ namespace MinGent
                     settings.Save();
                     foreach (AiPanel p in panels) p.SettingsChanged();
                 };
-                library.FormClosed += delegate { library = null; if (aiPanel != null) aiPanel.RefreshConnection(true); };
+                library.FormClosed += delegate { library = null; RefreshUpdateRow(); if (aiPanel != null) aiPanel.RefreshConnection(true); };
                 library.Show(this);
             }
             else
@@ -3503,6 +3573,7 @@ namespace MinGent
             EngineUpdates.CheckSoon();
             if (primary)
             {
+                StartUpdateChecks();
                 string[] update = Updater.TakeResult();
                 Updater.CleanUp(update);
                 System.Windows.Forms.Timer healthy = new System.Windows.Forms.Timer();
@@ -3790,6 +3861,8 @@ namespace MinGent
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            updateTimer.Stop();
+            EngineUpdates.Changed -= OnEngineUpdates;
             try { Hide(); } catch { }
             AppHighlight.Close();
             if (library != null && !library.IsDisposed) { try { library.Hide(); } catch { } }

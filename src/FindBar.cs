@@ -8,7 +8,7 @@ namespace MinGent
     {
         public bool Toggle, Checked;
         public string Glyph;
-        public bool Lit, Outlined;
+        public bool Lit, Outlined, Accent;
         Theme th = Theme.Light(Color.SteelBlue);
         bool hover, down;
 
@@ -60,7 +60,7 @@ namespace MinGent
                 if (Outlined && !on) Glyphs.DrawRound(g, hover && Enabled ? th.ChromeDim : th.WellBorder, r, rad);
             }
             if (on) Glyphs.DrawRound(g, th.Accent, r, rad);
-            Color fg = Enabled ? th.ChromeFore : th.MenuDisabled;
+            Color fg = Enabled ? (Accent && !th.HighContrast ? th.Accent : th.ChromeFore) : th.MenuDisabled;
             if (th.HighContrast && on) fg = SystemColors.HighlightText;
             switch (Glyph)
             {
@@ -104,15 +104,6 @@ namespace MinGent
         public Theme MenuTheme;
         public Func<bool> CanPasteOther;
         public Action PasteOther;
-        bool idleCaret;
-
-        public bool IdleCaret
-        {
-            get { return idleCaret; }
-            set { idleCaret = value; Idle(); }
-        }
-
-        public bool IdleCaretShown { get { return idleCaret && Multiline && Visible && !Focused && TextLength == 0 && !IsDisposed; } }
 
         Rectangle CaretSpot
         {
@@ -123,22 +114,10 @@ namespace MinGent
             }
         }
 
-        void Idle()
-        {
-            if (idleCaret && IsHandleCreated) Invalidate(Rectangle.Inflate(CaretSpot, 1, 0));
-        }
-
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Idle(); }
-
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Idle(); }
-
-        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); Idle(); }
-
         protected override void OnTextChanged(EventArgs e)
         {
             base.OnTextChanged(e);
             if (Multiline && TextLength <= 1) Invalidate();
-            if (idleCaret && TextLength <= 1) Idle();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -230,7 +209,7 @@ namespace MinGent
             bool cue = m.Msg == 0x000F && Multiline && TextLength == 0;
             Rectangle area = cue ? Native.UpdateArea(this) : Rectangle.Empty;
             base.WndProc(ref m);
-            if (cue && !area.IsEmpty && (Cue.Length > 0 || IdleCaretShown))
+            if (cue && !area.IsEmpty && Cue.Length > 0)
             {
                 bool hid = Focused && Native.HideCaretIn(this);
                 try
@@ -239,12 +218,8 @@ namespace MinGent
                     {
                         g.SetClip(area);
                         Rectangle spot = CaretSpot;
-                        if (Cue.Length > 0)
-                            TextRenderer.DrawText(g, Cue, Font, new Rectangle(spot.X, spot.Y, Math.Max(1, ClientSize.Width - spot.X), Math.Max(1, ClientSize.Height - spot.Y)), CueColor,
-                                TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
-                        if (IdleCaretShown)
-                            using (SolidBrush b = new SolidBrush(ForeColor))
-                                g.FillRectangle(b, spot);
+                        TextRenderer.DrawText(g, Cue, Font, new Rectangle(spot.X, spot.Y, Math.Max(1, ClientSize.Width - spot.X), Math.Max(1, ClientSize.Height - spot.Y)), CueColor,
+                            TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
                     }
                 }
                 catch { }

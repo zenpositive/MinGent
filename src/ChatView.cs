@@ -118,7 +118,7 @@ namespace MinGent
         bool wasEmpty = true;
 
         const int BtnAllow = 1, BtnAlways = 2, BtnDeny = 3, BtnExpand = 10, BtnAction = 11, BtnCopyMsg = 12, BtnUndo = 13, BtnOption = 100;
-        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600;
+        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600;
 
         ChatItem editing;
         readonly CueTextBox editBox = new CueTextBox();
@@ -128,11 +128,16 @@ namespace MinGent
         int editLines = 1;
         public Func<ChatItem, string, bool> EditSubmit;
         public Func<bool> CanChange;
-        public event Action<ChatItem> DeleteRequested, RetryRequested, QueueEditRequested, QueueRemoveRequested, EditCancelled;
+        public event Action<ChatItem> DeleteRequested, RetryRequested, QueueEditRequested, QueueRemoveRequested, QueueSendNowRequested, EditCancelled;
         public event Action<ChatItem, Attachment> AttachmentClicked;
         public event EventHandler EditEnded;
         public const string QueueRunning = "Queued: the agent reads this at its next step", QueueHeld = "Queued: sends when you finish editing",
-            QueueBehind = "Queued: waits for your edit above", QueueCompacting = "Queued: sends when compacting finishes";
+            QueueBehind = "Queued: waits for your edit above", QueueCompacting = "Queued: sends when compacting finishes", QueueSending = "Sending now";
+
+        public bool CanSendNow(ChatItem it)
+        {
+            return it != null && it.Queued && QueueSendNowRequested != null && editing != it && (string.IsNullOrEmpty(it.Summary) || it.Summary == QueueRunning);
+        }
 
         public ChatView()
         {
@@ -201,7 +206,6 @@ namespace MinGent
             answerBox.Visible = false;
             answerBox.Font = fonts.Body;
             answerBox.AccessibleName = "Your own answer";
-            answerBox.IdleCaret = true;
             answerBox.KeyDown += delegate (object sender, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter && !e.Shift && !e.Control && !e.Alt) { e.Handled = e.SuppressKeyPress = true; SubmitAnswer(); }
@@ -1310,6 +1314,20 @@ namespace MinGent
                             int aw = UI.S(28), ah = UI.S(24);
                             int ax = x + w - 2 * aw;
                             int ay = y + bh + (UserRowH - ah) / 2;
+                            int taken = 2 * aw;
+                            if (CanSendNow(it))
+                            {
+                                string sl = "Send now";
+                                int sw = TextRenderer.MeasureText(g, sl, f.Small).Width + UI.S(30);
+                                Rectangle sr = new Rectangle(ax - sw - UI.S(2), ay, sw, ah);
+                                SetButton(it, sr, BtnQueueSendNow, y);
+                                bool sh = hoverItem == idx && hoverButton == BtnQueueSendNow;
+                                if (sh) Glyphs.Hover(g, th, th.ButtonHover, sr, UI.S(6));
+                                Glyphs.Draw("send", g, new Rectangle(sr.X + UI.S(5), sr.Y, UI.S(16), sr.Height), sh ? th.Fore : th.ChromeDim);
+                                TextRenderer.DrawText(g, sl, f.Small, new Rectangle(sr.X + UI.S(24), sr.Y, sr.Width - UI.S(24), sr.Height), sh ? th.Fore : th.ChromeDim,
+                                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                                taken += sw + UI.S(2);
+                            }
                             foreach (int id in new int[] { BtnQueueEdit, BtnQueueRemove })
                             {
                                 Rectangle r = new Rectangle(ax, ay, aw - UI.S(2), ah);
@@ -1319,7 +1337,7 @@ namespace MinGent
                                 SetButton(it, r, id, y);
                                 ax += aw;
                             }
-                            TextRenderer.DrawText(g, string.IsNullOrEmpty(it.Summary) ? QueueRunning : it.Summary, f.Small, new Rectangle(x, y + bh, Math.Max(0, w - 2 * aw - UI.S(6)), UserRowH), th.ChromeDim,
+                            TextRenderer.DrawText(g, string.IsNullOrEmpty(it.Summary) ? QueueRunning : it.Summary, f.Small, new Rectangle(x, y + bh, Math.Max(0, w - taken - UI.S(6)), UserRowH), th.ChromeDim,
                                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                         }
                         else if (UserActions(it) && hoverItem == idx && editing == null)
@@ -1496,7 +1514,12 @@ namespace MinGent
             dim = null;
             if (PendingPermission() != null) { step = "Waiting for your OK"; return Glyphs.FaceWaiting; }
             ChatItem pq = PendingQuestion();
-            if (pq != null) { step = pq.Question != null && pq.Question.Wait ? "Waiting for you in the browser" : "Waiting for your answer"; return Glyphs.FaceWaiting; }
+            if (pq != null)
+            {
+                UserQuestion uq = pq.Question;
+                step = uq != null && uq.Wait ? "Waiting for you in the browser" : uq != null && uq.Of > 1 ? "Waiting for your answer (" + uq.Number + " of " + uq.Of + ")" : "Waiting for your answer";
+                return Glyphs.FaceWaiting;
+            }
             ChatItem running = null;
             if (a.Members != null)
                 foreach (ChatItem m in a.Members)
@@ -2565,6 +2588,7 @@ namespace MinGent
                 case BtnRetry: return "Run this message again";
                 case BtnQueueEdit: return "Edit this message before the agent reads it";
                 case BtnQueueRemove: return "Remove it from the queue";
+                case BtnQueueSendNow: return "Stop the current step and send this right away";
             }
             return null;
         }
@@ -2754,6 +2778,7 @@ namespace MinGent
                 case BtnAnswerSend: if (answering == it) SubmitAnswer(); break;
                 case BtnQueueEdit: if (it.Queued && QueueEditRequested != null) QueueEditRequested(it); break;
                 case BtnQueueRemove: if (it.Queued && QueueRemoveRequested != null) QueueRemoveRequested(it); break;
+                case BtnQueueSendNow: if (CanSendNow(it)) QueueSendNowRequested(it); break;
                 default:
                     if (h.Button >= BtnOption && it.Kind == ChatKind.Question && it.Question != null && it.Decision < 0)
                     {
@@ -3068,6 +3093,7 @@ namespace MinGent
                 if (it.Kind == ChatKind.User && it.Queued && editing != it)
                 {
                     ChatItem target = it;
+                    if (CanSendNow(it)) m.Items.Add(Menus.Item("Send now", false, delegate { if (CanSendNow(target)) QueueSendNowRequested(target); }));
                     if (QueueEditRequested != null) m.Items.Add(Menus.Item("Edit before the agent reads it", false, delegate { if (target.Queued) QueueEditRequested(target); }));
                     if (QueueRemoveRequested != null) m.Items.Add(Menus.Item("Remove from the queue", false, delegate { if (target.Queued) QueueRemoveRequested(target); }));
                 }

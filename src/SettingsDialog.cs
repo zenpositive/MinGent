@@ -180,7 +180,7 @@ namespace MinGent
         string AccentChoice { get { return accentBox.SelectedIndex == 1 ? "windows" : "green"; } }
 
         public const string ResetPrompt = "Reset every setting to its default?\n\nEverything on these pages goes back to how MinGent comes. Your chats, memory, API keys, instructions, models and offline mode stay.";
-        SwitchRow offline, netLog, errorLog, lmUnload, engineUpdates, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, otherApps, restrictedApps;
+        SwitchRow offline, netLog, errorLog, lmUnload, engineUpdates, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, consoleFree, otherApps, restrictedApps;
         readonly Dictionary<string, SwitchRow> autoAsk = new Dictionary<string, SwitchRow>();
         readonly List<string> pageTitles = new List<string>();
         ThemedCombo autoLevel;
@@ -467,6 +467,7 @@ namespace MinGent
                 });
             };
             Row(c, "MinGent " + ReleaseVersion.Display(Updater.Current), "Installs a newer version from GitHub when you click, only if both of the developer's keys signed it. MinGent then restarts as the new version.", check, check.Width);
+            updateCheck = Switch(c, "Look for updates when MinGent starts", "MinGent asks GitHub for a newer signed release when it starts and twice a day while it runs, and shows Update available in the sidebar. Nothing is installed until you click it. Offline mode skips this.", s.UpdateCheck);
             Place(p, c);
 
             Section(p, "Reset", null);
@@ -901,6 +902,12 @@ namespace MinGent
             DimRows();
             Place(p, c);
 
+            Section(p, "Browser console", null);
+            c = NewCard(p);
+            consoleFree = Switch(c, "Let the agent run any code in the console", "Off: MinGent refuses console code that clicks, types, scrolls, submits or opens pages, or hides what it calls, so those steps go through the browser tools, where you see each one. On: the console runs any code the agent writes. Asking before code runs still follows Auto, Ask and Full auto.", s.AiConsoleFree);
+            consoleFree.CheckedChanged += delegate { if (consoleFree.Checked && !reverting) BeginInvoke(new Action(delegate { ConfirmConsoleFree(); })); };
+            Place(p, c);
+
             Section(p, "Sandbox", null);
             c = NewCard(p);
             sandbox = Switch(c, "Run the agent's commands in a sandbox (experimental)", "Commands can read files and use the internet, but change files only in the work folder (not its .git folder), and can't change other programs, settings or your sign-ins. A command runs outside the sandbox only when you allow it, or in Full auto. MinGent lets low-rights programs change files in the folders the agent works in, and that stays after you turn this off. Turn it off if a tool stops working." + (Sandbox.Unprotected != null ? " " + Sandbox.Unprotected + ", so with this on, commands ask first, even in Auto." : ""), s.AiSandbox);
@@ -998,10 +1005,22 @@ namespace MinGent
             if (row.Checked || IsDisposed) return;
             string text = "Let Auto run the agent's code in the browser console without asking?\n\n" +
                           "Code in a web page's console can do anything you can do on that site while you are signed in, such as reading private details, changing settings or sending things for you. " +
-                          "MinGent still refuses code that clicks, types, scrolls or opens pages" + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
+                          (consoleFree.Checked ? "The agent's code can also click, type and open pages there" : "MinGent still refuses code that clicks, types, scrolls or opens pages") + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
             if (Alert.Confirm(this, Th, text, Text, "Run without asking", true)) return;
             reverting = true;
             row.Checked = true;
+            reverting = false;
+        }
+
+        void ConfirmConsoleFree()
+        {
+            if (!consoleFree.Checked || IsDisposed) return;
+            string text = "Let the agent run any code in the browser console?\n\n" +
+                          "Its code can then click, type, submit forms and open pages in the built-in browser in one go, as you could from the developer tools, without the step-by-step view the other browser tools give you. " +
+                          "On a website, that code acts as you while you are signed in there. Whether MinGent asks before it runs follows Auto, Ask and Full auto.";
+            if (Alert.Confirm(this, Th, text, Text, "Allow any code", true)) return;
+            reverting = true;
+            consoleFree.Checked = false;
             reverting = false;
         }
 
@@ -1163,6 +1182,8 @@ namespace MinGent
             s.AiWebGuard = guard.Checked;
             s.AiCaptcha = captcha.Checked;
             s.AiSandbox = sandbox.Checked;
+            s.AiConsoleFree = consoleFree.Checked;
+            s.UpdateCheck = updateCheck.Checked;
             s.AiOtherApps = otherApps.Checked;
             s.AiRestrictedApps = restrictedApps.Checked;
             s.Offline = offline.Checked;

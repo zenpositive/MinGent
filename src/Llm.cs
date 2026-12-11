@@ -106,7 +106,7 @@ namespace MinGent
         public List<object> RawBlocks;
         public string Compact;
         public bool Hidden, SentBack;
-        public bool Snapshot;
+        public bool Snapshot, Cut;
         public bool NoThinking;
         public bool PlanApproved;
         public int Turn;

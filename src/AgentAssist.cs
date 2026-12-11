@@ -737,17 +737,10 @@ namespace MinGent
                 case "ask_user":
                     {
                         object qs;
-                        if (a.ContainsKey("question") || !a.TryGetValue("questions", out qs)) break;
-                        List<object> ql = qs as List<object>;
-                        if (ql == null && qs is string) ql = Json.TryParse((string)qs) as List<object>;
-                        if (ql == null || ql.Count == 0) break;
-                        object first = ql[0];
-                        string q = (first as string) ?? Json.Str(first, "question") ?? Json.Str(first, "text") ?? Json.Str(first, "prompt");
-                        if (string.IsNullOrEmpty(q)) break;
-                        a["question"] = q;
-                        object opts = Json.Get(first, "options");
-                        if (opts != null && !a.ContainsKey("options")) a["options"] = opts;
-                        a.Remove("questions");
+                        if (!a.TryGetValue("questions", out qs) || !(qs is string)) break;
+                        List<object> ql = Json.TryParse((string)qs) as List<object>;
+                        if (ql == null) break;
+                        a["questions"] = ql;
                         changed = true;
                         break;
                     }
