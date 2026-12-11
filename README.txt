@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.10.0. Report problems at
+This is version 1.11.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -95,7 +95,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.10.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.11.0.zip
 
 
 THE WINDOW
@@ -430,6 +430,26 @@ models..." for the full list.
   message, also in the middle of a chat. Local models that always think, such
   as DeepSeek R1 and QwQ, have no off: low is their fastest. The model's
   thinking can be shown in the chat.
+
+Dictation
+- Settings > Models > Dictation switches it on. Click the microphone in the
+  message box and talk: the words show up as you speak, and each sentence is
+  written down again in full when you pause. Click it again or press Esc to
+  stop, or send right away and MinGent sends once the last words are in.
+- On this PC: Qwen3-ASR (1.7B, or 0.6B for older processors) runs in its own
+  llama.cpp engine on the processor only. It never uses the graphics card, so
+  the chat model keeps all of its memory. It downloads once: llama.cpp's CPU
+  build from github.com and the model from huggingface.co, both checked
+  against checksums built into MinGent. It stays loaded while MinGent is
+  open, so the microphone starts right away, and it uses the processor only
+  while you dictate. What you say stays on this PC.
+- OpenRouter: your voice goes to the speech model you pick there, with your
+  OpenRouter key. MAI-Transcribe 2.5 is recommended: in Artificial Analysis'
+  independent tests it makes the fewest mistakes of the speech models on
+  OpenRouter, and it is one of the fastest. MinGent turns off the swear-word
+  masking its provider does by default. OpenRouter bills by the length of
+  the audio. The live text sends each sentence again while it grows, so the
+  billed length is a few times what you say.
 
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
@@ -1211,7 +1231,8 @@ PRIVACY
 - A chat that used Claude, OpenAI, Gemini or OpenRouter was also sent to
   that provider (through OpenRouter, also to the model's maker), which keeps
   its own copy under its own rules; deleting the chat here can't reach that.
-  The same goes for a temporary chat.
+  The same goes for a temporary chat, and for your voice when you dictate
+  through OpenRouter.
 - The built-in browser keeps its own history and sign-ins like any browser;
   deleting a chat does not sign you out of sites ("Wipe browser data" does).
 - Like Edge, the built-in browser checks sites and downloads with Microsoft
@@ -1238,9 +1259,10 @@ SECURITY / ATTACK SURFACE
   models), Google, Bing or DuckDuckGo when the agent searches (and Google
   once per result, to look up its real address), the pages and YouTube
   videos it reads, the sites you or it open in the browser, huggingface.co
-  and its download servers when you search or download models, github.com
-  and its download server when you set up, switch or update the engine or
-  install a MinGent update, gemini.google.com through your own browser
+  and its download servers when you search or download models or set up
+  dictation, github.com and its download server when you set up, switch or
+  update the engine or dictation or install a MinGent update, OpenRouter's
+  speech models when you dictate through OpenRouter, gemini.google.com through your own browser
   when you use Gemini web, and api.github.com only with "Offer newer
   llama.cpp releases" on or when you click "Check for updates". Notes itself
   makes no network connections. Settings > Privacy > Connections shows each

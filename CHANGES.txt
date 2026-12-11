@@ -1,6 +1,25 @@
 MinGent - what changed
 ======================
 
+Version 1.11.0
+- Dictation. Click the microphone in the message box and talk: the words
+  show up as you speak, and each sentence is written down again in full
+  when you pause. Switch it on in Settings > Models > Dictation.
+- On this PC, it uses Qwen3-ASR, one of the most accurate open speech
+  models, in its own llama.cpp engine that runs on the processor only. It
+  never touches the graphics card, so the chat model keeps all of its
+  memory. The model downloads once (2.4 GB, or 1 GB for the 0.6B model for
+  older processors), checked against checksums built into MinGent. It stays
+  loaded while MinGent is open, so the microphone starts right away, and it
+  uses the processor only while you dictate.
+- Through OpenRouter, it uses your OpenRouter key and the speech model you
+  pick there. MAI-Transcribe 2.5 is recommended: in Artificial Analysis'
+  independent tests it makes the fewest mistakes of the speech models on
+  OpenRouter, and it is one of the fastest. MinGent turns off the swear-word
+  masking its provider does by default, so the text says what you said.
+- Notes beside the choices in a dropdown are no longer cut off when the
+  dropdown has room for them.
+
 Version 1.10.0
 - The built-in engine starts with the same settings as in 1.8.0 again.
   1.9.0 added MTP drafting, n-gram drafting and a bigger prompt step.
