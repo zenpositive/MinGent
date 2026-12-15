@@ -1,6 +1,58 @@
 MinGent - what changed
 ======================
 
+Version 1.14.0
+- 3D models: a new model_3d tool designs parts in an OpenSCAD-style
+  language built into MinGent (modules, loops, booleans, extrusions, hulls,
+  text) and saves STL or 3MF, or SVG and DXF for flat shapes. The agent
+  looks at the part from four sides and in cut views, and checks its size,
+  volume, thin walls, overhangs, which side to print on and the gap to a
+  model it has to fit. OpenSCAD itself is not needed.
+- Office files: a new office tool changes existing Word, Excel and
+  PowerPoint files in place and keeps their styles and layout.
+  - Word: replace text, insert and delete paragraphs (headings, bullets and
+    numbered lists that start at 1), add, change and delete table rows.
+  - Excel: set cells, insert rows above a total (formulas, charts, tables,
+    merged cells and conditional formats below move with them, and sums
+    that end just above take the new rows in; new rows get the styles and
+    formulas of the row next to them), delete rows, add charts and sheets.
+  - PowerPoint: set the text of a shape, copy, move and delete slides,
+    write speaker notes.
+  - Charts in Word and PowerPoint files take new data.
+- Charts in documents and decks: chart blocks in the Markdown the agent
+  writes become real charts in Word and PowerPoint, with their data inside,
+  so they stay editable in Office. In PDFs they are pictures.
+- Deck themes: light, dark, warm and ocean, with an accent color of your
+  choice. Charts follow the theme.
+- Video and sound: a new edit_media tool joins and trims clips, adds
+  pictures, title cards, captions (or an .srt file), sound effects at given
+  moments and background music, fades between clips, and saves MP4 (H.264
+  and AAC), M4A, MP3 or WAV with Windows' own codecs. Videos filmed upright
+  on a phone stay upright, and a clip of another shape can sit over a
+  blurred copy of itself. After making a video the agent looks at frames of
+  the result.
+- Math in programs: equations and systems of equations, polynomial roots,
+  exact solutions of polynomial equations, minimums and maximums, linear
+  and integer programming, curve fitting, integrals, derivatives,
+  differential equations, matrices (inverse, determinant, eigenvalues,
+  SVD), FFT and unit conversion.
+- QR codes and barcodes: programs make QR codes (also for Wi-Fi and contact
+  cards), Code 128 and EAN-13 barcodes as PNG or SVG, and read them from
+  photos, also tilted or partly damaged ones.
+- Read replies aloud: a speaker button next to the microphone reads the
+  agent's answers aloud, only the readable text (no links, code, file paths
+  or source lists). Kokoro on OpenRouter is the default voice, about a
+  tenth of a cent for a typical reply. Gemini, Voxtral and ElevenLabs voices
+  can be picked in Settings > Models, and the Windows voice is used without
+  a key or a connection. Dictating or sending a message stops the reading.
+- OpenRouter's "would exceed your available credits given your current
+  in-flight requests" error (HTTP 402) no longer stops the agent or
+  dictation: MinGent waits, retries, and asks for less room for answers for
+  a while.
+- "Open text files with MinGent" no longer takes over .bat, .cmd, .py, .js
+  and other files that Windows runs. Starting this version undoes it where
+  it happened, so double-clicking them runs them again.
+
 Version 1.13.0
 - The agent works with data, PDFs and pictures and writes and runs its own
   programs, with nothing installed:

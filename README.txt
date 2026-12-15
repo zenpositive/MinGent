@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.13.0. Report problems at
+This is version 1.14.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -98,7 +98,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.12.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.14.0.zip
 
 
 THE WINDOW
@@ -460,6 +460,18 @@ Dictation
   the audio. The live text sends each sentence again while it grows, so the
   billed length is a few times what you say.
 
+Read replies aloud
+- The speaker button next to the microphone switches it on: the agent's
+  answers are read aloud, only the readable text, without links, code, file
+  paths or source lists. With dictation you can talk with the agent without
+  looking at the screen.
+- Settings > Models > Read replies aloud picks the voice. Kokoro on
+  OpenRouter is recommended: about $1 per million characters, a tenth of a
+  cent for a typical reply. Gemini, Voxtral and ElevenLabs voices are there
+  too. Without an OpenRouter key or a connection the Windows voice reads.
+- Clicking the speaker while it reads, dictating or sending a message stops
+  the reading.
+
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
   bigger jobs). A 4K context is too small for agent work. The built-in engine's
@@ -547,6 +559,22 @@ Data, PDFs, pictures and programs
   first and shows the program; Allow for this chat covers the agent's later
   programs in that chat. A program that starts other programs, calls
   Windows directly, changes the registry or deletes files always asks.
+- Office files: it changes existing Word, Excel and PowerPoint files in
+  place and keeps their styles and layout: it replaces text, adds and
+  removes paragraphs, table rows and slides, sets cells, adds rows above a
+  total with the formulas following, and gives charts new data. Charts in
+  the documents and decks it writes are real charts you can edit in Office.
+  Decks can use a light, dark, warm or ocean theme with an accent color.
+- 3D models: it designs parts in an OpenSCAD-style language and saves STL or
+  3MF (SVG or DXF for flat shapes). It looks at them from four sides and in
+  cut views, and checks thin walls, overhangs and the gap to a model a part
+  has to fit.
+- Video and sound: it joins and trims clips, adds pictures, title cards,
+  captions, sound effects and music with fades, and saves MP4, M4A, MP3 or
+  WAV with Windows' own codecs. It looks at frames of the result to check it.
+- Math, QR codes and barcodes: its programs solve equations, optimize, fit
+  curves, integrate, convert units and work with matrices, and make and read
+  QR codes and barcodes.
 - Pictures and charts the agent makes show up in its answer; click one to
   open it.
 

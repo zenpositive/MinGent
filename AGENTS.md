@@ -65,6 +65,12 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Audio.cs` | Sound files for the agent: reads WAV and AIFF, decodes other formats with Windows Media Foundation, measures loudness, spectrum, pitch and tempo, draws the waveform and spectrogram |
 | `AudioDetail.cs`, `AudioFocus.cs` | Deeper sound analysis: hits, beats and bars, notes, sections, lining up two files, and the listening report for sound the agent made |
 | `Documents.cs`, `Doc*.cs`, `Pdf*.cs`, `DocxWriter.cs`, `XlsxWriter.cs`, `PptxWriter.cs`, `Tex*.cs` | Reading and writing documents, formulas |
+| `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, and native charts in the files MinGent writes |
+| `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs`, `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
+| `MathLib.cs`, `Units.cs`, `Symbolic.cs`, `Codes.cs` | Math for programs (matrices, solving, optimisation, calculus, FFT), units, equations, QR codes and barcodes |
+| `Geometry.cs`, `Geometry2D.cs`, `Scad.cs`, `Render3D.cs` | 3D models: solids and booleans, 2D shapes, the OpenSCAD-style language, pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
+| `MediaFoundation.cs`, `MediaEdit.cs`, `MediaTool.cs` | The `edit_media` tool: decoding, composing and encoding video and sound with Windows Media Foundation |
+| `Dictation.cs`, `ReadAloud.cs` | Dictation, and reading replies aloud |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
 | `SettingsDialog.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |
 | `Secret.cs` | API keys encrypted with Windows DPAPI |
