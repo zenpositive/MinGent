@@ -70,6 +70,9 @@ namespace MinGent
         public static string CannotWrite(string path)
         {
             string kind = KindName(path);
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".docx" || ext == ".xlsx" || ext == ".pptx" || ext == ".docm" || ext == ".xlsm" || ext == ".pptm")
+                return Path.GetFileName(path) + " is " + Article(kind) + kind + ": change it with the office tool, which keeps its formatting (replace text, insert or delete paragraphs, set cells, add rows, charts, slides). Use write_file only to make a whole new file.";
             if (DocExport.CanWrite(path))
                 return Path.GetFileName(path) + " is " + Article(kind) + kind + ", so it can't be edited in place. Write the complete new version with write_file (Markdown for .docx, .pdf and .pptx; CSV, Markdown tables or JSON rows for .xlsx).";
             return Path.GetFileName(path) + " is " + Article(kind) + kind + ". MinGent can read its text with read_file but can't create or change this kind of file. Write the result as a .docx, .pdf, .pptx or .xlsx file, or as a text file such as .md, .csv or .html.";

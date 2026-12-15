@@ -1595,7 +1595,7 @@ namespace MinGent
         static string SummaryHead(ChatItem a, out string tail)
         {
             tail = "";
-            HashSet<string> read = new HashSet<string>(), edit = new HashSet<string>(), made = new HashSet<string>(), gone = new HashSet<string>(), sound = new HashSet<string>(), programs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> read = new HashSet<string>(), edit = new HashSet<string>(), made = new HashSet<string>(), gone = new HashSet<string>(), sound = new HashSet<string>(), models = new HashSet<string>(), checks = new HashSet<string>(), programs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int cmd = 0, code = 0, query = 0, search = 0, web = 0, browse = 0, list = 0, help = 0, video = 0, app = 0, memory = 0, scheduled = 0, rescheduled = 0, other = 0;
             bool thought = false, reviewed = false;
             if (a.Members != null)
@@ -1614,6 +1614,7 @@ namespace MinGent
                         case "terminal": cmd++; break;
                         case "code": code++; break;
                         case "chart": query++; break;
+                        case "cube": if (m.Label.StartsWith("Check ", StringComparison.Ordinal)) checks.Add(FileKey(m.Label)); else models.Add(FileKey(m.Label)); break;
                         case "search": search++; break;
                         case "globe": web++; break;
                         case "cursor": case "console": browse++; break;
@@ -1631,14 +1632,15 @@ namespace MinGent
                         case "folder": list++; break;
                         case "branch": help++; break;
                         case "wave": sound.Add(FileKey(m.Label)); break;
-                        case "film": video++; break;
+                        case "film": if (m.Label.StartsWith("Make ", StringComparison.Ordinal)) made.Add(FileKey(m.Label)); else video++; break;
+                        case "office": if (m.Label.StartsWith("Edit ", StringComparison.Ordinal)) edit.Add(FileKey(m.Label)); else read.Add(FileKey(m.Label)); break;
                         case "checklist": case "ask": break;
                         default: other++; break;
                     }
                 }
             edit.ExceptWith(made);
             List<string> parts = new List<string>();
-            if (!string.IsNullOrEmpty(a.Label) && read.Count + edit.Count + made.Count + gone.Count + sound.Count + cmd + code + query + search + web + browse + list + help + video + app + memory + scheduled + rescheduled + other == 0) { tail = Secs(a.Seconds); return a.Label; }
+            if (!string.IsNullOrEmpty(a.Label) && read.Count + edit.Count + made.Count + gone.Count + sound.Count + models.Count + checks.Count + cmd + code + query + search + web + browse + list + help + video + app + memory + scheduled + rescheduled + other == 0) { tail = Secs(a.Seconds); return a.Label; }
             if (read.Count > 0) parts.Add("read " + Plural(read.Count, "file", "files"));
             if (made.Count > 0) parts.Add("created " + Plural(made.Count, "file", "files"));
             if (edit.Count > 0) parts.Add("edited " + Plural(edit.Count, "file", "files"));
@@ -1649,6 +1651,8 @@ namespace MinGent
             if (sound.Count > 0) parts.Add("analyzed " + Plural(sound.Count, "sound file", "sound files"));
             if (video > 0) parts.Add("watched a video");
             if (cmd > 0) parts.Add("ran " + Plural(cmd, "command", "commands"));
+            if (models.Count > 0) parts.Add(models.Count == 1 ? "designed a 3D model" : "designed " + models.Count + " 3D models");
+            if (checks.Count > 0) parts.Add(checks.Count == 1 ? "checked a 3D model" : "checked " + checks.Count + " 3D models");
             if (code > 0) parts.Add("ran " + Plural(code, "program", "programs"));
             if (query > 0) parts.Add(query == 1 ? "queried data" : "ran " + query + " data queries");
             if (search > 0) parts.Add("searched " + (search == 1 ? "once" : search + " times"));

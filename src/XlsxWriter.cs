@@ -134,7 +134,7 @@ namespace MinGent
             return null;
         }
 
-        static string Stored(string f)
+        internal static string Stored(string f)
         {
             List<string> saved = new List<string>();
             string s = StringLit.Replace(f, delegate(Match m) { saved.Add(m.Value); return "\u0001" + (saved.Count - 1).ToString(CultureInfo.InvariantCulture) + "\u0001"; });

@@ -1413,6 +1413,89 @@ namespace MinGent
             return info;
         }
 
+        public static short[] DecodePcm16(string path, out int rate, out int channels, out string error)
+        {
+            rate = channels = 0;
+            error = null;
+            int co = -1;
+            bool started = false;
+            IMFSourceReader reader = null;
+            try
+            {
+                co = CoInitializeEx(IntPtr.Zero, 0);
+                if (MFStartup(0x00020070, 1) < 0) { error = "Windows Media Foundation is not available on this PC"; return null; }
+                started = true;
+                int hr = MFCreateSourceReaderFromURL(Path.GetFullPath(path), IntPtr.Zero, out reader);
+                if (hr < 0 || reader == null) { error = "Windows can't read this sound (" + Hex(hr) + ")"; return null; }
+                reader.SetStreamSelection(AllStreams, 0);
+                if (reader.SetStreamSelection(FirstAudio, 1) < 0) { error = "the sound has no audio track"; return null; }
+                hr = Choose(reader, PcmFormat);
+                if (hr < 0) { error = "Windows has no decoder for this sound (" + Hex(hr) + ")"; return null; }
+                int bits, align;
+                if (!Current(reader, out channels, out rate, out bits, out align) || channels <= 0 || rate <= 0) { error = "the decoded sound format is unknown"; return null; }
+                MemoryStream ms = new MemoryStream();
+                byte[] raw = new byte[0];
+                while (true)
+                {
+                    int actual, flags;
+                    long ts;
+                    IMFSample sample;
+                    hr = reader.ReadSample(FirstAudio, 0, out actual, out flags, out ts, out sample);
+                    if (hr < 0) { Release(sample); break; }
+                    if ((flags & 0x20) != 0) Current(reader, out channels, out rate, out bits, out align);
+                    if (sample != null)
+                    {
+                        try
+                        {
+                            IMFMediaBuffer buf;
+                            if (sample.ConvertToContiguousBuffer(out buf) >= 0 && buf != null)
+                            {
+                                try
+                                {
+                                    IntPtr p;
+                                    int max, len;
+                                    if (buf.Lock(out p, out max, out len) >= 0)
+                                    {
+                                        try
+                                        {
+                                            if (raw.Length < len) raw = new byte[len];
+                                            Marshal.Copy(p, raw, 0, len);
+                                            if (bits == 16) ms.Write(raw, 0, len);
+                                            else
+                                            {
+                                                int bytes = Math.Max(1, bits / 8);
+                                                for (int o = 0; o + bytes <= len; o += bytes)
+                                                {
+                                                    int v = bytes == 3 ? (raw[o] | raw[o + 1] << 8 | raw[o + 2] << 16) << 8 >> 16 : bytes == 4 ? BitConverter.ToInt32(raw, o) >> 16 : (raw[o] - 128) << 8;
+                                                    ms.WriteByte((byte)v);
+                                                    ms.WriteByte((byte)(v >> 8));
+                                                }
+                                            }
+                                        }
+                                        finally { buf.Unlock(); }
+                                    }
+                                }
+                                finally { Release(buf); }
+                            }
+                        }
+                        finally { Release(sample); }
+                    }
+                    if ((flags & 0x3) != 0) break;
+                }
+                byte[] all = ms.ToArray();
+                short[] pcm = new short[all.Length / 2];
+                Buffer.BlockCopy(all, 0, pcm, 0, pcm.Length * 2);
+                return pcm;
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+            finally
+            {
+                Release(reader);
+                if (started) { try { MFShutdown(); } catch { } }
+                if (co == 0 || co == 1) { try { CoUninitialize(); } catch { } }
+            }
+        }
+
         static int Choose(IMFSourceReader reader, Guid sub)
         {
             IMFMediaType want;

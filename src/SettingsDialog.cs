@@ -166,7 +166,7 @@ namespace MinGent
         SwitchRow geminiWeb;
         string geminiBrowser;
         string memoryOriginal = "";
-        ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud;
+        ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechModel, speechVoice;
         FieldRow dictRow;
         Segmented themeBox, accentBox;
         public Action DeleteAllChats;
@@ -555,6 +555,24 @@ namespace MinGent
             };
             Dictation.Changed += dictChanged;
             FormClosed += delegate { Dictation.Changed -= dictChanged; };
+
+            Section(p, "Read replies aloud", "Turn it on with the speaker button in the message box. MinGent reads the agent's final answer aloud and skips code, tables, links and file paths. Starting to dictate or sending a message stops it.");
+            c = NewCard(p);
+            int smi = VoiceModels.IndexOf(s.Speech);
+            speechModel = MakeCombo(VoiceModels.Names, smi);
+            speechModel.NotesBelow = true;
+            for (int i = 0; i < VoiceModels.Notes.Length; i++) speechModel.SetNote(i, VoiceModels.Notes[i]);
+            speechModel.SetBadge(0, "Recommended");
+            Row(c, "Voice model", "The OpenRouter models use your OpenRouter key and bill by the amount of text. The Windows voice needs nothing.", speechModel, UI.S(220));
+            string[] vs = VoiceModels.VoicesOf(VoiceModels.Ids[smi]);
+            speechVoice = MakeCombo(vs.Length > 0 ? vs : new string[] { "Default" }, Math.Max(0, Array.IndexOf(vs, VoiceModels.Voice(VoiceModels.Ids[smi], s.SpeechVoice))));
+            Row(c, "Voice", "", speechVoice, UI.S(220));
+            speechModel.SelectedIndexChanged += delegate
+            {
+                string[] nv = VoiceModels.VoicesOf(VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)]);
+                speechVoice.SetItems(nv.Length > 0 ? nv : new string[] { "Default" }, 0);
+            };
+            Place(p, c);
 
             cloudHeading = Section(p, "Cloud models", "With a cloud model, your messages and the files the agent reads go to that provider. Keys are encrypted with your Windows account and only sent to their own provider.");
             c = NewCard(p);
@@ -1149,6 +1167,9 @@ namespace MinGent
             s.Dictation = dictMode.SelectedIndex == 1 ? "local" : dictMode.SelectedIndex == 2 ? "cloud" : "off";
             s.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
             s.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
+            s.Speech = VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)];
+            string[] voiceList = VoiceModels.VoicesOf(s.Speech);
+            s.SpeechVoice = voiceList.Length > 0 ? voiceList[Math.Max(0, Math.Min(voiceList.Length - 1, speechVoice.SelectedIndex))] : "";
             s.KeyAnthropic = pAnthropic;
             s.KeyOpenAi = pOpenAi;
             s.KeyGemini = pGemini;

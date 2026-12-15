@@ -342,8 +342,18 @@ namespace MinGent
             headers["Authorization"] = "Bearer " + bearer;
             headers["Content-Type"] = type;
             headers["Accept"] = "application/json";
-            HttpResult r = Http.SendBytes(url, "POST", headers, body, 120000, ct, 1024 * 1024);
-            if (r.Cancelled) return "Cancelled.";
+            HttpResult r;
+            for (int attempt = 0; ; attempt++)
+            {
+                r = Http.SendBytes(url, "POST", headers, body, 120000, ct, 1024 * 1024);
+                if (r.Cancelled) return "Cancelled.";
+                if (!LlmBackend.CreditHeldError(r.Status, (r.Error ?? "") + " " + (r.Text ?? ""))) break;
+                LlmBackend.MarkCreditTight();
+                if (attempt >= 8) return "OpenRouter is holding the rest of your credit for requests that are still running, so it turned the dictation down. Add credit, or dictate again when the agent is done.";
+                int ms = Math.Min(6000, 1500 + attempt * 1000);
+                if (ct == null) System.Threading.Thread.Sleep(ms);
+                else if (!ct.Sleep(ms)) return "Cancelled.";
+            }
             if (r.Status != 200) return r.Error ?? ("HTTP " + r.Status);
             object o = Json.TryParse(r.Text ?? "");
             string t = Json.Str(o, "text");

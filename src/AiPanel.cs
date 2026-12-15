@@ -160,6 +160,11 @@ namespace MinGent
             composer.MicTip = delegate { return Dictation.Tip; };
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             Dictation.Changed += OnDictationState;
+            ReadAloud.Configure(settings);
+            composer.SpeakOn = settings.ReadAloud;
+            composer.SpeakClicked += delegate { ToggleReadAloud(); };
+            ReadAloud.Changed += OnSpeechState;
+            ReadAloud.Problem += OnSpeechProblem;
             scheduleTimer.Interval = 20000;
             scheduleTimer.Tick += delegate { ScheduleTick(); };
             scheduleTimer.Start();
@@ -336,8 +341,40 @@ namespace MinGent
             try { BeginInvoke(new Action(delegate { if (!IsDisposed) composer.UpdateMicTimer(); })); } catch { }
         }
 
+        void ToggleReadAloud()
+        {
+            settings.ReadAloud = !settings.ReadAloud;
+            settings.Save();
+            composer.SpeakOn = settings.ReadAloud;
+            if (!settings.ReadAloud) ReadAloud.Stop();
+        }
+
+        void OnSpeechState()
+        {
+            OnUiThread(delegate { composer.Speaking = ReadAloud.Speaking; });
+        }
+
+        void OnSpeechProblem(string msg)
+        {
+            OnUiThread(delegate { Notice(msg, 1); });
+        }
+
+        void SpeakAnswer()
+        {
+            if (!settings.ReadAloud) return;
+            for (int i = chat.Items.Count - 1; i >= 0; i--)
+            {
+                ChatItem x = chat.Items[i];
+                if (x.Kind == ChatKind.User) return;
+                if (x.Kind != ChatKind.Assistant || x.Under != null || !x.Whole || x.Draft || x.Streaming || x.Text.Trim().Length == 0) continue;
+                ReadAloud.Speak(x.Text);
+                return;
+            }
+        }
+
         void ToggleDictation()
         {
+            ReadAloud.Stop();
             if (dictation != null)
             {
                 if (!dictation.Stopping) dictation.Stop();
@@ -1874,6 +1911,7 @@ namespace MinGent
 
         void Send()
         {
+            ReadAloud.Stop();
             if (dictation != null)
             {
                 dictSend = true;
@@ -2390,6 +2428,7 @@ namespace MinGent
             FinishStreaming();
             KeepAnAnswer();
             Promote(true);
+            if (error == null) SpeakAnswer();
             UpdateModelChip();
             ChatItem pending = chat.PendingPermission();
             if (pending != null) chat.Resolve(pending, PermissionDecision.Deny);
@@ -2880,6 +2919,9 @@ namespace MinGent
                 case "query_data": return "chart";
                 case "pdf": return "pdf";
                 case "image": return "image";
+                case "model_3d": return "cube";
+                case "office": return "office";
+                case "edit_media": return "film";
                 case "web_search": return "search";
                 case "web_fetch": return "globe";
                 case "todo_write": return "checklist";
@@ -4634,6 +4676,8 @@ namespace MinGent
             composer.Level = level;
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             if (!composer.MicVisible) AbortDictation();
+            ReadAloud.Configure(settings);
+            composer.SpeakOn = settings.ReadAloud;
             composer.UpdateMicTimer();
             UpdateEmptyState();
             UpdateModelChip();
@@ -5069,7 +5113,21 @@ namespace MinGent
         readonly ToggleChip plan = new ToggleChip("Plan", "map");
         readonly ThemedTip tip = new ThemedTip();
         Theme th = Theme.Light(Color.SteelBlue);
-        bool running, hoverSend, hoverEffort, hoverAttach, hoverCtx, hoverMeter, hoverMic, micVisible;
+        bool running, hoverSend, hoverEffort, hoverAttach, hoverCtx, hoverMeter, hoverMic, micVisible, hoverSpeak, speakOn, speaking;
+
+        public bool SpeakOn
+        {
+            get { return speakOn; }
+            set { if (speakOn == value) return; speakOn = value; if (hoverSpeak) tip.SetToolTip(this, SpeakTipText); Invalidate(); }
+        }
+
+        public bool Speaking
+        {
+            get { return speaking; }
+            set { if (speaking == value) return; speaking = value; Invalidate(); }
+        }
+
+        string SpeakTipText { get { return speaking ? "Stop reading aloud" : speakOn ? "Reading replies aloud: on" : "Read replies aloud"; } }
         int micState;
         readonly System.Windows.Forms.Timer micTimer = new System.Windows.Forms.Timer();
         public Func<double> MicLevel, MicProgress;
@@ -5107,7 +5165,9 @@ namespace MinGent
 
         Rectangle MicRect { get { if (!micVisible) return Rectangle.Empty; Rectangle sr = SendRect; return new Rectangle(sr.Left - UI.S(4) - sr.Width, sr.Y, sr.Width, sr.Height); } }
 
-        int RightEdge { get { return micVisible ? MicRect.Left - UI.S(4) : SendRect.Left - UI.S(6); } }
+        Rectangle SpeakRect { get { Rectangle at = micVisible ? MicRect : SendRect; return new Rectangle(at.Left - UI.S(4) - at.Width, at.Y, at.Width, at.Height); } }
+
+        int RightEdge { get { return SpeakRect.Left - UI.S(4); } }
         int usedTok, ctxTok;
         int hoverTile = -1, hiddenTiles;
         bool hoverRemove;
@@ -5275,7 +5335,7 @@ namespace MinGent
             if (Box.Cue != cue) { Box.Cue = cue; Box.Invalidate(); }
         }
 
-        public event EventHandler SendRequested, StopRequested, EffortClicked, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked;
+        public event EventHandler SendRequested, StopRequested, EffortClicked, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked, SpeakClicked;
         public event Action<bool> AutoChanged, PlanChanged;
         public event Action<string> LevelChosen;
         public event EventHandler CustomizeAuto;
@@ -5704,6 +5764,7 @@ namespace MinGent
                 }
             }
             if (micVisible) PaintMic(g);
+            PaintSpeak(g);
             bool stopMode = running && Box.TextLength == 0 && attachments.Count == 0;
             bool can = stopMode || Box.TextLength > 0 || attachments.Count > 0;
             Color fill = stopMode ? th.Fore : can ? th.Accent : th.ButtonHover;
@@ -5711,6 +5772,25 @@ namespace MinGent
             Glyphs.FillRound(g, fill, sr, sr.Height / 2);
             Color fg = stopMode ? th.Back : can ? (th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White) : th.ChromeDim;
             Glyphs.Draw(stopMode ? "stop" : "send", g, sr, fg);
+        }
+
+        void PaintSpeak(Graphics g)
+        {
+            Rectangle r = SpeakRect;
+            if (speaking)
+            {
+                SmoothingMode sm = g.SmoothingMode;
+                float room = UI.S(4);
+                RectangleF core = new RectangleF(r.X + room, r.Y + room, r.Width - room * 2, r.Height - room * 2);
+                Color fill = hoverSpeak ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.12) : th.Accent;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, core);
+                g.SmoothingMode = sm;
+                Glyphs.Draw("speaker", g, r, th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White);
+                return;
+            }
+            if (hoverSpeak) Glyphs.Hover(g, th, th.ButtonHover, r, r.Height / 2);
+            Glyphs.Draw(speakOn ? "speaker" : "speakeroff", g, r, speakOn ? th.Accent : th.ChromeFore);
         }
 
         void PaintMic(Graphics g)
@@ -5779,7 +5859,7 @@ namespace MinGent
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            bool s = SendRect.Contains(e.Location), ef = EffortRect.Contains(e.Location), at = AttachRect.Contains(e.Location), mi = micVisible && MicRect.Contains(e.Location);
+            bool s = SendRect.Contains(e.Location), ef = EffortRect.Contains(e.Location), at = AttachRect.Contains(e.Location), mi = micVisible && MicRect.Contains(e.Location), sp = SpeakRect.Contains(e.Location);
             bool cx = ShowContextLine && CtxCloseRect.Contains(e.Location);
             bool rm;
             int ti = TileAt(e.Location, out rm);
@@ -5789,12 +5869,12 @@ namespace MinGent
             Rectangle ur;
             bool ut;
             bool us = UsageLayout(out ur, out ut) && ur.Contains(e.Location);
-            if (s != hoverSend || ef != hoverEffort || at != hoverAttach || cx != hoverCtx || ti != hoverTile || rm != hoverRemove || me != hoverMeter || us != hoverUsage || mi != hoverMic)
+            if (s != hoverSend || ef != hoverEffort || at != hoverAttach || cx != hoverCtx || ti != hoverTile || rm != hoverRemove || me != hoverMeter || us != hoverUsage || mi != hoverMic || sp != hoverSpeak)
             {
-                hoverSend = s; hoverEffort = ef; hoverAttach = at; hoverCtx = cx; hoverTile = ti; hoverRemove = rm; hoverMeter = me; hoverUsage = us; hoverMic = mi;
-                Cursor = s || ef || at || cx || rm || me || us || mi ? Cursors.Hand : ti >= 0 ? Cursors.Default : Cursors.IBeam;
+                hoverSend = s; hoverEffort = ef; hoverAttach = at; hoverCtx = cx; hoverTile = ti; hoverRemove = rm; hoverMeter = me; hoverUsage = us; hoverMic = mi; hoverSpeak = sp;
+                Cursor = s || ef || at || cx || rm || me || us || mi || sp ? Cursors.Hand : ti >= 0 ? Cursors.Default : Cursors.IBeam;
                 tip.Hide(this);
-                tip.SetToolTip(this, s ? (running && Box.TextLength == 0 && attachments.Count == 0 ? "Stop (Esc)" : running ? "Send to the agent while it works" : "Send (Enter)") : mi ? MicTipText : at ? "Attach files or images" : rm ? "Remove" : ti >= 0 ? Attachments.Tip(attachments[ti]) : me ? MeterTip : us ? geminiUsage.Tip(DateTime.UtcNow) : null);
+                tip.SetToolTip(this, s ? (running && Box.TextLength == 0 && attachments.Count == 0 ? "Stop (Esc)" : running ? "Send to the agent while it works" : "Send (Enter)") : mi ? MicTipText : sp ? SpeakTipText : at ? "Attach files or images" : rm ? "Remove" : ti >= 0 ? Attachments.Tip(attachments[ti]) : me ? MeterTip : us ? geminiUsage.Tip(DateTime.UtcNow) : null);
                 Invalidate();
             }
         }
@@ -5802,7 +5882,7 @@ namespace MinGent
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            hoverSend = hoverEffort = hoverAttach = hoverCtx = hoverMeter = hoverRemove = hoverUsage = hoverMic = false;
+            hoverSend = hoverEffort = hoverAttach = hoverCtx = hoverMeter = hoverRemove = hoverUsage = hoverMic = hoverSpeak = false;
             hoverTile = -1;
             Invalidate();
         }
@@ -5818,6 +5898,12 @@ namespace MinGent
                 return;
             }
             if (micVisible && MicRect.Contains(e.Location)) { if (MicClicked != null) MicClicked(this, EventArgs.Empty); return; }
+            if (SpeakRect.Contains(e.Location))
+            {
+                if (speaking) ReadAloud.Stop();
+                else if (SpeakClicked != null) SpeakClicked(this, EventArgs.Empty);
+                return;
+            }
             if (EffortRect.Contains(e.Location)) { if (EffortClicked != null) EffortClicked(this, EventArgs.Empty); return; }
             if (AttachRect.Contains(e.Location)) { if (AttachClicked != null) AttachClicked(this, EventArgs.Empty); return; }
             Rectangle mr;

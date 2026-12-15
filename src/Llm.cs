@@ -157,7 +157,7 @@ namespace MinGent
         public string Stop = "";
         public string Error;
         public int Status;
-        public bool ConnectFailed, Unauthorized, Retryable, ContextOverflow, Cancelled, Interrupted, SawEnd, EngineGone, ParseFailure, UsedWeb, NoCredit, Filtered;
+        public bool ConnectFailed, Unauthorized, Retryable, ContextOverflow, Cancelled, Interrupted, SawEnd, EngineGone, ParseFailure, UsedWeb, NoCredit, Filtered, CreditHeld;
         public int InputTokens, OutputTokens, HiddenReasoningTokens;
         public int CachedTokens = -1;
         public string ServedBy, ServedNote, ServedFor;
@@ -205,6 +205,26 @@ namespace MinGent
         public string Provider = "";
         public abstract LlmResult Stream(LlmRequest req, IStreamSink sink, CancelToken ct);
 
+        static long tightUntil;
+
+        public static bool CreditTight { get { return DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref tightUntil); } }
+
+        public static void MarkCreditTight() { System.Threading.Interlocked.Exchange(ref tightUntil, DateTime.UtcNow.AddMinutes(30).Ticks); }
+
+        public static bool CreditHeldError(int status, string error)
+        {
+            if (status != 402 || error == null) return false;
+            string l = error.ToLowerInvariant();
+            return l.Contains("in-flight") || l.Contains("inflight") || l.Contains("in flight");
+        }
+
+        protected static bool Wait(CancelToken ct, int ms)
+        {
+            if (ct != null) return ct.Sleep(ms);
+            System.Threading.Thread.Sleep(ms);
+            return true;
+        }
+
         protected static void Classify(LlmResult r)
         {
             if (r.Error == null) return;
@@ -224,6 +244,13 @@ namespace MinGent
             {
                 r.NoCredit = true;
                 r.Retryable = false;
+            }
+            if (CreditHeldError(r.Status, r.Error))
+            {
+                r.NoCredit = false;
+                r.Retryable = true;
+                r.CreditHeld = true;
+                MarkCreditTight();
             }
             if (low.Contains("context") && (low.Contains("length") || low.Contains("window") || low.Contains("exceed") || low.Contains("too long") || low.Contains("overflow") || low.Contains("maximum")))
                 r.ContextOverflow = true;
@@ -588,6 +615,7 @@ namespace MinGent
             bool tryWithoutExtras = false, triedNoTools = false;
             LlmResult r = null;
             string effort = MapEffort(req.Effort);
+            int held = OpenRouter && CreditTight && req.MaxTokens > 16000 ? 16000 : 0;
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 string gone = Gate != null ? Gate() : null;
@@ -600,7 +628,7 @@ namespace MinGent
                 }
                 bool usage = SendUsage && !Quirks.Has("chat|nousage|" + BaseUrl) && !tryWithoutExtras;
                 string eff = tryWithoutExtras ? null : effort;
-                string body = BuildBody(req, eff, usage, triedNoTools, !tryWithoutExtras && !OfficialOpenAi);
+                string body = BuildBody(req, eff, usage, triedNoTools, !tryWithoutExtras && !OfficialOpenAi, held);
                 r = StreamOnce(body, req, sink, ct);
                 if (r.Error == null || r.Cancelled || r.Text.Length > 0 || r.ToolCalls.Count > 0 || r.ContextOverflow) break;
                 string low = r.Error.ToLowerInvariant();
@@ -608,6 +636,15 @@ namespace MinGent
                 {
                     int can = Affordable(r.Error);
                     if (can >= 1024 && (affordable == 0 || can < affordable) && can < req.MaxTokens) { affordable = can; continue; }
+                    if (r.CreditHeld && attempt < 3)
+                    {
+                        int cur = req.MaxTokens;
+                        if (affordable > 0) cur = Math.Min(cur, affordable);
+                        if (held > 0) cur = Math.Min(cur, held);
+                        if (cur > 8192) held = Math.Max(8192, cur / 2);
+                        if (!Wait(ct, 1500 * (attempt + 1))) break;
+                        continue;
+                    }
                     break;
                 }
                 if (r.NoCredit || r.Filtered) break;
@@ -698,7 +735,7 @@ namespace MinGent
             return found.Count >= 1 ? found : null;
         }
 
-        string BuildBody(LlmRequest req, string effort, bool usage, bool noTools, bool reasoningBack)
+        string BuildBody(LlmRequest req, string effort, bool usage, bool noTools, bool reasoningBack, int held)
         {
             noTools = noTools || req.Tools.Count == 0;
             List<object> msgs = new List<object>();
@@ -806,7 +843,11 @@ namespace MinGent
                 body["tool_choice"] = req.NoCalls ? "none" : "auto";
             }
             if (OfficialOpenAi) body["max_completion_tokens"] = req.MaxTokens;
-            else if (req.MaxTokens > 0) body["max_tokens"] = affordable > 0 ? Math.Min(req.MaxTokens, affordable) : req.MaxTokens;
+            else if (req.MaxTokens > 0)
+            {
+                int max = affordable > 0 ? Math.Min(req.MaxTokens, affordable) : req.MaxTokens;
+                body["max_tokens"] = held > 0 ? Math.Min(max, held) : max;
+            }
             if (BudgetThinking)
             {
                 if (req.Effort == "off") body["reasoning_effort"] = "none";

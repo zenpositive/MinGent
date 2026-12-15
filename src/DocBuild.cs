@@ -59,6 +59,7 @@ namespace MinGent
         public List<List<List<DocSpan>>> Rows;
         public List<char> Align;
         public DocPicture Picture;
+        public OfficeChartSpec Chart;
 
         public string Plain
         {
@@ -208,8 +209,18 @@ namespace MinGent
                         break;
                     }
                 case MdKind.Code:
-                    Blocks.Add(new DocBlock { Kind = DocKind.Code, Code = Clean(Untoken(b.Code)).TrimEnd('\n'), Lang = b.Lang ?? "" });
-                    break;
+                    {
+                        string code = Clean(Untoken(b.Code)).TrimEnd('\n');
+                        if (string.Equals((b.Lang ?? "").Trim(), "chart", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string problem;
+                            DocBlock chart = ChartBlock(code, out problem);
+                            if (chart != null) { Blocks.Add(chart); break; }
+                            Problems.Add("A chart block could not be drawn (" + problem + "), so it is shown as code.");
+                        }
+                        Blocks.Add(new DocBlock { Kind = DocKind.Code, Code = code, Lang = b.Lang ?? "" });
+                        break;
+                    }
                 case MdKind.Math:
                     Blocks.Add(new DocBlock { Kind = DocKind.Math, Code = Clean(DocMath.ToText(b.Code)), Tex = Clean(b.Code).Trim() });
                     break;
@@ -317,6 +328,23 @@ namespace MinGent
         static DocSpan Piece(DocSpan like, string text)
         {
             return new DocSpan { Text = text, Bold = like.Bold, Italic = like.Italic, Code = like.Code, Strike = like.Strike, Link = like.Link };
+        }
+
+        static DocBlock ChartBlock(string json, out string problem)
+        {
+            OfficeChartSpec spec = OfficeChartSpec.Parse(json, out problem);
+            if (spec == null) return null;
+            try
+            {
+                using (System.Drawing.Bitmap bmp = spec.ToChart().Render(900, 506, 2))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    DocPicture p = new DocPicture { Data = ms.ToArray(), Width = bmp.Width, Height = bmp.Height, DpiX = 240, DpiY = 240, Alt = spec.Title.Length > 0 ? spec.Title : "Chart", Name = "chart.png" };
+                    return new DocBlock { Kind = DocKind.Picture, Picture = p, Chart = spec.Native ? spec : null };
+                }
+            }
+            catch (Exception e) { problem = e.Message; return null; }
         }
 
         public static List<DocSpan> Spans(List<MdRun> runs)

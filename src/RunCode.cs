@@ -259,7 +259,7 @@ static class MinGentRun
         static readonly Regex ShowMark = new Regex("\u0001show:([^\r\n]+)\r?\n?");
 
         public override string Name { get { return "run_code"; } }
-        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, data analysis, statistics, charts, image editing, PDF work, text recognition and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with MinGent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
+        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, solving equations, optimisation, unit conversion, signal analysis, data analysis, statistics, charts, image editing, PDF work, text recognition, QR codes and barcodes, and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with MinGent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr; 3D with Solid, Shape2D and Scad; math with Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; QR codes and barcodes with Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -353,7 +353,7 @@ static class MinGentRun
 
     static class WorkspaceDocs
     {
-        public static readonly string[] Topics = { "basics", "data", "stats", "charts", "images", "pdf", "ocr" };
+        public static readonly string[] Topics = { "basics", "data", "stats", "charts", "images", "pdf", "ocr", "3d", "math", "codes" };
 
         public static string Get(string topic)
         {
@@ -366,6 +366,9 @@ static class MinGentRun
                 case "images": return Images;
                 case "pdf": return PdfDoc;
                 case "ocr": return OcrDoc;
+                case "3d": return ThreeD;
+                case "math": return MathDoc;
+                case "codes": return CodesDoc;
             }
             return null;
         }
@@ -457,6 +460,51 @@ Pdf.Render(path, pages, folder, widthPx) -> PNG files of the pages (shown to you
 Password-protected PDFs can't be changed. A PDF that opens without a password but has edit restrictions is saved without them.
 Example:
 foreach (PdfField f in Pdf.Fields(""application.pdf"")) Console.WriteLine(f);";
+
+        const string ThreeD = @"3D models and 2D shapes (units mm). For one model, the model_3d tool with OpenSCAD code is simpler; use these from programs to generate many parts or compute with them.
+Scad.Run(code[, folder]) -> ScadResult: Solid (3D), Shape (2D), Echo, Warnings. Scad.Model(code) -> Solid.
+Solid: Solid.Cube(x, y, z[, center]), Solid.Sphere(r[, segments]), Solid.Cylinder(h, r[, center, segments]), Solid.Cylinder(h, r1, r2, center, segments), Solid.Polyhedron(points, faces), Solid.Load(""part.stl"") (.stl or .3mf)
+  a.Union(b), a.Difference(b), a.Intersection(b), Solid.Union(parts...), Solid.Difference(a, cuts...), Solid.Hull(parts...), a.Minkowski(b)
+  Translate(x, y, z), Rotate(x, y, z) in degrees, Rotate(deg, axis), Scale(x, y, z), Mirror(x, y, z), Color(""#3b82f6"")
+  s.Bounds (Min, Max, Size as Vec3), s.Volume, s.ToMesh(), s.Save(""part.stl"") or .3mf
+Shape2D: Shape2D.Square(w, h[, center]), Shape2D.Circle(r[, segments]), Shape2D.Polygon(points of Vec2), Shape2D.Text(text, size, ""Arial:style=Bold"")
+  Union, Difference, Intersection, Offset(r), OffsetDelta(d), Hull(), Translate(x, y), Rotate(deg), Scale(x, y), Area, Min, Max
+  Extrude(height[, center, twist, slices, scaleX, scaleY]) -> Solid, Revolve(angle) -> Solid, Shape2D.Project(solid, cut), Save(""cut.svg"") or .dxf
+Mesh: Mesh.Load(path), m.Bounds, m.Volume, m.Area, m.Parts, m.IsWatertight(out open, out bad), m.Save(path)
+ModelCheck.Of(mesh[, reference, thinWall]) -> c.Report (the text model_3d prints), c.Thin, c.MinWall, c.Clearance, c.OverlapVolume
+Render3D.Views(mesh[, reference, c.Thin]) -> Bitmap with a 3D view plus front, right and top; Render3D.View(mesh, ""front""); Render3D.Section(mesh, 'y', 40, reference, out info). Save with .Save(""views.png""); saved pictures are shown to you.
+Example: a row of name tags
+string[] names = { ""Ann"", ""Ben"", ""Cleo"" };
+for (int i = 0; i < names.Length; i++)
+{
+    Solid plate = Shape2D.Square(60, 20).Offset(3).Extrude(2);
+    Solid text = Shape2D.Text(names[i], 9, ""Arial:style=Bold"", ""center"", ""center"").Translate(30, 10).Extrude(1.2).Translate(0, 0, 2);
+    plate.Union(text).Save(""tag-"" + names[i] + "".stl"");
+}";
+
+        const string MathDoc = @"Math (numbers are double; System.Numerics.Complex for complex values)
+Equations from text: Expr.Solve(""x^2 - 5x + 6 = 0"") -> List<double> real solutions (polynomials exactly, others by searching -10..10 then wider; Expr.Solve(eq, ""x"", from, to) for a range). Expr.Parse(""sin(x)*x"").Derivative(""x"") -> Expr; e.Eval(""x"", 2); e.Function(""x"") -> Func<double, double>; e.PolynomialRoots(""x"") -> Complex[].
+Solve.Root(f, a, b) (Brent, f(a) and f(b) differ in sign), Solve.Root(f, guess), Solve.Roots(f, a, b) -> all roots in a range, Solve.System(v => new[] { ... }, guess) -> double[] (nonlinear systems), Solve.Polynomial(1, -6, 11, -6) -> Complex[] (coefficients from the highest power), Solve.Linear(double[,] A, double[] b).
+Matrix: new Matrix(double[,]), Matrix.FromRows(new[] {1.0, 2}, ...), Matrix.Identity(n); m[i, j]; + - * (also by double[] and numbers); Transpose(), Inverse(), Determinant, Trace, Rank, Solve(b), LeastSquares(b), PseudoInverse(), Eigen() -> Values (Complex[], largest first) and Vectors (symmetric matrices), Decompose() -> SVD with U, S, V; ToString() prints it.
+Optimize.Minimize(x => f(x), a, b) (one variable), Optimize.Minimize(v => f(v), start[, lower, upper]) (Nelder-Mead with restarts), Optimize.Maximize(...) -> OptimumResult (X, Value, Converged).
+LinearProgram: new LinearProgram(n).Maximize(c...) or .Minimize(c...), .Constraint(new double[] {...}, ""<="" / "">="" / ""="", value), .Integer(i...) or .AllInteger(), .Bound(i, max), .Solve() -> OptimumResult (Value NaN and Status ""infeasible ..."" or ""unbounded ..."" when there's no answer). Variables are >= 0.
+CurveFit.Fit((p, x) => p[0] * Math.Exp(-p[1] * x) + p[2], xs, ys, 1, 1, 0) -> Parameters, Errors (standard errors), R2, Rmse, Predict(x). Straight lines and polynomials: Stats.Linear / Stats.Poly.
+Calculus.Integrate(f, a, b) (adaptive Gauss-Kronrod; infinite limits allowed), Calculus.Derivative(f, x[, 2]), Calculus.Ode((t, y) => new[] { y[1], -y[0] }, t0, y0, t1, points) -> Table with t, y0, y1...
+Fft.Forward(double[] or Complex[]), Fft.Inverse(Complex[]) (any length), Fft.Analyze(samples, sampleRate) -> Spectrum: Frequencies, Magnitudes (amplitude of each sine), Phases, Peak, Peaks(n), ToTable().
+Units.Convert(100, ""km/h"", ""mph""), Units.Parse(""5 ft 3 in"", ""cm""), Units.ToSi(v, unit), Units.Dimension(unit), Units.Compatible(a, b). SI prefixes work (kWh, mAh, uF, MPa, GiB); C and F are Celsius and Fahrenheit (coulomb, farad, uF and mC for electricity); write compounds as N*m, kg*m/s^2, W/m^2/K.
+Example:
+var lp = new LinearProgram(2).Maximize(30, 50).Constraint(new double[] { 1, 2 }, ""<="", 40).Constraint(new double[] { 3, 2 }, ""<="", 60).AllInteger().Solve();
+Console.WriteLine(lp + "" "" + lp.Status);
+foreach (double x in Expr.Solve(""x^3 - 2x - 5 = 0"")) Console.WriteLine(x);";
+
+        const string CodesDoc = @"QR codes and barcodes (made and read on this PC)
+Make: QrCode q = Codes.Qr(text[, 'L'|'M'|'Q'|'H']) (the smallest version that fits; higher error correction when it fits for free); q.Save(""qr.png""[, scale, border, dark, light]) or .svg; q.ToBitmap(scale); q.Version, q.Size, q.Level.
+Text helpers: Codes.WiFi(ssid, password[, ""WPA""|""WEP""]) (phones join the network), Codes.Contact(name, phone, email, org, url) (vCard). A plain https:// address opens in the phone's browser.
+Barcodes: Codes.SaveBarcode(text, ""label.png"", ""code128"" or ""ean13""[, moduleWidth, height]); Codes.Barcode(...) -> Bitmap; Codes.EanCheck(""12 digits"") -> check digit. Code 128 holds ASCII text; EAN-13 takes 12 digits (the check digit is added) or 13.
+Read: Codes.Read(""photo.jpg"") -> List<FoundCode> (Kind QR, EAN-13 or Code 128, Text, Info) for QR codes (rotated, tilted, damaged up to the error correction level, mirrored) and EAN-13 / Code 128 barcodes. Crop to the code if a busy photo finds nothing.
+Example:
+Codes.Qr(Codes.WiFi(""Home"", ""correct horse"")).Save(""wifi-qr.png"", 12);
+foreach (FoundCode c in Codes.Read(""wifi-qr.png"")) Console.WriteLine(c);";
 
         const string OcrDoc = @"Ocr (Windows text recognition, on this PC, no internet)
 Ocr.Read(imagePath[, language]) -> the text row by row; Ocr.Text(lines) does the same for a list of lines; Ocr.Lines(imagePath, language) -> List<OcrLine> with Text, X, Y, Width, Height in pixels; Ocr.Lines(picture, language); Ocr.Languages() lists installed languages (more are added in Windows Settings > Time & language > Language & region).

@@ -68,6 +68,8 @@ namespace MinGent
         public bool GeminiWeb;
         public string GeminiBrowser = "";
         public string Dictation = "off", DictationModel = "", DictationCloud = "";
+        public bool ReadAloud;
+        public string Speech = "", SpeechVoice = "";
 
         static readonly string[] KeptOnReset = {
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
@@ -193,6 +195,9 @@ namespace MinGent
                         case "dictation": s.Dictation = v == "local" || v == "cloud" ? v : "off"; break;
                         case "dictationModel": s.DictationModel = v; break;
                         case "dictationCloud": s.DictationCloud = v; break;
+                        case "readAloud": s.ReadAloud = v == "1"; break;
+                        case "speech": s.Speech = v; break;
+                        case "speechVoice": s.SpeechVoice = v; break;
                         case "customUrl": s.CustomUrl = v; break;
                         case "customModel": s.CustomModel = v; break;
                         case "lmContext": if (int.TryParse(v, out iv) && iv >= 0 && iv <= 4194304) s.LmContext = iv; break;
@@ -312,6 +317,9 @@ namespace MinGent
                 if (Dictation != "off") w("dictation", Dictation);
                 if (DictationModel.Length > 0) w("dictationModel", DictationModel);
                 if (DictationCloud.Length > 0) w("dictationCloud", DictationCloud);
+                if (ReadAloud) w("readAloud", "1");
+                if (Speech.Length > 0) w("speech", Speech);
+                if (SpeechVoice.Length > 0) w("speechVoice", SpeechVoice);
                 w("customUrl", CustomUrl);
                 w("customModel", CustomModel);
                 w("lmContext", LmContext.ToString(CultureInfo.InvariantCulture));
@@ -672,7 +680,7 @@ namespace MinGent
 
             if (primary) RestoreSession();
             StartNotes();
-            if (primary) { try { FileTypes.UpdateIfMoved(); } catch { } }
+            if (primary) { try { FileTypes.Repair(); FileTypes.UpdateIfMoved(); } catch { } }
             foreach (string a in args) if (!string.IsNullOrEmpty(a)) { OpenFile(a); openedFiles = true; }
             if (docs.Count == 0) AddDoc(NewUntitled());
             else if (active < 0) SelectTab(0);

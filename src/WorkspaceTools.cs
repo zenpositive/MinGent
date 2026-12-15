@@ -288,6 +288,258 @@ namespace MinGent
         }
     }
 
+    class Model3DTool : FileJobTool
+    {
+        static readonly string[] Views = { "all", "3d", "front", "back", "left", "right", "top", "bottom", "none" };
+
+        public override string Name { get { return "model_3d"; } }
+        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files (libraries like BOSL2 are not available). It saves the model (.stl or .3mf; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
+
+        public override Dictionary<string, object> Schema
+        {
+            get
+            {
+                Dictionary<string, object> view = P("string", "Pictures: all (default: 3D view plus front, right and top), one view for a big picture (3d, front, back, left, right, top, bottom), or none");
+                view["enum"] = Json.A(Views);
+                Dictionary<string, object> sections = P("array", "Cuts to show, like [\"y=40\", \"z=3\"] (mm)");
+                sections["items"] = Json.O("type", "string");
+                return Obj("code", P("string", "OpenSCAD code for the model, in mm"), false,
+                           "path", P("string", "Instead of code: an existing .scad, .stl or .3mf to check, picture or convert"), false,
+                           "output", P("string", "Where to save: .stl (default model.stl in your work folder) or .3mf; .svg or .dxf for a 2D shape. Use the same name to replace an earlier version"), false,
+                           "reference", P("string", "An .stl, .3mf or .scad of what the model must fit, placed where it really is"), false,
+                           "view", view, false,
+                           "sections", sections, false,
+                           "thin_wall", P("number", "Walls thinner than this are flagged and shown red, in mm (default 0.8)"), false);
+            }
+        }
+
+        public override string Label(Dictionary<string, object> a)
+        {
+            string output = S(a, "output"), path = S(a, "path");
+            if (!string.IsNullOrEmpty(S(a, "code"))) return "Model " + ReadFileTool.Short(string.IsNullOrEmpty(output) ? "model.stl" : output);
+            if (!string.IsNullOrEmpty(output)) return "Convert " + ReadFileTool.Short(path) + " to " + Path.GetExtension(output).TrimStart('.').ToUpperInvariant();
+            return "Check " + ReadFileTool.Short(path);
+        }
+
+        sealed class Job
+        {
+            public ScadResult Result;
+            public Mesh Mesh, Reference;
+            public Shape2D Shape;
+            public ModelCheck Check;
+            public List<string> Infos = new List<string>();
+        }
+
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        {
+            string code = S(a, "code"), path = S(a, "path"), refPath = S(a, "reference");
+            ToolOutcome fail;
+            if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code (OpenSCAD) or a path to an .scad, .stl or .3mf");
+            string view = (S(a, "view") ?? "all").Trim().ToLowerInvariant();
+            if (Array.IndexOf(Views, view) < 0) view = view == "iso" ? "3d" : "all";
+            if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
+            string baseFolder = ctx.Workspace, input = null, inputExt = null;
+            bool fromCode = !string.IsNullOrEmpty(code);
+            if (!fromCode)
+            {
+                input = Input(ctx, path, out fail);
+                if (input == null) return fail;
+                inputExt = Path.GetExtension(input).ToLowerInvariant();
+                if (inputExt != ".scad" && inputExt != ".stl" && inputExt != ".3mf") return ToolOutcome.Fail("path must be an .scad, .stl or .3mf file");
+                baseFolder = Path.GetDirectoryName(input);
+                if (inputExt == ".scad")
+                {
+                    try { code = File.ReadAllText(input); }
+                    catch (Exception e) { return ToolOutcome.Fail("could not read " + Path.GetFileName(input) + ": " + Problem(e)); }
+                }
+            }
+            string refFull = null;
+            if (!string.IsNullOrEmpty(refPath))
+            {
+                refFull = Input(ctx, refPath, out fail);
+                if (refFull == null) return fail;
+                string rx = Path.GetExtension(refFull).ToLowerInvariant();
+                if (rx != ".scad" && rx != ".stl" && rx != ".3mf") return ToolOutcome.Fail("reference must be an .scad, .stl or .3mf file");
+            }
+            List<string> cuts = Strings(a, "sections");
+            List<KeyValuePair<char, double>> planes = new List<KeyValuePair<char, double>>();
+            foreach (string c in cuts)
+            {
+                Match m = Regex.Match(c.Trim(), @"^([xyzXYZ])\s*=\s*(-?[0-9]*\.?[0-9]+)\s*(mm)?$");
+                if (!m.Success) return ToolOutcome.Fail("section \"" + c + "\" should look like y=40");
+                planes.Add(new KeyValuePair<char, double>(char.ToLowerInvariant(m.Groups[1].Value[0]), double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)));
+            }
+            double thin = D(a, "thin_wall", 0.8);
+            if (thin < 0) thin = 0;
+            Func<string, string> resolve = delegate(string p)
+            {
+                string err;
+                string full = AgentPaths.Resolve(Path.IsPathRooted(p) ? p : Path.Combine(baseFolder, p), ctx.Workspace, out err);
+                if (full == null) throw new IOException("invalid path: " + err);
+                if (!File.Exists(full)) throw new IOException("the file isn't there");
+                string deny = ctx.CheckRead(full);
+                if (deny != null) throw new IOException(deny);
+                return full;
+            };
+            Job job;
+            try
+            {
+                string scadCode = code, refCode = null;
+                if (refFull != null && Path.GetExtension(refFull).ToLowerInvariant() == ".scad") refCode = File.ReadAllText(refFull);
+                job = Geo.Run(delegate()
+                {
+                    Job j = new Job();
+                    if (scadCode != null)
+                    {
+                        j.Result = Scad.Run(scadCode, baseFolder, resolve);
+                        if (j.Result.Solid != null && !j.Result.Solid.IsEmpty) j.Mesh = j.Result.Solid.ToMesh();
+                        else if (j.Result.Shape != null && !j.Result.Shape.IsEmpty) j.Shape = j.Result.Shape;
+                    }
+                    else j.Mesh = Mesh.Load(input);
+                    if (refFull != null)
+                    {
+                        if (refCode != null)
+                        {
+                            ScadResult rr;
+                            try { rr = Scad.Run(refCode, Path.GetDirectoryName(refFull), resolve); }
+                            catch (ScadException e) { throw new InvalidDataException("the reference " + Path.GetFileName(refFull) + " has an error: " + ScadError(refCode, e)); }
+                            if (rr.Solid != null && !rr.Solid.IsEmpty) j.Reference = rr.Solid.ToMesh();
+                        }
+                        else j.Reference = Mesh.Load(refFull);
+                    }
+                    if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin);
+                    return j;
+                }, delegate() { return ctx.Ct != null && ctx.Ct.IsCancelled; });
+            }
+            catch (ScadException e) { return ToolOutcome.Fail(ScadError(code ?? "", e)); }
+            catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
+            catch (Exception e) { return ToolOutcome.Fail(Problem(e)); }
+            if (job.Mesh == null && job.Shape == null)
+            {
+                string why = job.Result != null && job.Result.Warnings.Count > 0 ? "\n" + string.Join("\n", job.Result.Warnings.ToArray()) : "";
+                return ToolOutcome.Fail("the code made no shape" + why);
+            }
+            bool twoD = job.Mesh == null;
+            string output = S(a, "output");
+            string outFull = null, scadFull = null;
+            if (!string.IsNullOrEmpty(output) || fromCode)
+            {
+                string fallback = twoD ? "model.svg" : "model.stl";
+                if (!string.IsNullOrEmpty(output))
+                {
+                    string ox = Path.GetExtension(output).ToLowerInvariant();
+                    if (twoD && ox != ".svg" && ox != ".dxf") return ToolOutcome.Fail("the code made a 2D shape: save it as .svg or .dxf, or wrap it in linear_extrude(height) to make a solid");
+                    if (!twoD && ox != ".stl" && ox != ".3mf") return ToolOutcome.Fail("save a 3D model as .stl or .3mf");
+                }
+                outFull = Output(ctx, output, fallback, out fail);
+                if (outFull == null) return fail;
+                if (fromCode)
+                {
+                    scadFull = Output(ctx, Path.ChangeExtension(outFull, ".scad"), null, out fail);
+                    if (scadFull == null) return fail;
+                }
+            }
+            string stem = outFull != null ? Path.ChangeExtension(outFull, null) : Path.Combine(ctx.Workspace, Path.GetFileNameWithoutExtension(input));
+            List<string> pictures = new List<string>();
+            List<string> sectionInfo = new List<string>();
+            string viewsFile = null;
+            if (view != "none")
+            {
+                viewsFile = Output(ctx, stem + (twoD ? "-shape.png" : view == "all" ? "-views.png" : "-" + view + ".png"), null, out fail);
+                if (viewsFile == null) return fail;
+            }
+            List<string> sectionFiles = new List<string>();
+            if (!twoD)
+                foreach (KeyValuePair<char, double> pl in planes)
+                {
+                    string f = Output(ctx, stem + "-section-" + pl.Key + pl.Value.ToString("0.##", CultureInfo.InvariantCulture).Replace('.', '_').Replace("-", "minus") + ".png", null, out fail);
+                    if (f == null) return fail;
+                    sectionFiles.Add(f);
+                }
+            string shapeInfo = null;
+            try
+            {
+                Geo.Run(delegate()
+                {
+                    if (outFull != null)
+                    {
+                        if (twoD) job.Shape.Save(outFull);
+                        else job.Mesh.Save(outFull);
+                    }
+                    if (scadFull != null) File.WriteAllText(scadFull, code.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
+                    if (viewsFile != null)
+                    {
+                        System.Drawing.Bitmap b;
+                        if (twoD) b = Render3D.Shape(job.Shape, out shapeInfo);
+                        else if (view == "all") b = Render3D.Views(job.Mesh, job.Reference, job.Check.Thin);
+                        else b = Render3D.View(job.Mesh, view, job.Reference, job.Check.Thin);
+                        using (b) b.Save(viewsFile, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    for (int i = 0; i < sectionFiles.Count; i++)
+                    {
+                        string info;
+                        using (System.Drawing.Bitmap b = Render3D.Section(job.Mesh, planes[i].Key, planes[i].Value, job.Reference, out info))
+                            b.Save(sectionFiles[i], System.Drawing.Imaging.ImageFormat.Png);
+                        sectionInfo.Add(info);
+                    }
+                    return 0;
+                }, delegate() { return ctx.Ct != null && ctx.Ct.IsCancelled; });
+            }
+            catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
+            catch (Exception e) { return ToolOutcome.Fail("could not save: " + Problem(e)); }
+            if (viewsFile != null) pictures.Add(viewsFile);
+            pictures.AddRange(sectionFiles);
+            StringBuilder sb = new StringBuilder();
+            ToolOutcome o = ToolOutcome.Ok("", "");
+            o.Paths = new List<string>();
+            if (outFull != null)
+            {
+                sb.Append("Saved ").Append(Rel(ctx, outFull));
+                if (scadFull != null) sb.Append(" and the code as ").Append(Rel(ctx, scadFull));
+                sb.Append(".\n");
+                o.Paths.Add(outFull);
+                if (scadFull != null) o.Paths.Add(scadFull);
+            }
+            if (job.Result != null)
+            {
+                foreach (string e in job.Result.Echo) sb.Append(e).Append('\n');
+                foreach (string w in job.Result.Warnings) sb.Append("Warning: ").Append(w).Append('\n');
+            }
+            if (twoD) sb.Append(shapeInfo ?? "2D shape").Append('\n');
+            else sb.Append(job.Check.Report).Append('\n');
+            foreach (string si in sectionInfo) sb.Append(si).Append('\n');
+            if (pictures.Count > 0)
+            {
+                sb.Append("Pictures: ");
+                for (int i = 0; i < pictures.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Rel(ctx, pictures[i]));
+                sb.Append(ctx.Cfg.Vision ? " (shown below). Look at them before you answer: check the shape, where parts meet, and that the sizes match what you meant.\n" : ".\n");
+                o.Paths.AddRange(pictures);
+                o.Images = Show(ctx, pictures, 4);
+            }
+            o.Text = sb.ToString();
+            if (twoD) o.Summary = "2D shape";
+            else
+            {
+                Vec3 sz = job.Mesh.Bounds.Size;
+                o.Summary = ModelCheck.Mm(sz.X) + " x " + ModelCheck.Mm(sz.Y) + " x " + ModelCheck.Mm(sz.Z) + " mm";
+                if (job.Check.OverlapVolume > 0.5) o.Summary += ", overlaps the reference";
+                else if (!double.IsNaN(job.Check.Clearance)) o.Summary += job.Check.Clearance <= 0.001 ? ", touches the reference" : ", " + ModelCheck.Mm(job.Check.Clearance) + " mm clearance";
+            }
+            return o;
+        }
+
+        static string ScadError(string code, ScadException e)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("line ").Append(e.Line).Append(": ").Append(e.Message);
+            string[] lines = code.Replace("\r\n", "\n").Split('\n');
+            if (e.Line >= 1 && e.Line <= lines.Length)
+                for (int i = Math.Max(1, e.Line - 1); i <= Math.Min(lines.Length, e.Line + 1); i++)
+                    sb.Append('\n').Append(i == e.Line ? "> " : "  ").Append(i).Append(" | ").Append(lines[i - 1]);
+            return sb.ToString();
+        }
+    }
+
     class ImageTool : FileJobTool
     {
         public override string Name { get { return "image"; } }

@@ -836,7 +836,7 @@ namespace MinGent
     class WriteFileTool : AgentTool
     {
         public override string Name { get { return "write_file"; } }
-        public override string Description { get { return "Create a new file, or replace the whole content of a file or open tab. Missing folders are created. Prefer edit_file to change part of an existing file. To replace an existing file you must read it first. Set append=true to add to the end of a file instead (write long files in parts). For a Word document, PDF or PowerPoint, write Markdown to a .docx, .pdf or .pptx path (headings, lists, tables, images as ![alt](path), $$math$$; separate slides with --- lines). For Excel, write CSV, Markdown tables or JSON rows to a .xlsx path."; } }
+        public override string Description { get { return "Create a new file, or replace the whole content of a file or open tab. Missing folders are created. Prefer edit_file to change part of an existing file. To replace an existing file you must read it first. Set append=true to add to the end of a file instead (write long files in parts). For a Word document, PDF or PowerPoint, write Markdown to a .docx, .pdf or .pptx path (headings, lists, tables, images as ![alt](path), $$math$$, charts as ```chart blocks with JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Q1\", \"Q2\"], \"series\": [{\"name\": \"2026\", \"values\": [4, 6]}]} (bar, hbar, stacked, line, area, pie, donut, scatter), which become real editable charts in Word and PowerPoint; separate slides with --- lines; a deck can start with ---, theme: light, dark, warm or ocean, accent: #hex, ---). For Excel, write CSV, Markdown tables or JSON rows to a .xlsx path. To change an existing .docx, .xlsx or .pptx, use the office tool instead."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -5403,7 +5403,7 @@ namespace MinGent
             l.Add(new RunCommandTool());
             l.Add(new CommandStatusTool());
             l.Add(new RunCodeTool());
-            if (contextTokens >= 16000) { l.Add(new DataTool()); l.Add(new PdfTool()); l.Add(new ImageTool()); }
+            if (contextTokens >= 16000) { l.Add(new DataTool()); l.Add(new PdfTool()); l.Add(new ImageTool()); l.Add(new Model3DTool()); l.Add(new OfficeTool()); l.Add(new EditMediaTool()); }
             if (web && !Net.Offline) l.Add(new WebSearchTool(browserOn));
             l.Add(new WebFetchTool(browserOn && web));
             if (browserOn) l.AddRange(BrowserTools(vision));

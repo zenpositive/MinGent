@@ -119,15 +119,19 @@ namespace MinGent.Workspace
             }
         }
 
-        public Bitmap Render(int width, int height)
+        public Bitmap Render(int width, int height) { return Render(width, height, 1); }
+
+        public Bitmap Render(int width, int height, float scale)
         {
             if (Array.IndexOf(Kinds, Type) < 0) throw new ArgumentException("Unknown chart type \"" + Type + "\". Use one of: " + string.Join(", ", Kinds) + ".");
             width = Math.Max(320, Math.Min(6000, width));
             height = Math.Max(240, Math.Min(6000, height));
-            Bitmap bm = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            scale = Math.Max(1, Math.Min(4, scale));
+            Bitmap bm = new Bitmap((int)Math.Round(width * scale), (int)Math.Round(height * scale), PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bm))
             using (Painter p = new Painter(g, width, height, Dark))
             {
+                g.ScaleTransform(scale, scale);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.Clear(p.Back);

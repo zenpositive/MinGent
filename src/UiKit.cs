@@ -75,6 +75,23 @@ namespace MinGent
                         g.DrawEllipse(p, cx - 6f * u, cy - 6f * u, 12f * u, 12f * u);
                         g.DrawLines(p, new PointF[] { new PointF(cx, cy - 3.5f * u), new PointF(cx, cy), new PointF(cx + 2.8f * u, cy + 1.8f * u) });
                         break;
+                    case "speaker":
+                    case "speakeroff":
+                        {
+                            PointF[] body = { new PointF(cx - 6.5f * u, cy - 2.2f * u), new PointF(cx - 3.8f * u, cy - 2.2f * u), new PointF(cx + 0.2f * u, cy - 5.8f * u), new PointF(cx + 0.2f * u, cy + 5.8f * u), new PointF(cx - 3.8f * u, cy + 2.2f * u), new PointF(cx - 6.5f * u, cy + 2.2f * u) };
+                            g.DrawPolygon(p, body);
+                            if (name == "speaker")
+                            {
+                                g.DrawArc(p, cx - 1.8f * u, cy - 3.2f * u, 6.4f * u, 6.4f * u, -50, 100);
+                                g.DrawArc(p, cx - 3.6f * u, cy - 6.2f * u, 12.4f * u, 12.4f * u, -50, 100);
+                            }
+                            else
+                            {
+                                g.DrawLine(p, cx + 3.2f * u, cy - 2.6f * u, cx + 6.8f * u, cy + 2.6f * u);
+                                g.DrawLine(p, cx + 3.2f * u, cy + 2.6f * u, cx + 6.8f * u, cy - 2.6f * u);
+                            }
+                            break;
+                        }
                     case "mic":
                         DrawRoundF(g, p, new RectangleF(cx - 2.6f * u, cy - 6.5f * u, 5.2f * u, 8.4f * u), 2.6f * u);
                         g.DrawArc(p, cx - 5f * u, cy - 4f * u, 10f * u, 8f * u, 0, 180);
@@ -144,6 +161,15 @@ namespace MinGent
                         g.DrawLines(p, new PointF[] { new PointF(cx + 3f * u, cy - 4f * u), new PointF(cx + 6.5f * u, cy), new PointF(cx + 3f * u, cy + 4f * u) });
                         g.DrawLine(p, cx + 1.4f * u, cy - 5.5f * u, cx - 1.4f * u, cy + 5.5f * u);
                         break;
+                    case "cube":
+                        {
+                            PointF top = new PointF(cx, cy - 6.5f * u), rt = new PointF(cx + 5.8f * u, cy - 3.3f * u), lt = new PointF(cx - 5.8f * u, cy - 3.3f * u);
+                            PointF mid = new PointF(cx, cy - 0.1f * u), rb = new PointF(cx + 5.8f * u, cy + 3.3f * u), lb = new PointF(cx - 5.8f * u, cy + 3.3f * u), bot = new PointF(cx, cy + 6.5f * u);
+                            g.DrawPolygon(p, new PointF[] { top, rt, rb, bot, lb, lt });
+                            g.DrawLines(p, new PointF[] { lt, mid, rt });
+                            g.DrawLine(p, mid, bot);
+                            break;
+                        }
                     case "chart":
                         g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy - 6f * u), new PointF(cx - 6.5f * u, cy + 5.5f * u), new PointF(cx + 6.5f * u, cy + 5.5f * u) });
                         DrawRoundF(g, p, new RectangleF(cx - 4f * u, cy + 0.5f * u, 2.6f * u, 5f * u), 0.6f * u);
@@ -155,6 +181,13 @@ namespace MinGent
                         g.DrawLines(p, new PointF[] { new PointF(cx + 1.8f * u, cy - 6.5f * u), new PointF(cx + 1.8f * u, cy - 3.3f * u), new PointF(cx + 5f * u, cy - 3.3f * u) });
                         g.DrawLine(p, cx - 2.6f * u, cy + 0.4f * u, cx + 2.6f * u, cy + 0.4f * u);
                         g.DrawLine(p, cx - 2.6f * u, cy + 3.2f * u, cx + 1f * u, cy + 3.2f * u);
+                        break;
+                    case "office":
+                        g.DrawLines(p, new PointF[] { new PointF(cx + 3.5f * u, cy - 1.5f * u), new PointF(cx + 3.5f * u, cy - 3.6f * u), new PointF(cx + 0.6f * u, cy - 6.5f * u), new PointF(cx - 6f * u, cy - 6.5f * u), new PointF(cx - 6f * u, cy + 6.5f * u), new PointF(cx - 1.5f * u, cy + 6.5f * u) });
+                        g.DrawLines(p, new PointF[] { new PointF(cx + 0.6f * u, cy - 6.5f * u), new PointF(cx + 0.6f * u, cy - 3.6f * u), new PointF(cx + 3.5f * u, cy - 3.6f * u) });
+                        g.DrawLine(p, cx - 3.6f * u, cy - 0.8f * u, cx + 0.4f * u, cy - 0.8f * u);
+                        g.DrawLine(p, cx - 3.6f * u, cy + 2.2f * u, cx - 1.2f * u, cy + 2.2f * u);
+                        g.DrawPolygon(p, new PointF[] { new PointF(cx + 5.2f * u, cy + 0.2f * u), new PointF(cx + 7f * u, cy + 2f * u), new PointF(cx + 2f * u, cy + 7f * u), new PointF(cx - 0.2f * u, cy + 7.2f * u), new PointF(cx + 0.2f * u, cy + 5f * u) });
                         break;
                     case "table":
                         DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5f * u, 13f * u, 10f * u), 1.6f * u);

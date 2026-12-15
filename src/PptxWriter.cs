@@ -14,7 +14,70 @@ namespace MinGent
         const string R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         const string P = "http://schemas.openxmlformats.org/presentationml/2006/main";
         const double SlideW = 960, SlideH = 540, Left = 54, ContentW = 852, ContentTop = 128, ContentBottom = 498;
-        const string Ink = "1F2328", Body = "2D333B", Muted = "656D76", Accent = "2B59C3", Line = "D0D7DE", Soft = "F6F8FA", Head = "EEF1F5", LinkBlue = "0969DA";
+        sealed class Palette
+        {
+            public string Ink, Body, Muted, Accent, Line, Soft, Head, LinkBlue, Back, Rule;
+            public string[] Extra;
+        }
+
+        static readonly Dictionary<string, Palette> Palettes = new Dictionary<string, Palette>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "light", new Palette { Ink = "1F2328", Body = "2D333B", Muted = "656D76", Accent = "2B59C3", Line = "D0D7DE", Soft = "F6F8FA", Head = "EEF1F5", LinkBlue = "0969DA", Back = "FFFFFF", Rule = "B8C0CC", Extra = new[] { "1A7F64", "B35900", "8250DF", "0E7490", "B42318" } } },
+            { "dark", new Palette { Ink = "F0F3F6", Body = "D1D7E0", Muted = "9198A1", Accent = "6CA4F8", Line = "3D444D", Soft = "1F252D", Head = "262C36", LinkBlue = "79B8FF", Back = "15191E", Rule = "656C76", Extra = new[] { "4AC26B", "F0883E", "B392F0", "39C5CF", "FF7B72" } } },
+            { "warm", new Palette { Ink = "2B2520", Body = "3D352E", Muted = "7A6E64", Accent = "B5541C", Line = "E2D9CE", Soft = "F3EDE4", Head = "EFE6DA", LinkBlue = "9A4A16", Back = "FBF8F3", Rule = "C9BBAA", Extra = new[] { "3F7D5A", "2F6690", "8C5E9C", "B8860B", "A23B3B" } } },
+            { "ocean", new Palette { Ink = "0F2433", Body = "1F3A4D", Muted = "5B7385", Accent = "0E7490", Line = "CFDDE6", Soft = "EEF5F8", Head = "E2EEF3", LinkBlue = "0B6A85", Back = "FFFFFF", Rule = "A9C0CE", Extra = new[] { "C2410C", "4D7C0F", "6D28D9", "BE123C", "A16207" } } }
+        };
+
+        [ThreadStatic] static Palette pal;
+        static Palette Pal { get { return pal ?? Palettes["light"]; } }
+        static string Ink { get { return Pal.Ink; } }
+        static string Body { get { return Pal.Body; } }
+        static string Muted { get { return Pal.Muted; } }
+        static string Accent { get { return Pal.Accent; } }
+        static string Line { get { return Pal.Line; } }
+        static string Soft { get { return Pal.Soft; } }
+        static string Head { get { return Pal.Head; } }
+        static string LinkBlue { get { return Pal.LinkBlue; } }
+
+        public static string ThemeNames { get { return string.Join(", ", new List<string>(Palettes.Keys).ToArray()); } }
+
+        static Palette Choose(Dictionary<string, string> fm, List<string> problems)
+        {
+            string theme, accent;
+            Palette basis = Palettes["light"];
+            if (fm.TryGetValue("theme", out theme) && theme.Length > 0)
+            {
+                Palette p;
+                if (Palettes.TryGetValue(theme.Trim().Trim('"', '\''), out p)) basis = p;
+                else if (problems != null) problems.Add("There is no deck theme \"" + theme + "\", so the light one was used. Themes: " + ThemeNames + ".");
+            }
+            if (!fm.TryGetValue("accent", out accent) || accent.Trim().Length == 0) return basis;
+            string hex = accent.Trim().Trim('"', '\'').TrimStart('#');
+            if (!Regex.IsMatch(hex, "^[0-9A-Fa-f]{6}$"))
+            {
+                try { System.Drawing.Color c = System.Drawing.ColorTranslator.FromHtml(accent.Trim().Trim('"', '\'')); if (c.A == 0 && c.R == 0 && c.G == 0 && c.B == 0) throw new FormatException(); hex = (c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2")); }
+                catch (Exception) { if (problems != null) problems.Add("The accent \"" + accent + "\" is not a color, so the theme's own was used."); return basis; }
+            }
+            Palette q = new Palette { Ink = basis.Ink, Body = basis.Body, Muted = basis.Muted, Accent = hex.ToUpperInvariant(), Line = basis.Line, Soft = basis.Soft, Head = basis.Head, LinkBlue = basis.LinkBlue, Back = basis.Back, Rule = basis.Rule, Extra = basis.Extra };
+            return q;
+        }
+
+        static Dictionary<string, string> FrontMatter(string md)
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string[] lines = (md ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            int first = 0;
+            while (first < lines.Length && lines[first].Trim().Length == 0) first++;
+            if (first >= lines.Length || lines[first].Trim() != "---") return d;
+            for (int k = first + 1; k < lines.Length && k < first + 60; k++)
+            {
+                string t = lines[k].Trim();
+                if (t == "---" || t == "...") return d;
+                Match m = Regex.Match(lines[k], @"^\s*([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*$");
+                if (m.Success) d[m.Groups[1].Value] = m.Groups[2].Value;
+            }
+            return new Dictionary<string, string>();
+        }
         const string TitleFont = "Segoe UI Semibold", BodyFont = "Segoe UI", CodeFont = "Consolas";
 
         static long E(double pt) { return (long)Math.Round(pt * 12700); }
@@ -35,6 +98,7 @@ namespace MinGent
             public int Kind;
             public List<DocBlock> Blocks = new List<DocBlock>();
             public DocPicture Picture;
+            public OfficeChartSpec Chart;
             public List<DocPicture> Lines;
             public string Tex, Fallback, Tag;
             public DocBlock Source;
@@ -42,7 +106,7 @@ namespace MinGent
 
             public Item Copy()
             {
-                return new Item { Kind = Kind, Blocks = new List<DocBlock>(Blocks), Picture = Picture, Lines = Lines, Tex = Tex, Fallback = Fallback, Tag = Tag, Source = Source, MaxH = MaxH };
+                return new Item { Kind = Kind, Blocks = new List<DocBlock>(Blocks), Picture = Picture, Chart = Chart, Lines = Lines, Tex = Tex, Fallback = Fallback, Tag = Tag, Source = Source, MaxH = MaxH };
             }
         }
 
@@ -63,6 +127,14 @@ namespace MinGent
         const int LayoutTitle = 0, LayoutContent = 1, LayoutSection = 2, LayoutQuote = 3;
 
         public static byte[] Build(string markdown, DocPictureLoader loader, List<string> problems, out int slideCount, out string title)
+        {
+            Palette saved = pal;
+            pal = Choose(FrontMatter(markdown), problems);
+            try { return Make(markdown, loader, problems, out slideCount, out title); }
+            finally { pal = saved; }
+        }
+
+        static byte[] Make(string markdown, DocPictureLoader loader, List<string> problems, out int slideCount, out string title)
         {
             List<SlideSrc> srcs = Split(markdown ?? "");
             List<SlideOut> slides = new List<SlideOut>();
@@ -315,13 +387,14 @@ namespace MinGent
                         break;
                     case DocKind.Picture:
                         text = null;
-                        items.Add(new Item { Kind = KPicture, Picture = b.Picture });
+                        if (b.Chart != null) { DocPicture big = b.Picture.Use(); big.DpiX = big.DpiY = 110; items.Add(new Item { Kind = KPicture, Picture = big, Chart = b.Chart }); }
+                        else items.Add(new Item { Kind = KPicture, Picture = b.Picture });
                         break;
                     case DocKind.Math:
                         {
                             text = null;
                             Item mi = new Item { Kind = KMath, Tex = b.Tex, Fallback = b.Code };
-                            Color ink = Color.FromArgb(0x1F, 0x23, 0x28);
+                            Color ink = Color.FromArgb(Convert.ToInt32(Ink.Substring(0, 2), 16), Convert.ToInt32(Ink.Substring(2, 2), 16), Convert.ToInt32(Ink.Substring(4, 2), 16));
                             DocFormula f = formulas.Render(b.Tex, ContentW * 0.94, ink);
                             if (f != null && f.Tag.Length > 0)
                             {
@@ -981,6 +1054,20 @@ namespace MinGent
                 return id;
             }
 
+            public string Chart(OfficeChartSpec c)
+            {
+                int k = 1;
+                foreach (KeyValuePair<string, byte[]> m in Media) if (m.Key.StartsWith("ppt/charts/chart", StringComparison.Ordinal)) k++;
+                string id = "rId" + (Next++).ToString(CultureInfo.InvariantCulture);
+                string ks = k.ToString(CultureInfo.InvariantCulture);
+                Encoding utf8 = new UTF8Encoding(false);
+                Media.Add(new KeyValuePair<string, byte[]>("ppt/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Xml(c, OfficeChart.Embedded(c), true, Muted, Line, Pal.Rule, Accent, Pal.Extra, 1400))));
+                Media.Add(new KeyValuePair<string, byte[]>("ppt/charts/_rels/chart" + ks + ".xml.rels", utf8.GetBytes(OfficeChart.ChartRels("../embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx"))));
+                Media.Add(new KeyValuePair<string, byte[]>("ppt/embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx", c.Workbook()));
+                Xml.Append("<Relationship Id=\"").Append(id).Append("\" Type=\"").Append(OfficeChart.ChartRel).Append("\" Target=\"../charts/chart").Append(ks).Append(".xml\"/>");
+                return id;
+            }
+
             public string Image(DocPicture p)
             {
                 string id;
@@ -1058,6 +1145,16 @@ namespace MinGent
             if (line != null) sh.Xml.Append("<a:ln w=\"9525\">").Append(Fill(line)).Append("</a:ln>");
             else sh.Xml.Append("<a:ln><a:noFill/></a:ln>");
             sh.Xml.Append("</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr dirty=\"0\"/></a:p></p:txBody></p:sp>");
+        }
+
+        static void Visual(Shapes sh, Item it, double x, double y, double w, double h)
+        {
+            if (it.Chart == null) { Picture(sh, it.Picture, x, y, w, h); return; }
+            int id = sh.Next++;
+            string rid = sh.Rels.Chart(it.Chart);
+            sh.Xml.Append("<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"").Append(id).Append("\" name=\"Chart ").Append(id - 1).Append("\" descr=\"").Append(DocXml.Esc(it.Chart.Title)).Append("\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>");
+            sh.Xml.Append("<p:xfrm><a:off x=\"").Append(E(x)).Append("\" y=\"").Append(E(y)).Append("\"/><a:ext cx=\"").Append(Math.Max(1, E(w))).Append("\" cy=\"").Append(Math.Max(1, E(h))).Append("\"/></p:xfrm>");
+            sh.Xml.Append("<a:graphic><a:graphicData uri=\"").Append(OfficeChart.C).Append("\"><c:chart xmlns:c=\"").Append(OfficeChart.C).Append("\" r:id=\"").Append(rid).Append("\"/></a:graphicData></a:graphic></p:graphicFrame>");
         }
 
         static void Picture(Shapes sh, DocPicture p, double x, double y, double w, double h)
@@ -1207,7 +1304,7 @@ namespace MinGent
                     foreach (string side in new string[] { "lnL", "lnR", "lnT", "lnB" })
                     {
                         bool show = side == "lnB" || (side == "lnT" && r == 0);
-                        if (show) x1.Append("<a:").Append(side).Append(" w=\"").Append(head && side == "lnB" ? "12700" : "6350").Append("\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">").Append(Fill(head && side == "lnB" ? "B8C0CC" : Line)).Append("<a:prstDash val=\"solid\"/></a:").Append(side).Append(">");
+                        if (show) x1.Append("<a:").Append(side).Append(" w=\"").Append(head && side == "lnB" ? "12700" : "6350").Append("\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">").Append(Fill(head && side == "lnB" ? Pal.Rule : Line)).Append("<a:prstDash val=\"solid\"/></a:").Append(side).Append(">");
                         else x1.Append("<a:").Append(side).Append(" w=\"0\"><a:noFill/></a:").Append(side).Append(">");
                     }
                     x1.Append(head ? Fill(Head) : "<a:noFill/>");
@@ -1330,7 +1427,7 @@ namespace MinGent
                         ty += ih + Gap(sc);
                     }
                     SizeF ps = PictureSize(pic.Picture, picW, avail);
-                    Picture(sh, pic.Picture, picX + (picW - ps.Width) / 2, top + (avail - ps.Height) / 2, ps.Width, ps.Height);
+                    Visual(sh, pic, picX + (picW - ps.Width) / 2, top + (avail - ps.Height) / 2, ps.Width, ps.Height);
                 }
                 else
                 {
@@ -1361,7 +1458,7 @@ namespace MinGent
                             case KPicture:
                                 {
                                     SizeF ps = PictureSize(it.Picture, ContentW, Math.Max(40, Math.Min(room, ih)));
-                                    Picture(sh, it.Picture, Left + (ContentW - ps.Width) / 2, y, ps.Width, ps.Height);
+                                    Visual(sh, it, Left + (ContentW - ps.Width) / 2, y, ps.Width, ps.Height);
                                     ih = ps.Height;
                                     break;
                                 }
@@ -1433,10 +1530,10 @@ namespace MinGent
         {
             StringBuilder t = new StringBuilder();
             t.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<a:theme xmlns:a=\"").Append(A).Append("\" name=\"").Append(name).Append("\"><a:themeElements>");
-            t.Append("<a:clrScheme name=\"Plain\"><a:dk1><a:srgbClr val=\"").Append(Ink).Append("\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"2D333B\"/></a:dk2><a:lt2><a:srgbClr val=\"EEF1F5\"/></a:lt2>");
-            string[] acc = { Accent, "1A7F64", "B35900", "8250DF", "0E7490", "B42318" };
+            t.Append("<a:clrScheme name=\"Plain\"><a:dk1><a:srgbClr val=\"").Append(Ink).Append("\"/></a:dk1><a:lt1><a:srgbClr val=\"").Append(Pal.Back).Append("\"/></a:lt1><a:dk2><a:srgbClr val=\"").Append(Body).Append("\"/></a:dk2><a:lt2><a:srgbClr val=\"").Append(Head).Append("\"/></a:lt2>");
+            string[] acc = { Accent, Pal.Extra[0], Pal.Extra[1], Pal.Extra[2], Pal.Extra[3], Pal.Extra[4] };
             for (int i = 0; i < 6; i++) t.Append("<a:accent").Append(i + 1).Append("><a:srgbClr val=\"").Append(acc[i]).Append("\"/></a:accent").Append(i + 1).Append(">");
-            t.Append("<a:hlink><a:srgbClr val=\"").Append(LinkBlue).Append("\"/></a:hlink><a:folHlink><a:srgbClr val=\"8250DF\"/></a:folHlink></a:clrScheme>");
+            t.Append("<a:hlink><a:srgbClr val=\"").Append(LinkBlue).Append("\"/></a:hlink><a:folHlink><a:srgbClr val=\"").Append(Pal.Extra[2]).Append("\"/></a:folHlink></a:clrScheme>");
             t.Append("<a:fontScheme name=\"Plain\"><a:majorFont><a:latin typeface=\"").Append(TitleFont).Append("\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"").Append(BodyFont).Append("\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>");
             t.Append("<a:fmtScheme name=\"Plain\"><a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"><a:tint val=\"50000\"/></a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"><a:shade val=\"80000\"/></a:schemeClr></a:solidFill></a:fillStyleLst>");
             t.Append("<a:lnStyleLst><a:ln w=\"6350\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln><a:ln w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln><a:ln w=\"19050\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln></a:lnStyleLst>");
@@ -1461,7 +1558,7 @@ namespace MinGent
         {
             StringBuilder m = new StringBuilder();
             m.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:sldMaster xmlns:a=\"").Append(A).Append("\" xmlns:r=\"").Append(R).Append("\" xmlns:p=\"").Append(P).Append("\">");
-            m.Append("<p:cSld><p:bg><p:bgPr>").Append(Fill("FFFFFF")).Append("<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>");
+            m.Append("<p:cSld><p:bg><p:bgPr>").Append(Fill(Pal.Back)).Append("<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>");
             m.Append(Ph(2, "Title Placeholder 1", "<p:ph type=\"title\"/>", Left, 30, ContentW, 72, "b"));
             m.Append(Ph(3, "Text Placeholder 2", "<p:ph type=\"body\" idx=\"1\"/>", Left, ContentTop, ContentW, ContentBottom - ContentTop, "t"));
             m.Append(Ph(4, "Slide Number Placeholder 3", "<p:ph type=\"sldNum\" sz=\"quarter\" idx=\"12\"/>", SlideW - Left - 80, 506, 80, 20, "ctr"));
@@ -1560,6 +1657,14 @@ namespace MinGent
                     sldIds.Append("<p:sldId id=\"").Append(256 + i).Append("\" r:id=\"").Append(rid).Append("\"/>");
                 }
             }
+            bool charts = false;
+            foreach (KeyValuePair<string, byte[]> md in media)
+                if (md.Key.StartsWith("ppt/charts/chart", StringComparison.Ordinal) && md.Key.EndsWith(".xml", StringComparison.Ordinal))
+                {
+                    types.Append("<Override PartName=\"/").Append(md.Key).Append("\" ContentType=\"").Append(OfficeChart.ChartType).Append("\"/>");
+                    charts = true;
+                }
+            if (charts) types.Append("<Default Extension=\"xlsx\" ContentType=\"").Append(OfficeChart.XlsxType).Append("\"/>");
             types.Append("</Types>");
             pkg.Add("[Content_Types].xml", types.ToString());
             pkg.Add("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +

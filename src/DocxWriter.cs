@@ -107,6 +107,14 @@ namespace MinGent
             types.Append("<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>");
             types.Append("<Override PartName=\"/word/footer2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>");
             types.Append("<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>");
+            bool charts = false;
+            foreach (KeyValuePair<string, byte[]> md in c.Media)
+                if (md.Key.StartsWith("word/charts/chart", StringComparison.Ordinal) && md.Key.EndsWith(".xml", StringComparison.Ordinal))
+                {
+                    types.Append("<Override PartName=\"/").Append(md.Key).Append("\" ContentType=\"").Append(OfficeChart.ChartType).Append("\"/>");
+                    charts = true;
+                }
+            if (charts) types.Append("<Default Extension=\"xlsx\" ContentType=\"").Append(OfficeChart.XlsxType).Append("\"/>");
             types.Append("</Types>");
             pkg.Add("[Content_Types].xml", types.ToString());
             pkg.Add("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
@@ -212,7 +220,8 @@ namespace MinGent
                         DocPicture p = b.Picture;
                         bool caption = p.Figure && (p.Alt ?? "").Trim().Length > 0;
                         sb.Append("<w:p>").Append(PPr(caption ? "Figure" : null, caption, null, false, null, false, "center", null)).Append("<w:r>");
-                        Picture(sb, p, c, 0.85);
+                        if (b.Chart != null) ChartFrame(sb, b.Chart, p, c);
+                        else Picture(sb, p, c, 0.85);
                         sb.Append("</w:r></w:p>");
                         if (caption)
                         {
@@ -293,6 +302,25 @@ namespace MinGent
                 if (parts[i].Length > 0) sb.Append("<w:t xml:space=\"preserve\">").Append(DocXml.Esc(parts[i])).Append("</w:t>");
             }
             return sb.ToString();
+        }
+
+        static void ChartFrame(StringBuilder sb, OfficeChartSpec spec, DocPicture p, Ctx c)
+        {
+            double wIn = c.TextW / 1440.0, hIn = wIn * p.Height / p.Width;
+            long cx = (long)Math.Round(wIn * 914400), cy = (long)Math.Round(hIn * 914400);
+            int k = 1;
+            foreach (KeyValuePair<string, byte[]> m in c.Media) if (m.Key.StartsWith("word/charts/chart", StringComparison.Ordinal)) k++;
+            string ks = k.ToString(CultureInfo.InvariantCulture);
+            Encoding utf8 = new UTF8Encoding(false);
+            c.Media.Add(new KeyValuePair<string, byte[]>("word/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Xml(spec, OfficeChart.Embedded(spec), true))));
+            c.Media.Add(new KeyValuePair<string, byte[]>("word/charts/_rels/chart" + ks + ".xml.rels", utf8.GetBytes(OfficeChart.ChartRels("../embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx"))));
+            c.Media.Add(new KeyValuePair<string, byte[]>("word/embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx", spec.Workbook()));
+            string rid = "rId" + (c.NextRel++).ToString(CultureInfo.InvariantCulture);
+            c.Rels.Append("<Relationship Id=\"").Append(rid).Append("\" Type=\"").Append(OfficeChart.ChartRel).Append("\" Target=\"charts/chart").Append(ks).Append(".xml\"/>");
+            int id = c.NextPic++;
+            sb.Append("<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"").Append(cx).Append("\" cy=\"").Append(cy).Append("\"/>");
+            sb.Append("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:docPr id=\"").Append(id).Append("\" name=\"Chart ").Append(id).Append("\" descr=\"").Append(DocXml.Esc(spec.Title)).Append("\"/><wp:cNvGraphicFramePr/>");
+            sb.Append("<a:graphic><a:graphicData uri=\"").Append(OfficeChart.C).Append("\"><c:chart xmlns:c=\"").Append(OfficeChart.C).Append("\" r:id=\"").Append(rid).Append("\"/></a:graphicData></a:graphic></wp:inline></w:drawing>");
         }
 
         static void Picture(StringBuilder sb, DocPicture p, Ctx c, double maxHeight)

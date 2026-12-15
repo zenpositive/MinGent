@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("MinGent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("MinGent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.13.0.0")]
-[assembly: AssemblyFileVersion("1.13.0.0")]
-[assembly: AssemblyInformationalVersion("1.13.0")]
+[assembly: AssemblyVersion("1.14.0.0")]
+[assembly: AssemblyFileVersion("1.14.0.0")]
+[assembly: AssemblyInformationalVersion("1.14.0")]
 
 namespace MinGent
 {
@@ -669,11 +669,60 @@ namespace MinGent
 
         public static readonly string[] Exts = {
             ".txt", ".text", ".log", ".md", ".markdown", ".json", ".jsonc", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
-            ".csv", ".tsv", ".properties", ".gitignore", ".editorconfig", ".ps1", ".psm1", ".bat", ".cmd", ".sh", ".py", ".js", ".mjs",
+            ".csv", ".tsv", ".properties", ".gitignore", ".editorconfig", ".ps1", ".psm1",
             ".ts", ".tsx", ".jsx", ".css", ".scss", ".html", ".htm", ".c", ".h", ".cpp", ".hpp", ".cs", ".java", ".kt", ".go", ".rs",
             ".rb", ".php", ".sql", ".lua", ".swift", ".dart", ".vue", ".diff", ".patch", ".srt", ".nfo", ".tex", ".rst", ".cmake", ".gradle" };
 
+        static readonly string[] Runnable = { ".bat", ".cmd", ".sh", ".py", ".pyw", ".js", ".mjs", ".vbs", ".wsf", ".exe", ".com", ".msi", ".lnk", ".url" };
+
         static string Exe { get { return Application.ExecutablePath; } }
+
+        static bool HasValue(RegistryKey k, string name) { return k != null && Array.IndexOf(k.GetValueNames(), name) >= 0; }
+
+        static bool DropValue(string key, string name)
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(key, true))
+            {
+                if (!HasValue(k, name)) return false;
+                k.DeleteValue(name, false);
+                return true;
+            }
+        }
+
+        static void DropIfEmpty(string key)
+        {
+            bool empty;
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(key)) empty = k != null && k.SubKeyCount == 0 && k.ValueCount == 0;
+            if (empty) Registry.CurrentUser.DeleteSubKey(key, false);
+        }
+
+        public static void Repair()
+        {
+            Names n = Current;
+            bool changed = false;
+            foreach (string e in Runnable)
+            {
+                try
+                {
+                    changed |= DropValue(Classes + e + "\\OpenWithProgids", n.ProgId);
+                    DropIfEmpty(Classes + e + "\\OpenWithProgids");
+                    DropIfEmpty(Classes + e);
+                    string fe = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" + e;
+                    changed |= DropValue(fe + "\\OpenWithProgids", n.ProgId);
+                    foreach (string uc in new[] { "UserChoice", "UserChoiceLatest" })
+                    {
+                        string choice;
+                        using (RegistryKey u = Registry.CurrentUser.OpenSubKey(fe + "\\" + uc)) choice = u == null ? null : u.GetValue("ProgId") as string;
+                        if (choice == null || !(string.Equals(choice, n.ProgId, StringComparison.OrdinalIgnoreCase) || string.Equals(choice, n.AppExe, StringComparison.OrdinalIgnoreCase))) continue;
+                        try { Registry.CurrentUser.DeleteSubKeyTree(fe + "\\" + uc, false); changed = true; } catch { }
+                    }
+                    changed |= DropValue(Classes + n.AppExe + "\\SupportedTypes", e);
+                    changed |= DropValue(n.CapKey + "\\FileAssociations", e);
+                }
+                catch { }
+            }
+            if (changed) Native.AssociationsChanged();
+        }
         static string Command { get { return "\"" + Exe + "\" \"%1\""; } }
 
         static string CurrentCommand(Names n)

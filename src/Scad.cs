@@ -1,0 +1,1960 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace MinGent.Workspace
+{
+    public sealed class ScadResult
+    {
+        public Solid Solid;
+        public Shape2D Shape;
+        public List<string> Echo = new List<string>();
+        public List<string> Warnings = new List<string>();
+    }
+
+    public sealed class ScadException : Exception
+    {
+        public readonly int Line;
+        public ScadException(string message, int line) : base(message) { Line = line; }
+    }
+
+    public static class Scad
+    {
+        public static ScadResult Run(string code, string folder = null)
+        {
+            return Run(code, folder, null);
+        }
+
+        public static ScadResult Run(string code, string folder, Func<string, string> resolve)
+        {
+            ScadInterp it = new ScadInterp(folder ?? Environment.CurrentDirectory, resolve);
+            return Geo.Deep(delegate() { return it.Run(code); });
+        }
+
+        public static Solid Model(string code, string folder = null)
+        {
+            ScadResult r = Run(code, folder);
+            if (r.Solid != null && !r.Solid.IsEmpty) return r.Solid;
+            if (r.Shape != null && !r.Shape.IsEmpty) throw new InvalidOperationException("the code made a 2D shape only; wrap it in linear_extrude(height) to make a solid");
+            throw new InvalidOperationException("the code made no shape");
+        }
+    }
+
+    enum Tk { Num, Str, Id, Op, End }
+
+    sealed class Token
+    {
+        public Tk Kind;
+        public string Text;
+        public double Num;
+        public int Line;
+        public override string ToString() { return Kind == Tk.End ? "end of code" : Kind == Tk.Str ? "\"" + Text + "\"" : Text; }
+    }
+
+    static class ScadLexer
+    {
+        static readonly string[] Ops = { "&&", "||", "==", "!=", "<=", ">=", "+", "-", "*", "/", "%", "^", "!", "<", ">", "=", "?", ":", ";", ",", ".", "(", ")", "[", "]", "{", "}", "#" };
+
+        public static List<Token> Lex(string s)
+        {
+            List<Token> r = new List<Token>();
+            int i = 0, line = 1;
+            while (i < s.Length)
+            {
+                char c = s[i];
+                if (c == '\n') { line++; i++; continue; }
+                if (char.IsWhiteSpace(c)) { i++; continue; }
+                if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') { while (i < s.Length && s[i] != '\n') i++; continue; }
+                if (c == '/' && i + 1 < s.Length && s[i + 1] == '*')
+                {
+                    int startLine = line;
+                    i += 2;
+                    while (i + 1 < s.Length && !(s[i] == '*' && s[i + 1] == '/')) { if (s[i] == '\n') line++; i++; }
+                    if (i + 1 >= s.Length) throw new ScadException("a /* comment is never closed", startLine);
+                    i += 2;
+                    continue;
+                }
+                if (char.IsDigit(c) || (c == '.' && i + 1 < s.Length && char.IsDigit(s[i + 1])))
+                {
+                    int st = i;
+                    while (i < s.Length && char.IsDigit(s[i])) i++;
+                    if (i < s.Length && s[i] == '.' && !(i + 1 < s.Length && s[i + 1] == '.')) { i++; while (i < s.Length && char.IsDigit(s[i])) i++; }
+                    if (i < s.Length && (s[i] == 'e' || s[i] == 'E') && i + 1 < s.Length && (char.IsDigit(s[i + 1]) || ((s[i + 1] == '-' || s[i + 1] == '+') && i + 2 < s.Length && char.IsDigit(s[i + 2]))))
+                    {
+                        i += 2;
+                        while (i < s.Length && char.IsDigit(s[i])) i++;
+                    }
+                    string t = s.Substring(st, i - st);
+                    r.Add(new Token { Kind = Tk.Num, Text = t, Num = double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture), Line = line });
+                    continue;
+                }
+                if (char.IsLetter(c) || c == '_' || c == '$')
+                {
+                    int st = i;
+                    i++;
+                    while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+                    r.Add(new Token { Kind = Tk.Id, Text = s.Substring(st, i - st), Line = line });
+                    continue;
+                }
+                if (c == '"')
+                {
+                    StringBuilder sb = new StringBuilder();
+                    int startLine = line;
+                    i++;
+                    while (i < s.Length && s[i] != '"')
+                    {
+                        if (s[i] == '\\' && i + 1 < s.Length)
+                        {
+                            char e = s[i + 1];
+                            i += 2;
+                            if (e == 'n') sb.Append('\n');
+                            else if (e == 't') sb.Append('\t');
+                            else if (e == 'r') sb.Append('\r');
+                            else if (e == 'x' && i + 1 < s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i, 2), 16)); i += 2; }
+                            else if (e == 'u' && i + 3 < s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i, 4), 16)); i += 4; }
+                            else if (e == 'U' && i + 5 < s.Length) { sb.Append(char.ConvertFromUtf32(Convert.ToInt32(s.Substring(i, 6), 16))); i += 6; }
+                            else sb.Append(e);
+                            continue;
+                        }
+                        if (s[i] == '\n') line++;
+                        sb.Append(s[i]);
+                        i++;
+                    }
+                    if (i >= s.Length) throw new ScadException("a string is never closed with \"", startLine);
+                    i++;
+                    r.Add(new Token { Kind = Tk.Str, Text = sb.ToString(), Line = startLine });
+                    continue;
+                }
+                if (c == '<' && r.Count > 0 && r[r.Count - 1].Kind == Tk.Id && (r[r.Count - 1].Text == "include" || r[r.Count - 1].Text == "use"))
+                {
+                    int end = s.IndexOf('>', i);
+                    if (end < 0) throw new ScadException("include <...> is never closed", line);
+                    r.Add(new Token { Kind = Tk.Str, Text = s.Substring(i + 1, end - i - 1), Line = line });
+                    i = end + 1;
+                    continue;
+                }
+                bool found = false;
+                foreach (string op in Ops)
+                {
+                    if (string.CompareOrdinal(s, i, op, 0, op.Length) == 0)
+                    {
+                        r.Add(new Token { Kind = Tk.Op, Text = op, Line = line });
+                        i += op.Length;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) throw new ScadException("unexpected character '" + c + "'", line);
+            }
+            r.Add(new Token { Kind = Tk.End, Text = "", Line = line });
+            return r;
+        }
+    }
+
+    abstract class SExpr { public int Line; }
+    sealed class ENum : SExpr { public double V; }
+    sealed class EStr : SExpr { public string V; }
+    sealed class EConst : SExpr { public object V; }
+    sealed class EVar : SExpr { public string Name; }
+    sealed class EVec : SExpr { public List<SExpr> Items = new List<SExpr>(); }
+    sealed class ERange : SExpr { public SExpr Start, Step, End; }
+    sealed class EUn : SExpr { public string Op; public SExpr A; }
+    sealed class EBin : SExpr { public string Op; public SExpr A, B; }
+    sealed class ETern : SExpr { public SExpr C, A, B; }
+    sealed class ECall : SExpr { public SExpr Fn; public List<SArg> Args; }
+    sealed class EIndex : SExpr { public SExpr A, I; }
+    sealed class EMember : SExpr { public SExpr A; public string Name; }
+    sealed class ELet : SExpr { public List<SArg> Assigns; public SExpr Body; }
+    sealed class EFunc : SExpr { public List<SParam> Params; public SExpr Body; }
+    sealed class EAssert : SExpr { public List<SArg> Args; public SExpr Body; public bool Echo; }
+    sealed class LFor : SExpr { public List<SArg> Iters; public SExpr Body; }
+    sealed class LForC : SExpr { public List<SArg> Init; public SExpr Cond; public List<SArg> Update; public SExpr Body; }
+    sealed class LIf : SExpr { public SExpr C, A, B; }
+    sealed class LLet : SExpr { public List<SArg> Assigns; public SExpr Body; }
+    sealed class LEach : SExpr { public SExpr A; }
+
+    sealed class SArg { public string Name; public SExpr Value; public int Line; }
+    sealed class SParam { public string Name; public SExpr Default; }
+
+    abstract class SStmt { public int Line; }
+    sealed class SAssign : SStmt { public string Name; public SExpr Value; }
+    sealed class SModuleDef : SStmt { public string Name; public List<SParam> Params; public List<SStmt> Body; }
+    sealed class SFuncDef : SStmt { public string Name; public List<SParam> Params; public SExpr Body; }
+    sealed class SCall : SStmt { public string Name; public List<SArg> Args; public List<SStmt> Children; public char Modifier; }
+    sealed class SIf : SStmt { public SExpr Cond; public List<SStmt> Then, Else; public char Modifier; }
+    sealed class SFor : SStmt { public List<SArg> Iters; public List<SStmt> Body; public bool Intersect; public char Modifier; }
+    sealed class SLet : SStmt { public List<SArg> Assigns; public List<SStmt> Body; }
+    sealed class SInclude : SStmt { public string File; public bool Use; }
+
+    sealed class ScadParser
+    {
+        readonly List<Token> t;
+        int p;
+
+        public ScadParser(List<Token> tokens) { t = tokens; }
+
+        Token Peek { get { return t[p]; } }
+        Token Next() { return t[p++]; }
+        bool IsOp(string op) { return t[p].Kind == Tk.Op && t[p].Text == op; }
+        bool IsId(string id) { return t[p].Kind == Tk.Id && t[p].Text == id; }
+
+        Token Expect(string op)
+        {
+            if (!IsOp(op)) throw new ScadException("expected '" + op + "' but found " + Peek, Peek.Line);
+            return Next();
+        }
+
+        string ExpectId()
+        {
+            if (Peek.Kind != Tk.Id) throw new ScadException("expected a name but found " + Peek, Peek.Line);
+            return Next().Text;
+        }
+
+        public List<SStmt> Program()
+        {
+            List<SStmt> r = new List<SStmt>();
+            while (Peek.Kind != Tk.End) { SStmt s = Statement(); if (s != null) r.Add(s); }
+            return r;
+        }
+
+        List<SStmt> Body()
+        {
+            if (IsOp("{"))
+            {
+                Next();
+                List<SStmt> r = new List<SStmt>();
+                while (!IsOp("}"))
+                {
+                    if (Peek.Kind == Tk.End) throw new ScadException("a { block is never closed with }", Peek.Line);
+                    SStmt s = Statement();
+                    if (s != null) r.Add(s);
+                }
+                Next();
+                return r;
+            }
+            SStmt one = Statement();
+            List<SStmt> l = new List<SStmt>();
+            if (one != null) l.Add(one);
+            return l;
+        }
+
+        SStmt Statement()
+        {
+            int line = Peek.Line;
+            if (IsOp(";")) { Next(); return null; }
+            if (IsOp("{")) { List<SStmt> b = Body(); return new SCall { Name = "union", Args = new List<SArg>(), Children = b, Line = line }; }
+            char mod = '\0';
+            if (IsOp("#") || IsOp("!") || IsOp("%") || IsOp("*"))
+            {
+                mod = Next().Text[0];
+                SStmt inner = Statement();
+                if (inner == null) return null;
+                SCall sc = inner as SCall;
+                if (sc != null) { sc.Modifier = mod; return sc; }
+                SIf si = inner as SIf;
+                if (si != null) { si.Modifier = mod; return si; }
+                SFor sf = inner as SFor;
+                if (sf != null) { sf.Modifier = mod; return sf; }
+                return inner;
+            }
+            if (Peek.Kind != Tk.Id) throw new ScadException("unexpected " + Peek, line);
+            string name = Peek.Text;
+            if (name == "module")
+            {
+                Next();
+                string mname = ExpectId();
+                Expect("(");
+                List<SParam> ps = Params();
+                return new SModuleDef { Name = mname, Params = ps, Body = Body(), Line = line };
+            }
+            if (name == "function")
+            {
+                Next();
+                string fname = ExpectId();
+                Expect("(");
+                List<SParam> ps = Params();
+                Expect("=");
+                SExpr body = Expr();
+                Expect(";");
+                return new SFuncDef { Name = fname, Params = ps, Body = body, Line = line };
+            }
+            if (name == "include" || name == "use")
+            {
+                Next();
+                if (Peek.Kind != Tk.Str) throw new ScadException(name + " needs <file>", line);
+                string file = Next().Text;
+                if (IsOp(";")) Next();
+                return new SInclude { File = file, Use = name == "use", Line = line };
+            }
+            if (name == "if")
+            {
+                Next();
+                Expect("(");
+                SExpr c = Expr();
+                Expect(")");
+                List<SStmt> th = Body();
+                List<SStmt> el = null;
+                if (IsId("else")) { Next(); el = Body(); }
+                return new SIf { Cond = c, Then = th, Else = el, Line = line };
+            }
+            if (name == "for" || name == "intersection_for")
+            {
+                Next();
+                Expect("(");
+                List<SArg> it = Args();
+                return new SFor { Iters = it, Body = Body(), Intersect = name == "intersection_for", Line = line };
+            }
+            if (name == "let" && p + 1 < t.Count && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next();
+                Expect("(");
+                List<SArg> a = Args();
+                return new SLet { Assigns = a, Body = Body(), Line = line };
+            }
+            if (p + 1 < t.Count && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "=")
+            {
+                Next();
+                Next();
+                SExpr v = Expr();
+                Expect(";");
+                return new SAssign { Name = name, Value = v, Line = line };
+            }
+            Next();
+            if (!IsOp("(")) throw new ScadException("expected '(' after " + name + " (to call a module write " + name + "(...);, to set a variable write " + name + " = ...;)", line);
+            Next();
+            List<SArg> args = Args();
+            List<SStmt> children;
+            if (IsOp(";")) { Next(); children = new List<SStmt>(); }
+            else children = Body();
+            return new SCall { Name = name, Args = args, Children = children, Line = line };
+        }
+
+        List<SParam> Params()
+        {
+            List<SParam> r = new List<SParam>();
+            while (!IsOp(")"))
+            {
+                SParam pa = new SParam { Name = ExpectId() };
+                if (IsOp("=")) { Next(); pa.Default = Expr(); }
+                r.Add(pa);
+                if (IsOp(",")) Next(); else if (!IsOp(")")) throw new ScadException("expected ',' or ')' in the parameter list but found " + Peek, Peek.Line);
+            }
+            Next();
+            return r;
+        }
+
+        List<SArg> Args()
+        {
+            List<SArg> r = new List<SArg>();
+            while (!IsOp(")"))
+            {
+                if (Peek.Kind == Tk.End) throw new ScadException("a ( is never closed with )", Peek.Line);
+                SArg a = new SArg { Line = Peek.Line };
+                if (Peek.Kind == Tk.Id && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "=")
+                {
+                    a.Name = Next().Text;
+                    Next();
+                }
+                a.Value = Expr();
+                r.Add(a);
+                if (IsOp(",")) Next(); else if (!IsOp(")")) throw new ScadException("expected ',' or ')' but found " + Peek, Peek.Line);
+            }
+            Next();
+            return r;
+        }
+
+        public SExpr Expr()
+        {
+            int line = Peek.Line;
+            if (IsId("let") && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next(); Next();
+                List<SArg> a = Args();
+                return new ELet { Assigns = a, Body = Expr(), Line = line };
+            }
+            if (IsId("function") && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next(); Next();
+                List<SParam> ps = Params();
+                return new EFunc { Params = ps, Body = Expr(), Line = line };
+            }
+            if ((IsId("assert") || IsId("echo")) && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                bool echo = Peek.Text == "echo";
+                Next(); Next();
+                List<SArg> a = Args();
+                SExpr body = (IsOp(")") || IsOp(";") || IsOp(",") || IsOp("]") || IsOp(":")) ? null : Expr();
+                return new EAssert { Args = a, Body = body, Echo = echo, Line = line };
+            }
+            SExpr c = Or();
+            if (IsOp("?"))
+            {
+                Next();
+                SExpr a = Expr();
+                Expect(":");
+                SExpr b = Expr();
+                return new ETern { C = c, A = a, B = b, Line = line };
+            }
+            return c;
+        }
+
+        SExpr Or()
+        {
+            SExpr a = And();
+            while (IsOp("||")) { int l = Next().Line; a = new EBin { Op = "||", A = a, B = And(), Line = l }; }
+            return a;
+        }
+
+        SExpr And()
+        {
+            SExpr a = Eq();
+            while (IsOp("&&")) { int l = Next().Line; a = new EBin { Op = "&&", A = a, B = Eq(), Line = l }; }
+            return a;
+        }
+
+        SExpr Eq()
+        {
+            SExpr a = Rel();
+            while (IsOp("==") || IsOp("!=")) { Token o = Next(); a = new EBin { Op = o.Text, A = a, B = Rel(), Line = o.Line }; }
+            return a;
+        }
+
+        SExpr Rel()
+        {
+            SExpr a = Add();
+            while (IsOp("<") || IsOp("<=") || IsOp(">") || IsOp(">=")) { Token o = Next(); a = new EBin { Op = o.Text, A = a, B = Add(), Line = o.Line }; }
+            return a;
+        }
+
+        SExpr Add()
+        {
+            SExpr a = Mul();
+            while (IsOp("+") || IsOp("-")) { Token o = Next(); a = new EBin { Op = o.Text, A = a, B = Mul(), Line = o.Line }; }
+            return a;
+        }
+
+        SExpr Mul()
+        {
+            SExpr a = Unary();
+            while (IsOp("*") || IsOp("/") || IsOp("%")) { Token o = Next(); a = new EBin { Op = o.Text, A = a, B = Unary(), Line = o.Line }; }
+            return a;
+        }
+
+        SExpr Unary()
+        {
+            if (IsOp("-") || IsOp("!") || IsOp("+"))
+            {
+                Token o = Next();
+                SExpr e = Unary();
+                return o.Text == "+" ? e : new EUn { Op = o.Text, A = e, Line = o.Line };
+            }
+            return Pow();
+        }
+
+        SExpr Pow()
+        {
+            SExpr a = Postfix();
+            if (IsOp("^")) { Token o = Next(); return new EBin { Op = "^", A = a, B = Unary(), Line = o.Line }; }
+            return a;
+        }
+
+        SExpr Postfix()
+        {
+            SExpr a = Primary();
+            while (true)
+            {
+                if (IsOp("(")) { int l = Next().Line; a = new ECall { Fn = a, Args = Args(), Line = l }; }
+                else if (IsOp("[")) { int l = Next().Line; SExpr i = Expr(); Expect("]"); a = new EIndex { A = a, I = i, Line = l }; }
+                else if (IsOp(".")) { int l = Next().Line; a = new EMember { A = a, Name = ExpectId(), Line = l }; }
+                else return a;
+            }
+        }
+
+        SExpr Primary()
+        {
+            Token k = Peek;
+            int line = k.Line;
+            if (k.Kind == Tk.Num) { Next(); return new ENum { V = k.Num, Line = line }; }
+            if (k.Kind == Tk.Str) { Next(); return new EStr { V = k.Text, Line = line }; }
+            if (k.Kind == Tk.Id)
+            {
+                Next();
+                if (k.Text == "true") return new EConst { V = true, Line = line };
+                if (k.Text == "false") return new EConst { V = false, Line = line };
+                if (k.Text == "undef") return new EConst { V = null, Line = line };
+                if (k.Text == "PI") return new EVar { Name = "PI", Line = line };
+                return new EVar { Name = k.Text, Line = line };
+            }
+            if (IsOp("("))
+            {
+                Next();
+                SExpr e = Expr();
+                Expect(")");
+                return e;
+            }
+            if (IsOp("["))
+            {
+                Next();
+                EVec v = new EVec { Line = line };
+                if (IsOp("]")) { Next(); return v; }
+                SExpr first = ListElement();
+                if (IsOp(":"))
+                {
+                    Next();
+                    SExpr second = Expr();
+                    if (IsOp(":")) { Next(); SExpr third = Expr(); Expect("]"); return new ERange { Start = first, Step = second, End = third, Line = line }; }
+                    Expect("]");
+                    return new ERange { Start = first, End = second, Line = line };
+                }
+                v.Items.Add(first);
+                while (IsOp(","))
+                {
+                    Next();
+                    if (IsOp("]")) break;
+                    v.Items.Add(ListElement());
+                }
+                Expect("]");
+                return v;
+            }
+            throw new ScadException("unexpected " + k, line);
+        }
+
+        SExpr ListElement()
+        {
+            int line = Peek.Line;
+            if (IsId("for") && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next(); Next();
+                int save = p;
+                int depth = 0;
+                bool cstyle = false;
+                for (int q = p; q < t.Count; q++)
+                {
+                    if (t[q].Kind == Tk.Op && (t[q].Text == "(" || t[q].Text == "[")) depth++;
+                    else if (t[q].Kind == Tk.Op && (t[q].Text == ")" || t[q].Text == "]")) { if (depth == 0) break; depth--; }
+                    else if (depth == 0 && t[q].Kind == Tk.Op && t[q].Text == ";") { cstyle = true; break; }
+                }
+                p = save;
+                if (cstyle)
+                {
+                    List<SArg> init = new List<SArg>();
+                    while (!IsOp(";"))
+                    {
+                        SArg a = new SArg { Line = Peek.Line, Name = ExpectId() };
+                        Expect("=");
+                        a.Value = Expr();
+                        init.Add(a);
+                        if (IsOp(",")) Next();
+                    }
+                    Next();
+                    SExpr cond = Expr();
+                    Expect(";");
+                    List<SArg> upd = new List<SArg>();
+                    while (!IsOp(")"))
+                    {
+                        SArg a = new SArg { Line = Peek.Line, Name = ExpectId() };
+                        Expect("=");
+                        a.Value = Expr();
+                        upd.Add(a);
+                        if (IsOp(",")) Next();
+                    }
+                    Next();
+                    return new LForC { Init = init, Cond = cond, Update = upd, Body = ListElement(), Line = line };
+                }
+                List<SArg> it = Args();
+                return new LFor { Iters = it, Body = ListElement(), Line = line };
+            }
+            if (IsId("if") && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next(); Next();
+                SExpr c = Expr();
+                Expect(")");
+                SExpr a = ListElement();
+                SExpr b = null;
+                if (IsId("else")) { Next(); b = ListElement(); }
+                return new LIf { C = c, A = a, B = b, Line = line };
+            }
+            if (IsId("let") && t[p + 1].Kind == Tk.Op && t[p + 1].Text == "(")
+            {
+                Next(); Next();
+                List<SArg> a = Args();
+                return new LLet { Assigns = a, Body = ListElement(), Line = line };
+            }
+            if (IsId("each"))
+            {
+                Next();
+                return new LEach { A = ListElement(), Line = line };
+            }
+            if (IsOp("("))
+            {
+                int save = p;
+                Next();
+                if ((IsId("for") || IsId("if") || IsId("each")) || (IsId("let") && t[p + 1].Text == "("))
+                {
+                    SExpr inner = ListElement();
+                    Expect(")");
+                    return inner;
+                }
+                p = save;
+            }
+            return Expr();
+        }
+    }
+
+    sealed class ScadRange
+    {
+        public double Start, Step, End;
+        public IEnumerable<double> Values()
+        {
+            double s = Start, e = End, st = Step;
+            if (st == 0) yield break;
+            if (st > 0 && s > e) { double x = s; s = e; e = x; }
+            long n = (long)Math.Floor((e - s) / st + 1e-9);
+            if (n < 0 || n > 10000000) yield break;
+            for (long i = 0; i <= n; i++) yield return s + i * st;
+        }
+    }
+
+    sealed class ScadFunc
+    {
+        public List<SParam> Params;
+        public SExpr Body;
+        public ScadEnv Closure;
+    }
+
+    sealed class ScadEnv
+    {
+        public ScadEnv Parent, Dyn;
+        public Dictionary<string, object> Vars = new Dictionary<string, object>();
+        public Dictionary<string, SFuncDef> Funcs;
+        public Dictionary<string, SModuleDef> Modules;
+        public Dictionary<string, ScadEnv> FuncHome, ModuleHome;
+        public List<SStmt> Children;
+        public ScadEnv ChildEnv;
+
+        public ScadEnv(ScadEnv parent, ScadEnv dyn) { Parent = parent; Dyn = dyn; }
+
+        public bool TryGet(string name, out object v)
+        {
+            if (name.StartsWith("$"))
+            {
+                for (ScadEnv e = this; e != null; e = e.Dyn ?? e.Parent)
+                    if (e.Vars.TryGetValue(name, out v)) return true;
+                v = null;
+                return false;
+            }
+            for (ScadEnv e = this; e != null; e = e.Parent)
+                if (e.Vars.TryGetValue(name, out v)) return true;
+            v = null;
+            return false;
+        }
+
+        public SFuncDef Func(string name, out ScadEnv home)
+        {
+            for (ScadEnv e = this; e != null; e = e.Parent)
+            {
+                SFuncDef f;
+                if (e.Funcs != null && e.Funcs.TryGetValue(name, out f)) { home = e.FuncHome[name]; return f; }
+            }
+            home = null;
+            return null;
+        }
+
+        public SModuleDef Module(string name, out ScadEnv home)
+        {
+            for (ScadEnv e = this; e != null; e = e.Parent)
+            {
+                SModuleDef m;
+                if (e.Modules != null && e.Modules.TryGetValue(name, out m)) { home = e.ModuleHome[name]; return m; }
+            }
+            home = null;
+            return null;
+        }
+
+        public ScadEnv ChildrenOwner()
+        {
+            for (ScadEnv e = this; e != null; e = e.Parent) if (e.Children != null) return e;
+            return null;
+        }
+    }
+
+    sealed class Geom
+    {
+        public Solid S;
+        public Shape2D P;
+    }
+
+    sealed class ScadInterp
+    {
+        readonly string folder;
+        readonly ScadResult result = new ScadResult();
+        int depth;
+        int steps;
+        bool rootFound;
+        List<Geom> rootGeom;
+        readonly HashSet<string> warned = new HashSet<string>();
+
+        readonly Func<string, string> resolve;
+
+        public ScadInterp(string folder, Func<string, string> resolve) { this.folder = folder; this.resolve = resolve; }
+
+        string Locate(string path, int line)
+        {
+            if (resolve == null) return Path.IsPathRooted(path) ? path : Path.Combine(folder, path);
+            try { return resolve(path); }
+            catch (ScadException) { throw; }
+            catch (Exception e) { throw new ScadException(path + ": " + e.Message, line); }
+        }
+
+        void Warn(string msg, int line)
+        {
+            string m = "line " + line + ": " + msg;
+            if (warned.Add(m) && result.Warnings.Count < 50) result.Warnings.Add(m);
+        }
+
+        public ScadResult Run(string code)
+        {
+            List<SStmt> prog = new ScadParser(ScadLexer.Lex(code)).Program();
+            ScadEnv top = new ScadEnv(null, null);
+            top.Vars["$fn"] = 0.0;
+            top.Vars["$fa"] = Geo.DefaultFa;
+            top.Vars["$fs"] = Geo.DefaultFs;
+            top.Vars["$t"] = 0.0;
+            top.Vars["$preview"] = false;
+            top.Vars["PI"] = Math.PI;
+            List<Geom> g = Block(prog, top);
+            if (rootFound) g = rootGeom;
+            Combine(g, out result.Solid, out result.Shape);
+            if (result.Solid != null && !result.Solid.IsEmpty && result.Shape != null && !result.Shape.IsEmpty)
+                Warn("the top level mixes 2D and 3D shapes; only the 3D shapes are kept", 0);
+            return result;
+        }
+
+        void Combine(List<Geom> g, out Solid solid, out Shape2D shape)
+        {
+            List<Solid> ss = new List<Solid>();
+            List<Shape2D> ps = new List<Shape2D>();
+            foreach (Geom x in g)
+            {
+                if (x.S != null && !x.S.IsEmpty) ss.Add(x.S);
+                if (x.P != null && !x.P.IsEmpty) ps.Add(x.P);
+            }
+            solid = ss.Count == 0 ? null : Solid.UnionAll(ss);
+            shape = ps.Count == 0 ? null : Shape2D.UnionAll(ps);
+        }
+
+        void Tick(int line)
+        {
+            if (++steps > 20000000) throw new ScadException("the code runs too long (an endless loop or recursion?)", line);
+        }
+
+        List<Geom> Block(List<SStmt> stmts, ScadEnv env)
+        {
+            Dictionary<string, SExpr> assigns = new Dictionary<string, SExpr>();
+            Dictionary<string, int> lines = new Dictionary<string, int>();
+            List<string> order = new List<string>();
+            foreach (SStmt s in stmts)
+            {
+                SModuleDef md = s as SModuleDef;
+                if (md != null)
+                {
+                    if (env.Modules == null) { env.Modules = new Dictionary<string, SModuleDef>(); env.ModuleHome = new Dictionary<string, ScadEnv>(); }
+                    env.Modules[md.Name] = md;
+                    env.ModuleHome[md.Name] = env;
+                    continue;
+                }
+                SFuncDef fd = s as SFuncDef;
+                if (fd != null)
+                {
+                    if (env.Funcs == null) { env.Funcs = new Dictionary<string, SFuncDef>(); env.FuncHome = new Dictionary<string, ScadEnv>(); }
+                    env.Funcs[fd.Name] = fd;
+                    env.FuncHome[fd.Name] = env;
+                    continue;
+                }
+                SInclude inc = s as SInclude;
+                if (inc != null) { Include(inc, env); continue; }
+                SAssign a = s as SAssign;
+                if (a != null)
+                {
+                    if (assigns.ContainsKey(a.Name)) Warn(a.Name + " is assigned more than once in the same scope; OpenSCAD uses the last value everywhere in the scope", a.Line);
+                    else order.Add(a.Name);
+                    assigns[a.Name] = a.Value;
+                    lines[a.Name] = a.Line;
+                }
+            }
+            foreach (string n in order) env.Vars[n] = Eval(assigns[n], env);
+            List<Geom> r = new List<Geom>();
+            foreach (SStmt s in stmts)
+            {
+                if (s is SAssign || s is SModuleDef || s is SFuncDef || s is SInclude) continue;
+                r.AddRange(Instance(s, env));
+            }
+            return r;
+        }
+
+        void Include(SInclude inc, ScadEnv env)
+        {
+            string path = inc.File;
+            string full = Locate(path, inc.Line);
+            if (!File.Exists(full))
+                throw new ScadException((inc.Use ? "use" : "include") + " <" + path + ">: the file isn't there. Libraries like BOSL2 and MCAD aren't available; write the shapes in plain OpenSCAD instead", inc.Line);
+            List<SStmt> prog = new ScadParser(ScadLexer.Lex(File.ReadAllText(full))).Program();
+            if (inc.Use)
+            {
+                List<SStmt> defs = new List<SStmt>();
+                foreach (SStmt s in prog) if (s is SModuleDef || s is SFuncDef) defs.Add(s);
+                Block(defs, env);
+            }
+            else
+            {
+                List<SStmt> defs = new List<SStmt>();
+                foreach (SStmt s in prog) if (s is SModuleDef || s is SFuncDef || s is SAssign) defs.Add(s);
+                Block(defs, env);
+            }
+        }
+
+        List<Geom> Instance(SStmt s, ScadEnv env)
+        {
+            Tick(s.Line);
+            char mod = '\0';
+            SCall call = s as SCall;
+            SIf sif = s as SIf;
+            SFor sfor = s as SFor;
+            if (call != null) mod = call.Modifier;
+            else if (sif != null) mod = sif.Modifier;
+            else if (sfor != null) mod = sfor.Modifier;
+            if (mod == '*' || mod == '%') return new List<Geom>();
+            List<Geom> r;
+            if (sif != null)
+            {
+                bool c = Truthy(Eval(sif.Cond, env));
+                List<SStmt> body = c ? sif.Then : sif.Else;
+                r = body == null ? new List<Geom>() : Block(body, new ScadEnv(env, null));
+            }
+            else if (sfor != null) r = For(sfor, env);
+            else if (s is SLet)
+            {
+                SLet sl = (SLet)s;
+                ScadEnv e = new ScadEnv(env, null);
+                foreach (SArg a in sl.Assigns) e.Vars[a.Name] = Eval(a.Value, e);
+                r = Block(sl.Body, e);
+            }
+            else r = Call(call, env);
+            if (mod == '!' && !rootFound) { rootFound = true; rootGeom = r; }
+            return r;
+        }
+
+        List<Geom> For(SFor f, ScadEnv env)
+        {
+            List<List<Geom>> parts = new List<List<Geom>>();
+            ForLoop(f.Iters, 0, new ScadEnv(env, null), f, parts);
+            if (!f.Intersect)
+            {
+                List<Geom> all = new List<Geom>();
+                foreach (List<Geom> p in parts) all.AddRange(p);
+                return all;
+            }
+            Solid s = null;
+            Shape2D sh = null;
+            foreach (List<Geom> p in parts)
+            {
+                Solid ps;
+                Shape2D pp;
+                Combine(p, out ps, out pp);
+                if (ps != null) s = s == null ? ps : s.Intersection(ps);
+                if (pp != null) sh = sh == null ? pp : sh.Intersection(pp);
+            }
+            return new List<Geom> { new Geom { S = s, P = sh } };
+        }
+
+        void ForLoop(List<SArg> iters, int k, ScadEnv env, SFor f, List<List<Geom>> parts)
+        {
+            if (k == iters.Count)
+            {
+                parts.Add(Block(f.Body, new ScadEnv(env, null)));
+                return;
+            }
+            SArg it = iters[k];
+            object v = Eval(it.Value, env);
+            foreach (object x in Iterate(v, it.Line))
+            {
+                ScadEnv e = new ScadEnv(env, null);
+                e.Vars[it.Name ?? "_"] = x;
+                ForLoop(iters, k + 1, e, f, parts);
+            }
+        }
+
+        IEnumerable<object> Iterate(object v, int line)
+        {
+            ScadRange rg = v as ScadRange;
+            if (rg != null)
+            {
+                foreach (double d in rg.Values()) yield return d;
+                yield break;
+            }
+            List<object> l = v as List<object>;
+            if (l != null) { foreach (object x in l) yield return x; yield break; }
+            string s = v as string;
+            if (s != null) { foreach (char c in s) yield return c.ToString(); yield break; }
+            if (v == null) yield break;
+            yield return v;
+        }
+
+        Dictionary<string, object> Bind(List<SArg> args, string[] names, ScadEnv env, ScadEnv target)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            int pos = 0;
+            foreach (SArg a in args)
+            {
+                object v = Eval(a.Value, env);
+                if (a.Name == null)
+                {
+                    if (pos < names.Length) r[names[pos]] = v;
+                    pos++;
+                }
+                else if (a.Name.StartsWith("$")) target.Vars[a.Name] = v;
+                else r[a.Name] = v;
+            }
+            return r;
+        }
+
+        static double Num(Dictionary<string, object> a, string k, double def)
+        {
+            object v;
+            if (a.TryGetValue(k, out v) && v is double) return (double)v;
+            return def;
+        }
+
+        int Frags(ScadEnv e, double r)
+        {
+            object fn, fa, fs;
+            e.TryGet("$fn", out fn);
+            e.TryGet("$fa", out fa);
+            e.TryGet("$fs", out fs);
+            return Geo.Fragments(r, fn is double ? (double)fn : 0, fa is double ? (double)fa : Geo.DefaultFa, fs is double ? (double)fs : Geo.DefaultFs);
+        }
+
+        Vec3 V3(object v, double fill, int line, string what)
+        {
+            if (v is double) { double d = (double)v; return new Vec3(d, d, d); }
+            List<object> l = v as List<object>;
+            if (l == null) { if (v != null) Warn(what + " should be a number or [x, y, z]", line); return new Vec3(fill, fill, fill); }
+            double[] c = { fill, fill, fill };
+            for (int i = 0; i < 3 && i < l.Count; i++) if (l[i] is double) c[i] = (double)l[i];
+            return new Vec3(c[0], c[1], c[2]);
+        }
+
+        List<Geom> Children(SCall call, ScadEnv env, ScadEnv dyn)
+        {
+            ScadEnv e = new ScadEnv(env, dyn);
+            return Block(call.Children, e);
+        }
+
+        static Geom Wrap(Solid s) { return new Geom { S = s }; }
+        static Geom Wrap(Shape2D p) { return new Geom { P = p }; }
+
+        List<Geom> Map(List<Geom> g, Func<Solid, Solid> fs, Func<Shape2D, Shape2D> fp)
+        {
+            List<Geom> r = new List<Geom>(g.Count);
+            foreach (Geom x in g)
+                r.Add(new Geom { S = x.S == null ? null : fs(x.S), P = x.P == null ? null : fp(x.P) });
+            return r;
+        }
+
+        List<Geom> Call(SCall c, ScadEnv env)
+        {
+            string n = c.Name;
+            if (++depth > 2000) throw new ScadException("modules call each other too deeply (endless recursion?)", c.Line);
+            try
+            {
+                SModuleDef ud;
+                ScadEnv home;
+                ud = env.Module(n, out home);
+                if (ud != null) return UserModule(ud, home, c, env);
+                ScadEnv local = new ScadEnv(env, null);
+                switch (n)
+                {
+                    case "union":
+                    case "group":
+                    case "render":
+                        {
+                            Bind(c.Args, new string[0], env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s;
+                            Shape2D p;
+                            Combine(ch, out s, out p);
+                            return new List<Geom> { new Geom { S = s, P = p } };
+                        }
+                    case "difference":
+                    case "intersection":
+                        {
+                            Bind(c.Args, new string[0], env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            return new List<Geom> { Boolean(ch, n == "difference", c.Line) };
+                        }
+                    case "cube":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "center" }, env, local);
+                            object size;
+                            if (!a.TryGetValue("size", out size)) size = 1.0;
+                            Vec3 v = V3(size, 1, c.Line, "cube size");
+                            if (v.X <= 0 || v.Y <= 0 || v.Z <= 0) { Warn("cube size must be above 0 in every direction", c.Line); return new List<Geom>(); }
+                            return new List<Geom> { Wrap(Solid.Cube(v.X, v.Y, v.Z, Truthy(Get(a, "center")))) };
+                        }
+                    case "sphere":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                            if (r <= 0) return new List<Geom>();
+                            return new List<Geom> { Wrap(Solid.SphereFn(r, Frags(local, r))) };
+                        }
+                    case "cylinder":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "h", "r1", "r2", "center" }, env, local);
+                            double h = Num(a, "h", 1);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                            double r1 = a.ContainsKey("d1") ? Num(a, "d1", 2) / 2 : a.ContainsKey("r1") ? Num(a, "r1", r) : r;
+                            double r2 = a.ContainsKey("d2") ? Num(a, "d2", 2) / 2 : a.ContainsKey("r2") ? Num(a, "r2", r) : r;
+                            if (h <= 0 || (r1 <= 0 && r2 <= 0)) { Warn("cylinder needs a height and a radius above 0", c.Line); return new List<Geom>(); }
+                            return new List<Geom> { Wrap(Solid.CylinderFn(h, Math.Max(r1, 0), Math.Max(r2, 0), Truthy(Get(a, "center")), Frags(local, Math.Max(r1, r2)))) };
+                        }
+                    case "polyhedron":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "points", "faces", "convexity" }, env, local);
+                            List<object> pts = Get(a, "points") as List<object>;
+                            List<object> faces = (Get(a, "faces") ?? Get(a, "triangles")) as List<object>;
+                            if (pts == null || faces == null) throw new ScadException("polyhedron needs points and faces", c.Line);
+                            List<Vec3> pv = new List<Vec3>();
+                            foreach (object p in pts) pv.Add(V3(p, 0, c.Line, "polyhedron point"));
+                            List<int[]> fv = new List<int[]>();
+                            foreach (object f in faces)
+                            {
+                                List<object> fl = f as List<object>;
+                                if (fl == null) continue;
+                                int[] idx = new int[fl.Count];
+                                for (int i = 0; i < fl.Count; i++) idx[i] = fl[i] is double ? (int)(double)fl[i] : -1;
+                                fv.Add(idx);
+                            }
+                            try { return new List<Geom> { Wrap(Solid.Polyhedron(pv, fv)) }; }
+                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                        }
+                    case "square":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "center" }, env, local);
+                            object size;
+                            if (!a.TryGetValue("size", out size)) size = 1.0;
+                            Vec3 v = V3(size, 1, c.Line, "square size");
+                            return new List<Geom> { Wrap(Shape2D.Square(v.X, v.Y, Truthy(Get(a, "center")))) };
+                        }
+                    case "circle":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                            if (r <= 0) return new List<Geom>();
+                            return new List<Geom> { Wrap(new Shape2D(new List<List<Vec2>> { Shape2D.CirclePoints(r, Frags(local, r)) })) };
+                        }
+                    case "polygon":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "points", "paths", "convexity" }, env, local);
+                            List<object> pts = Get(a, "points") as List<object>;
+                            if (pts == null) throw new ScadException("polygon needs points", c.Line);
+                            List<Vec2> pv = new List<Vec2>();
+                            foreach (object p in pts) { Vec3 q = V3(p, 0, c.Line, "polygon point"); pv.Add(new Vec2(q.X, q.Y)); }
+                            List<int[]> paths = null;
+                            List<object> pl = Get(a, "paths") as List<object>;
+                            if (pl != null)
+                            {
+                                paths = new List<int[]>();
+                                foreach (object path in pl)
+                                {
+                                    List<object> l = path as List<object>;
+                                    if (l == null) continue;
+                                    int[] idx = new int[l.Count];
+                                    for (int i = 0; i < l.Count; i++) idx[i] = l[i] is double ? (int)(double)l[i] : -1;
+                                    paths.Add(idx);
+                                }
+                            }
+                            try { return new List<Geom> { Wrap(Shape2D.Polygon(pv, paths)) }; }
+                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                        }
+                    case "text":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "text", "size", "font", "halign", "valign", "spacing", "direction", "language", "script" }, env, local);
+                            string text = Get(a, "text") == null ? "" : Str(Get(a, "text"));
+                            return new List<Geom> { Wrap(Shape2D.Text(text, Num(a, "size", 10), Get(a, "font") as string, Get(a, "halign") as string ?? "left", Get(a, "valign") as string ?? "baseline", Num(a, "spacing", 1))) };
+                        }
+                    case "translate":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "v" }, env, local);
+                            Vec3 v = V3(Get(a, "v"), 0, c.Line, "translate");
+                            Mat4 m = Mat4.Translate(v.X, v.Y, v.Z);
+                            return Transform(Children(c, env, local), m);
+                        }
+                    case "rotate":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "a", "v" }, env, local);
+                            object av = Get(a, "a");
+                            Mat4 m;
+                            if (av is List<object>) { Vec3 r = V3(av, 0, c.Line, "rotate"); m = Mat4.Rotate(r.X, r.Y, r.Z); }
+                            else
+                            {
+                                double ang = av is double ? (double)av : 0;
+                                object axis = Get(a, "v");
+                                m = axis == null ? Mat4.RotateZ(ang) : Mat4.Rotate(ang, V3(axis, 0, c.Line, "rotate axis"));
+                            }
+                            return Transform(Children(c, env, local), m);
+                        }
+                    case "scale":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "v" }, env, local);
+                            Vec3 v = V3(Get(a, "v"), 1, c.Line, "scale");
+                            return Transform(Children(c, env, local), Mat4.Scale(v.X, v.Y, v.Z));
+                        }
+                    case "mirror":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "v" }, env, local);
+                            Vec3 v = V3(Get(a, "v") ?? new List<object> { 1.0, 0.0, 0.0 }, 0, c.Line, "mirror");
+                            return Transform(Children(c, env, local), Mat4.Mirror(v));
+                        }
+                    case "multmatrix":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "m" }, env, local);
+                            List<object> rows = Get(a, "m") as List<object>;
+                            double[] mv = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+                            if (rows != null)
+                                for (int i = 0; i < 3 && i < rows.Count; i++)
+                                {
+                                    List<object> row = rows[i] as List<object>;
+                                    if (row == null) continue;
+                                    for (int j = 0; j < 4 && j < row.Count; j++) if (row[j] is double) mv[i * 4 + j] = (double)row[j];
+                                }
+                            return Transform(Children(c, env, local), new Mat4(mv));
+                        }
+                    case "resize":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "newsize", "auto" }, env, local);
+                            Vec3 ns = V3(Get(a, "newsize"), 0, c.Line, "resize");
+                            object autoV = Get(a, "auto");
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            Vec3 size = s != null ? s.Bounds.Size : p != null ? new Vec3(p.Max.X - p.Min.X, p.Max.Y - p.Min.Y, 0) : new Vec3(0, 0, 0);
+                            double[] k = { 1, 1, 1 };
+                            double[] want = { ns.X, ns.Y, ns.Z }, have = { size.X, size.Y, size.Z };
+                            double known = 0;
+                            for (int i = 0; i < 3; i++) if (want[i] > 0 && have[i] > 0) { k[i] = want[i] / have[i]; if (known == 0) known = k[i]; }
+                            for (int i = 0; i < 3; i++)
+                            {
+                                bool au = autoV is List<object> ? i < ((List<object>)autoV).Count && Truthy(((List<object>)autoV)[i]) : Truthy(autoV);
+                                if (want[i] <= 0 && au && known != 0) k[i] = known;
+                            }
+                            return Transform(new List<Geom> { new Geom { S = s, P = p } }, Mat4.Scale(k[0], k[1], k[2]));
+                        }
+                    case "color":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "c", "alpha" }, env, local);
+                            int argb = ColorOf(Get(a, "c"), Num(a, "alpha", 1));
+                            return Map(Children(c, env, local), delegate(Solid s) { return s.Color(argb); }, delegate(Shape2D p) { return p; });
+                        }
+                    case "offset":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (p == null) { if (s != null) Warn("offset works on 2D shapes only", c.Line); return new List<Geom>(); }
+                            if (a.ContainsKey("delta")) return new List<Geom> { Wrap(p.OffsetDelta(Num(a, "delta", 0), Truthy(Get(a, "chamfer")))) };
+                            double r = Num(a, "r", 0);
+                            return new List<Geom> { Wrap(p.Offset(r, Frags(local, Math.Abs(r)))) };
+                        }
+                    case "hull":
+                        {
+                            Bind(c.Args, new string[0], env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            List<Solid> ss = new List<Solid>();
+                            List<Shape2D> ps = new List<Shape2D>();
+                            foreach (Geom g in ch) { if (g.S != null) ss.Add(g.S); if (g.P != null) ps.Add(g.P); }
+                            List<Geom> r = new List<Geom>();
+                            if (ss.Count > 0) r.Add(Wrap(Hull3D.Of(ss.ToArray())));
+                            if (ps.Count > 0) r.Add(Wrap(Shape2D.Hull(ps.ToArray())));
+                            return r;
+                        }
+                    case "minkowski":
+                        {
+                            Bind(c.Args, new string[0], env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s = null;
+                            Shape2D p = null;
+                            foreach (Geom g in ch)
+                            {
+                                try
+                                {
+                                    if (g.S != null) s = s == null ? g.S : Hull3D.Minkowski(s, g.S);
+                                    if (g.P != null) p = p == null ? g.P : p.Minkowski(g.P);
+                                }
+                                catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                            }
+                            return new List<Geom> { new Geom { S = s, P = p } };
+                        }
+                    case "linear_extrude":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "height", "center", "convexity", "twist", "slices", "scale" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (p == null) { Warn("linear_extrude needs a 2D shape inside it", c.Line); return new List<Geom>(); }
+                            double h = Num(a, "height", 100);
+                            object sc = Get(a, "scale");
+                            double sx = 1, sy = 1;
+                            if (sc is double) sx = sy = (double)sc;
+                            else if (sc is List<object>) { Vec3 v = V3(sc, 1, c.Line, "scale"); sx = v.X; sy = v.Y; }
+                            double twist = Num(a, "twist", 0);
+                            int slices = (int)Num(a, "slices", 0);
+                            if (slices <= 0 && twist != 0)
+                            {
+                                double maxR = 0;
+                                foreach (List<Vec2> ring in p.Rings) foreach (Vec2 q in ring) maxR = Math.Max(maxR, q.Length);
+                                slices = Math.Max(1, (int)Math.Ceiling(Frags(local, maxR) * Math.Abs(twist) / 360));
+                            }
+                            return new List<Geom> { Wrap(p.Extrude(h, Truthy(Get(a, "center")), twist, slices, sx, sy)) };
+                        }
+                    case "rotate_extrude":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "angle", "convexity" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (p == null) { Warn("rotate_extrude needs a 2D shape inside it", c.Line); return new List<Geom>(); }
+                            double maxX = 0;
+                            foreach (List<Vec2> ring in p.Rings) foreach (Vec2 q in ring) maxX = Math.Max(maxX, q.X);
+                            try { return new List<Geom> { Wrap(p.Revolve(Num(a, "angle", 360), Frags(local, maxX))) }; }
+                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                        }
+                    case "projection":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "cut" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (s == null) return new List<Geom>();
+                            return new List<Geom> { Wrap(Shape2D.Project(s, Truthy(Get(a, "cut")))) };
+                        }
+                    case "import":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "file", "convexity" }, env, local);
+                            string file = Get(a, "file") as string;
+                            if (string.IsNullOrEmpty(file)) throw new ScadException("import needs a file", c.Line);
+                            string full = Locate(file, c.Line);
+                            if (!File.Exists(full)) throw new ScadException("import: " + file + " isn't there", c.Line);
+                            try { return new List<Geom> { Wrap(Solid.Load(full)) }; }
+                            catch (Exception e) { throw new ScadException("import: " + e.Message, c.Line); }
+                        }
+                    case "children":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "index" }, env, local);
+                            ScadEnv owner = env.ChildrenOwner();
+                            if (owner == null) return new List<Geom>();
+                            List<SStmt> kids = owner.Children;
+                            List<int> pick = new List<int>();
+                            object idx = Get(a, "index");
+                            if (idx == null) for (int i = 0; i < kids.Count; i++) pick.Add(i);
+                            else foreach (object x in Iterate(idx, c.Line)) if (x is double) pick.Add((int)(double)x);
+                            List<Geom> r = new List<Geom>();
+                            foreach (int i in pick)
+                            {
+                                if (i < 0 || i >= kids.Count) continue;
+                                if (kids[i] is SAssign || kids[i] is SModuleDef || kids[i] is SFuncDef) continue;
+                                r.AddRange(Instance(kids[i], new ScadEnv(owner.ChildEnv, env)));
+                            }
+                            return r;
+                        }
+                    case "echo":
+                        {
+                            result.Echo.Add("ECHO: " + EchoText(c.Args, env));
+                            return Children(c, env, local);
+                        }
+                    case "assert":
+                        {
+                            DoAssert(c.Args, env, c.Line);
+                            return Children(c, env, local);
+                        }
+                    case "surface":
+                        throw new ScadException("surface() isn't supported; build the shape from polyhedron or extrusions instead", c.Line);
+                    default:
+                        throw new ScadException("unknown module " + n + "()", c.Line);
+                }
+            }
+            finally { depth--; }
+        }
+
+        List<Geom> UserModule(SModuleDef ud, ScadEnv home, SCall c, ScadEnv env)
+        {
+            ScadEnv e = new ScadEnv(home, env);
+            string[] names = new string[ud.Params.Count];
+            for (int i = 0; i < names.Length; i++) names[i] = ud.Params[i].Name;
+            Dictionary<string, object> a = Bind(c.Args, names, env, e);
+            foreach (SParam p in ud.Params)
+            {
+                object v;
+                if (a.TryGetValue(p.Name, out v)) e.Vars[p.Name] = v;
+                else e.Vars[p.Name] = p.Default == null ? null : Eval(p.Default, e);
+            }
+            foreach (KeyValuePair<string, object> kv in a)
+                if (!e.Vars.ContainsKey(kv.Key)) Warn("module " + ud.Name + " has no parameter " + kv.Key, c.Line);
+            e.Children = c.Children;
+            e.ChildEnv = env;
+            int count = 0;
+            foreach (SStmt s in c.Children) if (!(s is SAssign || s is SModuleDef || s is SFuncDef)) count++;
+            e.Vars["$children"] = (double)count;
+            return Block(ud.Body, e);
+        }
+
+        Geom Boolean(List<Geom> ch, bool diff, int line)
+        {
+            if (ch.Count == 0) return new Geom();
+            Geom first = ch[0];
+            Solid s = first.S;
+            Shape2D p = first.P;
+            List<Solid> cuts = new List<Solid>();
+            List<Shape2D> pcuts = new List<Shape2D>();
+            for (int i = 1; i < ch.Count; i++)
+            {
+                if (diff)
+                {
+                    if (ch[i].S != null) cuts.Add(ch[i].S);
+                    if (ch[i].P != null) pcuts.Add(ch[i].P);
+                }
+                else
+                {
+                    if (s != null) s = ch[i].S == null ? null : s.Intersection(ch[i].S);
+                    if (p != null) p = ch[i].P == null ? null : p.Intersection(ch[i].P);
+                }
+            }
+            if (diff)
+            {
+                if (s != null && cuts.Count > 0) s = s.Difference(Solid.UnionAll(cuts));
+                if (p != null && pcuts.Count > 0) p = p.Difference(Shape2D.UnionAll(pcuts));
+                if (s != null && pcuts.Count > 0 && cuts.Count == 0) Warn("difference() subtracts a 2D shape from a 3D one, which does nothing; extrude the 2D shape first", line);
+            }
+            return new Geom { S = s, P = p };
+        }
+
+        List<Geom> Transform(List<Geom> g, Mat4 m)
+        {
+            return Map(g, delegate(Solid s) { return s.Transform(m); }, delegate(Shape2D p) { return p.Transform(m); });
+        }
+
+        int ColorOf(object c, double alpha)
+        {
+            int a = (int)Math.Round(Math.Max(0, Math.Min(1, alpha)) * 255);
+            List<object> l = c as List<object>;
+            if (l != null)
+            {
+                double[] v = { 0, 0, 0, alpha };
+                for (int i = 0; i < 4 && i < l.Count; i++) if (l[i] is double) v[i] = (double)l[i];
+                Func<double, int> b = delegate(double x) { return (int)Math.Round(Math.Max(0, Math.Min(1, x)) * 255); };
+                return (b(v[3]) << 24) | (b(v[0]) << 16) | (b(v[1]) << 8) | b(v[2]);
+            }
+            string s = c as string;
+            if (s != null)
+            {
+                int argb = Geo3Color.Parse(s);
+                if (argb == 0) return 0;
+                return (a << 24) | (argb & 0xffffff);
+            }
+            return 0;
+        }
+
+        void DoAssert(List<SArg> args, ScadEnv env, int line)
+        {
+            if (args.Count == 0) return;
+            object v = Eval(args[0].Value, env);
+            if (Truthy(v)) return;
+            string msg = args.Count > 1 ? Str(Eval(args[1].Value, env)) : "assert failed";
+            throw new ScadException("assertion failed: " + msg, line);
+        }
+
+        string EchoText(List<SArg> args, ScadEnv env)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (SArg a in args)
+            {
+                if (sb.Length > 0) sb.Append(", ");
+                if (a.Name != null) sb.Append(a.Name).Append(" = ");
+                sb.Append(Repr(Eval(a.Value, env)));
+            }
+            return sb.ToString();
+        }
+
+        static object Get(Dictionary<string, object> a, string k)
+        {
+            object v;
+            return a.TryGetValue(k, out v) ? v : null;
+        }
+
+        internal static bool Truthy(object v)
+        {
+            if (v == null) return false;
+            if (v is bool) return (bool)v;
+            if (v is double) return (double)v != 0;
+            if (v is string) return ((string)v).Length > 0;
+            if (v is List<object>) return ((List<object>)v).Count > 0;
+            return true;
+        }
+
+        internal static string NumStr(double d)
+        {
+            if (double.IsNaN(d)) return "nan";
+            if (double.IsPositiveInfinity(d)) return "inf";
+            if (double.IsNegativeInfinity(d)) return "-inf";
+            if (d == Math.Floor(d) && Math.Abs(d) < 1e15) return ((long)d).ToString(CultureInfo.InvariantCulture);
+            string s = d.ToString("G6", CultureInfo.InvariantCulture);
+            if (s.Contains("E"))
+            {
+                int e = s.IndexOf('E');
+                string mant = s.Substring(0, e), exp = s.Substring(e + 1);
+                int ex = int.Parse(exp, CultureInfo.InvariantCulture);
+                s = mant + "e" + (ex < 0 ? "-" : "+") + Math.Abs(ex).ToString("00", CultureInfo.InvariantCulture);
+            }
+            return s;
+        }
+
+        internal static string Str(object v)
+        {
+            if (v == null) return "undef";
+            string s = v as string;
+            if (s != null) return s;
+            return Repr(v);
+        }
+
+        internal static string Repr(object v)
+        {
+            if (v == null) return "undef";
+            if (v is bool) return (bool)v ? "true" : "false";
+            if (v is double) return NumStr((double)v);
+            string s = v as string;
+            if (s != null) return "\"" + s + "\"";
+            List<object> l = v as List<object>;
+            if (l != null)
+            {
+                StringBuilder sb = new StringBuilder("[");
+                for (int i = 0; i < l.Count; i++) { if (i > 0) sb.Append(", "); sb.Append(Repr(l[i])); }
+                return sb.Append("]").ToString();
+            }
+            ScadRange r = v as ScadRange;
+            if (r != null) return "[" + NumStr(r.Start) + " : " + NumStr(r.Step) + " : " + NumStr(r.End) + "]";
+            if (v is ScadFunc) return "function";
+            return v.ToString();
+        }
+
+        object Eval(SExpr e, ScadEnv env)
+        {
+            Tick(e.Line);
+            ENum n = e as ENum;
+            if (n != null) return n.V;
+            EVar va = e as EVar;
+            if (va != null)
+            {
+                object v;
+                if (env.TryGet(va.Name, out v)) return v;
+                if (!va.Name.StartsWith("$")) Warn("unknown variable " + va.Name + " (treated as undef)", e.Line);
+                return null;
+            }
+            EStr st = e as EStr;
+            if (st != null) return st.V;
+            EConst k = e as EConst;
+            if (k != null) return k.V;
+            EBin b = e as EBin;
+            if (b != null) return Binary(b, env);
+            EUn u = e as EUn;
+            if (u != null)
+            {
+                object a = Eval(u.A, env);
+                if (u.Op == "!") return !Truthy(a);
+                return Neg(a);
+            }
+            ETern t = e as ETern;
+            if (t != null) return Truthy(Eval(t.C, env)) ? Eval(t.A, env) : Eval(t.B, env);
+            EVec vec = e as EVec;
+            if (vec != null)
+            {
+                List<object> l = new List<object>(vec.Items.Count);
+                foreach (SExpr it in vec.Items) Element(it, env, l);
+                return l;
+            }
+            ERange rg = e as ERange;
+            if (rg != null)
+            {
+                object s = Eval(rg.Start, env), en = Eval(rg.End, env), sp = rg.Step == null ? (object)1.0 : Eval(rg.Step, env);
+                if (!(s is double) || !(en is double) || !(sp is double)) { Warn("a range needs numbers", e.Line); return null; }
+                return new ScadRange { Start = (double)s, Step = (double)sp, End = (double)en };
+            }
+            ECall c = e as ECall;
+            if (c != null) return CallFn(c, env);
+            EIndex ix = e as EIndex;
+            if (ix != null)
+            {
+                object a = Eval(ix.A, env), i = Eval(ix.I, env);
+                if (!(i is double)) return null;
+                int idx = (int)Math.Floor((double)i);
+                List<object> l = a as List<object>;
+                if (l != null) return idx >= 0 && idx < l.Count ? l[idx] : null;
+                string s = a as string;
+                if (s != null) return idx >= 0 && idx < s.Length ? s[idx].ToString() : null;
+                ScadRange r = a as ScadRange;
+                if (r != null) return idx == 0 ? r.Start : idx == 1 ? r.Step : idx == 2 ? (object)r.End : null;
+                return null;
+            }
+            EMember mb = e as EMember;
+            if (mb != null)
+            {
+                object a = Eval(mb.A, env);
+                List<object> l = a as List<object>;
+                int idx = mb.Name == "x" ? 0 : mb.Name == "y" ? 1 : mb.Name == "z" ? 2 : -1;
+                if (l != null && idx >= 0 && idx < l.Count) return l[idx];
+                return null;
+            }
+            ELet lt = e as ELet;
+            if (lt != null)
+            {
+                ScadEnv le = new ScadEnv(env, null);
+                foreach (SArg a in lt.Assigns) le.Vars[a.Name] = Eval(a.Value, le);
+                return Eval(lt.Body, le);
+            }
+            EFunc fl = e as EFunc;
+            if (fl != null) return new ScadFunc { Params = fl.Params, Body = fl.Body, Closure = env };
+            EAssert ea = e as EAssert;
+            if (ea != null)
+            {
+                if (ea.Echo) result.Echo.Add("ECHO: " + EchoText(ea.Args, env));
+                else DoAssert(ea.Args, env, e.Line);
+                return ea.Body == null ? null : Eval(ea.Body, env);
+            }
+            throw new ScadException("this kind of expression can only be used inside [ ]", e.Line);
+        }
+
+        void Element(SExpr it, ScadEnv env, List<object> output)
+        {
+            LFor lf = it as LFor;
+            if (lf != null) { ListFor(lf.Iters, 0, new ScadEnv(env, null), lf.Body, output); return; }
+            LForC lc = it as LForC;
+            if (lc != null)
+            {
+                ScadEnv le = new ScadEnv(env, null);
+                foreach (SArg a in lc.Init) le.Vars[a.Name] = Eval(a.Value, le);
+                int guard = 0;
+                while (Truthy(Eval(lc.Cond, le)))
+                {
+                    if (++guard > 1000000) throw new ScadException("a for loop in a list never ends", lc.Line);
+                    Element(lc.Body, le, output);
+                    ScadEnv next = new ScadEnv(env, null);
+                    foreach (SArg a in lc.Update) next.Vars[a.Name] = Eval(a.Value, le);
+                    foreach (KeyValuePair<string, object> kv in le.Vars) if (!next.Vars.ContainsKey(kv.Key)) next.Vars[kv.Key] = kv.Value;
+                    le = next;
+                }
+                return;
+            }
+            LIf li = it as LIf;
+            if (li != null)
+            {
+                if (Truthy(Eval(li.C, env))) Element(li.A, env, output);
+                else if (li.B != null) Element(li.B, env, output);
+                return;
+            }
+            LLet ll = it as LLet;
+            if (ll != null)
+            {
+                ScadEnv le = new ScadEnv(env, null);
+                foreach (SArg a in ll.Assigns) le.Vars[a.Name] = Eval(a.Value, le);
+                Element(ll.Body, le, output);
+                return;
+            }
+            LEach each = it as LEach;
+            if (each != null)
+            {
+                object v = Eval(each.A, env);
+                if (v is List<object> || v is ScadRange || v is string) foreach (object x in Iterate(v, it.Line)) output.Add(x);
+                else output.Add(v);
+                return;
+            }
+            output.Add(Eval(it, env));
+        }
+
+        void ListFor(List<SArg> iters, int k, ScadEnv env, SExpr body, List<object> output)
+        {
+            if (k == iters.Count) { Element(body, env, output); return; }
+            SArg it = iters[k];
+            object v = Eval(it.Value, env);
+            foreach (object x in Iterate(v, it.Line))
+            {
+                ScadEnv e = new ScadEnv(env, null);
+                e.Vars[it.Name ?? "_"] = x;
+                ListFor(iters, k + 1, e, body, output);
+            }
+        }
+
+        static object Neg(object a)
+        {
+            if (a is double) return -(double)a;
+            List<object> l = a as List<object>;
+            if (l != null)
+            {
+                List<object> r = new List<object>(l.Count);
+                foreach (object x in l) r.Add(Neg(x));
+                return r;
+            }
+            return null;
+        }
+
+        object Binary(EBin b, ScadEnv env)
+        {
+            if (b.Op == "&&") return Truthy(Eval(b.A, env)) && Truthy(Eval(b.B, env));
+            if (b.Op == "||") return Truthy(Eval(b.A, env)) || Truthy(Eval(b.B, env));
+            object x = Eval(b.A, env), y = Eval(b.B, env);
+            switch (b.Op)
+            {
+                case "==": return Same(x, y);
+                case "!=": return !Same(x, y);
+                case "<": case "<=": case ">": case ">=":
+                    {
+                        int c;
+                        if (x is double && y is double) c = ((double)x).CompareTo((double)y);
+                        else if (x is string && y is string) c = string.CompareOrdinal((string)x, (string)y);
+                        else if (x is bool && y is bool) c = ((bool)x).CompareTo((bool)y);
+                        else return false;
+                        return b.Op == "<" ? c < 0 : b.Op == "<=" ? c <= 0 : b.Op == ">" ? c > 0 : c >= 0;
+                    }
+            }
+            return Arith(b.Op, x, y, b.Line);
+        }
+
+        internal static bool Same(object x, object y)
+        {
+            if (x == null || y == null) return x == null && y == null;
+            if (x is double && y is double) return (double)x == (double)y;
+            if (x is bool && y is bool) return (bool)x == (bool)y;
+            if (x is string && y is string) return (string)x == (string)y;
+            List<object> a = x as List<object>, b = y as List<object>;
+            if (a != null && b != null)
+            {
+                if (a.Count != b.Count) return false;
+                for (int i = 0; i < a.Count; i++) if (!Same(a[i], b[i])) return false;
+                return true;
+            }
+            return false;
+        }
+
+        object Arith(string op, object x, object y, int line)
+        {
+            if (x is double && y is double)
+            {
+                double a = (double)x, c = (double)y;
+                switch (op)
+                {
+                    case "+": return a + c;
+                    case "-": return a - c;
+                    case "*": return a * c;
+                    case "/": return a / c;
+                    case "%": return a - c * Math.Truncate(a / c);
+                    case "^": return Math.Pow(a, c);
+                }
+            }
+            List<object> lx = x as List<object>, ly = y as List<object>;
+            if (lx != null && ly != null)
+            {
+                if (op == "+" || op == "-")
+                {
+                    int n = Math.Min(lx.Count, ly.Count);
+                    List<object> r = new List<object>(n);
+                    for (int i = 0; i < n; i++) r.Add(Arith(op, lx[i], ly[i], line));
+                    return r;
+                }
+                if (op == "*")
+                {
+                    bool mx = lx.Count > 0 && lx[0] is List<object>, my = ly.Count > 0 && ly[0] is List<object>;
+                    if (!mx && !my)
+                    {
+                        if (lx.Count != ly.Count) { Warn("multiplying vectors of different lengths", line); return null; }
+                        double s = 0;
+                        for (int i = 0; i < lx.Count; i++) { if (!(lx[i] is double) || !(ly[i] is double)) return null; s += (double)lx[i] * (double)ly[i]; }
+                        return s;
+                    }
+                    if (mx && !my)
+                    {
+                        List<object> r = new List<object>();
+                        foreach (object row in lx) r.Add(Arith("*", row, ly, line));
+                        return r;
+                    }
+                    if (!mx && my)
+                    {
+                        int cols = ((List<object>)ly[0]).Count;
+                        List<object> r = new List<object>();
+                        for (int j = 0; j < cols; j++)
+                        {
+                            double s = 0;
+                            for (int i = 0; i < lx.Count && i < ly.Count; i++)
+                            {
+                                List<object> row = ly[i] as List<object>;
+                                if (row == null || j >= row.Count || !(row[j] is double) || !(lx[i] is double)) return null;
+                                s += (double)lx[i] * (double)row[j];
+                            }
+                            r.Add(s);
+                        }
+                        return r;
+                    }
+                    List<object> res = new List<object>();
+                    foreach (object row in lx) res.Add(Arith("*", row, ly, line));
+                    return res;
+                }
+            }
+            if (lx != null && y is double && (op == "*" || op == "/"))
+            {
+                List<object> r = new List<object>(lx.Count);
+                foreach (object a in lx) r.Add(Arith(op, a, y, line));
+                return r;
+            }
+            if (ly != null && x is double && op == "*")
+            {
+                List<object> r = new List<object>(ly.Count);
+                foreach (object a in ly) r.Add(Arith(op, x, a, line));
+                return r;
+            }
+            if (x != null && y != null) Warn("can't use " + op + " on " + Kind(x) + " and " + Kind(y), line);
+            return null;
+        }
+
+        static string Kind(object v)
+        {
+            if (v is double) return "a number";
+            if (v is bool) return "a boolean";
+            if (v is string) return "a string";
+            if (v is List<object>) return "a vector";
+            if (v is ScadRange) return "a range";
+            if (v is ScadFunc) return "a function";
+            return "undef";
+        }
+
+        object CallFn(ECall c, ScadEnv env)
+        {
+            EVar name = c.Fn as EVar;
+            if (++depth > 3000) throw new ScadException("functions call each other too deeply (endless recursion?)", c.Line);
+            try
+            {
+                if (name != null)
+                {
+                    object fv;
+                    if (env.TryGet(name.Name, out fv) && fv is ScadFunc) return Apply((ScadFunc)fv, c.Args, env, c.Line);
+                    ScadEnv home;
+                    SFuncDef fd = env.Func(name.Name, out home);
+                    if (fd != null) return Apply(new ScadFunc { Params = fd.Params, Body = fd.Body, Closure = home }, c.Args, env, c.Line);
+                    return Builtin(name.Name, c, env);
+                }
+                object f = Eval(c.Fn, env);
+                ScadFunc sf = f as ScadFunc;
+                if (sf == null) { Warn("calling something that isn't a function", c.Line); return null; }
+                return Apply(sf, c.Args, env, c.Line);
+            }
+            finally { depth--; }
+        }
+
+        object Apply(ScadFunc f, List<SArg> args, ScadEnv env, int line)
+        {
+            ScadEnv e = new ScadEnv(f.Closure, env);
+            string[] names = new string[f.Params.Count];
+            for (int i = 0; i < names.Length; i++) names[i] = f.Params[i].Name;
+            Dictionary<string, object> a = Bind(args, names, env, e);
+            foreach (SParam p in f.Params)
+            {
+                object v;
+                if (a.TryGetValue(p.Name, out v)) e.Vars[p.Name] = v;
+                else e.Vars[p.Name] = p.Default == null ? null : Eval(p.Default, e);
+            }
+            return Eval(f.Body, e);
+        }
+
+        object Builtin(string n, ECall c, ScadEnv env)
+        {
+            List<object> a = new List<object>();
+            Dictionary<string, object> named = new Dictionary<string, object>();
+            foreach (SArg x in c.Args)
+            {
+                object v = Eval(x.Value, env);
+                if (x.Name == null) a.Add(v); else named[x.Name] = v;
+            }
+            Func<int, double> d = delegate(int i) { return i < a.Count && a[i] is double ? (double)a[i] : double.NaN; };
+            switch (n)
+            {
+                case "abs": return Num1(a, Math.Abs);
+                case "sign": return Num1(a, delegate(double x) { return (double)Math.Sign(x); });
+                case "sin": return Num1(a, delegate(double x) { return Trig(x, 0); });
+                case "cos": return Num1(a, delegate(double x) { return Trig(x, 1); });
+                case "tan": return Num1(a, delegate(double x) { return Trig(x, 0) / Trig(x, 1); });
+                case "asin": return Num1(a, delegate(double x) { return Math.Asin(x) * 180 / Math.PI; });
+                case "acos": return Num1(a, delegate(double x) { return Math.Acos(x) * 180 / Math.PI; });
+                case "atan": return Num1(a, delegate(double x) { return Math.Atan(x) * 180 / Math.PI; });
+                case "atan2": return a.Count >= 2 && a[0] is double && a[1] is double ? (object)(Math.Atan2(d(0), d(1)) * 180 / Math.PI) : null;
+                case "floor": return Num1(a, Math.Floor);
+                case "ceil": return Num1(a, Math.Ceiling);
+                case "round": return Num1(a, delegate(double x) { return Math.Round(x, MidpointRounding.AwayFromZero); });
+                case "ln": return Num1(a, Math.Log);
+                case "log": return a.Count >= 2 ? (object)(Math.Log(d(1)) / Math.Log(d(0))) : Num1(a, Math.Log10);
+                case "exp": return Num1(a, Math.Exp);
+                case "sqrt": return Num1(a, Math.Sqrt);
+                case "pow": return a.Count >= 2 && a[0] is double && a[1] is double ? (object)Math.Pow(d(0), d(1)) : null;
+                case "min":
+                case "max":
+                    {
+                        List<object> vals = a.Count == 1 && a[0] is List<object> ? (List<object>)a[0] : a;
+                        double best = double.NaN;
+                        foreach (object v in vals)
+                        {
+                            if (!(v is double)) continue;
+                            double x = (double)v;
+                            if (double.IsNaN(best) || (n == "min" ? x < best : x > best)) best = x;
+                        }
+                        return double.IsNaN(best) ? null : (object)best;
+                    }
+                case "norm":
+                    {
+                        List<object> l = a.Count > 0 ? a[0] as List<object> : null;
+                        if (l == null) return null;
+                        double s = 0;
+                        foreach (object v in l) { if (!(v is double)) return null; s += (double)v * (double)v; }
+                        return Math.Sqrt(s);
+                    }
+                case "cross":
+                    {
+                        List<object> x = a.Count > 0 ? a[0] as List<object> : null, y = a.Count > 1 ? a[1] as List<object> : null;
+                        if (x == null || y == null) return null;
+                        if (x.Count == 2 && y.Count == 2) return (double)x[0] * (double)y[1] - (double)x[1] * (double)y[0];
+                        Vec3 p = V3(x, 0, c.Line, "cross"), q = V3(y, 0, c.Line, "cross");
+                        Vec3 r = p.Cross(q);
+                        return new List<object> { r.X, r.Y, r.Z };
+                    }
+                case "len":
+                    {
+                        object v = a.Count > 0 ? a[0] : null;
+                        if (v is List<object>) return (double)((List<object>)v).Count;
+                        if (v is string) return (double)((string)v).Length;
+                        return null;
+                    }
+                case "concat":
+                    {
+                        List<object> r = new List<object>();
+                        foreach (object v in a) { if (v is List<object>) r.AddRange((List<object>)v); else r.Add(v); }
+                        return r;
+                    }
+                case "lookup":
+                    {
+                        double key = d(0);
+                        List<object> table = a.Count > 1 ? a[1] as List<object> : null;
+                        if (table == null || table.Count == 0 || double.IsNaN(key)) return null;
+                        List<double[]> pts = new List<double[]>();
+                        foreach (object row in table)
+                        {
+                            List<object> rl = row as List<object>;
+                            if (rl != null && rl.Count >= 2 && rl[0] is double && rl[1] is double) pts.Add(new[] { (double)rl[0], (double)rl[1] });
+                        }
+                        if (pts.Count == 0) return null;
+                        pts.Sort(delegate(double[] p, double[] q) { return p[0].CompareTo(q[0]); });
+                        if (key <= pts[0][0]) return pts[0][1];
+                        if (key >= pts[pts.Count - 1][0]) return pts[pts.Count - 1][1];
+                        for (int i = 0; i + 1 < pts.Count; i++)
+                            if (key <= pts[i + 1][0])
+                            {
+                                double t = (key - pts[i][0]) / (pts[i + 1][0] - pts[i][0]);
+                                return pts[i][1] + t * (pts[i + 1][1] - pts[i][1]);
+                            }
+                        return null;
+                    }
+                case "str":
+                    {
+                        StringBuilder sb = new StringBuilder();
+                        foreach (object v in a) sb.Append(Str(v));
+                        return sb.ToString();
+                    }
+                case "chr":
+                    {
+                        StringBuilder sb = new StringBuilder();
+                        foreach (object v in a)
+                        {
+                            if (v is double) sb.Append(char.ConvertFromUtf32((int)(double)v));
+                            else if (v is List<object>) foreach (object x in (List<object>)v) if (x is double) sb.Append(char.ConvertFromUtf32((int)(double)x));
+                        }
+                        return sb.ToString();
+                    }
+                case "ord":
+                    {
+                        string s = a.Count > 0 ? a[0] as string : null;
+                        return string.IsNullOrEmpty(s) ? null : (object)(double)char.ConvertToUtf32(s, 0);
+                    }
+                case "search":
+                    {
+                        object needle = a.Count > 0 ? a[0] : null;
+                        List<object> hay = a.Count > 1 ? a[1] as List<object> : null;
+                        string hs = a.Count > 1 ? a[1] as string : null;
+                        if (needle is string && hs != null)
+                        {
+                            List<object> r = new List<object>();
+                            foreach (char ch in (string)needle) { int i = hs.IndexOf(ch); r.Add(i < 0 ? (object)new List<object>() : (double)i); }
+                            return r;
+                        }
+                        if (hay == null) return new List<object>();
+                        int col = a.Count > 3 && a[3] is double ? (int)(double)a[3] : 0;
+                        List<object> res = new List<object>();
+                        for (int i = 0; i < hay.Count; i++)
+                        {
+                            object item = hay[i] is List<object> && col < ((List<object>)hay[i]).Count ? ((List<object>)hay[i])[col] : hay[i];
+                            if (Same(item, needle)) res.Add((double)i);
+                        }
+                        if (needle is double || needle is string) return res.Count > 0 ? new List<object> { res[0] } : new List<object>();
+                        return res;
+                    }
+                case "version": return new List<object> { 2021.0, 1.0, 0.0 };
+                case "version_num": return 20210100.0;
+                case "is_undef": return a.Count > 0 && a[0] == null;
+                case "is_num": return a.Count > 0 && a[0] is double && !double.IsNaN((double)a[0]);
+                case "is_bool": return a.Count > 0 && a[0] is bool;
+                case "is_string": return a.Count > 0 && a[0] is string;
+                case "is_list": return a.Count > 0 && a[0] is List<object>;
+                case "is_function": return a.Count > 0 && a[0] is ScadFunc;
+                case "rands":
+                    {
+                        double lo = d(0), hi = d(1);
+                        int count = (int)d(2);
+                        Random rnd = a.Count > 3 && a[3] is double ? new Random((int)(double)a[3]) : new Random();
+                        List<object> r = new List<object>();
+                        for (int i = 0; i < count && i < 100000; i++) r.Add(lo + rnd.NextDouble() * (hi - lo));
+                        return r;
+                    }
+                default:
+                    throw new ScadException("unknown function " + n + "()", c.Line);
+            }
+        }
+
+        static double Trig(double deg, int which)
+        {
+            double m = deg % 360;
+            if (m < 0) m += 360;
+            if (which == 0)
+            {
+                if (m == 0 || m == 180) return 0;
+                if (m == 90) return 1;
+                if (m == 270) return -1;
+                return Math.Sin(deg * Math.PI / 180);
+            }
+            if (m == 90 || m == 270) return 0;
+            if (m == 0) return 1;
+            if (m == 180) return -1;
+            return Math.Cos(deg * Math.PI / 180);
+        }
+
+        static object Num1(List<object> a, Func<double, double> f)
+        {
+            if (a.Count == 0 || !(a[0] is double)) return null;
+            return f((double)a[0]);
+        }
+    }
+}

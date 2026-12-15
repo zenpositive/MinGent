@@ -59,6 +59,7 @@ namespace MinGent
         public string Error;
         public bool ConnectFailed, Cancelled;
         public string ContentType = "";
+        public byte[] Bytes;
         public Dictionary<string, string> Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public bool Ok { get { return Error == null && Status >= 200 && Status < 300; } }
         public object Json { get { return MinGent.Json.TryParse(Text); } }
@@ -129,6 +130,11 @@ namespace MinGent
 
         public static HttpResult SendBytes(string url, string method, Dictionary<string, string> headers, byte[] body, int timeoutMs, CancelToken ct, long maxBytes)
         {
+            return SendBytes(url, method, headers, body, timeoutMs, ct, maxBytes, false);
+        }
+
+        public static HttpResult SendBytes(string url, string method, Dictionary<string, string> headers, byte[] body, int timeoutMs, CancelToken ct, long maxBytes, bool binary)
+        {
             HttpResult r = new HttpResult();
             HttpWebRequest req = null;
             Action abort = null;
@@ -147,7 +153,7 @@ namespace MinGent
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {
                     Net.Redirected(url, resp.ResponseUri);
-                    Fill(r, resp, maxBytes);
+                    Fill(r, resp, maxBytes, binary);
                 }
             }
             catch (WebException wex)
@@ -170,11 +176,27 @@ namespace MinGent
 
         static void Fill(HttpResult r, HttpWebResponse resp, long maxBytes)
         {
+            Fill(r, resp, maxBytes, false);
+        }
+
+        static void Fill(HttpResult r, HttpWebResponse resp, long maxBytes, bool binary)
+        {
             r.Status = (int)resp.StatusCode;
             r.ContentType = resp.ContentType ?? "";
             foreach (string k in resp.Headers.AllKeys) r.Headers[k] = resp.Headers[k];
             using (Stream s = resp.GetResponseStream())
-                r.Text = ReadText(s, maxBytes, resp.CharacterSet);
+            {
+                if (!binary) { r.Text = ReadText(s, maxBytes, resp.CharacterSet); return; }
+                MemoryStream ms = new MemoryStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                {
+                    if (ms.Length + n > maxBytes) { ms.Write(buf, 0, (int)Math.Max(0, maxBytes - ms.Length)); break; }
+                    ms.Write(buf, 0, n);
+                }
+                r.Bytes = ms.ToArray();
+            }
         }
 
         public static string ReadText(Stream s, long maxBytes, string charset)
