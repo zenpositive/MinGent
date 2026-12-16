@@ -1,4 +1,4 @@
-# MinGent
+# Mingent
 
 An AI agent for Windows that works with models on your own PC. It has no dependency tree: you compile it from the source in this repository with the C# compiler that is part of Windows.
 

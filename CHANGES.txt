@@ -1,5 +1,13 @@
-MinGent - what changed
+Mingent - what changed
 ======================
+
+Version 1.17.0
+- New pixel-art icon, and the name is now written Mingent.
+- Charts in the chat and chart pictures follow the theme: the first series
+  takes the accent colour, and the others get colours that stand clearly
+  apart from it (slide decks do the same with their own accent). A series
+  can have its own colour when the colour means something, such as losses
+  in red.
 
 Version 1.16.0
 - Hands-free: clicking the speaker a second time turns on hands-free. Talk
@@ -47,7 +55,7 @@ Version 1.15.0
 
 Version 1.14.0
 - 3D models: a new model_3d tool designs parts in an OpenSCAD-style
-  language built into MinGent (modules, loops, booleans, extrusions, hulls,
+  language built into Mingent (modules, loops, booleans, extrusions, hulls,
   text) and saves STL or 3MF, or SVG and DXF for flat shapes. The agent
   looks at the part from four sides and in cut views, and checks its size,
   volume, thin walls, overhangs, which side to print on and the gap to a
@@ -91,9 +99,9 @@ Version 1.14.0
   a key or a connection. Dictating or sending a message stops the reading.
 - OpenRouter's "would exceed your available credits given your current
   in-flight requests" error (HTTP 402) no longer stops the agent or
-  dictation: MinGent waits, retries, and asks for less room for answers for
+  dictation: Mingent waits, retries, and asks for less room for answers for
   a while.
-- "Open text files with MinGent" no longer takes over .bat, .cmd, .py, .js
+- "Open text files with Mingent" no longer takes over .bat, .cmd, .py, .js
   and other files that Windows runs. Starting this version undoes it where
   it happened, so double-clicking them runs them again.
 
@@ -115,7 +123,7 @@ Version 1.13.0
     the text in a picture. WebP, HEIC, AVIF, JPEG XL and camera RAW open
     through Windows, and HEIC can be saved.
   - Programs: run_code builds a C# program with Windows' own compiler and
-    runs it in its own process, with MinGent's data, PDF, picture and chart
+    runs it in its own process, with Mingent's data, PDF, picture and chart
     library available. Compile errors point at the line, with hints for
     what Windows' C# 5 compiler doesn't know, and a crash names the line
     it happened on. In Ask mode the card shows the program, and Allow for
@@ -127,7 +135,7 @@ Version 1.13.0
 - The line of steps counts programs and data queries ("ran 3 programs").
 - Text pasted into the message box keeps its line breaks when it comes from
   a program that ends lines the Unix way.
-- Building a copy of MinGent no longer waits while a copy in another folder
+- Building a copy of Mingent no longer waits while a copy in another folder
   is running.
 
 Version 1.12.0
@@ -149,14 +157,14 @@ Version 1.12.0
 - Send now: a message you send while the agent works has a "Send now" button.
   It stops what the agent is doing at once and hands it your message, instead
   of waiting for the next step. The agent is told what was cut short.
-- Update available: MinGent looks for a newer signed release when it starts
+- Update available: Mingent looks for a newer signed release when it starts
   and twice a day, and shows "Update available" in the sidebar (or an arrow
   on the narrow sidebar). Clicking it shows what's new and installs only when
   you click Install. The same row offers an engine update when the built-in
-  engine is older than the one MinGent was tested with. Switch it off in
+  engine is older than the one Mingent was tested with. Switch it off in
   Settings > General.
 - Settings > Safety > "Let the agent run any code in the console": off by
-  default. With it on, MinGent no longer refuses console code that clicks,
+  default. With it on, Mingent no longer refuses console code that clicks,
   types, submits forms or opens pages.
 - The microphone's level ring now stays inside the button and moves smoothly.
 - A question card's answer row no longer shows a blinking cursor until you
@@ -170,13 +178,13 @@ Version 1.11.0
   models, in its own llama.cpp engine that runs on the processor only. It
   never touches the graphics card, so the chat model keeps all of its
   memory. The model downloads once (2.4 GB, or 1 GB for the 0.6B model for
-  older processors), checked against checksums built into MinGent. It stays
-  loaded while MinGent is open, so the microphone starts right away, and it
+  older processors), checked against checksums built into Mingent. It stays
+  loaded while Mingent is open, so the microphone starts right away, and it
   uses the processor only while you dictate.
 - Through OpenRouter, it uses your OpenRouter key and the speech model you
   pick there. MAI-Transcribe 2.5 is recommended: in Artificial Analysis'
   independent tests it makes the fewest mistakes of the speech models on
-  OpenRouter, and it is one of the fastest. MinGent turns off the swear-word
+  OpenRouter, and it is one of the fastest. Mingent turns off the swear-word
   masking its provider does by default, so the text says what you said.
 - Notes beside the choices in a dropdown are no longer cut off when the
   dropdown has room for them.
@@ -197,18 +205,18 @@ Version 1.9.0
   that repeats something already in the chat, like code being edited or a
   file being quoted, is drafted from the chat itself. Every drafted token
   is checked by the full model, so the replies are as good as before. If
-  an engine build can't draft with a model, MinGent starts it without.
+  an engine build can't draft with a model, Mingent starts it without.
 - Long prompts are read faster on graphics cards with 16 GB or more when
   the context is Auto: 2048 tokens per step instead of 512.
 - "Best for this PC" and the memory estimates work for Qwen4. llama.cpp
-  keeps Qwen4's large n-gram table in system memory, and MinGent counted
+  keeps Qwen4's large n-gram table in system memory, and Mingent counted
   it as graphics memory, so a 32 GB card was offered the 2-bit IQ2_XS
-  and the 4-bit sizes were marked "Partly in RAM". MinGent now reads each
+  and the 4-bit sizes were marked "Partly in RAM". Mingent now reads each
   file's tensor list (only the first megabytes of it are downloaded) to
   see which parts stay in system memory. It also counts the image file a
   model uses to see images, which it left out before. On a 32 GB card,
   Qwen4 35B A3B now gets UD-Q4_K_XL with room for 128K tokens.
-- A download that was still running when MinGent closed, or that stopped
+- A download that was still running when Mingent closed, or that stopped
   with an error, shows under On this PC as Unfinished, with Continue and
   Delete. Continue picks up where it stopped; Delete moves the files to
   the Recycle Bin. Before, these files stayed in the model folder without
@@ -219,9 +227,9 @@ Version 1.8.0
   llama.cpp 0.7.0 could not load. If you already set up the engine, Models
   offers the new release with an Update button (about 630 MB for the CUDA
   13 build). Nothing is downloaded until you click it. The downloads are
-  checked against SHA-256 checksums built into MinGent, as before.
+  checked against SHA-256 checksums built into Mingent, as before.
 - A model that is newer than the engine you have now says so, with a
-  button that opens Models to update the engine. Before, MinGent said the
+  button that opens Models to update the engine. Before, Mingent said the
   model file might be incomplete or corrupt. A file that really is cut
   short or damaged is still reported as one, and any other load error
   shows the reason the engine gave.
@@ -231,13 +239,13 @@ Version 1.8.0
   long time.
 
 Version 1.7.0
-- MinGent now behaves the same whatever the Windows display language and
+- Mingent now behaves the same whatever the Windows display language and
   regional format are. On a Turkish or Azeri Windows, checks that ignore
   upper and lower case could miss a command with a capital I in it, such
   as Invoke-WebRequest or Remove-Item, so Auto did not ask where it
   should have. And in languages where two letters can count as one (cs
   in Hungarian, ch in Czech, aa in Danish), Windows answers that a word
-  like csv does not start with c. Inside MinGent, numbers, dates and
+  like csv does not start with c. Inside Mingent, numbers, dates and
   comparisons of text now use one fixed format on every PC. What you
   read still follows your Windows settings: the grouping of large
   counts, search in your chats, the numbers of a copied chart and the
@@ -274,7 +282,7 @@ Version 1.7.0
   agent as plain errors it can act on.
 
 Version 1.6.0
-- Gemini web: the usage icon's weekly bar shows your weekly use. MinGent
+- Gemini web: the usage icon's weekly bar shows your weekly use. Mingent
   read the usage from the reply behind Gemini's chat badge, which holds
   only the fuller of the two limits, so the other bar stayed at 0. It now
   reads the reply behind Gemini's Usage limits page, which lists both.
@@ -301,7 +309,7 @@ Version 1.6.0
   agent sees its contents right away, as it does with menus.
 - Programs: when a menu, drop-down or other pop-up that closes on a click
   outside it is still open and the agent clicks, drags or types somewhere
-  else in the program, MinGent closes it first. Such a click only closes
+  else in the program, Mingent closes it first. Such a click only closes
   the pop-up, so in Paint the agent's click on a color did nothing and it
   kept trying. Pop-ups that stay open, such as Paint's text toolbar, are
   left alone.
@@ -320,17 +328,17 @@ Version 1.6.0
   as Notepad does. The agent is told to make a new document or tab for its
   work there and to leave yours as they are.
 - Programs: a program whose main window is a dialog, such as Character
-  Map, now also goes next to MinGent, as other programs do. So does a
+  Map, now also goes next to Mingent, as other programs do. So does a
   program whose main window belongs to a hidden window of its own.
 - Programs: when something the agent does makes the program go full
-  screen, MinGent puts it back on its half of the screen, next to
-  MinGent, so you can keep following along.
+  screen, Mingent puts it back on its half of the screen, next to
+  Mingent, so you can keep following along.
 - Some model servers lose number arguments, such as where to click, on
-  the way to MinGent. When that happens, MinGent switches the chat's tools
+  the way to Mingent. When that happens, Mingent switches the chat's tools
   to take numbers as text, so the next try works. Before, the agent sent
-  the same click again and again until MinGent stopped it.
+  the same click again and again until Mingent stopped it.
 - Browser: when a click opens a page dialog, the agent can answer
-  Cancel, or type the text a prompt asks for. Before, MinGent always
+  Cancel, or type the text a prompt asks for. Before, Mingent always
   answered OK and left prompts empty, so a page that asked for text never
   got any.
 - Browser: code the agent runs on a page gives back lists and objects in
@@ -340,7 +348,7 @@ Version 1.6.0
   numbers, dates, percentages or formulas. To check that a workbook it
   made has real dates and numbers, the agent took the file apart with
   commands, and each one needed your OK.
-- MinGent goes back to its own size when you start a new chat or open
+- Mingent goes back to its own size when you start a new chat or open
   another one, once no chat is working. Before, it stayed at half the
   screen as long as the program the agent had used was open.
 - The question before the agent opens a program says how long the
@@ -364,7 +372,7 @@ Version 1.6.0
   careful Auto is, you pick in Settings > Safety under "Auto asks before":
   Risky steps (the new default), Most steps, your own choice, or Nothing,
   which is Full auto. Full auto left the menu next to the switch; it still
-  warns you first and turns back into your Auto choice when MinGent closes.
+  warns you first and turns back into your Auto choice when Mingent closes.
 - Auto with Risky steps opens and uses programs and saves downloads
   without asking, the kinds of question it asked most. Choose Most steps in
   Settings > Safety to keep the old questions.
@@ -376,7 +384,7 @@ Version 1.6.0
   first after the agent read the page. Programs, scripts and archives still
   ask.
 - Safety: when the agent reads a password, key or token in a file, a
-  command's output or a program's window, MinGent now asks before that
+  command's output or a program's window, Mingent now asks before that
   value goes into a web address, a search or a field on a website, also
   when it is short. Pages on this PC, such as a site being built, are not
   asked about.
@@ -426,7 +434,7 @@ Version 1.6.0
   a screenshot to read the rest.
 - Browser: a link that starts a download no longer comes back as "the
   page could not be opened". When the download began a moment after the
-  click, the agent got that error and the file was dropped. MinGent now
+  click, the agent got that error and the file was dropped. Mingent now
   waits for it, and a download that shows up after a step is dealt with
   at the next one.
 - Browser: the agent can click words on a page that have no ref, such
@@ -469,14 +477,14 @@ Version 1.5.0
   picked, the chat says which one, and says so again when your model is
   back. Google can do this near the usage limit or when a model is busy.
 - Gemini web: a model that thinks for a long time, such as Gemini 4 Argon,
-  now gets up to 10 minutes. Before, MinGent stopped waiting after 4
+  now gets up to 10 minutes. Before, Mingent stopped waiting after 4
   minutes and quietly sent the request again, up to 4 times, so a long
   think could look like it never ended. While it waits, the status line
   says how long the model has been thinking, and when it stops waiting it
   says so in the chat.
 - Gemini web: the model menu shows the models your Gemini plan includes,
   as Gemini's own menu does. Gemini also lists models from higher plans,
-  such as 4 Carbon on a Pro plan, and MinGent showed those too.
+  such as 4 Carbon on a Pro plan, and Mingent showed those too.
 - Gemini web: a chat waiting while another chat or a helper uses Gemini
   now says so, instead of seeming to think.
 - Gemini web: an icon next to the context ring shows how much of Gemini's
@@ -491,7 +499,7 @@ Version 1.5.0
   writes while it works stays in the steps. A longer text no longer stays
   in the open once the next step starts.
 - When a model wrote its answer next to its last step and then only said
-  it was done, the steps showed a "Done." that wasn't the end, MinGent asked
+  it was done, the steps showed a "Done." that wasn't the end, Mingent asked
   the model again, and the answer could show up twice. Now that answer
   becomes the final answer, and the model isn't asked again.
 - When a model clicks without saying where, the error now says what it
@@ -531,8 +539,8 @@ Version 1.5.0
   next to 1M. Every number on an axis now uses the same unit.
 - In a temporary chat, or with memory switched off, the agent is now told
   so. Asked to remember something, it says memory is off instead of
-  looking for another place to keep it, such as MinGent's own memory file.
-- When the agent asks to read a file in MinGent's Data folder, the question
+  looking for another place to keep it, such as Mingent's own memory file.
+- When the agent asks to read a file in Mingent's Data folder, the question
   now says what the folder holds: chats, memory, settings with saved API
   keys and the browser's sign-ins.
 - Fewer questions for work on pages from files on this PC. Such a page now
@@ -542,7 +550,7 @@ Version 1.5.0
   had just built in the browser made Auto ask before every later command and
   download. In Auto, console code on such a page no longer asks either,
   unless the chat has read web content.
-- When the agent opens a program or you allow it to use one, MinGent and the
+- When the agent opens a program or you allow it to use one, Mingent and the
   program go side by side right away. Before, that waited for the agent's
   next step in the program.
 - Clicking a drop-down list in a page opened a menu outside the page that
@@ -575,11 +583,11 @@ Version 1.5.0
 - A new chat no longer starts with an empty browser pane. When the agent
   had opened the pane, it stayed open and blank after a new chat, another
   chat or a temporary chat began, and took room from the chat, most of all
-  with MinGent beside a program. It now closes unless you have been using
+  with Mingent beside a program. It now closes unless you have been using
   it. A chat started while another one works no longer opens a blank pane
   either, and going back to a chat shows its pane only if it was open there.
 - The agent could not close a browser pane it had opened itself: when it
-  was the first use of the browser since MinGent started, or after the
+  was the first use of the browser since Mingent started, or after the
   chat had worked in the background, it was told you had opened the pane,
   so the pane stayed.
 - When the account with a model's provider is out of credit, such as
@@ -587,7 +595,7 @@ Version 1.5.0
   about it, instead of only "The model returned an error".
 - When a provider's content filter refuses a request, such as DeepSeek's
   "Content Exists Risk", the chat says so and its button starts a new chat,
-  since asking again in the same chat meets the same filter. MinGent no
+  since asking again in the same chat meets the same filter. Mingent no
   longer sends such a request a second time, nor one refused for lack of
   credit. The message that a conversation is too long for the model gets
   the New chat button too, in place of "Try again".
@@ -645,7 +653,7 @@ Version 1.5.0
   the agent couldn't reach the rest by scrolling.
 - Clicking an item in a program's list or tree, such as a file, a song or
   a folder in a file dialog's side pane, now clicks it once where it is.
-  Before, MinGent used the item's own default action, which for many lists
+  Before, Mingent used the item's own default action, which for many lists
   is a double-click, so the item opened, and for folders it only folded
   them open or shut.
 - A click, drag or hover aimed at a control that is out of view in a
@@ -664,7 +672,7 @@ Version 1.5.0
   running.
 - Reading a program with a big window, such as a music player or a chat
   app, could leave out controls without saying so, most often the ones at
-  the bottom, like a player's play button. MinGent stopped after a fixed
+  the bottom, like a player's play button. Mingent stopped after a fixed
   number of elements, and many of them were empty frames. Now only controls
   and labels count, the ones in view are listed first, and the agent is
   told when there are more, which app_read lists with part=2.
@@ -676,7 +684,7 @@ Version 1.5.0
   read, and fell back on screenshots.
 - Opening a program that shows a start-up screen first, such as an office
   program or a game launcher, hands the agent the main window once it is
-  up, and that window goes side by side with MinGent. Before, the agent got
+  up, and that window goes side by side with Mingent. Before, the agent got
   the start-up screen, which closed a moment later.
 - When a program stops responding for a while, for example while it saves
   or exports, reading it or taking its screenshot waits up to 15 seconds
@@ -690,9 +698,9 @@ Version 1.5.0
   without taking the keyboard from what you are doing. Before, the agent
   saw a tiny window far off the screen, every control in it counted as
   out of view, and clicks on it were refused for that reason.
-- Putting a minimized or maximized program next to MinGent, which happens
+- Putting a minimized or maximized program next to Mingent, which happens
   at the agent's first step in it for each request, no longer makes that
-  program the active window. Before, typing meant for MinGent could land
+  program the active window. Before, typing meant for Mingent could land
   in the program.
 - A click or typing in a program finds the control where it is at that
   moment. Before, a control that moved after the agent read the window,
@@ -728,19 +736,19 @@ Version 1.4.0
   that had changed an old ref could land on another element. An old ref is
   now refused instead.
 - When a model stops and leaves you clicks it can do itself ("to finish,
-  click Set color"), MinGent asks it to do them and says so in the chat.
+  click Set color"), Mingent asks it to do them and says so in the chat.
   Steps that are rightly yours are left with you, such as passwords,
   sign-ins, payments and anything you refused.
 - The reminder for a model that says it ran out of tool calls now also
   catches the same claim about steps, actions, commands or scripts.
-- Gemini web: MinGent now presents its tools to Gemini as commands in a
+- Gemini web: Mingent now presents its tools to Gemini as commands in a
   console, written as a short script. In tests, Gemini 4 Hydrogen stopped
   early far less often with it.
 - Gemini web: the suggestion buttons Gemini adds to its answers no longer
   show up as raw tags in the text, and "I encountered an error doing what
   you asked" is tried again like Gemini's other error message instead of
   being shown as the answer.
-- Gemini web: MinGent now keeps Gemini's own model list, so after a later
+- Gemini web: Mingent now keeps Gemini's own model list, so after a later
   update the model menu is right from the first start.
 
 Version 1.3.0
@@ -750,19 +758,19 @@ Version 1.3.0
   and high.
 - Gemini web: some Gemini models stopped in the middle of a task and said
   they had run out of tool calls, or that tool calls were switched off.
-  MinGent sets no such limit. It now describes its tools to Gemini so that
+  Mingent sets no such limit. It now describes its tools to Gemini so that
   they are not mistaken for Gemini's own, and when a model of any provider
-  stops with that claim, MinGent sends it back to work and says so in the
+  stops with that claim, Mingent sends it back to work and says so in the
   chat.
 - When a model wrote its answer next to its last step and then only said
-  the task was done, the answer was folded away with the steps. MinGent now
+  the task was done, the answer was folded away with the steps. Mingent now
   asks for the whole answer.
 
 Version 1.2.0
-- MinGent is no longer called a beta, and versions now go 1.2.0, 1.3.0,
+- Mingent is no longer called a beta, and versions now go 1.2.0, 1.3.0,
   1.4.0 and so on.
 - New, experimental: Gemini web. The models of your own Gemini account work
-  in MinGent without an API key, through a small helper extension in your
+  in Mingent without an API key, through a small helper extension in your
   browser (Brave, Chrome, Edge, Vivaldi or Opera). Settings > Models > "Set
   up" shows the three steps: open the browser's Extensions page, switch on
   Developer mode and drag the helper's folder in. After that the models
@@ -770,18 +778,18 @@ Version 1.2.0
   levels Gemini offers you (low, medium, high), tools and pictures, and the
   context length of your plan. Requests run in your own Gemini tab, so your
   Google sign-in never leaves the browser. When the browser is closed,
-  MinGent starts it minimized. It is not an official Google API: it can
+  Mingent starts it minimized. It is not an official Google API: it can
   break when Google changes its site, and Google's terms may not allow it,
   so use it at your own risk. README.txt, MODELS, has the details.
 - The agent answers questions in the chat, with a table or list where it
   helps, instead of writing the answer to a file and opening it in Notes.
   It writes a file when you ask for one or the result is one: code, a
   document, data for another program.
-- Side by side, always: when the agent works in a program, MinGent takes
+- Side by side, always: when the agent works in a program, Mingent takes
   one half of the screen and the program the other. That now covers
   programs you opened yourself, such as your browser, also when they were
-  minimized, and it no longer depends on the program covering MinGent
-  first. Closing MinGent while it sits beside a program no longer makes it
+  minimized, and it no longer depends on the program covering Mingent
+  first. Closing Mingent while it sits beside a program no longer makes it
   start at half width the next time.
 - A window of yours that is minimized is in the agent's list of windows
   again. On some screens it was missing, so the agent opened a second
@@ -791,7 +799,7 @@ Version 1.2.0
   window shows up. Before, the agent couldn't see it and kept opening it
   again. Opening a program that is still starting no longer starts it a
   second time.
-- The window title is just MinGent, without what the agent is doing, and
+- The window title is just Mingent, without what the agent is doing, and
   the top of a chat no longer shows its title: the chat list already does.
   A temporary chat still says so there.
 - The attach button's file window lists videos the agent can watch (MP4,
@@ -799,7 +807,7 @@ Version 1.2.0
 - Watching a video takes one step: the agent gives the video's page or file
   to its video tool, which opens it by itself. It no longer opens it in the
   browser first or looks for other programs, such as ffmpeg, to check it.
-- Save and Open dialogs in other programs: when the agent reads one, MinGent
+- Save and Open dialogs in other programs: when the agent reads one, Mingent
   points out the file name box and its button, with the name the program
   suggests, so the agent types the full path in the right box. It keeps the
   suggested name, saves into the chat's folder when it needs the file
@@ -813,11 +821,11 @@ Version 1.2.0
   them to 3 and 8.
 - The output of a step (a command's output, a file change, a helper's log)
   can be selected with the mouse and copied, like the rest of the chat.
-- While the agent reads your message, the status line says "MinGenting".
+- While the agent reads your message, the status line says "Mingenting".
 - Allow on clicking and typing in a program now covers that program for
   the rest of the task. Before, every click asked again.
 - Side by side: a program that can't get as narrow as half the screen
-  keeps the width it needs and MinGent takes the rest, instead of the two
+  keeps the width it needs and Mingent takes the rest, instead of the two
   overlapping.
 
 Version 1.1.11 beta
@@ -853,35 +861,35 @@ Version 1.1.10 beta
   hidden partial file, and offline mode pauses downloads.
 
 Version 1.1.9 beta
-- MinGent is portable. Everything it keeps, from chats, settings and saved
+- Mingent is portable. Everything it keeps, from chats, settings and saved
   keys to the browser's data, downloaded models and the files the agent
-  works on, now stays in MinGent's own folder: settings and chats in Data,
-  the agent's work in Files. Copy the folder to move MinGent; delete it to
+  works on, now stays in Mingent's own folder: settings and chats in Data,
+  the agent's work in Files. Copy the folder to move Mingent; delete it to
   remove it. Nothing goes to AppData, LocalLow, the temp folder or
   Documents anymore.
 - This is a fresh start: 1.1.9 doesn't read the data of earlier versions.
   Extract it into a new folder, build it and add your API keys again. Your
   old chats and settings stay where they were until you delete them.
 - A copy on a USB stick and one on the PC can run at the same time, each
-  with its own chats and settings. Folders inside MinGent's folder are
+  with its own chats and settings. Folders inside Mingent's folder are
   saved as relative paths, so a new drive letter doesn't break projects or
   settings.
-- On another PC or Windows account, MinGent says which saved API keys
+- On another PC or Windows account, Mingent says which saved API keys
   Windows can't open there and asks you to add them again, instead of
   silently leaving them empty.
-- MinGent won't start from a folder it can't write to, like Program Files,
+- Mingent won't start from a folder it can't write to, like Program Files,
   or straight from Desktop, Documents, Downloads or a drive's top folder,
   and says why. It mentions once when its folder is in OneDrive.
-- Changing MinGent's own program files (MinGent.exe, src) asks first, also
+- Changing Mingent's own program files (MinGent.exe, src) asks first, also
   in Auto. The Files folder is the agent's default work folder, and the only
-  part of MinGent's folder that sandboxed commands can change.
-- With the sandbox on and MinGent on an exFAT or FAT32 drive, commands ask
+  part of Mingent's folder that sandboxed commands can change.
+- With the sandbox on and Mingent on an exFAT or FAT32 drive, commands ask
   first, also in Auto, because such drives have no permissions the sandbox
   can use. On FAT32, models over 4 GB are refused before they download.
-- "Erase everything" now also removes MinGent itself: after it erases your
-  data it deletes MinGent's program files and folder. What you choose to
+- "Erase everything" now also removes Mingent itself: after it erases your
+  data it deletes Mingent's program files and folder. What you choose to
   keep, and anything else you put in the folder, stays.
-- Open with entries follow MinGent when it moves, and with two copies they
+- Open with entries follow Mingent when it moves, and with two copies they
   open the one you added them from.
 
 Version 1.1.8 beta
@@ -910,7 +918,7 @@ Version 1.1.8 beta
   Test files the agent made and removed again no longer count.
 - A download a page makes itself, like an export, says so in the question
   instead of showing an internal blob: address.
-- When the agent's checklist hasn't moved for 10 steps, MinGent reminds it,
+- When the agent's checklist hasn't moved for 10 steps, Mingent reminds it,
   so the checklist beside the chat keeps up with the work.
 
 Version 1.1.7 beta
@@ -919,7 +927,7 @@ Version 1.1.7 beta
   sent it to the wrong chat. A new chat starts empty, or with what you
   typed in the last new chat.
 - Undo for the agent's file changes stays after you switch chats, also
-  for a chat that finished in the background. It lasts until MinGent
+  for a chat that finished in the background. It lasts until Mingent
   closes.
 - Allowing the browser on a site once covers the rest of that task, as the
   question says. Before, the agent asked again for the same site on its
@@ -934,7 +942,7 @@ Version 1.1.6 beta
   dot when one waits for you. Each chat has its own browser. With a model on
   this PC the chats take turns, one task at a time; with a cloud model they
   work side by side.
-- The agent no longer goes back to your first message in a chat. MinGent's
+- The agent no longer goes back to your first message in a chat. Mingent's
   own notes that sent it back to work (to test its changes, to sum up, the
   review report) stayed in the conversation as if you had written them, and
   so did the answers they replaced. They are dropped when you send the next
@@ -942,7 +950,7 @@ Version 1.1.6 beta
 - After the agent reads a web page, changing MINGENT.md asks first, since
   the agent reads that file at the start of every request in the folder.
 - Text that selected itself in the chat: after a drag, a click or a stopped
-  run, MinGent now lets go of any mouse button or key its own input left
+  run, Mingent now lets go of any mouse button or key its own input left
   held down.
 - The folder menu says which folder "No project" uses, and a folder that is
   no longer one of your projects shows "(this chat only)". Removing the
@@ -954,10 +962,10 @@ Version 1.1.6 beta
 Version 1.1.5 beta
 - The status line says what the agent is doing, in plain words, all the
   time. The agent writes a few words for each step ("Checking how the
-  parser reads dates"), and MinGent adds the step that runs ("Reading
+  parser reads dates"), and Mingent adds the step that runs ("Reading
   parser.py") or the checklist item. No more bare "Thinking" or "Working".
   The window's title says the same.
-- No more conclusions among the steps: when MinGent sends the agent back
+- No more conclusions among the steps: when Mingent sends the agent back
   (to test its changes, finish its checklist, or after a review), the
   answer it wrote before is gone once the new one is there.
 - The independent review checks that the finished work works and does what
@@ -978,7 +986,7 @@ Version 1.1.4 beta
   thoughts. Those are inside the steps.
 - No text that shows up and goes away again: text is shown in the chat only
   once it will stay. Short notes before a step stay inside the steps, and an
-  answer that MinGent is about to send back for testing or for a review
+  answer that Mingent is about to send back for testing or for a review
   waits there too.
 - The answer is about the task, also after a review. When the independent
   review finds nothing, the agent's own answer is shown as it is and the
@@ -986,7 +994,7 @@ Version 1.1.4 beta
   fixes them and writes a new answer about the whole task. You never have
   to open the steps to understand the answer.
 - The agent can schedule tasks when you ask: add, change, pause, remove and
-  list. MinGent shows you the name, the time and the whole instruction and
+  list. Mingent shows you the name, the time and the whole instruction and
   waits for your OK before anything is saved, also in Full auto.
 - Restricted programs: a new switch in Settings > Agent > Tools, off by
   default. With it on, the agent can work in your own browser, File
@@ -994,13 +1002,13 @@ Version 1.1.4 beta
   tools when you ask for it, after your OK for each program in each chat.
   With it off, the agent tells you about the switch instead of just saying
   no. Password managers, money and remote-access programs, the Store,
-  Windows' sign-in and admin prompts, the Windows Security app and MinGent
+  Windows' sign-in and admin prompts, the Windows Security app and Mingent
   itself stay off limits either way.
 - Task Manager and other programs that run as administrator: the agent now
   says that Windows keeps them out of its reach and does the job another
   way, for example ending a program with a command. Before, it opened Task
   Manager and then could not find it.
-- The agent knows MinGent: it is told where README.txt is and which
+- The agent knows Mingent: it is told where README.txt is and which
   Settings page has what, so it can answer how to set something up.
 - The web console is used only when a task needs it: for something the
   other browser tools can't show, or when it takes clearly fewer steps.
@@ -1011,7 +1019,7 @@ Version 1.1.3 beta
 - Using your PC: the agent can open a program by its Start menu name, such
   as Calculator or Excel, and work in it. It does this when its file,
   command and browser tools can't do the job, or when using the program is
-  the natural way. MinGent asks first and shows the agent's reason; the OK
+  the natural way. Mingent asks first and shows the agent's reason; the OK
   lasts until the chat ends. Browsers, terminals and File Explorer are
   refused with a pointer to the agent's own tools. Mail, chat, password
   managers, money and remote-access programs and Windows' own tools are
@@ -1025,7 +1033,7 @@ Version 1.1.3 beta
   programs stay look-only or are never offered. The question now shows the
   agent's reason, and names a Store app as the Start menu does. Switch it
   off there if you don't want to be asked.
-- One answer per task: what the agent says before MinGent sends it back to
+- One answer per task: what the agent says before Mingent sends it back to
   work (to test its changes, to finish its checklist, or for the
   independent review) folds into the line of steps. The chat shows one
   final answer instead of two or three messages that each read like the
@@ -1076,13 +1084,13 @@ Version 1.1.2 beta
   reads the file when a task matches. Skill folders made for Claude (a
   folder with SKILL.md) work too.
 - Scheduled tasks: Settings > Scheduled (or /schedule) sets up tasks that
-  MinGent starts by itself while it is open: every day, Monday to Friday,
+  Mingent starts by itself while it is open: every day, Monday to Friday,
   every week, every month or once. Each run is a new chat named after the
   task, started when the agent is not busy and you are not in the middle of
-  something in MinGent. A run missed while MinGent was closed is made up
+  something in Mingent. A run missed while Mingent was closed is made up
   for once. Only you can add or change them.
 - Projects: the folder button at the top of a chat shows where the chat
-  works and lets you choose a folder for it (or /project). MinGent
+  works and lets you choose a folder for it (or /project). Mingent
   remembers the folders you choose, lists them above your chats, and a
   click on one shows only its chats and starts new chats in it. A chat
   keeps its folder, and a scheduled task can run in a project.
@@ -1092,23 +1100,23 @@ Version 1.1.2 beta
   moments on one sheet, each with its time, or up to four moments it picks
   as full pictures.
 - Charts: the agent can put a bar or line chart into its answer, and
-  MinGent draws it in the chat.
+  Mingent draws it in the chat.
 - The status line says what is happening this moment. While the model
   thinks, it shows what the thought is about instead of the word Thinking,
   and the steps are titled the same way. What the agent last said to you
   shows under the line while it works. The window title shows the plan's
   current step, or that the agent is waiting for you.
 - A shortcut from any program: Settings > General > Keyboard shortcuts has
-  "Bring up MinGent from any program". With Ctrl+Alt+Space, Alt+Shift+Space
-  or Ctrl+Alt+Enter chosen there, that shortcut brings MinGent to the front
+  "Bring up Mingent from any program". With Ctrl+Alt+Space, Alt+Shift+Space
+  or Ctrl+Alt+Enter chosen there, that shortcut brings Mingent to the front
   with the message box ready. It is off until you choose one.
 - Giving a file to a page: the agent can put a file from your PC into a
-  page's file field, for example to attach it to a form. MinGent asks you
+  page's file field, for example to attach it to a form. Mingent asks you
   first and names the file and the site.
 - Close-ups: when something in a program's window is too small to read in a
   screenshot, the agent can look at one part of the window enlarged.
 - The agent uses a project's AGENTS.md (or CLAUDE.md), the file many coding
-  agents read for how to build, test and write code in a project. MinGent
+  agents read for how to build, test and write code in a project. Mingent
   tells the agent where the file is, and the agent reads it before it
   changes the project's code, so it costs one line of context until then.
 - The agent's files no longer open in Notes by themselves. "Show the files
@@ -1116,10 +1124,10 @@ Version 1.1.2 beta
   chat shows each change and links to the file.
 - Before the agent runs code in the browser console, the question says in
   plain words what the code does, instead of only "Run code on <site>" and
-  the code. MinGent reads the code itself and names what matters, such as
+  the code. Mingent reads the code itself and names what matters, such as
   reading cookies or form fields, sending requests to another site, changing
   the page or leaving code running. When the agent says what the code is
-  for, that shows first and "MinGent's reading" under it, so a description
+  for, that shows first and "Mingent's reading" under it, so a description
   can't hide what the code does.
 - The final answer comes after the independent review. When the agent says
   it is done and a review of its changes comes next, the chat says so right
@@ -1130,7 +1138,7 @@ Version 1.1.2 beta
 - The agent types words and commands into games and other programs in one
   go instead of pressing one key per letter, and it opens a game's chat or
   command box first.
-- The chat says when MinGent sends the agent back to work, for example
+- The chat says when Mingent sends the agent back to work, for example
   because the checklist still has open items or changed code wasn't tested.
   Before, the agent's message looked like the end and then the work went on
   without a word.
@@ -1146,7 +1154,7 @@ Version 1.1.2 beta
 
 Version 1.1.1 beta
 - The agent no longer stops after 200 steps. It works until the task is done
-  or you press Stop. MinGent still stops it when it keeps repeating itself or
+  or you press Stop. Mingent still stops it when it keeps repeating itself or
   running into the same problem.
 - While the agent uses a program, it waits before each click, key press,
   scroll or mouse move until you have left the mouse and keyboard alone for a
@@ -1172,7 +1180,7 @@ Version 1.1.0 beta
   On websites the console refuses code that reaches into a CAPTCHA, and any
   code while one is showing, and the agent is told to solve it by looking
   and clicking, or to ask you.
-- Web pages, model cards and documents built to keep MinGent busy can't
+- Web pages, model cards and documents built to keep Mingent busy can't
   stall it: turning them into text stops after a few seconds. A page or
   document then comes through as plain text, and a model card shows without
   its description.
@@ -1186,7 +1194,7 @@ Version 1.1.0 beta
   the current task with the model it started with, then the new one takes
   over.
 - Permission questions say "work folder", like Settings.
-- In Full auto, when MinGent turns something down by itself, like sending
+- In Full auto, when Mingent turns something down by itself, like sending
   one of your API keys to a website, the agent is told nobody was asked, so
   it doesn't say you declined.
 - When you press Stop while a helper works in the background, the agent is
@@ -1195,7 +1203,7 @@ Version 1.1.0 beta
 
 Version 1.0.9 beta
 - CAPTCHA mode no longer makes the page blink while it waits. To see when
-  the pictures stop changing, MinGent now watches the browser's own screen
+  the pictures stop changing, Mingent now watches the browser's own screen
   stream instead of taking cropped screenshots, which flashed the page. It
   waits just as long as before. On screens scaled to about 250% or more,
   the zoomed picture the agent looks at after each round is cut from a
@@ -1221,7 +1229,7 @@ Version 1.0.9 beta
 
 Version 1.0.8 beta
 - CAPTCHA mode is much faster. The agent clicks all the picture tiles in
-  one go, and MinGent waits only until the pictures stop changing (about a
+  one go, and Mingent waits only until the pictures stop changing (about a
   second) before the agent looks again; after Verify it waits for the next
   puzzle. A picture puzzle that took about a minute takes a few seconds.
   The five tries now count answers sent with Verify, not looks.
@@ -1231,7 +1239,7 @@ Version 1.0.8 beta
   Out-File, >, or copying, downloading or unpacking over it), moving files
   out of folders outside it, and git commands that throw away changes git
   hasn't saved (git checkout of a file, git restore, git stash drop).
-  MinGent now follows cd, pushd and Set-Location before a delete, so
+  Mingent now follows cd, pushd and Set-Location before a delete, so
   "cd ..; Remove-Item -Recurse old" asks, and so do deletes whose target is
   worked out while they run. Writing a new file outside the work folder
   still doesn't ask.
@@ -1241,7 +1249,7 @@ Version 1.0.8 beta
   a file the Recycle Bin can't take is kept instead of deleted for good.
   Deleting through a link checks where the link really points.
 - With a file open straight from Documents, Desktop or Downloads, the agent
-  works in Documents\MinGent Files instead of the whole folder.
+  works in Documents\Mingent Files instead of the whole folder.
 - Switching from Ask to Auto while a question waits no longer approves a
   risky one, such as a delete outside the work folder or a clipboard paste.
 - Explore helpers can't change files, and the agent can stop helpers again
@@ -1285,7 +1293,7 @@ Version 1.0.7 beta
 - A command the agent types in a terminal, also in a session on a server
   ("Run a command on example.com"), says what it is for in the agent's own
   words, like the commands it runs itself. When the agent gives no
-  description, MinGent now writes one for many more server commands:
+  description, Mingent now writes one for many more server commands:
   docker and docker compose, databases (mysql, psql, sqlite3), the firewall
   (ufw), certbot, pm2, nginx, crontab, users and passwords, reboot and
   shutdown. "exit" in a session on a server says that it disconnects.
@@ -1303,7 +1311,7 @@ Version 1.0.6 beta
 - The Auto switch: only the switch itself turns Auto on or off. Clicking
   its name or the arrow opens the menu of Auto modes, and the pointer is a
   hand over all of it.
-- The window title is MinGent, not the name of the open chat.
+- The window title is Mingent, not the name of the open chat.
 - Settings and the other dialogs open without a white flash.
 - The sidebar: the open chat stands out clearly from the one under the
   pointer, long chat names fade out instead of ending in "...", and a "..."
@@ -1319,8 +1327,8 @@ Version 1.0.6 beta
   exactly those in the thinking menu, and Off when the template can switch
   thinking off. Qwen 3.8 shows Off, Low, Medium and Extra high (it has no
   plain High).
-- Every command MinGent asks about says in plain words what it does. When
-  the model gives no description, or only "Run a command", MinGent writes
+- Every command Mingent asks about says in plain words what it does. When
+  the model gives no description, or only "Run a command", Mingent writes
   one from the command itself ("In src: install the project's packages,
   then run the npm script build"). Commands typed in a terminal get the
   same line.
@@ -1337,7 +1345,7 @@ Version 1.0.6 beta
   It works for every model, so the built-in engine and LM Studio can be
   compared on the same PC. "About" marks an estimate, when a server doesn't
   report its token count.
-- When Google answers a search with a CAPTCHA, MinGent asks you to solve it
+- When Google answers a search with a CAPTCHA, Mingent asks you to solve it
   in the browser pane and carries on with Google once you're through.
   "Skip Google" searches with Bing instead and doesn't ask again for 30
   minutes. With CAPTCHA mode on, the agent tries it itself first and asks
@@ -1349,8 +1357,8 @@ Version 1.0.6 beta
 - Experimental sandbox for the agent's commands, in Settings > Safety (off
   by default). Commands run with low rights: they can read files and use the
   internet, but can change files only in the work folder (not its .git
-  folder) and in MinGent's own temp and cache folders, can't change other
-  programs or settings, and can't read MinGent's settings, keys or chats. A
+  folder) and in Mingent's own temp and cache folders, can't change other
+  programs or settings, and can't read Mingent's settings, keys or chats. A
   command runs outside the sandbox only when you allow it, or in Full auto.
 - Programs you opened yourself, in Settings > Agent (off by default): the
   agent can ask to use a program that was already open. You decide for each
@@ -1369,7 +1377,7 @@ Version 1.0.6 beta
 - Sturdier agent loop:
   - a tool that fails in an unexpected way no longer ends the turn; the
     agent hears what went wrong and carries on.
-  - a chat that was cut off in the middle of a step (MinGent closed or
+  - a chat that was cut off in the middle of a step (Mingent closed or
     crashed) continues instead of getting an error from the model's server.
   - answering one of the agent's questions, or its plan, with "stop" stops
     the work, like saying it in the chat.
@@ -1378,7 +1386,7 @@ Version 1.0.6 beta
   - when the automatic review can't finish, the agent gives its answer
     instead of waiting for it.
   - files a background helper changed are reviewed too.
-  - pressing Stop while MinGent asks for your OK ends the turn without
+  - pressing Stop while Mingent asks for your OK ends the turn without
     telling the agent you said no.
   - a message you send while a review runs reaches the agent as a message of
     its own.
@@ -1390,16 +1398,16 @@ Version 1.0.5 beta
   Full auto is on, says that smaller models are easier for a web page to
   trick, and that a frontier model such as Claude, GPT or Gemini is the
   safer choice for Full auto.
-- The agent makes PDF, Word, PowerPoint and Excel files with MinGent's own
+- The agent makes PDF, Word, PowerPoint and Excel files with Mingent's own
   writer instead of installing reportlab, python-docx and the like. The
   first time in a chat that it tries to install such a library or run a
-  converter like pandoc, LibreOffice or wkhtmltopdf, MinGent points it to
+  converter like pandoc, LibreOffice or wkhtmltopdf, Mingent points it to
   the built-in way; if you asked for that tool, or want something the
   built-in writer can't do, it can run the command again.
 - For scripts the agent uses what is on the PC: Python only when it is
   installed, otherwise PowerShell, and C# compiled with the compiler in
   Windows for heavy work. When that compiler rejects newer C# syntax,
-  MinGent says what to write instead.
+  Mingent says what to write instead.
 - The built-in browser has a console under the page: "Console" in its new
   "..." menu, or Ctrl+Shift+J. It shows the page's errors, warnings and
   logs, the code the agent runs and what came back, and you can run
@@ -1411,7 +1419,7 @@ Version 1.0.5 beta
   since some sites turn away browsers that read it.
 - Running console code asks first, in Auto mode too, unless you switch off
   the new "Running code in the browser console" row in Settings > Safety,
-  which warns before it goes off. On websites the question is red. MinGent
+  which warns before it goes off. On websites the question is red. Mingent
   refuses console code that clicks, types, presses keys, scrolls, submits,
   opens pages or windows, or hides what it runs, so the agent does those
   with the normal browser tools and their checks. On websites it also
@@ -1429,18 +1437,18 @@ Version 1.0.5 beta
   sawtooth-like, aliasing from waves made without band-limiting, and
   clipping, DC offset or levels that are too loud or quiet.
 - Settings > General > "Check for updates" asks GitHub for the newest
-  release, only when you click it. MinGent installs a release only if both
+  release, only when you click it. Mingent installs a release only if both
   release keys pinned in this version signed it (a key in the TPM chip of
   the developer's PC and a security key that has to be touched), checks
   the download against the signed SHA-256, and builds it with the C#
-  compiler in Windows. Then MinGent closes, the new version takes its
+  compiler in Windows. Then Mingent closes, the new version takes its
   place in the same folder, and it opens again. If it fails to start, the
   old version is put back. A release without both signatures is never
   installed.
 - With two or more graphics cards, the model library adds up the memory of
   the cards the engine uses when it suggests sizes and says what fits, and
   its header names them all with their total memory. The engine already
-  spread models over every card; MinGent only counted the biggest.
+  spread models over every card; Mingent only counted the biggest.
 - On a laptop, the graphics card counts ahead of graphics built into the
   processor, even when the built-in one reports more memory. A PC with an
   older NVIDIA card next to a newer one gets the Vulkan build, which runs
@@ -1476,7 +1484,7 @@ Version 1.0.3 beta
   notice says so instead of leaving them out silently.
 - The agent can open its own terminal window (Windows Terminal, or a
   console where that is missing) and type commands there while you watch,
-  for example to manage your server over ssh. MinGent checks the command
+  for example to manage your server over ssh. Mingent checks the command
   line before Enter and before any other key or click that could run it,
   the same way it checks the agent's other commands, and clears a line you
   refuse. On a server, commands that only look around run in Auto mode and
@@ -1495,16 +1503,16 @@ Version 1.0.3 beta
   helpers and the review, and the checklist. When it doesn't all fit, the
   agent's own steps are shortened and left out first.
 - Plain waits (Start-Sleep, timeout, sleep, ping to this PC) run inside
-  MinGent instead of as programs, so they no longer ask after the chat has
+  Mingent instead of as programs, so they no longer ask after the chat has
   read web content. Ask mode still asks before a wait.
 - The answer row of a question card and the search box of the long model
   list show a blinking cursor and a highlighted border while they have the
   focus. A number typed in the answer row picks that option, unless an
   option's text is that number.
-- Temporary chats: closing MinGent asks about the chat's unsaved notes, as
+- Temporary chats: closing Mingent asks about the chat's unsaved notes, as
   leaving it does, instead of bringing them back the next time. After a
   crash, the built-in browser's history is cleared at the next start.
-- Command scripts a crash left in %TEMP%\MinGent are erased at the next
+- Command scripts a crash left in %TEMP%\Mingent are erased at the next
   start instead of a day later.
 - If Windows can't encrypt an API key, Settings doesn't save it, instead of
   storing it unencrypted.
@@ -1518,7 +1526,7 @@ Version 1.0.2 beta
 - Web search happens in the built-in browser, where you can watch it: Google
   first, then Bing, then DuckDuckGo when Google shows a bot check or has
   nothing. Google hides each result's address behind its own link, so
-  MinGent looks up the real address and the agent gets normal links it can
+  Mingent looks up the real address and the agent gets normal links it can
   read and cite. Reading a page from its address stays a direct download.
   With the browser off, searches go to DuckDuckGo and Bing directly, as
   before.
@@ -1526,23 +1534,23 @@ Version 1.0.2 beta
   sound file, or the sound of a video: loudness (LUFS), peaks and clipping,
   silences, background noise, stereo, frequency balance, the strongest
   tones, pitch, tempo and a rough key, with a waveform and a spectrogram for
-  models that can see images. MinGent reads WAV and AIFF itself and other
+  models that can see images. Mingent reads WAV and AIFF itself and other
   formats with the decoders built into Windows; nothing is downloaded.
 - API keys are checked as soon as you paste them, and Settings says whether
   the key works or why it was rejected. A key pasted in another provider's
   row is not sent anywhere; Settings says which row it belongs in. Change
   and Remove replace or delete a saved key, and each key has a link to the
   page where you make one (Claude's now goes to platform.claude.com).
-- OpenRouter as a provider: one key for models from many makers. MinGent
+- OpenRouter as a provider: one key for models from many makers. Mingent
   lists the models that can use tools, most popular first, with their
   prices, and passes the Thinking level on. When the account can't pay for
-  a long answer, MinGent asks again with the length it can pay for.
+  a long answer, Mingent asks again with the length it can pay for.
 - The model menu checks for models again each time you open it and updates
   the list while it is open. Its "All N models..." list has a search box.
 - Model library: icons show what a model can do, also in the Download list
   before you download it: a hammer for tool use, an eye for vision, a bulb
   for thinking, and a red warning when its chat template has no tool calls.
-  Hover an icon to see what it means. MinGent reads this from the model's
+  Hover an icon to see what it means. Mingent reads this from the model's
   chat template and files on Hugging Face.
 - Error messages and notices in the chat can be selected and copied, and
   error dialogs have a Copy button (Ctrl+C works too).
@@ -1560,18 +1568,18 @@ Version 1.0.2 beta
 - A pointer in your accent color shows where the agent points, clicks, drags
   and scrolls, in the browser and in desktop programs. It lets clicks
   through and never shows up in the agent's screenshots.
-- Side by side: the outline and "MinGent" tag of the program the agent uses
+- Side by side: the outline and "Mingent" tag of the program the agent uses
   are drawn inside its window when it touches the screen edges, so they no
-  longer hide behind MinGent's own window.
+  longer hide behind Mingent's own window.
 - Auto mode: plain waits (Start-Sleep, timeout, ping to this PC) no longer
   ask after the chat has read web content.
 - YouTube transcripts load more often: when the video page's caption links
-  need a token, MinGent asks YouTube's player the way the Android app does.
+  need a token, Mingent asks YouTube's player the way the Android app does.
 
 Version 1.0.1 beta
 - Web search leaves out results that have nothing to do with the query.
   Search engines sometimes answer automated searches with a bot check or
-  with unrelated pages; MinGent now tries DuckDuckGo, DuckDuckGo Lite and
+  with unrelated pages; Mingent now tries DuckDuckGo, DuckDuckGo Lite and
   Bing in turn, and when none of them gives related results it says so and
   the agent searches in the built-in browser instead. Queries with subscript
   or superscript digits, full-width letters, or Lao, Khmer or Burmese text
@@ -1579,7 +1587,7 @@ Version 1.0.1 beta
   results, the agent is told that, so it tries other words.
 - The reviewer and general helpers use the built-in browser to check web
   pages; a reviewer only opens pages on this PC or the local network there.
-  MinGent doesn't let a helper open Chrome, Edge or other programs' windows,
+  Mingent doesn't let a helper open Chrome, Edge or other programs' windows,
   which it couldn't see anyway. Helpers are told which developer tools are
   on the PATH, so they don't spend steps looking for Node or Python. Reviews
   run one at a time.
@@ -1587,13 +1595,13 @@ Version 1.0.1 beta
   Process.Start, Python's webbrowser and rundll32 url.dll now ask first in
   Auto mode, like Start-Process already did. "code --version", "devenv.com
   /build" and PowerShell's "write" no longer ask.
-- Desktop programs: MinGent no longer asks about a program from behind its
-  window. A program the agent started goes side by side with MinGent before
-  the question, and for other programs MinGent comes to the front to ask.
+- Desktop programs: Mingent no longer asks about a program from behind its
+  window. A program the agent started goes side by side with Mingent before
+  the question, and for other programs Mingent comes to the front to ask.
 - A command that both opens a program and does something riskier (installs,
   deletes, touches credentials) is now asked about as the riskier one.
 - Changing the context length or Context memory of the built-in engine takes
-  effect on the next message instead of after restarting MinGent.
+  effect on the next message instead of after restarting Mingent.
 - Settings: the theme and accent color change as soon as you click them, and
   Cancel puts the old look back. The mouse wheel scrolls the page also when
   the pointer is over a text box. Cancel keeps none of your changes, also
@@ -1605,7 +1613,7 @@ Version 1.0 beta - first public release
   builds, showing every step. It has its own notepad (Notes) for your notes
   and for the files it works on.
 - Runs models on your own PC with the built-in llama.cpp engine, pinned to
-  llama.cpp 0.7.0 and checked against SHA-256 checksums built into MinGent.
+  llama.cpp 0.7.0 and checked against SHA-256 checksums built into Mingent.
   Newer llama.cpp releases are offered only if you switch that on. Claude,
   OpenAI and Gemini work with your own API key, and LM Studio, Ollama and
   other OpenAI-compatible servers work too.
@@ -1629,17 +1637,17 @@ Version 1.0 beta - first public release
   (checked against Hugging Face's SHA-256), and pick the folder they go to.
 - Settings > Agent > Tools: switch tool groups on or off and see how much of
   the model's context each one takes.
-- Settings > Privacy: offline mode, a list of every internet address MinGent
+- Settings > Privacy: offline mode, a list of every internet address Mingent
   connected to, optional connection and error logs (off by default), and
-  "Erase everything", which overwrites what MinGent stored with random data
+  "Erase everything", which overwrites what Mingent stored with random data
   before deleting it and keeps the engine and models unless you choose.
 - Dark with a green accent. Settings > General switches the theme and accent
-  color, and Reset puts every setting back to how MinGent comes.
+  color, and Reset puts every setting back to how Mingent comes.
 - Reads and writes Word, Excel, PowerPoint and PDF files, reads YouTube
   transcripts, typesets math, and keeps your Notes tabs safe across restarts.
 
 Known limits in this beta
-- Offline mode stops MinGent's own connections; it is not a firewall, so a
+- Offline mode stops Mingent's own connections; it is not a firewall, so a
   program that goes online by itself still can.
 - YouTube transcripts come from YouTube's own pages and can stop working
   when YouTube changes them.
