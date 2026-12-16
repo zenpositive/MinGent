@@ -1,6 +1,14 @@
 Mingent - what changed
 ======================
 
+Version 1.18.0
+- The robot in the app is pixel art now, matching the icon: on the start
+  screen, beside the agent's progress (it still looks around while thinking
+  and blinks), on permission questions and on the Show the agent button. It
+  is drawn at whole-pixel sizes, so it stays sharp at any display scaling.
+- The top of the sidebar no longer repeats the logo and the name, since the
+  window title already shows them.
+
 Version 1.17.0
 - New pixel-art icon, and the name is now written Mingent.
 - Charts in the chat and chart pictures follow the theme: the first series
