@@ -550,6 +550,7 @@ namespace MinGent
             MinimumSize = new Size(UI.S(420), UI.S(260));
             AllowDrop = true;
             try { Icon = LoadIcon(); } catch { }
+            HandleCreated += delegate { if (theme != null) BeginInvoke((MethodInvoker)ApplyIcons); };
 
             settings = Settings.Load();
             settings.ApplyPrivacy();
@@ -1077,8 +1078,20 @@ namespace MinGent
             shell.SetTheme(t);
             ResumeLayout();
             Native.SetTitleBar(this, t);
+            ApplyIcons();
             Invalidate(true);
             AppHighlight.SetColors(t.Accent, t.OnAccent);
+        }
+
+        void ApplyIcons()
+        {
+            try
+            {
+                Icon = Glyphs.AppIcon(theme);
+                Theme bar = theme.HighContrast ? theme : Theme.TaskbarDark() ? Theme.DarkTheme(Theme.Brand(true)) : Theme.Light(Theme.Brand(false));
+                Native.SetBigIcon(this, Glyphs.AppIcon(bar, SystemInformation.IconSize));
+            }
+            catch { }
         }
 
         void ScheduleThemeRefresh()

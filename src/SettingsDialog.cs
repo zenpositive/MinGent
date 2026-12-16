@@ -23,7 +23,7 @@ namespace MinGent
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             MinimizeBox = false;
-            try { using (System.IO.Stream s = typeof(MainForm).Assembly.GetManifestResourceStream("MinGent.ico")) if (s != null) Icon = new Icon(s); } catch { }
+            try { Icon = Glyphs.AppIcon(Th); } catch { }
         }
 
         bool cloaked, revealed;

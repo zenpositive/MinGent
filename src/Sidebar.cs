@@ -300,8 +300,8 @@ namespace MinGent
         }
 
         int M { get { return UI.S(10); } }
-        int TopH { get { return UI.S(52); } }
-        Rectangle NewRect { get { return new Rectangle(M, TopH, Width - M * 2, UI.S(36)); } }
+        int TopH { get { return collapsed ? UI.S(52) : UI.S(3); } }
+        Rectangle NewRect { get { return new Rectangle(M, TopH, Width - M * 2 - (collapsed ? 0 : UI.S(36)), UI.S(36)); } }
         Rectangle SearchRect { get { return new Rectangle(M, NewRect.Bottom + UI.S(6), Width - M * 2, UI.S(34)); } }
         int ListTop { get { return SearchRect.Bottom + UI.S(10); } }
         Rectangle SettingsRect { get { return new Rectangle(M, Height - UI.S(10) - UI.S(36), Width - M * 2, UI.S(36)); } }
@@ -329,7 +329,8 @@ namespace MinGent
             }
             else
             {
-                bCollapse.SetBounds(Width - UI.S(10) - b, (UI.S(42) - b) / 2, b, b);
+                Rectangle nr = NewRect;
+                bCollapse.SetBounds(Width - UI.S(10) - b, nr.Y + (nr.Height - b) / 2, b, b);
                 Rectangle sr = SearchRect;
                 int h = search.PreferredHeight;
                 search.SetBounds(sr.X + UI.S(32), sr.Y + (sr.Height - h) / 2, Math.Max(UI.S(20), sr.Width - UI.S(40)), h);

@@ -145,6 +145,23 @@ namespace MinGent
             return t;
         }
 
+        public static bool TaskbarDark()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue("SystemUsesLightTheme");
+                        if (v is int) return (int)v == 0;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static bool SystemUsesDark()
         {
             try

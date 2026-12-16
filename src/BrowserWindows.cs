@@ -117,7 +117,7 @@ namespace MinGent
             ShowInTaskbar = true;
             MinimizeBox = true;
             StartPosition = FormStartPosition.Manual;
-            try { using (System.IO.Stream s = typeof(MainForm).Assembly.GetManifestResourceStream("MinGent.ico")) if (s != null) Icon = new Icon(s); } catch { }
+            try { Icon = Glyphs.AppIcon(th); } catch { }
             strip.Dock = DockStyle.Top;
             strip.Height = UI.S(30);
             strip.Paint += PaintStrip;

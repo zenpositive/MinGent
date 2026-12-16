@@ -549,6 +549,101 @@ namespace MinGent
             }
         }
 
+        static readonly Dictionary<string, Icon> appIcons = new Dictionary<string, Icon>();
+
+        public static Icon AppIcon(Theme th)
+        {
+            return AppIcon(th, Size.Empty);
+        }
+
+        public static Icon AppIcon(Theme th, Size size)
+        {
+            string key = (th.HighContrast ? "hc" + th.Fore.ToArgb() + "/" + th.Back.ToArgb() : th.Dark ? "dark" : "light") + "@" + size.Width + "x" + size.Height;
+            lock (appIcons)
+            {
+                Icon ic;
+                if (appIcons.TryGetValue(key, out ic)) return ic;
+                if (!size.IsEmpty) ic = new Icon(AppIcon(th, Size.Empty), size);
+                else
+                {
+                    int[] sizes = { 16, 20, 24, 32, 40, 48, 64 };
+                    byte[][] images = new byte[sizes.Length][];
+                    for (int i = 0; i < sizes.Length; i++) images[i] = IconImage(sizes[i], th);
+                    using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+                    {
+                        System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
+                        w.Write((short)0);
+                        w.Write((short)1);
+                        w.Write((short)sizes.Length);
+                        int offset = 6 + 16 * sizes.Length;
+                        for (int i = 0; i < sizes.Length; i++)
+                        {
+                            w.Write((byte)sizes[i]);
+                            w.Write((byte)sizes[i]);
+                            w.Write((byte)0);
+                            w.Write((byte)0);
+                            w.Write((short)1);
+                            w.Write((short)32);
+                            w.Write(images[i].Length);
+                            w.Write(offset);
+                            offset += images[i].Length;
+                        }
+                        foreach (byte[] b in images) w.Write(b);
+                        w.Flush();
+                        ms.Position = 0;
+                        ic = new Icon(ms);
+                    }
+                }
+                appIcons[key] = ic;
+                return ic;
+            }
+        }
+
+        static byte[] IconImage(int s, Theme th)
+        {
+            using (Bitmap bm = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(bm))
+                {
+                    g.Clear(Color.Transparent);
+                    Face(g, new Rectangle(0, 0, s, s), th, FaceIdle, 0, false);
+                }
+                int maskRow = (s + 31) / 32 * 4;
+                using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+                {
+                    System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
+                    w.Write(40);
+                    w.Write(s);
+                    w.Write(s * 2);
+                    w.Write((short)1);
+                    w.Write((short)32);
+                    w.Write(0);
+                    w.Write(s * s * 4 + maskRow * s);
+                    w.Write(0);
+                    w.Write(0);
+                    w.Write(0);
+                    w.Write(0);
+                    for (int y = s - 1; y >= 0; y--)
+                        for (int x = 0; x < s; x++)
+                        {
+                            Color c = bm.GetPixel(x, y);
+                            w.Write(c.B);
+                            w.Write(c.G);
+                            w.Write(c.R);
+                            w.Write(c.A);
+                        }
+                    for (int y = s - 1; y >= 0; y--)
+                    {
+                        byte[] row = new byte[maskRow];
+                        for (int x = 0; x < s; x++) if (bm.GetPixel(x, y).A == 0) row[x >> 3] |= (byte)(0x80 >> (x & 7));
+                        w.Write(row);
+                    }
+                    w.Flush();
+                    return ms.ToArray();
+                }
+            }
+        }
+
         public static void Spinner(Graphics g, Rectangle r, Color c, int phase)
         {
             SmoothingMode old = g.SmoothingMode;

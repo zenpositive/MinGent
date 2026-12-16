@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.19.0.0")]
-[assembly: AssemblyFileVersion("1.19.0.0")]
-[assembly: AssemblyInformationalVersion("1.19.0")]
+[assembly: AssemblyVersion("1.20.0.0")]
+[assembly: AssemblyFileVersion("1.20.0.0")]
+[assembly: AssemblyInformationalVersion("1.20.0")]
 
 namespace MinGent
 {
@@ -440,6 +440,15 @@ namespace MinGent
         public static void PaintNow(Control c)
         {
             try { if (c.IsHandleCreated) RedrawWindow(c.Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100); }
+            catch { }
+        }
+
+        public static void SetBigIcon(Form f, Icon ic)
+        {
+            try
+            {
+                if (f.IsHandleCreated && ic != null) SendMessage(f.Handle, 0x80, (IntPtr)1, ic.Handle);
+            }
             catch { }
         }
 
