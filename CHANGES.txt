@@ -1,6 +1,37 @@
 MinGent - what changed
 ======================
 
+Version 1.16.0
+- Hands-free: clicking the speaker a second time turns on hands-free. Talk
+  and the message goes when you stop speaking (a ring on the send button
+  shows it is about to go). The answer is read aloud and the microphone
+  stays open for your reply. Questions and permission prompts are read out
+  and answered by voice; high-risk ones still need a click. Say "stop" to
+  stop the agent or the reading, "stop listening" to end hands-free. It
+  turns itself off after five quiet minutes. Where Windows' echo
+  cancellation works with your microphone, you can talk over the reading.
+- Read replies aloud: only real picture files are called pictures, links
+  with spaces in their path are read as their text, and long codes such as
+  hashes, IDs and keys are left out.
+- Links in the chat to sound, video, pictures and 3D models open in the app
+  Windows uses for them.
+- 3D models:
+  - BOSL2's common parts are built in, so code written for BOSL2 works:
+    rounded and chamfered boxes and cylinders, prismoids, rounded 2D
+    shapes, rounded extrusions of any outline, edge and corner masks,
+    fillets for inside corners, and the move, rotate and copy helpers.
+  - smooth(r) rounds every edge of a finished part, inside corners
+    included; bottom=false keeps the face on the bed flat and sharp.
+  - part("name") names a part; the report lists each part's size and
+    position and the gaps between parts.
+  - New views: from any angle, close-ups that cut away what is in the way,
+    and see-through views that show hidden holes and pockets. A photo or
+    sketch can be shown next to the model from the same angle.
+  - Models can be saved as STEP for CAD programs.
+  - The agent writes a short design brief first and reviews the pictures
+    like a designer before it answers.
+  - offset() on rounded outlines is many times faster.
+
 Version 1.15.0
 - Read replies aloud sounds like a person reading the answer out. Every
   word the agent wrote is read, and what is written for the eye is said in

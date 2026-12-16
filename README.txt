@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.15.0. Report problems at
+This is version 1.16.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -98,7 +98,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.15.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.16.0.zip
 
 
 THE WINDOW
@@ -473,6 +473,12 @@ Read replies aloud
   too. Without an OpenRouter key or a connection the Windows voice reads.
 - Clicking the speaker while it reads, dictating or sending a message stops
   the reading.
+- Hands-free: click the speaker a second time. Talk, and the message goes
+  when you stop speaking; the answer is read aloud and the microphone stays
+  open. Questions and permission prompts are read out and answered by voice
+  (high-risk ones need a click). Say "stop" to stop the agent or the
+  reading and "stop listening" to end hands-free; it also ends after five
+  quiet minutes. A third click on the speaker turns it all off.
 
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
@@ -567,10 +573,13 @@ Data, PDFs, pictures and programs
   total with the formulas following, and gives charts new data. Charts in
   the documents and decks it writes are real charts you can edit in Office.
   Decks can use a light, dark, warm or ocean theme with an accent color.
-- 3D models: it designs parts in an OpenSCAD-style language and saves STL or
-  3MF (SVG or DXF for flat shapes). It looks at them from four sides and in
-  cut views, and checks thin walls, overhangs and the gap to a model a part
-  has to fit.
+- 3D models: it designs parts in an OpenSCAD-style language with BOSL2's
+  common parts built in, and saves STL, 3MF or STEP (SVG or DXF for flat
+  shapes). It can round chosen edges or every edge of a finished part. It
+  looks at them from four sides, from any angle, up close, see-through and
+  in cut views, next to a photo or sketch you give it, and checks thin
+  walls, overhangs, the size of each named part and the gaps between parts
+  and to a model a part has to fit.
 - Video and sound: it joins and trims clips, adds pictures, title cards,
   captions, sound effects and music with fades, and saves MP4, M4A, MP3 or
   WAV with Windows' own codecs. It looks at frames of the result to check it.
