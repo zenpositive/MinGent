@@ -1,6 +1,17 @@
 Mingent - what changed
 ======================
 
+Version 1.19.0
+- Fixed: Mingent 1.17.0 and 1.18.0 could not install updates. The check
+  for the new version's release key file expected a changed spelling, so it
+  refused every new version. Copies on 1.17.0 or 1.18.0 need this version
+  installed by hand once: close Mingent, copy the files from
+  MinGent-1.19.0.zip over the Mingent folder and run Build-MinGent.bat.
+  Chats and settings stay. Copies on 1.16.0 or older update as usual.
+- Signing now checks that a new version accepts its own release key file and
+  that the file's layout matches the version before it, so a release that
+  would block the updates after it can't be signed.
+
 Version 1.18.0
 - The robot in the app is pixel art now, matching the icon: on the start
   screen, beside the agent's progress (it still looks around while thinking
