@@ -292,7 +292,7 @@ namespace MinGent
 
         public static string KeysSource(IEnumerable<string> keys)
         {
-            StringBuilder sb = new StringBuilder("namespace Mingent\n{\n    static class ReleaseKeys\n    {\n        public static readonly string[] Pinned =\n        {\n");
+            StringBuilder sb = new StringBuilder("namespace MinGent\n{\n    static class ReleaseKeys\n    {\n        public static readonly string[] Pinned =\n        {\n");
             foreach (string k in keys) sb.Append("            \"").Append(k).Append("\",\n");
             sb.Append("        };\n    }\n}\n");
             return sb.ToString();
@@ -314,6 +314,13 @@ namespace MinGent
             }
             if (keys.Count < Needed) return "the new version pins fewer than two release keys, so it could not check the updates after it";
             return null;
+        }
+
+        public static string Layout(string text)
+        {
+            string t = (text ?? "").Replace("\r\n", "\n");
+            if (t.Length > 0 && t[0] == '\ufeff') t = t.Substring(1);
+            return KeyText.Replace(t, "KEY").Trim();
         }
 
         public static List<string> InText(string text)

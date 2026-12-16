@@ -519,13 +519,14 @@ namespace MinGent
                     }
                     if (p.ExitCode == 0) return null;
                     if (p.ExitCode == 4) return "The new version's own version number doesn't match its signature, so it was not installed.";
+                    if (p.ExitCode == 5) return "The new version doesn't accept its own release key file, so it couldn't install the updates after it. It was not installed.";
                     return "The new version could not verify its own release with the keys it pins, so it couldn't install the updates after it. It was not installed.";
                 }
             }
             catch (Exception ex) { return "The new version could not be started to check it (" + ex.Message + "), so it was not installed."; }
         }
 
-        public static int CheckOwnRelease(string notePath)
+        public static int CheckOwnRelease(string notePath, string previousZip)
         {
             try
             {
@@ -535,9 +536,29 @@ namespace MinGent
                 List<string> keys = new List<string>();
                 foreach (string k in Trusted) if (!string.IsNullOrEmpty(k) && !keys.Contains(k)) keys.Add(k);
                 if (note.SignedBy(keys).Count < ReleaseKey.Needed) return 1;
-                return ReleaseVersion.Compare(Current, note.Version) == 0 ? 0 : 4;
+                if (ReleaseVersion.Compare(Current, note.Version) != 0) return 4;
+                string own = Path.Combine(Path.Combine(Path.GetDirectoryName(typeof(Updater).Assembly.Location), "src"), "ReleaseKeys.cs");
+                if (!File.Exists(own)) return 5;
+                string ownText = File.ReadAllText(own, Encoding.UTF8);
+                if (note.KeysMatch(ownText) != null) return 5;
+                if (previousZip == null) return 0;
+                string previous = KeysInZip(previousZip);
+                return previous != null && ReleaseKey.Layout(previous) == ReleaseKey.Layout(ownText) ? 0 : 6;
             }
             catch { return 3; }
+        }
+
+        static string KeysInZip(string zipPath)
+        {
+            using (FileStream fs = File.OpenRead(zipPath))
+            using (System.IO.Compression.ZipArchive zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Read))
+                foreach (System.IO.Compression.ZipArchiveEntry e in zip.Entries)
+                {
+                    string name = e.FullName.Replace('\\', '/');
+                    if (!name.EndsWith("/src/ReleaseKeys.cs", StringComparison.OrdinalIgnoreCase) && !name.Equals("src/ReleaseKeys.cs", StringComparison.OrdinalIgnoreCase)) continue;
+                    using (StreamReader r = new StreamReader(e.Open(), Encoding.UTF8)) return r.ReadToEnd();
+                }
+            return null;
         }
 
         public delegate Process Starter(string exe, out string error);
