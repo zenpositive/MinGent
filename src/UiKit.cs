@@ -92,6 +92,31 @@ namespace MinGent
                             }
                             break;
                         }
+                    case "talk":
+                        {
+                            RectangleF bub = new RectangleF(cx - 6.5f * u, cy - 5.8f * u, 13f * u, 9.6f * u);
+                            float rr = 2.8f * u;
+                            using (GraphicsPath gp = new GraphicsPath())
+                            {
+                                gp.AddArc(bub.Left, bub.Top, rr * 2, rr * 2, 180, 90);
+                                gp.AddArc(bub.Right - rr * 2, bub.Top, rr * 2, rr * 2, 270, 90);
+                                gp.AddArc(bub.Right - rr * 2, bub.Bottom - rr * 2, rr * 2, rr * 2, 0, 90);
+                                gp.AddLine(bub.Right - rr, bub.Bottom, cx - 0.8f * u, bub.Bottom);
+                                gp.AddLine(cx - 0.8f * u, bub.Bottom, cx - 3.8f * u, bub.Bottom + 2.8f * u);
+                                gp.AddLine(cx - 3.8f * u, bub.Bottom + 2.8f * u, cx - 3.4f * u, bub.Bottom);
+                                gp.AddArc(bub.Left, bub.Bottom - rr * 2, rr * 2, rr * 2, 90, 90);
+                                gp.CloseFigure();
+                                g.DrawPath(p, gp);
+                            }
+                            float my = bub.Top + bub.Height / 2;
+                            float[] hs = { 1.1f, 2.5f, 1.5f };
+                            for (int i = 0; i < hs.Length; i++)
+                            {
+                                float x = cx + (i - 1) * 2.7f * u;
+                                g.DrawLine(p, x, my - hs[i] * u, x, my + hs[i] * u);
+                            }
+                            break;
+                        }
                     case "mic":
                         DrawRoundF(g, p, new RectangleF(cx - 2.6f * u, cy - 6.5f * u, 5.2f * u, 8.4f * u), 2.6f * u);
                         g.DrawArc(p, cx - 5f * u, cy - 4f * u, 10f * u, 8f * u, 0, 180);

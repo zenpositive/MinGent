@@ -64,8 +64,16 @@ namespace MinGent
 
         static readonly Regex Code = new Regex(@"(`+)(.+?)\1", O);
         static readonly Regex InlineMath = new Regex(@"\$\$(.+?)\$\$|(?<![\\$\w])\$(?=[^\s$])((?:\\.|[^$\\\n])+?)(?<=[^\s\\])\$(?![\w$])|\\\((.+?)\\\)|\\\[(.+?)\\\]", O);
-        static readonly Regex Image = new Regex(@"!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>", OI);
-        static readonly Regex Link = new Regex(@"\[([^\]]+)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+""[^""]*"")?\)", O);
+        static readonly Regex Image = new Regex(@"!\[([^\]]*)\]\(\s*<?((?:[^()<>\n]|\([^()\n]*\))*?)>?(?:\s+""[^""\n]*"")?\s*\)|<img\b[^>]*>", OI);
+        static readonly Regex PictureFile = new Regex(@"\.(?:png|jpe?g|jfif|gif|bmp|webp|heic|heif|avif|tiff?|jxl|ico)$", OI);
+        static readonly Regex Scheme = new Regex(@"^[a-z][a-z0-9+-]+:(?!\d)", OI);
+        static readonly Regex Link = new Regex(@"\[([^\]]+)\]\(\s*(?:<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*?)(?:\s+""[^""\n]*"")?\s*\)", O);
+        static readonly Regex Guid = new Regex(@"(?<![\w-])[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![\w-])", O);
+        static readonly Regex Token = new Regex(@"(?<![\w/+=.-])[\w/+=-]{7,}(?![\w/+=-]|\.\w)", O);
+        static readonly Regex HexPart = new Regex(@"^(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{7,}$", O);
+        static readonly Regex MixedPart = new Regex(@"^(?=(?:[A-Za-z0-9+/]*\d){3})(?=(?:[A-Za-z0-9+/]*[A-Za-z]){3})[A-Za-z0-9+/]{12,}=*$", O);
+        static readonly Regex CodeNamed = new Regex(@"\b(?:commit|hash|sha-?(?:1|256|512)?|checksum|id|uuid|guid|token|key|digest|build|run)\s*[:#]?\s*$", OI);
+        static readonly Regex NameCode = new Regex(@"(?:^|[-_ .])(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{8,}|(?=(?:[A-Za-z0-9]*\d){3})(?=(?:[A-Za-z0-9]*[A-Za-z]){3})[A-Za-z0-9]{16,})(?=$|[-_ .])", O);
         static readonly Regex RefLink = new Regex(@"\[([^\]]+)\]\[[^\]]*\]", O);
         static readonly Regex AutoLink = new Regex(@"<((?:https?|ftp|mailto):[^>\s]+)>", OI);
         static readonly Regex Url = new Regex(@"\b(?:https?|ftp|file)://[^\s<>""'`]+", OI);
@@ -104,7 +112,7 @@ namespace MinGent
         static readonly Regex Abbrev = new Regex(@"\bvs\.?(?=\s)|\bw/o\b|\bw/(?=\s)|\ba\.?k\.?a\.?(?=\s)|\bapprox\.?(?=\s)|\bincl\.(?=\s)|\bN/A\b|\bNo\.\s?(?=\d)|\b(?:YoY|MoM|QoQ)\b", O);
         static readonly Regex IsoDate = new Regex(@"(?<![\w.-])(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s?(Z|UTC|[+-]\d{2}:?\d{2})?)?(?![\w-])", O);
         static readonly Regex Version = new Regex(@"(?<![\w.])(v)?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
-        static readonly Regex VShort = new Regex(@"(?<![\w.])v(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
+        static readonly Regex VShort = new Regex(@"(?<![\w.-])v(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
         static readonly Regex MoneyBefore = new Regex(@"(?<![\w.$])([\u20AC$\u00A3\u00A5])\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(k|K|M|B|bn|thousand|million|billion)\b)?", O);
         static readonly Regex MoneyAfter = new Regex(@"(?<![\w.,])(\d{1,3}(?:[ \u00A0,.]\d{3})+|\d+)([.,]\d{1,2})?\s?([\u20AC\u00A3])(?!\w)", O);
         static readonly Regex MoneyCode = new Regex(@"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(EUR|USD|GBP)\b", O);
@@ -113,7 +121,7 @@ namespace MinGent
         static readonly Regex Days = new Regex(@"\b(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)\b\.?(?=\s*(?:\d|,|to\b))|(?<=\bto\s)(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)\b\.?", O);
         static readonly Regex MonthAbbr = new Regex(@"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b\.?(?=\s+\d)|(?<=\d\s)(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b\.?", O);
         static readonly Regex WordRange = new Regex(@"(?<=\w)\u2013(?=\w)", O);
-        static readonly Regex Dim = new Regex(@"(?<![\w.])(\d+(?:\.\d+)?)\s?[\u00D7xX]\s?(?=\d)", O);
+        static readonly Regex Dim = new Regex(@"(?<![\w.])(\d+(?:\.\d+)?)\s?[\u00D7x]\s?(?=\d+(?:\.\d+)?(?![A-Za-z\d]))", O);
         static readonly Regex Factor = new Regex(@"(?<![\w.])(\d+(?:\.\d+)?)\s?[x\u00D7](?=[\s,.;:!?)]|$)", O);
         static readonly Regex Percent = new Regex(@"(\d)\s?%|%", O);
         static readonly Regex Degrees = new Regex(@"(\d+(?:[.,]\d+)?)\s?(?:\u00B0\s?([CF])\b|\u2103|\u2109|\u00B0)|\u00B0\s?([CF])\b", O);
@@ -383,7 +391,9 @@ namespace MinGent
 
         static string FileWords(Match m)
         {
-            string name = Version.Replace(m.Groups[1].Value.Replace('_', ' ').Replace('-', ' '), VersionWords);
+            string raw = NameCode.Replace(m.Groups[1].Value, "").Trim('-', '_', ' ', '.');
+            if (raw.Length == 0) return "a " + ExtWords(m.Groups[2].Value) + " file";
+            string name = Version.Replace(raw.Replace('_', ' ').Replace('-', ' '), VersionWords);
             return name + " dot " + ExtWords(m.Groups[2].Value);
         }
 
@@ -622,6 +632,47 @@ namespace MinGent
             return NoMark.Replace(s, ", no, ");
         }
 
+        static bool IsPicture(Match m)
+        {
+            if (!m.Groups[2].Success) return true;
+            string u = m.Groups[2].Value;
+            int q = u.IndexOfAny(new[] { '?', '#' });
+            if (q > 0) u = u.Substring(0, q);
+            if (Scheme.IsMatch(u) && !u.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return false;
+            return PictureFile.IsMatch(u);
+        }
+
+        static string ImageLabel(Match m)
+        {
+            string label = m.Groups[1].Value.Trim();
+            if (label.Length > 0) return label;
+            string u = m.Groups[2].Value.Replace('\\', '/').TrimEnd('/');
+            int q = u.IndexOfAny(new[] { '?', '#' });
+            if (q > 0) u = u.Substring(0, q);
+            int slash = u.LastIndexOf('/');
+            return slash >= 0 ? u.Substring(slash + 1) : u;
+        }
+
+        static bool IsCode(string t)
+        {
+            if (Guid.IsMatch(t) && Guid.Match(t).Length == t.Length) return true;
+            foreach (string part in t.Split('-', '_'))
+                if (HexPart.IsMatch(part) || MixedPart.IsMatch(part)) return true;
+            return false;
+        }
+
+        static string Codes(string s, bool en)
+        {
+            string text = s;
+            MatchEvaluator say = delegate(Match m)
+            {
+                return CodeNamed.IsMatch(text.Substring(0, m.Index)) || !en ? " " : " a long code ";
+            };
+            s = Guid.Replace(s, say);
+            text = s;
+            return Token.Replace(s, delegate(Match m) { return IsCode(m.Value) ? say(m) : m.Value; });
+        }
+
         static string Pause(string s, Match m)
         {
             string before = s.Substring(0, m.Index).TrimEnd();
@@ -645,6 +696,7 @@ namespace MinGent
             Match f = FileName.Match(t);
             if (f.Success && f.Length == t.Length) return FileSay(t, en);
             if (en && Regex.IsMatch(t, @"^v?\d+(?:\.\d+){2,3}$")) return Version.Replace(t, VersionWords);
+            if (IsCode(t)) return en ? "a long code" : "";
             int sym = 0, letters = 0;
             foreach (char c in t)
             {
@@ -857,7 +909,7 @@ namespace MinGent
                 return m.Value;
             });
             s = AutoLink.Replace(s, "$1");
-            s = Image.Replace(s, " ");
+            s = Image.Replace(s, delegate(Match m) { return IsPicture(m) ? " " : " " + ImageLabel(m) + " "; });
             s = Link.Replace(s, delegate(Match m)
             {
                 string t = m.Groups[1].Value.Trim();
@@ -874,6 +926,7 @@ namespace MinGent
             s = RootPath.Replace(s, delegate(Match m) { return r.Hold(FileSay(LastPart(m.Value), en)); });
             s = RelPath.Replace(s, delegate(Match m) { return LooksLikePath(m.Value) ? r.Hold(FileSay(LastPart(m.Value), en)) : m.Value; });
             s = Cite.Replace(s, "");
+            s = Codes(s, en);
             s = Strike.Replace(s, " ");
             s = Strong.Replace(s, "$2");
             s = Em.Replace(s, delegate(Match m) { return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value; });
@@ -996,7 +1049,17 @@ namespace MinGent
                 if (Sources.IsMatch(line)) break;
                 if (tt.Length == 0 || Rule.IsMatch(tt)) { r.Flush(); continue; }
                 if (Definition.IsMatch(line)) continue;
-                if (ImageLine.IsMatch(line)) { r.Mention("picture"); continue; }
+                if (ImageLine.IsMatch(line))
+                {
+                    foreach (Match m in Image.Matches(line))
+                    {
+                        if (IsPicture(m)) { r.Mention("picture"); continue; }
+                        r.Flush();
+                        r.Add(Inline(ImageLabel(m), true, r));
+                        r.Flush();
+                    }
+                    continue;
+                }
                 if (tt.IndexOf('|') >= 0 && (tt.StartsWith("|") || (i + 1 < lines.Length && lines[i + 1].IndexOf('|') >= 0 && TableSep.IsMatch(lines[i + 1]))))
                 {
                     r.Mention("table");

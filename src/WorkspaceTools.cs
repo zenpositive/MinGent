@@ -293,7 +293,7 @@ namespace MinGent
         static readonly string[] Views = { "all", "3d", "front", "back", "left", "right", "top", "bottom", "none" };
 
         public override string Name { get { return "model_3d"; } }
-        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files (libraries like BOSL2 are not available). It saves the model (.stl or .3mf; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
+        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files. BOSL2's common parts are built in (include <BOSL2/std.scad> is fine): cuboid (rounding, chamfer, edges, except), cyl (rounding1/2, chamfer1/2), prismoid, rect, round2d, offset_sweep with os_circle/os_chamfer/os_smooth, part(\"name\") { ... } to name a part so the report lists its size, position and the gaps to other parts, masks to round or chamfer chosen edges (rounding_edge_mask, chamfer_edge_mask, rounding_corner_mask, chamfer_corner_mask, rounding_cylinder_mask, rounding_hole_mask; subtract them) and fillet for inside corners, up/down/left/right/fwd/back/move, xrot/yrot/zrot, x/y/zcopies, grid_copies, rot_copies, anchor/spin/orient. smooth(r) { ... } rounds every edge of a finished part, inside and out (r under half the thinnest wall; bottom=false keeps the face on the bed sharp). Before the code, settle a short brief yourself: what it is for, what it must fit (look up real sizes), the key sizes, the print side and the look, and make the design calls a good designer would without asking. It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, and compare puts a photo or sketch next to the model. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -305,12 +305,48 @@ namespace MinGent
                 sections["items"] = Json.O("type", "string");
                 return Obj("code", P("string", "OpenSCAD code for the model, in mm"), false,
                            "path", P("string", "Instead of code: an existing .scad, .stl or .3mf to check, picture or convert"), false,
-                           "output", P("string", "Where to save: .stl (default model.stl in your work folder) or .3mf; .svg or .dxf for a 2D shape. Use the same name to replace an earlier version"), false,
+                           "output", P("string", "Where to save: .stl (default model.stl in your work folder), .3mf, or .step for CAD programs; .svg or .dxf for a 2D shape. Use the same name to replace an earlier version"), false,
                            "reference", P("string", "An .stl, .3mf or .scad of what the model must fit, placed where it really is"), false,
                            "view", view, false,
                            "sections", sections, false,
+                           "look_from", Triple("A camera direction for an extra 3D view from any angle, like [-1, -1, 0.5] (from the front left, a little above)"), false,
+                           "close_up", Triple("A point [x, y, z] in mm to zoom in on; things far from it are cut away so you can see inside pockets and joints"), false,
+                           "close_up_size", P("number", "How wide the close-up is, in mm (default 20)"), false,
+                           "compare", P("string", "A photo or sketch (.png, .jpg) of what the part should look like; it is shown next to the model seen from look_from, so pick look_from to match the photo's angle"), false,
+                           "see_through", P("boolean", "Show hidden edges through the part, to check holes, pockets and parts inside"), false,
                            "thin_wall", P("number", "Walls thinner than this are flagged and shown red, in mm (default 0.8)"), false);
             }
+        }
+
+        static Dictionary<string, object> Triple(string what)
+        {
+            Dictionary<string, object> d = P("array", what);
+            d["items"] = Json.O("type", "number");
+            return d;
+        }
+
+        static bool Vec(Dictionary<string, object> a, string k, out Vec3 v)
+        {
+            v = new Vec3(0, 0, 0);
+            object o;
+            if (a == null || !a.TryGetValue(k, out o) || o == null) return false;
+            List<object> l = o as List<object>;
+            if (l == null)
+            {
+                string str = o as string;
+                if (str == null) return false;
+                l = new List<object>();
+                foreach (string part in str.Trim('[', ']', ' ').Split(',')) l.Add(part.Trim());
+            }
+            if (l.Count != 3) return false;
+            double[] n = new double[3];
+            for (int i = 0; i < 3; i++)
+            {
+                if (l[i] is double) n[i] = (double)l[i];
+                else if (!double.TryParse(Convert.ToString(l[i], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out n[i])) return false;
+            }
+            v = new Vec3(n[0], n[1], n[2]);
+            return true;
         }
 
         public override string Label(Dictionary<string, object> a)
@@ -327,6 +363,7 @@ namespace MinGent
             public Mesh Mesh, Reference;
             public Shape2D Shape;
             public ModelCheck Check;
+            public string PartInfo;
             public List<string> Infos = new List<string>();
         }
 
@@ -335,7 +372,21 @@ namespace MinGent
             string code = S(a, "code"), path = S(a, "path"), refPath = S(a, "reference");
             ToolOutcome fail;
             if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code (OpenSCAD) or a path to an .scad, .stl or .3mf");
-            string view = (S(a, "view") ?? "all").Trim().ToLowerInvariant();
+            Vec3 lookFrom, closeAt;
+            bool hasLook = Vec(a, "look_from", out lookFrom), hasClose = Vec(a, "close_up", out closeAt);
+            if (a.ContainsKey("look_from") && !hasLook) return ToolOutcome.Fail("look_from should be three numbers, like [-1, -1, 0.5]");
+            if (a.ContainsKey("close_up") && !hasClose) return ToolOutcome.Fail("close_up should be a point [x, y, z] in mm");
+            bool xray = B(a, "see_through", false);
+            string comparePath = S(a, "compare"), compareFull = null;
+            if (!string.IsNullOrEmpty(comparePath))
+            {
+                compareFull = Input(ctx, comparePath, out fail);
+                if (compareFull == null) return fail;
+                string ce = Path.GetExtension(compareFull).ToLowerInvariant();
+                if (ce != ".png" && ce != ".jpg" && ce != ".jpeg" && ce != ".bmp" && ce != ".gif") return ToolOutcome.Fail("compare needs a .png or .jpg picture");
+                hasLook = true;
+            }
+            string view = (S(a, "view") ?? (hasLook || hasClose || !string.IsNullOrEmpty(S(a, "compare")) ? "none" : "all")).Trim().ToLowerInvariant();
             if (Array.IndexOf(Views, view) < 0) view = view == "iso" ? "3d" : "all";
             if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
             string baseFolder = ctx.Workspace, input = null, inputExt = null;
@@ -392,7 +443,11 @@ namespace MinGent
                     if (scadCode != null)
                     {
                         j.Result = Scad.Run(scadCode, baseFolder, resolve);
-                        if (j.Result.Solid != null && !j.Result.Solid.IsEmpty) j.Mesh = j.Result.Solid.ToMesh();
+                        if (j.Result.Solid != null && !j.Result.Solid.IsEmpty)
+                        {
+                            j.Mesh = j.Result.Solid.ToMesh();
+                            if (j.Result.Parts.Count > 0) j.PartInfo = PartReport.Of(j.Result.Solid, j.Result.Parts);
+                        }
                         else if (j.Result.Shape != null && !j.Result.Shape.IsEmpty) j.Shape = j.Result.Shape;
                     }
                     else j.Mesh = Mesh.Load(input);
@@ -429,7 +484,7 @@ namespace MinGent
                 {
                     string ox = Path.GetExtension(output).ToLowerInvariant();
                     if (twoD && ox != ".svg" && ox != ".dxf") return ToolOutcome.Fail("the code made a 2D shape: save it as .svg or .dxf, or wrap it in linear_extrude(height) to make a solid");
-                    if (!twoD && ox != ".stl" && ox != ".3mf") return ToolOutcome.Fail("save a 3D model as .stl or .3mf");
+                    if (!twoD && ox != ".stl" && ox != ".3mf" && ox != ".step" && ox != ".stp") return ToolOutcome.Fail("save a 3D model as .stl, .3mf or .step");
                 }
                 outFull = Output(ctx, output, fallback, out fail);
                 if (outFull == null) return fail;
@@ -447,6 +502,12 @@ namespace MinGent
             {
                 viewsFile = Output(ctx, stem + (twoD ? "-shape.png" : view == "all" ? "-views.png" : "-" + view + ".png"), null, out fail);
                 if (viewsFile == null) return fail;
+            }
+            string lookFile = null;
+            if (!twoD && (hasLook || hasClose))
+            {
+                lookFile = Output(ctx, stem + (compareFull != null ? "-compare.png" : hasClose ? "-closeup.png" : "-look.png"), null, out fail);
+                if (lookFile == null) return fail;
             }
             List<string> sectionFiles = new List<string>();
             if (!twoD)
@@ -471,10 +532,16 @@ namespace MinGent
                     {
                         System.Drawing.Bitmap b;
                         if (twoD) b = Render3D.Shape(job.Shape, out shapeInfo);
-                        else if (view == "all") b = Render3D.Views(job.Mesh, job.Reference, job.Check.Thin);
-                        else b = Render3D.View(job.Mesh, view, job.Reference, job.Check.Thin);
+                        else if (view == "all") b = Render3D.Views(job.Mesh, job.Reference, job.Check.Thin, 1600, 1200, xray);
+                        else b = Render3D.View(job.Mesh, view, job.Reference, job.Check.Thin, 1200, 900, xray);
                         using (b) b.Save(viewsFile, System.Drawing.Imaging.ImageFormat.Png);
                     }
+                    if (lookFile != null)
+                        using (System.Drawing.Bitmap b = Render3D.Look(job.Mesh, Vec(a, "look_from", out lookFrom) ? lookFrom : new Vec3(1, -1.25, 0.95), hasClose ? (Vec3?)closeAt : null, D(a, "close_up_size", 20), xray, job.Reference, job.Check.Thin))
+                        {
+                            if (compareFull == null) b.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
+                            else using (System.Drawing.Bitmap c = Render3D.SideBySide(compareFull, b)) c.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
+                        }
                     for (int i = 0; i < sectionFiles.Count; i++)
                     {
                         string info;
@@ -488,6 +555,7 @@ namespace MinGent
             catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
             catch (Exception e) { return ToolOutcome.Fail("could not save: " + Problem(e)); }
             if (viewsFile != null) pictures.Add(viewsFile);
+            if (lookFile != null) pictures.Add(lookFile);
             pictures.AddRange(sectionFiles);
             StringBuilder sb = new StringBuilder();
             ToolOutcome o = ToolOutcome.Ok("", "");
@@ -507,12 +575,13 @@ namespace MinGent
             }
             if (twoD) sb.Append(shapeInfo ?? "2D shape").Append('\n');
             else sb.Append(job.Check.Report).Append('\n');
+            if (!twoD && job.PartInfo != null) sb.Append(job.PartInfo).Append('\n');
             foreach (string si in sectionInfo) sb.Append(si).Append('\n');
             if (pictures.Count > 0)
             {
                 sb.Append("Pictures: ");
                 for (int i = 0; i < pictures.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Rel(ctx, pictures[i]));
-                sb.Append(ctx.Cfg.Vision ? " (shown below). Look at them before you answer: check the shape, where parts meet, and that the sizes match what you meant.\n" : ".\n");
+                sb.Append(ctx.Cfg.Vision ? " (shown below). Look at them as a product designer before you answer: does it do its job and fit (sizes, gaps, the reference), does it look finished and well proportioned or blocky and unfinished, and will it print well on the side shown. Fix what you find and run again; zoom in on any spot you are unsure about.\n" : ".\n");
                 o.Paths.AddRange(pictures);
                 o.Images = Show(ctx, pictures, 4);
             }

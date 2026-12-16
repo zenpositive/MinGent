@@ -253,7 +253,7 @@ namespace MinGent.Workspace
         public Shape2D Rotate(double degrees) { return Transform(Mat4.RotateZ(degrees)); }
         public Shape2D Scale(double x, double y) { return Transform(Mat4.Scale(x, y, 1)); }
 
-        List<List<List<Vec2>>> Groups()
+        internal List<List<List<Vec2>>> Groups()
         {
             List<List<Vec2>> outers = new List<List<Vec2>>(), holes = new List<List<Vec2>>();
             foreach (List<Vec2> r in Rings) (SignedArea(r) > 0 ? outers : holes).Add(r);
@@ -525,6 +525,8 @@ namespace MinGent.Workspace
             if (IsEmpty || r == 0) return this;
             double ar = Math.Abs(r);
             int n = segments > 0 ? Math.Max(segments, 3) : Geo.Fragments(ar);
+            Shape2D quick = QuickOffset(r, n);
+            if (quick != null) return quick;
             List<Vec2> circle = CirclePoints(ar, n);
             if (r > 0 && IsConvex) return SumHull(Rings[0], circle);
             List<Shape2D> strips = new List<Shape2D>();
@@ -534,6 +536,150 @@ namespace MinGent.Workspace
             Solid band = Solid.UnionAll(strips.ConvertAll(delegate(Shape2D s) { return s.Slab(r > 0 ? 0 : -1, r > 0 ? 1 : 2); }));
             Solid body = Slab(0, 1);
             return FromSolidFace(r > 0 ? body.Union(band) : body.Difference(band), 1, true);
+        }
+
+        Shape2D QuickOffset(double r, int n)
+        {
+            Shape2D src = FromRings(Rings);
+            if (src.IsEmpty) return null;
+            double ar = Math.Abs(r);
+            List<List<Vec2>> rings = new List<List<Vec2>>();
+            foreach (List<Vec2> ring in src.Rings)
+            {
+                int m = ring.Count;
+                List<Vec2> o = new List<Vec2>();
+                for (int i = 0; i < m; i++)
+                {
+                    Vec2 a = ring[(i + m - 1) % m], b = ring[i], c = ring[(i + 1) % m];
+                    Vec2 n1 = EdgeNormal(a, b), n2 = EdgeNormal(b, c);
+                    Vec2 d1 = b - a, d2 = c - b;
+                    double turn = Math.Atan2(d1.Cross(d2), d1.Dot(d2));
+                    if (Math.Abs(turn) < 1e-9) { o.Add(b + n1 * r); continue; }
+                    if ((turn > 0) == (r > 0))
+                    {
+                        double start = Math.Atan2(n1.Y * r, n1.X * r);
+                        int steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(turn) / (2 * Math.PI) * n - 1e-9));
+                        for (int k = 0; k <= steps; k++)
+                        {
+                            double t = start + turn * k / steps;
+                            o.Add(new Vec2(b.X + ar * Math.Cos(t), b.Y + ar * Math.Sin(t)));
+                        }
+                        continue;
+                    }
+                    double d = 1 + n1.Dot(n2);
+                    if (d < 1e-6) return null;
+                    o.Add(b + (n1 + n2) * (r / d));
+                }
+                double before = SignedArea(ring), after = SignedArea(o);
+                if (Math.Abs(after) < 1e-12 || (before > 0) != (after > 0)) return null;
+                rings.Add(o);
+            }
+            if (SelfCrossing(rings) || TooClose(src.Rings, rings, ar)) return null;
+            return FromRings(rings);
+        }
+
+        static bool SelfCrossing(List<List<Vec2>> rings)
+        {
+            List<Vec2[]> seg = new List<Vec2[]>();
+            List<int> ringOf = new List<int>(), at = new List<int>(), size = new List<int>();
+            for (int q = 0; q < rings.Count; q++)
+            {
+                List<Vec2> r = rings[q];
+                for (int i = 0; i < r.Count; i++)
+                {
+                    seg.Add(new[] { r[i], r[(i + 1) % r.Count] });
+                    ringOf.Add(q);
+                    at.Add(i);
+                    size.Add(r.Count);
+                }
+            }
+            int count = seg.Count;
+            int[] order = new int[count];
+            double[] lo = new double[count];
+            for (int i = 0; i < count; i++) { order[i] = i; lo[i] = Math.Min(seg[i][0].X, seg[i][1].X); }
+            Array.Sort((double[])lo.Clone(), order);
+            for (int u = 0; u < count; u++)
+            {
+                int i = order[u];
+                Vec2 p1 = seg[i][0], p2 = seg[i][1];
+                double hi = Math.Max(p1.X, p2.X), ylo = Math.Min(p1.Y, p2.Y), yhi = Math.Max(p1.Y, p2.Y);
+                for (int v = u + 1; v < count; v++)
+                {
+                    int j = order[v];
+                    if (lo[j] > hi) break;
+                    Vec2 q1 = seg[j][0], q2 = seg[j][1];
+                    if (Math.Max(q1.Y, q2.Y) < ylo || Math.Min(q1.Y, q2.Y) > yhi) continue;
+                    if (ringOf[i] == ringOf[j])
+                    {
+                        int gap = Math.Abs(at[i] - at[j]);
+                        if (gap == 1 || gap == size[i] - 1) continue;
+                    }
+                    if (Hit(p1, p2, q1, q2)) return true;
+                }
+            }
+            return false;
+        }
+
+        static bool Hit(Vec2 p1, Vec2 p2, Vec2 q1, Vec2 q2)
+        {
+            double e = 1e-12 * Math.Max(1, Math.Max((p2 - p1).Length, (q2 - q1).Length));
+            double d1 = (q2 - q1).Cross(p1 - q1), d2 = (q2 - q1).Cross(p2 - q1);
+            double d3 = (p2 - p1).Cross(q1 - p1), d4 = (p2 - p1).Cross(q2 - p1);
+            if (((d1 > e && d2 < -e) || (d1 < -e && d2 > e)) && ((d3 > e && d4 < -e) || (d3 < -e && d4 > e))) return true;
+            return (Math.Abs(d1) <= e && OnSegment(q1, q2, p1)) || (Math.Abs(d2) <= e && OnSegment(q1, q2, p2))
+                || (Math.Abs(d3) <= e && OnSegment(p1, p2, q1)) || (Math.Abs(d4) <= e && OnSegment(p1, p2, q2));
+        }
+
+        static bool OnSegment(Vec2 a, Vec2 b, Vec2 p)
+        {
+            return p.X >= Math.Min(a.X, b.X) - 1e-12 && p.X <= Math.Max(a.X, b.X) + 1e-12 && p.Y >= Math.Min(a.Y, b.Y) - 1e-12 && p.Y <= Math.Max(a.Y, b.Y) + 1e-12;
+        }
+
+        static bool TooClose(List<List<Vec2>> source, List<List<Vec2>> result, double r)
+        {
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (List<Vec2> ring in source)
+                foreach (Vec2 p in ring) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
+            double cell = Math.Max(r, Math.Max(maxX - minX, maxY - minY) / 200);
+            Dictionary<long, List<Vec2[]>> grid = new Dictionary<long, List<Vec2[]>>();
+            foreach (List<Vec2> ring in source)
+                for (int i = 0; i < ring.Count; i++)
+                {
+                    Vec2 a = ring[i], b = ring[(i + 1) % ring.Count];
+                    int x0 = (int)Math.Floor((Math.Min(a.X, b.X) - minX) / cell), x1 = (int)Math.Floor((Math.Max(a.X, b.X) - minX) / cell);
+                    int y0 = (int)Math.Floor((Math.Min(a.Y, b.Y) - minY) / cell), y1 = (int)Math.Floor((Math.Max(a.Y, b.Y) - minY) / cell);
+                    for (int x = x0; x <= x1; x++)
+                        for (int y = y0; y <= y1; y++)
+                        {
+                            long key = ((long)x << 32) ^ (uint)y;
+                            List<Vec2[]> l;
+                            if (!grid.TryGetValue(key, out l)) grid[key] = l = new List<Vec2[]>();
+                            l.Add(new[] { a, b });
+                        }
+                }
+            double limit = r - 1e-7 * Math.Max(1, r);
+            limit *= limit;
+            foreach (List<Vec2> ring in result)
+                foreach (Vec2 p in ring)
+                {
+                    int x0 = (int)Math.Floor((p.X - r - minX) / cell), x1 = (int)Math.Floor((p.X + r - minX) / cell);
+                    int y0 = (int)Math.Floor((p.Y - r - minY) / cell), y1 = (int)Math.Floor((p.Y + r - minY) / cell);
+                    for (int x = x0; x <= x1; x++)
+                        for (int y = y0; y <= y1; y++)
+                        {
+                            List<Vec2[]> l;
+                            if (!grid.TryGetValue(((long)x << 32) ^ (uint)y, out l)) continue;
+                            foreach (Vec2[] e in l)
+                            {
+                                Vec2 d = e[1] - e[0];
+                                double ll = d.Dot(d);
+                                double t = ll < 1e-24 ? 0 : Math.Max(0, Math.Min(1, (p - e[0]).Dot(d) / ll));
+                                Vec2 f = e[0] + d * t - p;
+                                if (f.Dot(f) < limit) return true;
+                            }
+                        }
+                }
+            return false;
         }
 
         public Shape2D OffsetDelta(double delta, bool chamfer = false)

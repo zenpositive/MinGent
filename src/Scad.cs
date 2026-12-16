@@ -12,6 +12,7 @@ namespace MinGent.Workspace
         public Shape2D Shape;
         public List<string> Echo = new List<string>();
         public List<string> Warnings = new List<string>();
+        public List<string> Parts = new List<string>();
     }
 
     public sealed class ScadException : Exception
@@ -717,7 +718,9 @@ namespace MinGent.Workspace
         public ScadResult Run(string code)
         {
             List<SStmt> prog = new ScadParser(ScadLexer.Lex(code)).Program();
-            ScadEnv top = new ScadEnv(null, null);
+            ScadEnv lib = new ScadEnv(null, null);
+            Block(Library, lib);
+            ScadEnv top = new ScadEnv(lib, null);
             top.Vars["$fn"] = 0.0;
             top.Vars["$fa"] = Geo.DefaultFa;
             top.Vars["$fs"] = Geo.DefaultFs;
@@ -794,12 +797,61 @@ namespace MinGent.Workspace
             return r;
         }
 
+        static List<SStmt> library;
+
+        static List<SStmt> Library
+        {
+            get
+            {
+                if (library == null) library = new ScadParser(ScadLexer.Lex(Prelude)).Program();
+                return library;
+            }
+        }
+
+        const string Prelude = @"
+CENTER = [0,0,0]; CTR = CENTER; TOP = [0,0,1]; UP = TOP; BOTTOM = [0,0,-1]; BOT = BOTTOM; DOWN = BOTTOM;
+LEFT = [-1,0,0]; RIGHT = [1,0,0]; FRONT = [0,-1,0]; FWD = FRONT; FORWARD = FRONT; BACK = [0,1,0];
+module up(z=0) translate([0,0,z]) children();
+module down(z=0) translate([0,0,-z]) children();
+module left(x=0) translate([-x,0,0]) children();
+module right(x=0) translate([x,0,0]) children();
+module fwd(y=0) translate([0,-y,0]) children();
+module back(y=0) translate([0,y,0]) children();
+module move(v=[0,0,0], x=0, y=0, z=0) translate([v[0]+x, v[1]+y, (len(v) > 2 ? v[2] : 0)+z]) children();
+module xmove(x=0) translate([x,0,0]) children();
+module ymove(y=0) translate([0,y,0]) children();
+module zmove(z=0) translate([0,0,z]) children();
+module xrot(a=0) rotate([a,0,0]) children();
+module yrot(a=0) rotate([0,a,0]) children();
+module zrot(a=0) rotate([0,0,a]) children();
+module xflip() mirror([1,0,0]) children();
+module yflip() mirror([0,1,0]) children();
+module zflip() mirror([0,0,1]) children();
+module xscale(s=1) scale([s,1,1]) children();
+module yscale(s=1) scale([1,s,1]) children();
+module zscale(s=1) scale([1,1,s]) children();
+module xcopies(spacing=1, n=2, l) { st = is_undef(l) ? spacing : (n > 1 ? l/(n-1) : 0); for (i=[0:1:n-1]) translate([(i-(n-1)/2)*st,0,0]) children(); }
+module ycopies(spacing=1, n=2, l) { st = is_undef(l) ? spacing : (n > 1 ? l/(n-1) : 0); for (i=[0:1:n-1]) translate([0,(i-(n-1)/2)*st,0]) children(); }
+module zcopies(spacing=1, n=2, l) { st = is_undef(l) ? spacing : (n > 1 ? l/(n-1) : 0); for (i=[0:1:n-1]) translate([0,0,(i-(n-1)/2)*st]) children(); }
+module grid_copies(spacing=1, n=2, size) { sp = is_list(spacing) ? spacing : [spacing,spacing]; nn = is_list(n) ? n : [n,n]; for (i=[0:1:nn[0]-1], j=[0:1:nn[1]-1]) translate([(i-(nn[0]-1)/2)*sp[0], (j-(nn[1]-1)/2)*sp[1], 0]) children(); }
+module mirror_copy(v=[1,0,0]) { children(); mirror(v) children(); }
+module xflip_copy() { children(); mirror([1,0,0]) children(); }
+module yflip_copy() { children(); mirror([0,1,0]) children(); }
+module zflip_copy() { children(); mirror([0,0,1]) children(); }
+module rot_copies(n=2, v=[0,0,1]) for (i=[0:1:n-1]) rotate(a=i*360/n, v=v) children();
+module zrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([0,0,i*360/n]) translate([r,0,0]) children();
+module arc_copies(n=2, r=1, sa=0, ea=360) for (i=[0:1:n-1]) let(a = sa + (ea - sa) * i / ((ea - sa) % 360 == 0 ? n : max(n-1,1))) translate([r*cos(a), r*sin(a), 0]) rotate([0,0,a]) children();
+module diff() difference() { children(0); children([1:$children-1]); }
+";
+
         void Include(SInclude inc, ScadEnv env)
         {
             string path = inc.File;
+            string lower = (path ?? "").Replace('\\', '/').ToLowerInvariant();
+            if (lower.StartsWith("bosl2/") || lower.StartsWith("bosl/")) return;
             string full = Locate(path, inc.Line);
             if (!File.Exists(full))
-                throw new ScadException((inc.Use ? "use" : "include") + " <" + path + ">: the file isn't there. Libraries like BOSL2 and MCAD aren't available; write the shapes in plain OpenSCAD instead", inc.Line);
+                throw new ScadException((inc.Use ? "use" : "include") + " <" + path + ">: the file isn't there. Only BOSL2's common shapes are built in (cuboid, cyl, prismoid, rect, round2d, offset_sweep and the move, copy and rotate helpers); write anything else in plain OpenSCAD", inc.Line);
             List<SStmt> prog = new ScadParser(ScadLexer.Lex(File.ReadAllText(full))).Program();
             if (inc.Use)
             {
@@ -1282,6 +1334,169 @@ namespace MinGent.Workspace
                         }
                     case "surface":
                         throw new ScadException("surface() isn't supported; build the shape from polyhedron or extrusions instead", c.Line);
+                    case "cuboid":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "p1", "p2" }, env, local);
+                            Vec3 size;
+                            Vec3 anchor = new Vec3(0, 0, 0);
+                            object p1 = Get(a, "p1"), p2 = Get(a, "p2");
+                            if (p1 != null && p2 != null)
+                            {
+                                Vec3 u = V3(p1, 0, c.Line, "p1"), w = V3(p2, 0, c.Line, "p2");
+                                size = new Vec3(Math.Abs(w.X - u.X), Math.Abs(w.Y - u.Y), Math.Abs(w.Z - u.Z));
+                                Solid box = Shaped(a, size, c.Line, local);
+                                return new List<Geom> { Wrap(box.Translate((u.X + w.X) / 2, (u.Y + w.Y) / 2, (u.Z + w.Z) / 2)) };
+                            }
+                            object sz;
+                            if (!a.TryGetValue("size", out sz)) sz = 1.0;
+                            size = V3(sz, 1, c.Line, "cuboid size");
+                            if (size.X <= 0 || size.Y <= 0 || size.Z <= 0) { Warn("cuboid size must be above 0 in every direction", c.Line); return new List<Geom>(); }
+                            object center = Get(a, "center");
+                            if (center != null && !Truthy(center)) anchor = new Vec3(-1, -1, -1);
+                            return new List<Geom> { Wrap(Place(Shaped(a, size, c.Line, local), size, a, anchor, c.Line)) };
+                        }
+                    case "cyl":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "h", "r", "center" }, env, local);
+                            double h = a.ContainsKey("h") ? Num(a, "h", 1) : a.ContainsKey("l") ? Num(a, "l", 1) : a.ContainsKey("length") ? Num(a, "length", 1) : Num(a, "height", 1);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                            double r1 = a.ContainsKey("d1") ? Num(a, "d1", 2) / 2 : a.ContainsKey("r1") ? Num(a, "r1", r) : r;
+                            double r2 = a.ContainsKey("d2") ? Num(a, "d2", 2) / 2 : a.ContainsKey("r2") ? Num(a, "r2", r) : r;
+                            if (h <= 0 || (r1 <= 0 && r2 <= 0)) { Warn("cyl needs a height and a radius above 0", c.Line); return new List<Geom>(); }
+                            double rd = Num(a, "rounding", 0), ch = Num(a, "chamfer", 0);
+                            double rd1 = a.ContainsKey("rounding1") ? Num(a, "rounding1", 0) : rd, rd2 = a.ContainsKey("rounding2") ? Num(a, "rounding2", 0) : rd;
+                            double ch1 = a.ContainsKey("chamfer1") ? Num(a, "chamfer1", 0) : ch, ch2 = a.ContainsKey("chamfer2") ? Num(a, "chamfer2", 0) : ch;
+                            int fr = Frags(local, Math.Max(r1, r2));
+                            Solid body;
+                            try { body = RoundShapes.Cyl(h, Math.Max(r1, 0), Math.Max(r2, 0), rd1, rd2, ch1, ch2, fr); }
+                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                            object center = Get(a, "center");
+                            Vec3 anchor = center != null && !Truthy(center) ? new Vec3(0, 0, -1) : new Vec3(0, 0, 0);
+                            double rr = Math.Max(r1, r2);
+                            return new List<Geom> { Wrap(Place(body, new Vec3(rr * 2, rr * 2, h), a, anchor, c.Line)) };
+                        }
+                    case "prismoid":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "size1", "size2", "h" }, env, local);
+                            Vec3 s1 = V3(Get(a, "size1") ?? (object)1.0, 0, c.Line, "size1");
+                            Vec3 s2 = V3(Get(a, "size2") ?? Get(a, "size1") ?? (object)1.0, 0, c.Line, "size2");
+                            double h = a.ContainsKey("h") ? Num(a, "h", 1) : a.ContainsKey("l") ? Num(a, "l", 1) : Num(a, "height", 1);
+                            Vec3 shift = Get(a, "shift") != null ? V3(Get(a, "shift"), 0, c.Line, "shift") : new Vec3(0, 0, 0);
+                            double rd = Num(a, "rounding", 0), ch = Num(a, "chamfer", 0);
+                            if (h <= 0 || s1.X <= 0 || s1.Y <= 0) { Warn("prismoid needs size1 and a height above 0", c.Line); return new List<Geom>(); }
+                            Solid body = RoundShapes.Prismoid(s1.X, s1.Y, Math.Max(0, s2.X), Math.Max(0, s2.Y), h, shift.X, shift.Y, rd > 0 ? rd : ch, rd <= 0 && ch > 0, Frags(local, Math.Max(rd, ch)));
+                            Vec3 anchor = new Vec3(0, 0, -1);
+                            return new List<Geom> { Wrap(Place(body, new Vec3(Math.Max(s1.X, s2.X), Math.Max(s1.Y, s2.Y), h), a, anchor, c.Line).Translate(0, 0, 0)) };
+                        }
+                    case "rect":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "rounding", "chamfer" }, env, local);
+                            return new List<Geom> { Wrap(Shape2D.Polygon(RectPath(a, local, c.Line))) };
+                        }
+                    case "round2d":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (p == null) { Warn("round2d works on 2D shapes only", c.Line); return new List<Geom>(); }
+                            double r = Num(a, "r", 0);
+                            double outer = a.ContainsKey("or") ? Num(a, "or", 0) : r, inner = a.ContainsKey("ir") ? Num(a, "ir", 0) : r;
+                            return new List<Geom> { Wrap(RoundShapes.Round2D(p, outer, inner, Frags(local, Math.Max(outer, inner)))) };
+                        }
+                    case "part":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "name" }, env, local);
+                            object nv = Get(a, "name");
+                            string name = nv == null ? "part " + (result.Parts.Count + 1) : nv as string ?? Str(nv);
+                            int id = result.Parts.IndexOf(name);
+                            if (id < 0) { result.Parts.Add(name); id = result.Parts.Count - 1; }
+                            List<Geom> ch = Children(c, env, local);
+                            List<Geom> res = new List<Geom>();
+                            foreach (Geom g in ch) res.Add(g.S != null ? Wrap(g.S.Tagged(id + 1)) : g);
+                            return res;
+                        }
+                    case "rounding_edge_mask":
+                    case "fillet":
+                    case "chamfer_edge_mask":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "l", c.Name == "chamfer_edge_mask" ? "chamfer" : "r" }, env, local);
+                            double l = a.ContainsKey("l") ? Num(a, "l", 1) : a.ContainsKey("h") ? Num(a, "h", 1) : a.ContainsKey("length") ? Num(a, "length", 1) : Num(a, "height", 1);
+                            Solid m;
+                            double w;
+                            if (c.Name == "chamfer_edge_mask")
+                            {
+                                w = Num(a, "chamfer", 1);
+                                m = Masks.ChamferEdge(l, w);
+                            }
+                            else
+                            {
+                                double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                                double r1 = a.ContainsKey("d1") ? Num(a, "d1", 0) / 2 : Num(a, "r1", r), r2 = a.ContainsKey("d2") ? Num(a, "d2", 0) / 2 : Num(a, "r2", r1);
+                                if (Math.Abs(Num(a, "ang", 90) - 90) > 1e-6) Warn(c.Name + " rounds 90 degree edges only; ang is ignored", c.Line);
+                                w = Math.Max(r1, r2);
+                                m = Masks.Edge(l, r1, r2, Num(a, "excess", c.Name == "fillet" ? 0.01 : 0.1), Frags(local, w));
+                            }
+                            return new List<Geom> { Wrap(Place(m, new Vec3(2 * w, 2 * w, l), a, new Vec3(0, 0, 0), c.Line)) };
+                        }
+                    case "rounding_corner_mask":
+                    case "chamfer_corner_mask":
+                        {
+                            bool ch = c.Name == "chamfer_corner_mask";
+                            Dictionary<string, object> a = Bind(c.Args, new[] { ch ? "chamfer" : "r" }, env, local);
+                            double r = ch ? Num(a, "chamfer", 1) : a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
+                            Solid m = ch ? Masks.ChamferCorner(r) : Masks.Corner(r, Num(a, "excess", 0.1), Frags(local, r));
+                            return new List<Geom> { Wrap(Place(m, new Vec3(2 * r, 2 * r, 2 * r), a, new Vec3(0, 0, 0), c.Line)) };
+                        }
+                    case "rounding_cylinder_mask":
+                    case "rounding_hole_mask":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r", "rounding" }, env, local);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1), rounding = Num(a, "rounding", 1);
+                            Solid m = Masks.CylinderEnd(r, rounding, Num(a, "excess", 0.1), c.Name == "rounding_hole_mask", Frags(local, r + rounding));
+                            return new List<Geom> { Wrap(Place(m, new Vec3(2 * (r + rounding), 2 * (r + rounding), 0), a, new Vec3(0, 0, 0), c.Line)) };
+                        }
+                    case "smooth":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "r", "bottom" }, env, local);
+                            double r = a.ContainsKey("d") ? Num(a, "d", 0) / 2 : Num(a, "r", 0);
+                            List<Geom> ch = Children(c, env, local);
+                            if (r <= 0) { Warn("smooth needs a radius above 0, like smooth(2)", c.Line); return ch; }
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            List<Geom> res = new List<Geom>();
+                            if (p != null) res.Add(Wrap(RoundShapes.Round2D(p, r, r, Frags(local, r))));
+                            if (s != null)
+                            {
+                                string warning;
+                                Solid done = Smooth3D.Run(s, r, Get(a, "bottom") == null || Truthy(Get(a, "bottom")), out warning);
+                                if (warning != null) Warn(warning, c.Line);
+                                res.Add(Wrap(done));
+                            }
+                            return res;
+                        }
+                    case "offset_sweep":
+                    case "rounded_extrude":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "path", "height" }, env, local);
+                            Shape2D shape = Region(Get(a, "path"), c.Line);
+                            if (shape == null)
+                            {
+                                Solid s; Shape2D p;
+                                Combine(Children(c, env, local), out s, out p);
+                                shape = p;
+                            }
+                            if (shape == null || shape.IsEmpty) { Warn(n + " needs a 2D path or a 2D shape inside it", c.Line); return new List<Geom>(); }
+                            double h = a.ContainsKey("height") ? Num(a, "height", 1) : a.ContainsKey("h") ? Num(a, "h", 1) : Num(a, "l", 1);
+                            RoundShapes.Edge bottom = EdgeOf(Get(a, "bottom")), top = EdgeOf(Get(a, "top"));
+                            if (a.ContainsKey("r") || a.ContainsKey("rounding")) { double rr = a.ContainsKey("r") ? Num(a, "r", 0) : Num(a, "rounding", 0); if (top.Kind == "") { top.Kind = "circle"; top.Size = rr; } }
+                            if (a.ContainsKey("r_bottom")) { bottom.Kind = "circle"; bottom.Size = Num(a, "r_bottom", 0); }
+                            Solid body;
+                            try { body = RoundShapes.OffsetSweep(shape, h, bottom, top, Frags(local, Math.Max(Math.Abs(top.Size), Math.Abs(bottom.Size)))); }
+                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                            if (Truthy(Get(a, "center"))) body = body.Translate(0, 0, -h / 2);
+                            return new List<Geom> { Wrap(body) };
+                        }
                     default:
                         throw new ScadException("unknown module " + n + "()", c.Line);
                 }
@@ -1774,6 +1989,143 @@ namespace MinGent.Workspace
             return Eval(f.Body, e);
         }
 
+        Solid Shaped(Dictionary<string, object> a, Vec3 size, int line, ScadEnv local)
+        {
+            double rounding = Num(a, "rounding", 0), chamfer = Num(a, "chamfer", 0);
+            if (rounding <= 0 && chamfer <= 0) return Solid.Cube(size.X, size.Y, size.Z, true);
+            bool top, bot, vert;
+            EdgeFlags(Get(a, "edges"), Get(a, "except") ?? Get(a, "except_edges"), out top, out bot, out vert);
+            return RoundShapes.Cuboid(size.X, size.Y, size.Z, rounding, chamfer, top, bot, vert, Frags(local, Math.Max(rounding, chamfer)));
+        }
+
+        static bool[] EdgeSet(object v, bool all)
+        {
+            bool[] f = new bool[3];
+            if (v == null) { if (all) f[0] = f[1] = f[2] = true; return f; }
+            List<object> l = v as List<object>;
+            List<object> items = l != null && l.Count > 0 && !(l[0] is double) ? l : new List<object> { v };
+            foreach (object it in items)
+            {
+                string s = it as string;
+                if (s != null)
+                {
+                    s = s.ToUpperInvariant();
+                    if (s == "ALL") f[0] = f[1] = f[2] = true;
+                    else if (s == "Z") f[2] = true;
+                    else if (s == "X" || s == "Y") f[0] = f[1] = true;
+                    continue;
+                }
+                List<object> vec = it as List<object>;
+                if (vec == null || vec.Count < 3 || !(vec[0] is double) || !(vec[1] is double) || !(vec[2] is double)) continue;
+                double x = (double)vec[0], y = (double)vec[1], z = (double)vec[2];
+                if (z > 0) f[0] = true;
+                else if (z < 0) f[1] = true;
+                else if (x != 0 || y != 0) { f[2] = true; f[0] = true; f[1] = true; }
+            }
+            return f;
+        }
+
+        static void EdgeFlags(object edges, object except, out bool top, out bool bottom, out bool vertical)
+        {
+            bool[] on = EdgeSet(edges, true), off = EdgeSet(except, false);
+            top = on[0] && !off[0];
+            bottom = on[1] && !off[1];
+            vertical = on[2] && !off[2];
+        }
+
+        Solid Place(Solid s, Vec3 size, Dictionary<string, object> a, Vec3 anchor, int line)
+        {
+            object av = Get(a, "anchor");
+            if (av is List<object>) anchor = V3(av, 0, line, "anchor");
+            s = s.Translate(-anchor.X * size.X / 2, -anchor.Y * size.Y / 2, -anchor.Z * size.Z / 2);
+            double spin = Num(a, "spin", 0);
+            if (spin != 0) s = s.Rotate(0, 0, spin);
+            object ov = Get(a, "orient");
+            if (ov is List<object>)
+            {
+                Vec3 o = V3(ov, 0, line, "orient");
+                double len = Math.Sqrt(o.X * o.X + o.Y * o.Y + o.Z * o.Z);
+                if (len > 1e-9)
+                {
+                    double ang = Math.Acos(Math.Max(-1, Math.Min(1, o.Z / len))) * 180 / Math.PI;
+                    Vec3 axis = new Vec3(-o.Y, o.X, 0);
+                    if (ang > 179.999) s = s.Rotate(180, new Vec3(1, 0, 0));
+                    else if (ang > 1e-6) s = s.Rotate(ang, axis);
+                }
+            }
+            return s;
+        }
+
+        List<Vec2> RectPath(Dictionary<string, object> a, ScadEnv env, int line)
+        {
+            object sz = Get(a, "size") ?? (object)1.0;
+            Vec3 size = V3(sz, 1, line, "rect size");
+            double[] corner = new double[4];
+            bool chamfer = false;
+            object rv = Get(a, "rounding"), cv = Get(a, "chamfer");
+            object pick = rv;
+            if ((rv == null || (rv is double && (double)rv <= 0)) && cv != null) { pick = cv; chamfer = true; }
+            if (pick is double) for (int i = 0; i < 4; i++) corner[i] = (double)pick;
+            else if (pick is List<object>) { List<object> l = (List<object>)pick; for (int i = 0; i < 4 && i < l.Count; i++) corner[i] = l[i] is double ? (double)l[i] : 0; }
+            double maxR = Math.Max(Math.Max(corner[0], corner[1]), Math.Max(corner[2], corner[3]));
+            List<Vec2> pts = RoundShapes.Rect(size.X / 2, size.Y / 2, corner, chamfer, RoundShapes.Quarter(Frags(env, maxR)));
+            Vec3 anchor = new Vec3(0, 0, 0);
+            object av = Get(a, "anchor");
+            if (av is List<object>) anchor = V3(av, 0, line, "anchor");
+            double spin = Num(a, "spin", 0);
+            double cs = Math.Cos(spin * Math.PI / 180), sn = Math.Sin(spin * Math.PI / 180);
+            List<Vec2> res = new List<Vec2>(pts.Count);
+            foreach (Vec2 p in pts)
+            {
+                double x = p.X - anchor.X * size.X / 2, y = p.Y - anchor.Y * size.Y / 2;
+                res.Add(new Vec2(x * cs - y * sn, x * sn + y * cs));
+            }
+            return res;
+        }
+
+        static List<object> PathValue(List<Vec2> pts)
+        {
+            List<object> r = new List<object>(pts.Count);
+            foreach (Vec2 p in pts) r.Add(new List<object> { p.X, p.Y });
+            return r;
+        }
+
+        Shape2D Region(object v, int line)
+        {
+            List<object> l = v as List<object>;
+            if (l == null || l.Count == 0) return null;
+            List<List<object>> paths = new List<List<object>>();
+            List<object> first = l[0] as List<object>;
+            if (first != null && first.Count > 0 && first[0] is double) paths.Add(l);
+            else foreach (object o in l) { List<object> p = o as List<object>; if (p != null) paths.Add(p); }
+            List<Vec2> pts = new List<Vec2>();
+            List<int[]> idx = new List<int[]>();
+            foreach (List<object> p in paths)
+            {
+                List<int> ring = new List<int>();
+                foreach (object q in p)
+                {
+                    Vec3 v3 = V3(q, 0, line, "path point");
+                    ring.Add(pts.Count);
+                    pts.Add(new Vec2(v3.X, v3.Y));
+                }
+                if (ring.Count >= 3) idx.Add(ring.ToArray());
+            }
+            if (idx.Count == 0) return null;
+            return Shape2D.Polygon(pts, idx.Count == 1 ? null : idx);
+        }
+
+        static RoundShapes.Edge EdgeOf(object v)
+        {
+            RoundShapes.Edge e = new RoundShapes.Edge();
+            List<object> l = v as List<object>;
+            if (l == null || l.Count < 2 || !(l[0] is string)) return e;
+            e.Kind = (string)l[0];
+            e.Size = l[1] is double ? (double)l[1] : 0;
+            e.Width = l.Count > 2 && l[2] is double ? (double)l[2] : 0;
+            return e;
+        }
+
         object Builtin(string n, ECall c, ScadEnv env)
         {
             List<object> a = new List<object>();
@@ -1786,6 +2138,43 @@ namespace MinGent.Workspace
             Func<int, double> d = delegate(int i) { return i < a.Count && a[i] is double ? (double)a[i] : double.NaN; };
             switch (n)
             {
+                case "rect":
+                    {
+                        Dictionary<string, object> ra = new Dictionary<string, object>(named);
+                        string[] order = { "size", "rounding", "chamfer" };
+                        for (int i = 0; i < a.Count && i < order.Length; i++) if (!ra.ContainsKey(order[i])) ra[order[i]] = a[i];
+                        return PathValue(RectPath(ra, env, c.Line));
+                    }
+                case "circle":
+                    {
+                        double r = named.ContainsKey("d") && named["d"] is double ? (double)named["d"] / 2 : named.ContainsKey("r") && named["r"] is double ? (double)named["r"] : a.Count > 0 && a[0] is double ? (double)a[0] : 1;
+                        return PathValue(Shape2D.CirclePoints(r, Frags(env, r)));
+                    }
+                case "square":
+                    {
+                        object sz = named.ContainsKey("size") ? named["size"] : a.Count > 0 ? a[0] : (object)1.0;
+                        Vec3 v = V3(sz, 1, c.Line, "square size");
+                        bool center = named.ContainsKey("center") ? Truthy(named["center"]) : a.Count > 1 && Truthy(a[1]);
+                        double x0 = center ? -v.X / 2 : 0, y0 = center ? -v.Y / 2 : 0;
+                        return PathValue(new List<Vec2> { new Vec2(x0, y0), new Vec2(x0 + v.X, y0), new Vec2(x0 + v.X, y0 + v.Y), new Vec2(x0, y0 + v.Y) });
+                    }
+                case "os_circle":
+                case "os_teardrop":
+                case "os_smooth":
+                    {
+                        double r = named.ContainsKey("r") && named["r"] is double ? (double)named["r"] : a.Count > 0 && a[0] is double ? (double)a[0] : 0;
+                        if (named.ContainsKey("cut") && named["cut"] is double) r = (double)named["cut"] / (Math.Sqrt(2) - 1);
+                        if (named.ContainsKey("joint") && named["joint"] is double) r = (double)named["joint"];
+                        return new List<object> { "circle", r };
+                    }
+                case "os_chamfer":
+                    {
+                        double h = named.ContainsKey("height") && named["height"] is double ? (double)named["height"] : a.Count > 0 && a[0] is double ? (double)a[0] : 0;
+                        double w = named.ContainsKey("width") && named["width"] is double ? (double)named["width"] : h;
+                        if (h == 0) h = w;
+                        if (named.ContainsKey("cut") && named["cut"] is double) h = w = (double)named["cut"] * Math.Sqrt(2);
+                        return new List<object> { "chamfer", h, w };
+                    }
                 case "abs": return Num1(a, Math.Abs);
                 case "sign": return Num1(a, delegate(double x) { return (double)Math.Sign(x); });
                 case "sin": return Num1(a, delegate(double x) { return Trig(x, 0); });

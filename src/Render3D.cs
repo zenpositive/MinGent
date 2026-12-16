@@ -778,6 +778,7 @@ namespace MinGent.Workspace
         static readonly int ThinC = Argb(214, 72, 59);
         static readonly int RefC = Argb(150, 158, 170);
         static readonly int RefEdgeC = Argb(92, 100, 114);
+        static readonly int HiddenC = Argb(96, 128, 176);
         static readonly Color Ink = Color.FromArgb(38, 46, 58);
         static readonly Color Muted = Color.FromArgb(110, 118, 130);
 
@@ -833,7 +834,7 @@ namespace MinGent.Workspace
             return 10000;
         }
 
-        public static Bitmap Views(Mesh model, Mesh reference = null, bool[] highlight = null, int width = 1600, int height = 1200)
+        public static Bitmap Views(Mesh model, Mesh reference = null, bool[] highlight = null, int width = 1600, int height = 1200, bool xray = false)
         {
             Bitmap bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             bmp.SetResolution(96, 96);
@@ -853,7 +854,7 @@ namespace MinGent.Workspace
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 for (int k = 0; k < 4; k++)
-                    using (Bitmap panel = Panel(pw, ph, order[k], sm, sr, highlight, frame, k == 0 ? 0 : shared))
+                    using (Bitmap panel = Panel(pw, ph, Std(order[k], xray), sm, sr, highlight, frame, k == 0 ? 0 : shared))
                         g.DrawImageUnscaled(panel, (k % 2) * pw, (k / 2) * ph);
                 using (Pen p = new Pen(Color.FromArgb(214, 219, 226), 1))
                 {
@@ -864,18 +865,110 @@ namespace MinGent.Workspace
             return bmp;
         }
 
-        public static Bitmap View(Mesh model, string view, Mesh reference = null, bool[] highlight = null, int width = 1200, int height = 900)
+        public static Bitmap View(Mesh model, string view, Mesh reference = null, bool[] highlight = null, int width = 1200, int height = 900, bool xray = false)
         {
             int v = ViewIndex(view);
             SceneMesh sm = new SceneMesh(model), sr = reference != null && reference.Triangles.Count > 0 ? new SceneMesh(reference) : null;
-            return Panel(width, height, v, sm, sr, highlight, Frame(model, reference), 0);
+            return Panel(width, height, Std(v, xray), sm, sr, highlight, Frame(model, reference), 0);
         }
 
-        static Bitmap Panel(int pw, int ph, int view, SceneMesh sm, SceneMesh sr, bool[] highlight, Box3 frame, double sharedScale)
+        public static Bitmap Look(Mesh model, Vec3 from, Vec3? at, double size, bool xray, Mesh reference = null, bool[] highlight = null, int width = 1200, int height = 900)
         {
-            bool iso = view == 0;
+            if (at.HasValue)
+            {
+                double h = Math.Max(size, 0.5) * 0.75;
+                Box3 keep = new Box3(at.Value - new Vec3(h, h, h), at.Value + new Vec3(h, h, h));
+                model = Near(model, keep, ref highlight);
+                bool[] none = null;
+                if (reference != null) reference = Near(reference, keep, ref none);
+            }
+            SceneMesh sm = new SceneMesh(model), sr = reference != null && reference.Triangles.Count > 0 ? new SceneMesh(reference) : null;
+            if (from.Length < 1e-9) from = ViewFrom[0];
+            LookAt look = new LookAt { From = from, Iso = true, XRay = xray, Title = "View from " + Dir(from) };
+            Box3 frame = Frame(model, reference);
+            if (at.HasValue)
+            {
+                Vec3 c = at.Value;
+                double h = Math.Max(size, 0.5) / 2;
+                frame = new Box3(c - new Vec3(h, h, h), c + new Vec3(h, h, h));
+                look.Focus = true;
+                look.Title = "Close-up at " + ModelCheck.Mm(c.X) + ", " + ModelCheck.Mm(c.Y) + ", " + ModelCheck.Mm(c.Z) + " from " + Dir(from);
+                look.Note = ModelCheck.Mm(2 * h) + " mm across";
+            }
+            if (xray) look.Title += ", see-through";
+            return Panel(width, height, look, sm, sr, highlight, frame, 0);
+        }
+
+        public static Bitmap SideBySide(string photoPath, Bitmap render)
+        {
+            using (Image photo = Image.FromFile(photoPath))
+            {
+                int h = render.Height;
+                int w = Math.Max(1, (int)Math.Round((double)photo.Width * (h - 40) / Math.Max(1, photo.Height)));
+                w = Math.Min(w, render.Width * 2);
+                Bitmap bmp = new Bitmap(w + 24 + render.Width, h, PixelFormat.Format32bppArgb);
+                bmp.SetResolution(96, 96);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.White);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    double k = Math.Min((double)w / photo.Width, (double)(h - 40) / photo.Height);
+                    int pw = (int)(photo.Width * k), ph = (int)(photo.Height * k);
+                    g.DrawImage(photo, (w - pw) / 2, 40 + (h - 40 - ph) / 2, pw, ph);
+                    g.DrawImageUnscaled(render, w + 24, 0);
+                    using (Pen p = new Pen(Color.FromArgb(214, 219, 226), 1)) g.DrawLine(p, w + 12, 0, w + 12, h);
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    using (Font title = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel))
+                    using (SolidBrush ink = new SolidBrush(Ink))
+                        g.DrawString("Picture: " + System.IO.Path.GetFileName(photoPath), title, ink, 14, 11);
+                }
+                return bmp;
+            }
+        }
+
+        static Mesh Near(Mesh m, Box3 keep, ref bool[] highlight)
+        {
+            Mesh r = new Mesh();
+            r.Vertices = m.Vertices;
+            List<bool> hl = highlight != null ? new List<bool>() : null;
+            for (int i = 0; i < m.Triangles.Count; i++)
+            {
+                int[] t = m.Triangles[i];
+                Vec3 a = m.Vertices[t[0]], b = m.Vertices[t[1]], c = m.Vertices[t[2]];
+                Vec3 lo = Vec3.Min(a, Vec3.Min(b, c)), hi = Vec3.Max(a, Vec3.Max(b, c));
+                if (hi.X < keep.Min.X || lo.X > keep.Max.X || hi.Y < keep.Min.Y || lo.Y > keep.Max.Y || hi.Z < keep.Min.Z || lo.Z > keep.Max.Z) continue;
+                r.Triangles.Add(t);
+                if (i < m.Colors.Count) r.Colors.Add(m.Colors[i]);
+                if (hl != null) hl.Add(i < highlight.Length && highlight[i]);
+            }
+            if (hl != null) highlight = hl.ToArray();
+            return r;
+        }
+
+        static string Dir(Vec3 v)
+        {
+            Vec3 n = v.Normalized;
+            return "[" + ModelCheck.Mm(Math.Round(n.X, 2)) + ", " + ModelCheck.Mm(Math.Round(n.Y, 2)) + ", " + ModelCheck.Mm(Math.Round(n.Z, 2)) + "]";
+        }
+
+        sealed class LookAt
+        {
+            public Vec3 From;
+            public string Title, Note;
+            public bool Iso, XRay, Focus;
+            public int Axis = -1;
+        }
+
+        static LookAt Std(int view, bool xray)
+        {
+            return new LookAt { From = ViewFrom[view], Title = ViewTitles[view] + (xray ? ", see-through" : ""), Iso = view == 0, XRay = xray, Axis = view };
+        }
+
+        static Bitmap Panel(int pw, int ph, LookAt look, SceneMesh sm, SceneMesh sr, bool[] highlight, Box3 frame, double sharedScale)
+        {
+            bool iso = look.Iso;
             int W = pw * SS, H = ph * SS;
-            Cam cam = Cam.Looking(ViewFrom[view]);
+            Cam cam = Cam.Looking(look.From);
             const int mL = 64, mR = 22, mT = 40, mB = 44;
             Vec3 fs = frame.Size;
             double L = Math.Max(fs.X, Math.Max(fs.Y, fs.Z));
@@ -886,7 +979,7 @@ namespace MinGent.Workspace
                 double gx0 = Math.Floor((frame.Min.X - L * 0.08) / step) * step, gx1 = Math.Ceiling((frame.Max.X + L * 0.08) / step) * step;
                 double gy0 = Math.Floor((frame.Min.Y - L * 0.08) / step) * step, gy1 = Math.Ceiling((frame.Max.Y + L * 0.08) / step) * step;
                 gridBox = new Box3(new Vec3(gx0, gy0, frame.Min.Z), new Vec3(gx1, gy1, frame.Max.Z));
-                cam.Fit(gridBox, (pw - 40.0) * SS, (ph - 96.0) * SS, W / 2.0, (mT + (ph - 96.0) / 2 + 4) * SS);
+                cam.Fit(look.Focus ? frame : gridBox, (pw - 40.0) * SS, (ph - 96.0) * SS, W / 2.0, (mT + (ph - 96.0) / 2 + 4) * SS);
             }
             else
             {
@@ -901,7 +994,12 @@ namespace MinGent.Workspace
             double depthRange = fs.Length + 1;
             double bias = 2.2 / cam.S + depthRange * 1e-4;
             DrawMesh(ra, cam, sm, highlight, ModelC);
-            if (iso)
+            if (look.XRay)
+            {
+                for (int i = 0; i < ra.C.Length; i++) if (!float.IsPositiveInfinity(ra.Z[i])) ra.C[i] = Mix(ra.C[i], Bg, 0.6);
+                DrawHidden(ra, cam, sm, HiddenC, 1.1 * SS);
+            }
+            if (iso && !look.Focus)
             {
                 double z = frame.Min.Z;
                 double lw = 1.5 * SS / 2;
@@ -939,19 +1037,19 @@ namespace MinGent.Workspace
                 using (SolidBrush ink = new SolidBrush(Ink))
                 using (SolidBrush muted = new SolidBrush(Muted))
                 {
-                    g.DrawString(ViewTitles[view], title, ink, 14, 11);
+                    g.DrawString(look.Title, title, ink, 14, 11);
                     Box3 mb = sm.M.Bounds;
                     Vec3 ms = mb.Size;
                     if (iso)
                     {
-                        string sz = "Size " + ModelCheck.Mm(ms.X) + " x " + ModelCheck.Mm(ms.Y) + " x " + ModelCheck.Mm(ms.Z) + " mm   grid " + ModelCheck.Mm(step) + " mm";
+                        string sz = look.Note ?? ("Size " + ModelCheck.Mm(ms.X) + " x " + ModelCheck.Mm(ms.Y) + " x " + ModelCheck.Mm(ms.Z) + " mm   grid " + ModelCheck.Mm(step) + " mm");
                         SizeF tsz = g.MeasureString(sz, small);
                         g.DrawString(sz, small, muted, pw - tsz.Width - 14, ph - 26);
                         Triad(g, cam, 46, ph - 46, small);
                     }
                     else
                     {
-                        AxisLabels(g, cam, view, step, mL, mT, pw - mR, ph - mB, small, muted);
+                        AxisLabels(g, cam, look.Axis, step, mL, mT, pw - mR, ph - mB, small, muted);
                         Dimensions(g, cam, mb, dim, mL, mT, pw - mR, ph - mB);
                     }
                 }
@@ -1004,6 +1102,13 @@ namespace MinGent.Workspace
                 else if (i < m.Colors.Count && m.Colors[i] != 0 && baseColor == ModelC) col = m.Colors[i] | unchecked((int)0xff000000);
                 ra.Triangle(X[t[0]], Y[t[0]], D[t[0]], X[t[1]], Y[t[1]], D[t[1]], X[t[2]], Y[t[2]], D[t[2]], Shade(col, Math.Min(1.12, k)));
             }
+        }
+
+        static void DrawHidden(Raster ra, Cam c, SceneMesh s, int color, double width)
+        {
+            Mesh m = s.M;
+            for (int i = 0; i < s.Edges.Count; i++)
+                if (s.Feature[i]) Seg(ra, c, m.Vertices[s.Edges[i][0]], m.Vertices[s.Edges[i][1]], color, width, 0, false);
         }
 
         static void DrawEdges(Raster ra, Cam c, SceneMesh s, int color, double width, double bias)

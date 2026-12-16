@@ -392,7 +392,7 @@ namespace MinGent
         }
     }
 
-    class MicCapture : IDisposable
+    class MicCapture : ICapture
     {
         [StructLayout(LayoutKind.Sequential)]
         struct WAVEFORMATEX { public short wFormatTag, nChannels; public int nSamplesPerSec, nAvgBytesPerSec; public short nBlockAlign, wBitsPerSample, cbSize; }
@@ -519,8 +519,10 @@ namespace MinGent
         readonly Func<string> readiness;
         readonly int partialStep, partialGapMs;
         readonly CancelToken ct = new CancelToken();
-        MicCapture mic;
+        ICapture mic;
         Thread worker;
+        bool busy;
+        long lastSpeech;
 
         readonly List<short> live = new List<short>();
         readonly Queue<short[]> finals = new Queue<short[]>();
@@ -551,6 +553,26 @@ namespace MinGent
         public double Level { get { return level; } }
         public bool Stopping { get { return stopping; } }
         public volatile bool Waiting;
+        public bool WantEchoFree;
+        public bool EchoFree { get; private set; }
+        public volatile bool Muted, Strict;
+        public event Action SpeechStarted;
+
+        public int QuietMs { get { lock (gate) return (int)Math.Min(int.MaxValue, (heard - lastSpeech) * 1000 / Rate); } }
+
+        public bool Settled { get { lock (gate) return finals.Count == 0 && !busy && speechFrames < 4; } }
+
+        public string Take()
+        {
+            lock (gate)
+            {
+                StringBuilder sb = new StringBuilder();
+                foreach (string c in committed) Join(sb, c);
+                committed.Clear();
+                partial = "";
+                return sb.ToString();
+            }
+        }
 
         public string Text
         {
@@ -575,9 +597,18 @@ namespace MinGent
 
         public string Start()
         {
-            mic = new MicCapture(OnSamples);
-            string err = mic.Start();
-            if (err != null) { mic = null; return err; }
+            if (WantEchoFree)
+            {
+                EchoFreeMic e = new EchoFreeMic(OnSamples);
+                if (e.Start() == null) { mic = e; EchoFree = true; }
+            }
+            if (mic == null)
+            {
+                MicCapture m = new MicCapture(OnSamples);
+                string err = m.Start();
+                if (err != null) return err;
+                mic = m;
+            }
             worker = new Thread(Work);
             worker.IsBackground = true;
             worker.Name = "Dictation";
@@ -611,7 +642,7 @@ namespace MinGent
 
         void ReleaseMic()
         {
-            MicCapture m = mic;
+            ICapture m = mic;
             mic = null;
             if (m != null) ThreadPool.QueueUserWorkItem(delegate { m.Dispose(); });
         }
@@ -619,6 +650,18 @@ namespace MinGent
         void OnSamples(short[] s)
         {
             if (stopping) return;
+            if (Muted)
+            {
+                lock (gate)
+                {
+                    if (live.Count > 0 || speechFrames > 0) { live.Clear(); speechFrames = 0; silenceRun = 0; firstSpeech = -1; liveId++; partial = ""; partialLen = 0; }
+                    heard += s.Length;
+                    lastSpeech = heard;
+                    frameFill = 0;
+                    level = 0;
+                }
+                return;
+            }
             lock (gate)
             {
                 double peak = 0;
@@ -633,7 +676,7 @@ namespace MinGent
                     if (frameFill == Frame) { frameFill = 0; OnFrame(); }
                 }
                 level = Math.Max(peak > 0 ? Math.Min(1.0, Math.Max(0, (20 * Math.Log10(peak) + 50) / 44)) : 0, level * 0.6);
-                if (heard > Rate * 3 && loudSamples == 0) { error = MicCapture.NoMic; stopping = true; }
+                if (!EchoFree && heard > Rate * 3 && loudSamples == 0) { error = MicCapture.NoMic; stopping = true; }
             }
             Fire(Changed);
         }
@@ -651,12 +694,14 @@ namespace MinGent
             Array.Copy(recent, sorted, recentCount);
             Array.Sort(sorted);
             floor = Math.Max(-85, Math.Min(-35, sorted[recentCount * 15 / 100]));
-            bool speech = db > floor + 12 && db > -52;
+            bool speech = Strict ? db > floor + 18 && db > -46 : db > floor + 12 && db > -52;
             if (speech)
             {
                 speechFrames++;
                 silenceRun = 0;
+                lastSpeech = heard;
                 if (firstSpeech < 0) firstSpeech = Math.Max(0, live.Count - Frame);
+                if (speechFrames == (Strict ? 8 : 6)) ThreadPool.QueueUserWorkItem(delegate { Fire(SpeechStarted); });
             }
             else silenceRun++;
             if (speechFrames >= 4)
@@ -716,7 +761,7 @@ namespace MinGent
                     lock (gate)
                     {
                         if (error != null) break;
-                        if (finals.Count > 0) seg = finals.Dequeue();
+                        if (finals.Count > 0) { seg = finals.Dequeue(); busy = true; }
                         else if (!stopping && speechFrames >= 2 && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
                         {
                             int from = Math.Max(0, firstSpeech - PreRoll);
@@ -731,8 +776,8 @@ namespace MinGent
                     {
                         string text;
                         string err = stt(SpeechHttp.Wav(seg, 0, seg.Length, Rate), ct, out text);
-                        if (err != null) { if (!ct.IsCancelled) error = err; break; }
-                        lock (gate) { if (!string.IsNullOrEmpty(text)) committed.Add(text); }
+                        if (err != null) { lock (gate) busy = false; if (!ct.IsCancelled) error = err; break; }
+                        lock (gate) { if (!string.IsNullOrEmpty(text)) committed.Add(text); busy = false; }
                         Fire(TextChanged, Text);
                         continue;
                     }

@@ -91,6 +91,16 @@ namespace MinGent
             return !ext.Equals(".svg", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".rtf", StringComparison.OrdinalIgnoreCase);
         }
 
+        static readonly string[] Models = { ".stl", ".3mf", ".obj", ".dxf", ".step", ".stp", ".glb", ".gltf" };
+
+        public static bool Plays(string path)
+        {
+            string ext = System.IO.Path.GetExtension(path ?? "") ?? "";
+            string k;
+            if (Kinds.TryGetValue(ext, out k) && (k == "Audio" || k == "Video" || k == "Icon" || k.EndsWith(" image", StringComparison.Ordinal))) return true;
+            return AudioFile.IsAudio(path) || Array.IndexOf(Models, ext.ToLowerInvariant()) >= 0;
+        }
+
         public static bool Opens(Attachment a)
         {
             return a != null && !a.Folder && a.Path != null && TextKinds.Contains(Kind(a));

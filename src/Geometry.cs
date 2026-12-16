@@ -384,8 +384,8 @@ namespace MinGent.Workspace
                     b.Add(v);
                 }
             }
-            if (f.Count >= 3) front.Add(new CsgPolygon(f, poly.P, poly.Color));
-            if (b.Count >= 3) back.Add(new CsgPolygon(b, poly.P, poly.Color));
+            if (f.Count >= 3) front.Add(new CsgPolygon(f, poly.P, poly.Color) { Part = poly.Part });
+            if (b.Count >= 3) back.Add(new CsgPolygon(b, poly.P, poly.Color) { Part = poly.Part });
         }
     }
 
@@ -393,7 +393,7 @@ namespace MinGent.Workspace
     {
         public List<Vec3> V;
         public CsgPlane P;
-        public int Color;
+        public int Color, Part;
 
         public CsgPolygon(List<Vec3> v, CsgPlane p, int color) { V = v; P = p; Color = color; }
 
@@ -414,7 +414,7 @@ namespace MinGent.Workspace
         {
             List<Vec3> r = new List<Vec3>(V);
             r.Reverse();
-            return new CsgPolygon(r, P.Flipped(), Color);
+            return new CsgPolygon(r, P.Flipped(), Color) { Part = Part };
         }
     }
 
@@ -854,22 +854,19 @@ namespace MinGent.Workspace
                         List<int> q = loops[qi];
                         int qa = q.IndexOf(a);
                         if (qa < 0 || q[(qa + q.Count - 1) % q.Count] != b) continue;
+                        if (!Turns(mesh.Vertices, p[(k + p.Count - 1) % p.Count], a, q[(qa + 1) % q.Count], pn) || !Turns(mesh.Vertices, q[(qa + q.Count - 2) % q.Count], b, p[(k + 2) % p.Count], pn)) continue;
                         List<int> joined = new List<int>(p.Count + q.Count - 2);
                         for (int s = 0; s < p.Count; s++) joined.Add(p[(k + 1 + s) % p.Count]);
                         for (int s = 1; s < q.Count - 1; s++) joined.Add(q[(qa + s) % q.Count]);
-                        if (!Convex(mesh.Vertices, joined, pn)) continue;
-                        HashSet<int> seen = new HashSet<int>();
-                        bool simple = true;
-                        foreach (int v in joined) if (!seen.Add(v)) simple = false;
-                        if (!simple) continue;
+                        if (!Distinct(p, q, a, b)) continue;
                         loops[pi] = joined;
                         loops[qi] = null;
-                        for (int s = 0; s < joined.Count; s++) owner[((long)joined[s] << 32) | (uint)joined[(s + 1) % joined.Count]] = pi;
+                        for (int s = 0; s < q.Count; s++) owner[((long)q[s] << 32) | (uint)q[(s + 1) % q.Count]] = pi;
                         owner.Remove(((long)a << 32) | (uint)b);
                         owner.Remove(((long)b << 32) | (uint)a);
+                        k = p.Count - 2;
                         p = joined;
                         merged = true;
-                        k = -1;
                     }
                 }
             }
@@ -878,16 +875,27 @@ namespace MinGent.Workspace
             return r;
         }
 
-        static bool Convex(List<Vec3> vs, List<int> loop, Vec3 pn)
+        static bool Distinct(List<int> p, List<int> q, int a, int b)
         {
-            int n = loop.Count;
-            for (int i = 0; i < n; i++)
+            List<int> small = p.Count < q.Count ? p : q, big = p.Count < q.Count ? q : p;
+            if (small.Count > 16)
             {
-                Vec3 a = vs[loop[(i + n - 1) % n]], b = vs[loop[i]], c = vs[loop[(i + 1) % n]];
-                double turn = (b - a).Cross(c - b).Dot(pn);
-                if (turn < -1e-9 * Math.Max(1, (b - a).Length * (c - b).Length)) return false;
+                HashSet<int> seen = new HashSet<int>(small);
+                foreach (int v in big) if (v != a && v != b && seen.Contains(v)) return false;
+                return true;
+            }
+            foreach (int v in big)
+            {
+                if (v == a || v == b) continue;
+                foreach (int u in small) if (u == v) return false;
             }
             return true;
+        }
+
+        static bool Turns(List<Vec3> vs, int i, int j, int k, Vec3 pn)
+        {
+            Vec3 a = vs[i], b = vs[j], c = vs[k];
+            return (b - a).Cross(c - b).Dot(pn) >= -1e-9 * Math.Max(1, (b - a).Length * (c - b).Length);
         }
 
         public Solid Transform(Mat4 m)
@@ -901,8 +909,15 @@ namespace MinGent.Workspace
                 foreach (Vec3 x in p.V) v.Add(m.Apply(x));
                 if (flip) v.Reverse();
                 CsgPolygon q = CsgPolygon.Make(v, p.Color);
-                if (q != null) r.Add(q);
+                if (q != null) { q.Part = p.Part; r.Add(q); }
             }
+            return new Solid(r);
+        }
+
+        public Solid Tagged(int part)
+        {
+            List<CsgPolygon> r = new List<CsgPolygon>(Polys.Count);
+            foreach (CsgPolygon p in Polys) r.Add(new CsgPolygon(p.V, p.P, p.Color) { Part = part });
             return new Solid(r);
         }
 
@@ -917,7 +932,7 @@ namespace MinGent.Workspace
         public Solid Color(int argb)
         {
             List<CsgPolygon> r = new List<CsgPolygon>(Polys.Count);
-            foreach (CsgPolygon p in Polys) r.Add(new CsgPolygon(p.V, p.P, argb));
+            foreach (CsgPolygon p in Polys) r.Add(new CsgPolygon(p.V, p.P, argb) { Part = p.Part });
             return new Solid(r);
         }
 
@@ -1529,7 +1544,8 @@ namespace MinGent.Workspace
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext == ".3mf") Save3mf(path, Path.GetFileNameWithoutExtension(path));
             else if (ext == ".stl") SaveStl(path);
-            else throw new ArgumentException("save 3D models as .stl or .3mf, not " + (ext.Length > 0 ? ext : "a file without an extension"));
+            else if (ext == ".step" || ext == ".stp") StepFile.Save(this, path, Path.GetFileNameWithoutExtension(path));
+            else throw new ArgumentException("save 3D models as .stl, .3mf or .step, not " + (ext.Length > 0 ? ext : "a file without an extension"));
         }
 
         public void SaveStl(string path)

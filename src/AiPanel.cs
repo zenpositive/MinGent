@@ -327,7 +327,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { GeminiWeb.UsageChanged -= OnGeminiUsage; Dictation.Changed -= OnDictationState; AbortDictation(); pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
+            if (disposing) { GeminiWeb.UsageChanged -= OnGeminiUsage; Dictation.Changed -= OnDictationState; StopHandsFree(); if (talkTimer != null) talkTimer.Dispose(); AbortDictation(); pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
             base.Dispose(disposing);
         }
 
@@ -341,17 +341,190 @@ namespace MinGent
             try { BeginInvoke(new Action(delegate { if (!IsDisposed) composer.UpdateMicTimer(); })); } catch { }
         }
 
+        bool handsFree, talkBarged;
+        System.Windows.Forms.Timer talkTimer;
+        DateTime talkActive = DateTime.UtcNow, talkHush = DateTime.MinValue;
+
         void ToggleReadAloud()
         {
-            settings.ReadAloud = !settings.ReadAloud;
+            if (handsFree) { StopHandsFree(); SetReadAloud(false); return; }
+            if (!settings.ReadAloud) { SetReadAloud(true); return; }
+            if (composer.MicVisible && StartHandsFree()) return;
+            SetReadAloud(false);
+        }
+
+        void SetReadAloud(bool on)
+        {
+            settings.ReadAloud = on;
             settings.Save();
-            composer.SpeakOn = settings.ReadAloud;
-            if (!settings.ReadAloud) ReadAloud.Stop();
+            composer.SpeakOn = on;
+            if (!on) ReadAloud.Stop();
+        }
+
+        bool StartHandsFree()
+        {
+            handsFree = true;
+            composer.HandsFree = true;
+            talkActive = DateTime.UtcNow;
+            if (talkTimer == null)
+            {
+                talkTimer = new System.Windows.Forms.Timer();
+                talkTimer.Interval = 100;
+                talkTimer.Tick += delegate { TalkTick(); };
+            }
+            talkTimer.Start();
+            if (dictation == null && !StartDictation(true)) { StopHandsFree(); return false; }
+            TalkTurn();
+            return true;
+        }
+
+        void StopHandsFree()
+        {
+            if (!handsFree) return;
+            handsFree = false;
+            composer.HandsFree = false;
+            composer.SendRing = -1;
+            if (talkTimer != null) talkTimer.Stop();
+            DictationSession d = dictation;
+            if (d != null)
+            {
+                d.Muted = false;
+                d.Strict = false;
+                if (!d.Stopping) d.Stop();
+            }
+            UpdateMic();
+        }
+
+        void TalkTurn()
+        {
+            if (!handsFree) return;
+            talkHush = DateTime.UtcNow.AddMilliseconds(450);
+            Cues.Play(true);
+        }
+
+        void TalkSay(string text)
+        {
+            if (handsFree && !string.IsNullOrEmpty(text)) ReadAloud.Speak(text);
+        }
+
+        void ClearComposer()
+        {
+            dictBefore = "";
+            dictAfter = "";
+            dictShown = null;
+            composer.Text = "";
+        }
+
+        void TalkTick()
+        {
+            if (!handsFree) return;
+            DictationSession d = dictation;
+            bool speakingNow = ReadAloud.Speaking;
+            if (d == null)
+            {
+                if (!speakingNow && !StartDictation(true)) StopHandsFree();
+                return;
+            }
+            d.Strict = speakingNow && d.EchoFree;
+            d.Muted = !d.EchoFree && (speakingNow || DateTime.UtcNow < talkHush);
+            if (d.Stopping) return;
+            string text = composer.Text.Trim();
+            bool said = d.Text.Trim().Length > 0;
+            int quiet = d.QuietMs;
+            if (running || speakingNow || quiet < 1000 || said) talkActive = DateTime.UtcNow;
+            if (!said || speakingNow || !d.Settled || quiet < 350 || text.Length == 0) composer.SendRing = -1;
+            else
+            {
+                int wait = Talk.Unfinished(text) ? 3200 : 1600;
+                composer.SendRing = Math.Min(1.0, (quiet - 350) / (double)(wait - 350));
+                if (quiet >= wait) { TalkSend(); return; }
+            }
+            if ((DateTime.UtcNow - talkActive).TotalMinutes >= 5)
+            {
+                StopHandsFree();
+                Notice("Hands-free switched off after 5 minutes of quiet. Click the speaker to start it again.", 0);
+            }
+        }
+
+        void TalkSend()
+        {
+            DictationSession d = dictation;
+            if (d == null) return;
+            string said = d.Take().Trim();
+            string text = composer.Text.Trim();
+            composer.SendRing = -1;
+            talkActive = DateTime.UtcNow;
+            if (said.Length == 0 || Talk.Noise(said)) { ClearComposer(); return; }
+            if (Talk.Off(said)) { ClearComposer(); StopHandsFree(); Cues.Play(false); return; }
+            if (Talk.Stop(said)) { ClearComposer(); if (running) Stop(); else ReadAloud.Stop(); return; }
+            ChatItem perm = running ? chat.PendingPermission() : null;
+            if (perm != null)
+            {
+                ClearComposer();
+                if (perm.Ask != null && perm.Ask.High) { TalkSay("This one needs a click on the screen."); return; }
+                int choice = Talk.Decision(said);
+                if (choice < 0) { TalkSay("Say yes or no."); return; }
+                if (choice == 2 && (perm.Ask == null || !perm.Ask.AllowRemember)) choice = 1;
+                chat.Resolve(perm, choice == 2 ? PermissionDecision.AllowAlways : choice == 1 ? PermissionDecision.Allow : PermissionDecision.Deny);
+                Cues.Play(false);
+                return;
+            }
+            ChatItem pq = chat.PendingQuestion();
+            if (pq != null && pq.Question != null && pq.Question.Options.Count > 0 && !pq.Question.Wait)
+            {
+                int c = Talk.Choice(said, pq.Question.Options.Count);
+                if (c >= 0) text = (c + 1).ToString(CultureInfo.InvariantCulture);
+            }
+            dictBefore = "";
+            dictAfter = "";
+            dictShown = null;
+            composer.Text = text;
+            Send();
+            Cues.Play(false);
+        }
+
+        void BargeIn()
+        {
+            DictationSession d = dictation;
+            if (!handsFree || d == null || !d.EchoFree || !ReadAloud.Speaking) return;
+            talkBarged = true;
+            ReadAloud.Stop();
+        }
+
+        static string PermissionWords(PermissionAsk a)
+        {
+            StringBuilder sb = new StringBuilder("MinGent needs your OK: ");
+            sb.Append(a.Title.TrimEnd('.')).Append(". ");
+            if (!string.IsNullOrEmpty(a.Reason)) sb.Append(a.Reason.Trim()).Append(' ');
+            sb.Append(a.High ? "This one needs a click on the screen." : "Say yes or no.");
+            return sb.ToString();
+        }
+
+        static string QuestionWords(UserQuestion q)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append(q.Title.Trim());
+            if (!string.IsNullOrEmpty(q.Detail)) sb.Append("\n\n").Append(q.Detail.Trim());
+            if (q.Options.Count > 0 && !q.Wait)
+            {
+                sb.Append("\n\n");
+                for (int i = 0; i < q.Options.Count; i++) sb.Append(i + 1).Append(". ").Append(q.Options[i].Trim()).Append('\n');
+                sb.Append("\nSay a number, or answer in your own words.");
+            }
+            return sb.ToString();
         }
 
         void OnSpeechState()
         {
-            OnUiThread(delegate { composer.Speaking = ReadAloud.Speaking; });
+            OnUiThread(delegate
+            {
+                composer.Speaking = ReadAloud.Speaking;
+                if (handsFree && !ReadAloud.Speaking && !running)
+                {
+                    if (!talkBarged) TalkTurn();
+                    talkBarged = false;
+                }
+            });
         }
 
         void OnSpeechProblem(string msg)
@@ -377,13 +550,19 @@ namespace MinGent
             ReadAloud.Stop();
             if (dictation != null)
             {
-                if (!dictation.Stopping) dictation.Stop();
+                if (handsFree) StopHandsFree();
+                if (dictation != null && !dictation.Stopping) dictation.Stop();
                 UpdateMic();
                 return;
             }
+            StartDictation(false);
+        }
+
+        bool StartDictation(bool talk)
+        {
             string err;
             DictationSession d = Dictation.Begin(out err);
-            if (d == null) { Notice(err, 1); return; }
+            if (d == null) { Notice(err, 1); return false; }
             CueTextBox box = composer.Box;
             string t = box.Text;
             int at = Math.Max(0, Math.Min(t.Length, box.SelectionStart));
@@ -395,17 +574,20 @@ namespace MinGent
             d.TextChanged += delegate (string text) { OnUiThread(delegate { if (dictation == d) ShowDictated(text); }); };
             d.Ended += delegate (string error) { OnUiThread(delegate { if (dictation == d) EndDictation(error); }); };
             d.Changed += delegate { OnUiThread(delegate { if (dictation == d) UpdateMic(); }); };
+            d.SpeechStarted += delegate { OnUiThread(delegate { if (dictation == d) BargeIn(); }); };
+            d.WantEchoFree = talk;
             dictation = d;
             err = d.Start();
             if (err != null)
             {
                 dictation = null;
                 Notice(err, 1);
-                return;
+                return false;
             }
             composer.Dictating = true;
             box.ReadOnly = true;
             UpdateMic();
+            return true;
         }
 
         void OnUiThread(Action a)
@@ -442,6 +624,7 @@ namespace MinGent
             composer.Box.ReadOnly = false;
             UpdateMic();
             if (error != null) Notice(error, 1);
+            if (error != null && handsFree) StopHandsFree();
             composer.FocusInput();
             if (dictSend) { dictSend = false; Send(); }
         }
@@ -1856,9 +2039,23 @@ namespace MinGent
                     if (img != null) { ImagePreview.Show(FindForm(), th, img, Path.GetFileName(full)); return; }
                 }
                 if (DocExport.CanWrite(full) || (!Attachments.NotText(full) && !Binary(full))) { host.OpenLink(full + line); return; }
+                if (OpenInDefaultApp(full)) return;
                 System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + full + "\"");
             }
             catch (Exception) { }
+        }
+
+        static bool OpenInDefaultApp(string path)
+        {
+            if (!Attachments.Plays(path)) return false;
+            try
+            {
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(path);
+                psi.UseShellExecute = true;
+                using (System.Diagnostics.Process.Start(psi)) { }
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         void OpenAttachment(ChatItem item, Attachment a)
@@ -1881,7 +2078,7 @@ namespace MinGent
             {
                 if (a.Folder) System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "\"" + a.Path + "\"");
                 else if (DocExport.CanWrite(a.Path) || Attachments.Opens(a)) host.OpenLink(a.Path);
-                else System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + a.Path + "\"");
+                else if (!OpenInDefaultApp(a.Path)) System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + a.Path + "\"");
             }
             catch (Exception) { }
         }
@@ -1912,7 +2109,14 @@ namespace MinGent
         void Send()
         {
             ReadAloud.Stop();
-            if (dictation != null)
+            if (handsFree && dictation != null)
+            {
+                dictation.Take();
+                dictBefore = "";
+                dictAfter = "";
+                dictShown = null;
+            }
+            else if (dictation != null)
             {
                 dictSend = true;
                 if (!dictation.Stopping) dictation.Stop();
@@ -2429,6 +2633,11 @@ namespace MinGent
             KeepAnAnswer();
             Promote(true);
             if (error == null) SpeakAnswer();
+            if (handsFree)
+            {
+                if (error != null && error != "stopped") TalkSay("That stopped with an error. The details are in the chat.");
+                else if (!ReadAloud.Speaking) TalkTurn();
+            }
             UpdateModelChip();
             ChatItem pending = chat.PendingPermission();
             if (pending != null) chat.Resolve(pending, PermissionDecision.Deny);
@@ -3082,6 +3291,7 @@ namespace MinGent
             chat.Add(it);
             chat.ScrollToEnd();
             composer.Prompt = q.Wait ? "Type a message for the agent, or press Done when you're through" : "Answer the question above";
+            TalkSay(QuestionWords(q));
             if (curActivity != null) chat.InvalidateItem(curActivity);
             host.RevealAssistant();
             Attention(FindForm());
@@ -3185,6 +3395,7 @@ namespace MinGent
             it.Decide = decide;
             chat.Add(it);
             chat.ScrollToEnd();
+            TalkSay(PermissionWords(a));
             if (curActivity != null) chat.InvalidateItem(curActivity);
             host.RevealAssistant();
             Attention(FindForm());
@@ -4675,7 +4886,7 @@ namespace MinGent
             session.Perms.SetAutoAllows(settings.AutoAllowList);
             composer.Level = level;
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
-            if (!composer.MicVisible) AbortDictation();
+            if (!composer.MicVisible) { StopHandsFree(); AbortDictation(); }
             ReadAloud.Configure(settings);
             composer.SpeakOn = settings.ReadAloud;
             composer.UpdateMicTimer();
@@ -4686,6 +4897,7 @@ namespace MinGent
 
         public void Shutdown()
         {
+            StopHandsFree();
             AbortDictation();
             scheduleTimer.Stop();
             if (running && cancel != null) cancel.Cancel();
@@ -5127,7 +5339,37 @@ namespace MinGent
             set { if (speaking == value) return; speaking = value; Invalidate(); }
         }
 
-        string SpeakTipText { get { return speaking ? "Stop reading aloud" : speakOn ? "Reading replies aloud: on" : "Read replies aloud"; } }
+        bool handsFree;
+        double sendRing = -1;
+
+        public bool HandsFree
+        {
+            get { return handsFree; }
+            set { if (handsFree == value) return; handsFree = value; if (hoverSpeak) tip.SetToolTip(this, SpeakTipText); UpdateMicTimer(); Invalidate(); }
+        }
+
+        public double SendRing
+        {
+            get { return sendRing; }
+            set
+            {
+                double v = value < 0 ? -1 : Math.Min(1, value);
+                if (Math.Abs(v - sendRing) < 0.01) return;
+                sendRing = v;
+                Invalidate(Rectangle.Inflate(SendRect, UI.S(3), UI.S(3)));
+            }
+        }
+
+        string SpeakTipText
+        {
+            get
+            {
+                if (handsFree) return speaking ? "Stop reading. Hands-free keeps listening" : "Hands-free is on: talk, and it sends when you stop. Click to turn it off";
+                if (speaking) return "Stop reading aloud";
+                if (speakOn) return micVisible ? "Reading replies aloud. Click again for hands-free" : "Reading replies aloud: on";
+                return "Read replies aloud";
+            }
+        }
         int micState;
         readonly System.Windows.Forms.Timer micTimer = new System.Windows.Forms.Timer();
         public Func<double> MicLevel, MicProgress;
@@ -5154,13 +5396,14 @@ namespace MinGent
 
         public void UpdateMicTimer()
         {
-            bool on = micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0));
+            bool on = handsFree || (micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0)));
             if (on && !micTimer.Enabled) micTimer.Start();
             else if (!on && micTimer.Enabled) micTimer.Stop();
             double target = micState == 1 && MicLevel != null ? Math.Max(0, Math.Min(1, MicLevel())) : 0;
             micShown += (target - micShown) * (target > micShown ? 0.55 : 0.2);
             if (micShown < 0.01) micShown = 0;
             if (micVisible) Invalidate(Rectangle.Inflate(MicRect, UI.S(2), UI.S(2)));
+            if (handsFree) Invalidate(Rectangle.Inflate(SpeakRect, UI.S(2), UI.S(2)));
         }
 
         Rectangle MicRect { get { if (!micVisible) return Rectangle.Empty; Rectangle sr = SendRect; return new Rectangle(sr.Left - UI.S(4) - sr.Width, sr.Y, sr.Width, sr.Height); } }
@@ -5770,6 +6013,16 @@ namespace MinGent
             Color fill = stopMode ? th.Fore : can ? th.Accent : th.ButtonHover;
             if (hoverSend && can) fill = Theme.Blend(fill, th.Dark ? Color.White : Color.Black, 0.12);
             Glyphs.FillRound(g, fill, sr, sr.Height / 2);
+            if (sendRing >= 0)
+            {
+                SmoothingMode rsm = g.SmoothingMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float pw = Math.Max(1.6f, 2f * UI.Scale);
+                RectangleF arc = RectangleF.Inflate(sr, pw * 0.5f + UI.S(1), pw * 0.5f + UI.S(1));
+                using (Pen tp = new Pen(Theme.Blend(th.Accent, th.InputBack, 0.65), pw)) g.DrawEllipse(tp, arc);
+                using (Pen pen = new Pen(th.Fore, pw)) { pen.StartCap = pen.EndCap = LineCap.Round; g.DrawArc(pen, arc, -90f, (float)Math.Max(4, 360 * sendRing)); }
+                g.SmoothingMode = rsm;
+            }
             Color fg = stopMode ? th.Back : can ? (th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White) : th.ChromeDim;
             Glyphs.Draw(stopMode ? "stop" : "send", g, sr, fg);
         }
@@ -5777,6 +6030,36 @@ namespace MinGent
         void PaintSpeak(Graphics g)
         {
             Rectangle r = SpeakRect;
+            if (handsFree)
+            {
+                SmoothingMode hsm = g.SmoothingMode;
+                float room = UI.S(4);
+                RectangleF core = new RectangleF(r.X + room, r.Y + room, r.Width - room * 2, r.Height - room * 2);
+                Color on = hoverSpeak ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.12) : th.Accent;
+                Color ink = th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                if (running && !speaking)
+                {
+                    using (SolidBrush b = new SolidBrush(Theme.Blend(th.Accent, th.InputBack, 0.72))) g.FillEllipse(b, core);
+                    g.SmoothingMode = hsm;
+                    Glyphs.Draw("talk", g, r, th.Accent);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    float pw = Math.Max(1.6f, 2f * UI.Scale);
+                    RectangleF arc = new RectangleF(r.X + pw, r.Y + pw, r.Width - pw * 2, r.Height - pw * 2);
+                    using (Pen pen = new Pen(th.Accent, pw)) { pen.StartCap = pen.EndCap = LineCap.Round; g.DrawArc(pen, arc, (Environment.TickCount / 3) % 360, 90); }
+                    g.SmoothingMode = hsm;
+                    return;
+                }
+                if (!speaking)
+                {
+                    float pulse = (float)(micShown * room);
+                    if (pulse > 0.05f) using (SolidBrush b = new SolidBrush(Theme.Blend(th.Accent, th.InputBack, 0.6))) g.FillEllipse(b, RectangleF.Inflate(core, pulse, pulse));
+                }
+                using (SolidBrush b = new SolidBrush(on)) g.FillEllipse(b, core);
+                g.SmoothingMode = hsm;
+                Glyphs.Draw("talk", g, r, ink);
+                return;
+            }
             if (speaking)
             {
                 SmoothingMode sm = g.SmoothingMode;
