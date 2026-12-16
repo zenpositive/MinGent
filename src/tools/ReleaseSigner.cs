@@ -42,9 +42,9 @@ static class ReleaseSigner
             Console.Error.WriteLine("Failed: " + ex.Message);
             return 1;
         }
-        Console.WriteLine("MinGent release signer");
+        Console.WriteLine("Mingent release signer");
         Console.WriteLine();
-        Console.WriteLine("MinGent installs an update once two of the keys its own version pins have signed it.");
+        Console.WriteLine("Mingent installs an update once two of the keys its own version pins have signed it.");
         Console.WriteLine();
         Console.WriteLine("  key tpm <name> [file]      Make a key inside this PC's TPM. Signing with it needs no PIN.");
         Console.WriteLine("  key security-key [file]    Register a security key such as a YubiKey. Windows asks you to touch it.");
@@ -112,7 +112,7 @@ static class ReleaseSigner
         Console.WriteLine("Windows asks you to insert your security key and touch it. Use the key you will sign releases with.");
         string clientData = "{\"type\":\"webauthn.create\",\"challenge\":\"" + ReleaseKey.Base64Url(Random(32)) + "\",\"origin\":\"" + ReleaseKey.FidoRp + "\"}";
         byte[] auth, credentialId;
-        WebAuthn.MakeCredential(ReleaseKey.FidoRp, "MinGent releases", Random(16), "MinGent release signing", clientData, out auth, out credentialId);
+        WebAuthn.MakeCredential(ReleaseKey.FidoRp, "Mingent releases", Random(16), "Mingent release signing", clientData, out auth, out credentialId);
         string err;
         string key = ReleaseKey.FidoKeyFrom(auth, out err);
         if (key == null) { Console.Error.WriteLine("Failed: " + err + "."); return 1; }
@@ -120,7 +120,7 @@ static class ReleaseSigner
         ReleaseKey.ParseFido(key, out id, out point);
         if (credentialId.Length > 0 && Convert.ToBase64String(credentialId) != Convert.ToBase64String(id)) { Console.Error.WriteLine("Failed: Windows and the security key name different credentials."); return 1; }
         Console.WriteLine("Touch it once more, to check that it signs.");
-        string body = "MinGent security key check " + Guid.NewGuid().ToString("N");
+        string body = "Mingent security key check " + Guid.NewGuid().ToString("N");
         string used;
         ReleaseSignature s = SignFido(new List<string>(new string[] { key }), body, out used);
         if (!ReleaseKey.Verify(key, body, s.Authenticator, s.Signature)) { Console.Error.WriteLine("Failed: the security key's test signature did not check out."); return 1; }
@@ -203,7 +203,7 @@ static class ReleaseSigner
 
     public static byte[] Open(string text, string pass)
     {
-        if (!text.Replace("\r\n", "\n").StartsWith(RecoveryHead + "\n", StringComparison.Ordinal)) throw new InvalidDataException("this is not a MinGent recovery key file");
+        if (!text.Replace("\r\n", "\n").StartsWith(RecoveryHead + "\n", StringComparison.Ordinal)) throw new InvalidDataException("this is not a Mingent recovery key file");
         byte[] salt = Convert.FromBase64String(Field(text, "salt")), iv = Convert.FromBase64String(Field(text, "iv"));
         byte[] enc = Convert.FromBase64String(Field(text, "data")), mac = Convert.FromBase64String(Field(text, "mac"));
         byte[] keys = Derive(pass, salt);
@@ -328,7 +328,7 @@ static class ReleaseSigner
         Match m = ReleaseVersion.ZipName.Match(r.Name);
         if (!m.Success) { Console.Error.WriteLine("The zip must be named like MinGent-1.0.6-beta.zip."); return null; }
         string program = BuiltProgram(zip);
-        if (program != null) { Console.Error.WriteLine("The zip holds " + program + ". A release is source only; MinGent builds the program itself."); return null; }
+        if (program != null) { Console.Error.WriteLine("The zip holds " + program + ". A release is source only; Mingent builds the program itself."); return null; }
         r.Version = m.Groups[1].Value;
         string keysText = ZipText(zip, "src/ReleaseKeys.cs"), programText = ZipText(zip, "src/Program.cs");
         if (keysText == null || programText == null) { Console.Error.WriteLine("The zip has no src/ReleaseKeys.cs or src/Program.cs."); return null; }
@@ -485,15 +485,15 @@ static class ReleaseSigner
         if (trusted.Count == 1)
         {
             if (by.Count == 0) { Console.Error.WriteLine("NOT VALID: that key did not sign " + fi.Name + "."); return 1; }
-            Console.WriteLine("That key signed " + fi.Name + ". MinGent installs it once two of the keys it pins have signed.");
+            Console.WriteLine("That key signed " + fi.Name + ". Mingent installs it once two of the keys it pins have signed.");
             return 0;
         }
         if (by.Count < ReleaseKey.Needed)
         {
-            Console.Error.WriteLine("NOT VALID: " + by.Count + " of those " + trusted.Count + " keys signed " + fi.Name + (names.Count > 0 ? " (" + string.Join(", ", names.ToArray()) + ")" : "") + ", and MinGent needs " + ReleaseKey.Needed + ".");
+            Console.Error.WriteLine("NOT VALID: " + by.Count + " of those " + trusted.Count + " keys signed " + fi.Name + (names.Count > 0 ? " (" + string.Join(", ", names.ToArray()) + ")" : "") + ", and Mingent needs " + ReleaseKey.Needed + ".");
             return 1;
         }
-        Console.WriteLine("Valid: " + fi.Name + " is MinGent " + ReleaseVersion.Display(note.Version) + ", signed with " + by.Count + " of those " + trusted.Count + " keys: " + string.Join(", ", names.ToArray()) + ".");
+        Console.WriteLine("Valid: " + fi.Name + " is Mingent " + ReleaseVersion.Display(note.Version) + ", signed with " + by.Count + " of those " + trusted.Count + " keys: " + string.Join(", ", names.ToArray()) + ".");
         Console.WriteLine("It pins " + note.Keys.Count + " keys for the releases after it.");
         return 0;
     }
@@ -514,7 +514,7 @@ static class ReleaseSigner
                       "{\"name\":\"" + Path.GetFileName(sig) + "\",\"size\":" + new FileInfo(sig).Length.ToString(CultureInfo.InvariantCulture) + ",\"browser_download_url\":\"" + Path.GetFileName(sig) + "\"}]}]";
         File.WriteAllText(Path.Combine(folder, "releases.json"), json, new UTF8Encoding(false));
         Console.WriteLine("Practice folder ready: " + folder);
-        Console.WriteLine("Start the older MinGent with MINGENT_UPDATE_SOURCE set to that folder, then use Settings > General > Check for updates.");
+        Console.WriteLine("Start the older Mingent with MINGENT_UPDATE_SOURCE set to that folder, then use Settings > General > Check for updates.");
         return 0;
     }
 }
