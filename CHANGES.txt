@@ -1,6 +1,14 @@
 Mingent - what changed
 ======================
 
+Version 1.20.0
+- The sidebar has no top row of its own: the button that hides it sits next
+  to New chat.
+- The window and taskbar icon is drawn the same way as the robot in the
+  chat, in the colours of the current theme, so its outline and antenna stay
+  visible on a dark title bar or taskbar.
+- The build window and the licence spell the name Mingent.
+
 Version 1.19.0
 - Fixed: Mingent 1.17.0 and 1.18.0 could not install updates. The check
   for the new version's release key file expected a changed spelling, so it

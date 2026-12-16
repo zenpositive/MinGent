@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title MinGent - build
+title Mingent - build
 cd /d "%~dp0"
 
 set "QUIET="
@@ -8,7 +8,7 @@ if /i "%~1"=="/quiet" set "QUIET=1"
 
 echo.
 echo  ==============================================================
-echo    MinGent builder
+echo    Mingent builder
 echo    Compiles the source code in the "src" folder into MinGent.exe
 echo    using the C# compiler that is already part of Windows
 echo    (.NET Framework 4). Nothing is downloaded or installed.
@@ -43,10 +43,10 @@ if not exist "MinGent.exe" goto :notrunning
 :checkrunning
 2>nul (>>"MinGent.exe" echo off) && goto :notrunning
 if defined QUIET (
-    echo  [X] MinGent is running from this folder. Close it and build again.
+    echo  [X] Mingent is running from this folder. Close it and build again.
     goto :failed
 )
-echo  [!] MinGent is running from this folder. Close it, then press any key to continue...
+echo  [!] Mingent is running from this folder. Close it, then press any key to continue...
 pause >nul
 goto :checkrunning
 
@@ -84,7 +84,7 @@ echo    README.txt explains how to pick a model and get started.
 echo  ==============================================================
 echo.
 if defined QUIET goto :end
-"%SYS%\choice.exe" /C YN /N /M "  Start MinGent now? [Y/N] "
+"%SYS%\choice.exe" /C YN /N /M "  Start Mingent now? [Y/N] "
 if errorlevel 2 goto :end
 start "" "%~dp0MinGent.exe"
 goto :end
