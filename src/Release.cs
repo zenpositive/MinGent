@@ -228,7 +228,7 @@ namespace MinGent
 
         public static string FidoKeyFrom(byte[] auth, out string error)
         {
-            error = "the security key sent a new key MinGent can't read";
+            error = "the security key sent a new key Mingent can't read";
             if (auth == null || auth.Length < 55) return null;
             byte[] rp = Sha256(Encoding.UTF8.GetBytes(FidoRp));
             for (int i = 0; i < 32; i++) if (auth[i] != rp[i]) { error = "the security key answered for another site"; return null; }
@@ -269,7 +269,7 @@ namespace MinGent
                 }
                 else return null;
             }
-            if (kty != 2 || alg != -7 || crv != 1 || x == null || y == null || x.Length != 32 || y.Length != 32) { error = "the security key made a kind of key MinGent doesn't use"; return null; }
+            if (kty != 2 || alg != -7 || crv != 1 || x == null || y == null || x.Length != 32 || y.Length != 32) { error = "the security key made a kind of key Mingent doesn't use"; return null; }
             error = null;
             return FormatFido(id, x, y);
         }
@@ -292,7 +292,7 @@ namespace MinGent
 
         public static string KeysSource(IEnumerable<string> keys)
         {
-            StringBuilder sb = new StringBuilder("namespace MinGent\n{\n    static class ReleaseKeys\n    {\n        public static readonly string[] Pinned =\n        {\n");
+            StringBuilder sb = new StringBuilder("namespace Mingent\n{\n    static class ReleaseKeys\n    {\n        public static readonly string[] Pinned =\n        {\n");
             foreach (string k in keys) sb.Append("            \"").Append(k).Append("\",\n");
             sb.Append("        };\n    }\n}\n");
             return sb.ToString();
@@ -303,11 +303,11 @@ namespace MinGent
             string text = (source ?? "").Replace("\r\n", "\n");
             if (text.Length > 0 && text[0] == '\ufeff') text = text.Substring(1);
             List<string> found = InText(text), material = new List<string>();
-            if (text.Trim() != KeysSource(found).Trim()) return "the new version's release key file isn't in the form MinGent expects";
+            if (text.Trim() != KeysSource(found).Trim()) return "the new version's release key file isn't in the form Mingent expects";
             foreach (string k in found)
             {
                 string m = Material(k);
-                if (m == null) return "the new version pins a release key MinGent can't use";
+                if (m == null) return "the new version pins a release key Mingent can't use";
                 if (material.Contains(m)) return "the new version pins the same key twice";
                 material.Add(m);
                 keys.Add(k);
@@ -376,7 +376,7 @@ namespace MinGent
             error = null;
             string t = (text ?? "").Replace("\r\n", "\n");
             if (t.Length > 0 && t[0] == '\ufeff') t = t.Substring(1);
-            if (!t.StartsWith(Head + "\n", StringComparison.Ordinal)) { error = "it is not a MinGent release signature"; return null; }
+            if (!t.StartsWith(Head + "\n", StringComparison.Ordinal)) { error = "it is not a Mingent release signature"; return null; }
             string[] parts = t.TrimEnd('\n', ' ', '\t').Split(new string[] { "\n\n" }, StringSplitOptions.None);
             ReleaseNote n = new ReleaseNote();
             n.Body = parts[0] + "\n";
@@ -386,7 +386,7 @@ namespace MinGent
             {
                 string line = lines[i];
                 int c = line.IndexOf(": ", StringComparison.Ordinal);
-                if (c <= 0) { error = "it has a line MinGent can't read"; return null; }
+                if (c <= 0) { error = "it has a line Mingent can't read"; return null; }
                 string k = line.Substring(0, c), v = line.Substring(c + 2).Trim();
                 if (!seen.Add(k)) { error = "it gives " + k + " twice"; return null; }
                 switch (k)
@@ -433,7 +433,7 @@ namespace MinGent
             {
                 if (line.Trim().Length == 0) continue;
                 int c = line.IndexOf(": ", StringComparison.Ordinal);
-                if (c <= 0) { error = "it has a line MinGent can't read"; return null; }
+                if (c <= 0) { error = "it has a line Mingent can't read"; return null; }
                 string k = line.Substring(0, c), v = line.Substring(c + 2).Trim();
                 if (!seen.Add(k)) { error = "a signature gives " + k + " twice"; return null; }
                 try

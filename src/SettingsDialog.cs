@@ -179,7 +179,7 @@ namespace MinGent
         string ThemeChoice { get { return themeBox.SelectedIndex == 1 ? "light" : themeBox.SelectedIndex == 2 ? "dark" : "system"; } }
         string AccentChoice { get { return accentBox.SelectedIndex == 1 ? "windows" : "green"; } }
 
-        public const string ResetPrompt = "Reset every setting to its default?\n\nEverything on these pages goes back to how MinGent comes. Your chats, memory, API keys, instructions, models and offline mode stay.";
+        public const string ResetPrompt = "Reset every setting to its default?\n\nEverything on these pages goes back to how Mingent comes. Your chats, memory, API keys, instructions, models and offline mode stay.";
         SwitchRow offline, netLog, errorLog, lmUnload, engineUpdates, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, consoleFree, otherApps, restrictedApps;
         readonly Dictionary<string, SwitchRow> autoAsk = new Dictionary<string, SwitchRow>();
         readonly List<string> pageTitles = new List<string>();
@@ -404,7 +404,7 @@ namespace MinGent
             Card c = NewCard(p);
             themeBox = new Segmented(Th, new string[] { "System", "Light", "Dark" }, s.ThemeName == "light" ? 1 : s.ThemeName == "dark" ? 2 : 0);
             Row(c, "Theme", "System follows the light or dark setting in Windows.", themeBox, themeBox.PreferredWidth);
-            accentBox = new Segmented(Th, new string[] { "MinGent green", "Windows" }, s.AccentName == "windows" ? 1 : 0);
+            accentBox = new Segmented(Th, new string[] { "Mingent green", "Windows" }, s.AccentName == "windows" ? 1 : 0);
             Row(c, "Accent color", "Windows uses the accent color you picked in Windows Settings.", accentBox, accentBox.PreferredWidth);
             themeBox.SelectedIndexChanged += delegate { if (PreviewLook != null) PreviewLook(ThemeChoice, AccentChoice); };
             accentBox.SelectedIndexChanged += delegate { if (PreviewLook != null) PreviewLook(ThemeChoice, AccentChoice); };
@@ -425,11 +425,11 @@ namespace MinGent
                 reg.Text = now ? "Remove" : "Add";
                 defaults.Enabled = now;
                 if (err != null) Alert.Show(this, Th, "Windows did not accept the change.\n\n" + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                else if (now && !was) Alert.Show(this, Th, "MinGent is now in the Open with menu for text and code files: right-click a file and choose Open with.\n\nTo open them with a double-click, use Open Windows Settings below.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else if (now && !was) Alert.Show(this, Th, "Mingent is now in the Open with menu for text and code files: right-click a file and choose Open with.\n\nTo open them with a double-click, use Open Windows Settings below.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             defaults.Click += delegate { FileTypes.OpenDefaultApps(); };
-            Row(c, "Show MinGent in Open with", "For text and code files such as .txt, .md, .json, .log and .py. They open in Notes.", reg, reg.Width);
-            Row(c, "Open files with a double-click", "In Windows Settings, pick MinGent for the file types you want. Apps can't do this for you.", defaults, defaults.Width);
+            Row(c, "Show Mingent in Open with", "For text and code files such as .txt, .md, .json, .log and .py. They open in Notes.", reg, reg.Width);
+            Row(c, "Open files with a double-click", "In Windows Settings, pick Mingent for the file types you want. Apps can't do this for you.", defaults, defaults.Width);
             Place(p, c);
 
             keysHeading = Section(p, "Keyboard shortcuts", null);
@@ -445,8 +445,8 @@ namespace MinGent
             c.Add(new KeysRow(Th, "Settings", "Ctrl ,"));
             quickKey = MakeCombo(QuickEntry.Names, QuickEntry.Index(s.QuickKey));
             bool taken = Program.Primary && QuickEntry.Clean(s.QuickKey).Length > 0 && QuickEntry.Held != QuickEntry.Clean(s.QuickKey);
-            Row(c, "Bring up MinGent from any program", taken ? "Another program, or another copy of MinGent, has this shortcut now, so it doesn't bring up this window. Choose another one, or close the other program." :
-                "Press it anywhere and MinGent comes to the front with the message box ready. It works while MinGent is running.", quickKey, quickKey.PreferredWidth);
+            Row(c, "Bring up Mingent from any program", taken ? "Another program, or another copy of Mingent, has this shortcut now, so it doesn't bring up this window. Choose another one, or close the other program." :
+                "Press it anywhere and Mingent comes to the front with the message box ready. It works while Mingent is running.", quickKey, quickKey.PreferredWidth);
             Place(p, c);
 
             Section(p, "Commands", "Type them in the message box. A list shows up as soon as you type /.");
@@ -466,8 +466,8 @@ namespace MinGent
                     Close();
                 });
             };
-            Row(c, "MinGent " + ReleaseVersion.Display(Updater.Current), "Installs a newer version from GitHub when you click, only if both of the developer's keys signed it. MinGent then restarts as the new version.", check, check.Width);
-            updateCheck = Switch(c, "Look for updates when MinGent starts", "MinGent asks GitHub for a newer signed release when it starts and twice a day while it runs, and shows Update available in the sidebar. Nothing is installed until you click it. Offline mode skips this.", s.UpdateCheck);
+            Row(c, "Mingent " + ReleaseVersion.Display(Updater.Current), "Installs a newer version from GitHub when you click, only if both of the developer's keys signed it. Mingent then restarts as the new version.", check, check.Width);
+            updateCheck = Switch(c, "Look for updates when Mingent starts", "Mingent asks GitHub for a newer signed release when it starts and twice a day while it runs, and shows Update available in the sidebar. Nothing is installed until you click it. Offline mode skips this.", s.UpdateCheck);
             Place(p, c);
 
             Section(p, "Reset", null);
@@ -480,7 +480,7 @@ namespace MinGent
                 DialogResult = DialogResult.Cancel;
                 Close();
             };
-            Row(c, "Reset settings", "Every setting goes back to how MinGent comes. Your chats, memory, API keys, instructions, models and offline mode stay.", reset, reset.Width);
+            Row(c, "Reset settings", "Every setting goes back to how Mingent comes. Your chats, memory, API keys, instructions, models and offline mode stay.", reset, reset.Width);
             Place(p, c);
             Finish(p);
         }
@@ -488,7 +488,7 @@ namespace MinGent
         void BuildModels()
         {
             ScrollHost p = AddPage("Models", "library");
-            Section(p, "Built-in engine", "Runs models on this PC with llama.cpp " + Engine.BuildVersion + ", checked against checksums built into MinGent. Set it up and download models from Models in the sidebar.");
+            Section(p, "Built-in engine", "Runs models on this PC with llama.cpp " + Engine.BuildVersion + ", checked against checksums built into Mingent. Set it up and download models from Models in the sidebar.");
             Card c = NewCard(p);
             c.Add(new FieldRow(Th, "Status", Engine.Instance.StatusText, null, 0, 0, false, null));
             int[] ctxVals = { 0, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144 };
@@ -516,10 +516,10 @@ namespace MinGent
                 else if (err != null) Alert.Show(this, Th, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
             Row(c, "Model folder", "Where downloaded models are saved. Models already in other folders stay there and keep working.", folder, UI.S(300));
-            engineUpdates = Switch(c, "Offer newer llama.cpp releases", "MinGent installs the llama.cpp release it was tested with. On: Models also offers newer releases from GitHub, checked only against GitHub's own checksums.", s.OfferEngineUpdates);
+            engineUpdates = Switch(c, "Offer newer llama.cpp releases", "Mingent installs the llama.cpp release it was tested with. On: Models also offers newer releases from GitHub, checked only against GitHub's own checksums.", s.OfferEngineUpdates);
             Place(p, c);
 
-            Section(p, "Dictation", "Click the microphone in the message box and talk. Your words show up as you speak. On this PC, the speech model runs on the processor, so your graphics card stays free. It stays loaded while MinGent is open, so the microphone starts right away, and it uses the processor only while you dictate.");
+            Section(p, "Dictation", "Click the microphone in the message box and talk. Your words show up as you speak. On this PC, the speech model runs on the processor, so your graphics card stays free. It stays loaded while Mingent is open, so the microphone starts right away, and it uses the processor only while you dictate.");
             c = NewCard(p);
             dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
             dictMode.SetNote(1, "free, works offline");
@@ -556,7 +556,7 @@ namespace MinGent
             Dictation.Changed += dictChanged;
             FormClosed += delegate { Dictation.Changed -= dictChanged; };
 
-            Section(p, "Read replies aloud", "Turn it on with the speaker button in the message box. MinGent reads the agent's final answer aloud and skips code, tables, links and file paths. Starting to dictate or sending a message stops it.");
+            Section(p, "Read replies aloud", "Turn it on with the speaker button in the message box. Mingent reads the agent's final answer aloud and skips code, tables, links and file paths. Starting to dictate or sending a message stops it.");
             c = NewCard(p);
             int smi = VoiceModels.IndexOf(s.Speech);
             speechModel = MakeCombo(VoiceModels.Names, smi);
@@ -611,13 +611,13 @@ namespace MinGent
             Place(p, c);
             c = NewCard(p);
             lmToken = MakeField(Secret.Unprotect(s.KeyLmStudio), true, false);
-            Row(c, "LM Studio API token", "MinGent finds LM Studio's server by itself. A token is only needed if you turned on authentication there.", lmToken, UI.S(240));
+            Row(c, "LM Studio API token", "Mingent finds LM Studio's server by itself. A token is only needed if you turned on authentication there.", lmToken, UI.S(240));
             int ci = Array.IndexOf(CtxValues, s.LmContext);
             lmCtx = MakeCombo(CtxNames, ci < 0 ? 0 : ci);
             lmCtx.SetNote(0, "the model's own setting");
             for (int i = 1; i < CtxValues.Length; i++) lmCtx.SetNote(i, Words(CtxValues[i]));
-            Row(c, "LM Studio context", "Used when MinGent loads a model in LM Studio for you.", lmCtx, UI.S(200));
-            lmUnload = Switch(c, "Unload other LM Studio models first", "Frees graphics memory when MinGent loads a model there.", s.LmUnloadOthers);
+            Row(c, "LM Studio context", "Used when Mingent loads a model in LM Studio for you.", lmCtx, UI.S(200));
+            lmUnload = Switch(c, "Unload other LM Studio models first", "Frees graphics memory when Mingent loads a model there.", s.LmUnloadOthers);
             Place(p, c);
             Finish(p);
         }
@@ -669,12 +669,12 @@ namespace MinGent
             Section(p, "Tools", "Each group you switch on takes room in the model's context, so with a small local model, switch off what you don't use. Files, commands and planning are always on (" + Tokens(AgentToolbox.Create(false, false, false, 32768, false, false, false, false)) + ").");
             c = NewCard(p);
             web = Switch(c, "Web search and web pages", "Search the web and read pages and YouTube videos. With the built-in browser on, you can watch the searches there. Off: the agent can still open addresses on this PC and your network. " + Cap(Tokens(new WebSearchTool())) + ".", s.AiWeb);
-            browserOn = Switch(c, "Built-in browser", "Open pages, click, type and scroll in MinGent's own browser, which keeps its own sign-ins. " + Cap(Tokens(AgentToolbox.BrowserTools(true))) + "; off by itself when the model's context is under 16K.", s.AiBrowser);
+            browserOn = Switch(c, "Built-in browser", "Open pages, click, type and scroll in Mingent's own browser, which keeps its own sign-ins. " + Cap(Tokens(AgentToolbox.BrowserTools(true))) + "; off by itself when the model's context is under 16K.", s.AiBrowser);
             captcha = Switch(c, "Let the agent try CAPTCHAs (experimental)", "The agent tries to solve CAPTCHAs in its own browser and hands them to you after five failed tries. Off: CAPTCHAs are left to you.", s.AiCaptcha);
             appsOn = Switch(c, "Programs it starts itself", "Open programs from the Start menu, start the ones it builds, and read, click, type and scroll in them. Opening a program from the Start menu, a Store app or one Windows opens for it asks first, unless Auto is set not to (Safety). " + Cap(Tokens(AgentToolbox.AppTools(true))) + "; off by itself under 24K.", s.AiApps);
             otherApps = Switch(c, "Programs you opened yourself", "The agent can ask to use a program you already have open; you decide for each one, in each chat, even in Full auto. Browsers, File Explorer, terminals and code editors are look-only, and mail and chat programs are not offered, unless \"Restricted programs\" is on. Needs \"Programs it starts itself\". " + Cap(Tokens(new AppAccessTool())) + ".", s.AiOtherApps);
             restrictedApps = Switch(c, "Restricted programs", "On: when you ask for it, the agent can also click and type in your browsers, File Explorer, terminals, code editors, mail and chat programs and Windows' own tools, after your OK for each program in each chat, even in Full auto. Password managers, money and remote-access programs, Windows' sign-in and admin prompts and the Windows Security app stay off limits either way. Needs \"Programs it starts itself\".", s.AiRestrictedApps);
-            sideBySide = Switch(c, "Put MinGent and the program side by side", "While the agent uses a program, MinGent and the program each get half the screen, until the program closes.", s.AiSideBySide);
+            sideBySide = Switch(c, "Put Mingent and the program side by side", "While the agent uses a program, Mingent and the program each get half the screen, until the program closes.", s.AiSideBySide);
             helpersOn = Switch(c, "Helper agents", "The agent hands focused tasks to helpers with a fresh context, which keeps its own context small. On a local model they run one at a time, which takes longer. " + Cap(Tokens(new DelegateTool(false))) + ".", s.AiHelpers);
             autoReview = Switch(c, "Review big changes", "When the agent changes a lot of code, a helper reviews the work before the final answer.", s.AiAutoReview);
             Place(p, c);
@@ -833,7 +833,7 @@ namespace MinGent
         void BuildScheduled()
         {
             ScrollHost p = AddPage("Scheduled", "history");
-            Section(p, "Scheduled tasks", "MinGent starts these by itself while it is open. Each run is a new chat, started when the agent is not busy and you are not in the middle of something in MinGent. A run that was missed while MinGent was closed is made up for once. A run asks for your OK like any other task, so Ask mode waits for you.");
+            Section(p, "Scheduled tasks", "Mingent starts these by itself while it is open. Each run is a new chat, started when the agent is not busy and you are not in the middle of something in Mingent. A run that was missed while Mingent was closed is made up for once. A run asks for your OK like any other task, so Ask mode waits for you.");
             Card c = NewCard(p);
             tasks = Schedule.Load();
             taskPick = MakeCombo(new string[] { "New task" }, 0);
@@ -856,7 +856,7 @@ namespace MinGent
             c.Add(new FieldRow(Th, "Time", "Such as 8:00 or 17:30.", taskTime, UI.S(100), UI.S(32), false, null));
             taskFolder = MakeCombo(new string[] { "Its own folder" }, 0);
             taskFolder.SelectedIndexChanged += delegate { PickTaskFolder(); };
-            Row(c, "Work in", "Its own folder keeps what every run makes in one place, in Scheduled tasks in MinGent's Files folder. Or choose another folder.", taskFolder, UI.S(260));
+            Row(c, "Work in", "Its own folder keeps what every run makes in one place, in Scheduled tasks in Mingent's Files folder. Or choose another folder.", taskFolder, UI.S(260));
             taskOn = Switch(c, "Switched on", "Off keeps the task but doesn't run it.", true);
             PillButton remove = new PillButton("Delete", Th, false);
             taskRemove = remove;
@@ -900,8 +900,8 @@ namespace MinGent
             autoLevel = MakeCombo(AutoLevels, lastLevel);
             autoLevel.SetBadge(LevelBalanced, "Recommended");
             autoLevel.SetNote(LevelCustom, "the switches below");
-            autoLevel.SetNote(LevelFull, "until MinGent closes");
-            Row(c, "Auto asks before", "Risky steps: installing, wide deletes, system changes, passwords, payments and sending files or code out. Most steps: also opening programs and saving downloads. Nothing: the agent asks nothing, even when a web page tries to trick it, until MinGent closes.", autoLevel, autoLevel.PreferredWidth);
+            autoLevel.SetNote(LevelFull, "until Mingent closes");
+            Row(c, "Auto asks before", "Risky steps: installing, wide deletes, system changes, passwords, payments and sending files or code out. Most steps: also opening programs and saving downloads. Nothing: the agent asks nothing, even when a web page tries to trick it, until Mingent closes.", autoLevel, autoLevel.PreferredWidth);
             guard = Switch(c, "Prompt-injection guard (recommended)", "After the agent reads anything from the web, a program's window or a file it didn't write, Auto asks again before commands that could change things or reach the internet, writing outside the work folder, sending a lot of data to an address, and everything below, even rows you switched off.", s.AiWebGuard);
             Place(p, c);
 
@@ -922,25 +922,25 @@ namespace MinGent
 
             Section(p, "Browser console", null);
             c = NewCard(p);
-            consoleFree = Switch(c, "Let the agent run any code in the console", "Off: MinGent refuses console code that clicks, types, scrolls, submits or opens pages, or hides what it calls, so those steps go through the browser tools, where you see each one. On: the console runs any code the agent writes. Asking before code runs still follows Auto, Ask and Full auto.", s.AiConsoleFree);
+            consoleFree = Switch(c, "Let the agent run any code in the console", "Off: Mingent refuses console code that clicks, types, scrolls, submits or opens pages, or hides what it calls, so those steps go through the browser tools, where you see each one. On: the console runs any code the agent writes. Asking before code runs still follows Auto, Ask and Full auto.", s.AiConsoleFree);
             consoleFree.CheckedChanged += delegate { if (consoleFree.Checked && !reverting) BeginInvoke(new Action(delegate { ConfirmConsoleFree(); })); };
             Place(p, c);
 
             Section(p, "Sandbox", null);
             c = NewCard(p);
-            sandbox = Switch(c, "Run the agent's commands in a sandbox (experimental)", "Commands can read files and use the internet, but change files only in the work folder (not its .git folder), and can't change other programs, settings or your sign-ins. A command runs outside the sandbox only when you allow it, or in Full auto. MinGent lets low-rights programs change files in the folders the agent works in, and that stays after you turn this off. Turn it off if a tool stops working." + (Sandbox.Unprotected != null ? " " + Sandbox.Unprotected + ", so with this on, commands ask first, even in Auto." : ""), s.AiSandbox);
+            sandbox = Switch(c, "Run the agent's commands in a sandbox (experimental)", "Commands can read files and use the internet, but change files only in the work folder (not its .git folder), and can't change other programs, settings or your sign-ins. A command runs outside the sandbox only when you allow it, or in Full auto. Mingent lets low-rights programs change files in the folders the agent works in, and that stays after you turn this off. Turn it off if a tool stops working." + (Sandbox.Unprotected != null ? " " + Sandbox.Unprotected + ", so with this on, commands ask first, even in Auto." : ""), s.AiSandbox);
             Place(p, c);
 
             Section(p, "Always on", "These limits apply in every mode, even in Full auto.");
             c = NewCard(p);
             c.Dividers = false;
             string[] rules = {
-                "The agent's file tools never write into Windows, Program Files or MinGent's own data, not even through links. Commands are limited by Windows permissions instead.",
+                "The agent's file tools never write into Windows, Program Files or Mingent's own data, not even through links. Commands are limited by Windows permissions instead.",
                 "Sending one of your saved API keys to a website or over the internet asks you first, and Full auto refuses it.",
                 "The agent controls only programs it started, and programs you opened only after you allow each one. It never controls mail, chat, password managers, money or remote-access programs.",
                 "Web pages and documents reach the model marked as untrusted data, with a note not to follow them.",
                 "Changes made with the agent's file tools can be undone with Undo under the reply, or Ctrl+Z in the notes tab. Changes made by commands can't.",
-                "Commands run with MinGent's rights, so start MinGent normally, not as administrator. Closing MinGent stops everything it started: commands, the built-in engine, and models it loaded in LM Studio." };
+                "Commands run with Mingent's rights, so start Mingent normally, not as administrator. Closing Mingent stops everything it started: commands, the built-in engine, and models it loaded in LM Studio." };
             foreach (string r in rules) c.Add(new BulletRow(Th, "check", r));
             Place(p, c);
             Finish(p);
@@ -1016,14 +1016,14 @@ namespace MinGent
         }
 
         public const string FullAutoWarning = "Full auto asks you nothing. The agent can install software, delete files, change settings, press buy buttons and run any command without your OK, even when a web page tries to trick it.\n\n" +
-                                              "Its file tools still never write into Windows, Program Files or MinGent's own data, and it never sends your API keys to a website. Full auto turns back into your Auto choice when MinGent closes.\n\nOnly use it for work you trust.";
+                                              "Its file tools still never write into Windows, Program Files or Mingent's own data, and it never sends your API keys to a website. Full auto turns back into your Auto choice when Mingent closes.\n\nOnly use it for work you trust.";
 
         void ConfirmConsoleOff(SwitchRow row)
         {
             if (row.Checked || IsDisposed) return;
             string text = "Let Auto run the agent's code in the browser console without asking?\n\n" +
                           "Code in a web page's console can do anything you can do on that site while you are signed in, such as reading private details, changing settings or sending things for you. " +
-                          (consoleFree.Checked ? "The agent's code can also click, type and open pages there" : "MinGent still refuses code that clicks, types, scrolls or opens pages") + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
+                          (consoleFree.Checked ? "The agent's code can also click, type and open pages there" : "Mingent still refuses code that clicks, types, scrolls or opens pages") + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
             if (Alert.Confirm(this, Th, text, Text, "Run without asking", true)) return;
             reverting = true;
             row.Checked = true;
@@ -1035,7 +1035,7 @@ namespace MinGent
             if (!consoleFree.Checked || IsDisposed) return;
             string text = "Let the agent run any code in the browser console?\n\n" +
                           "Its code can then click, type, submit forms and open pages in the built-in browser in one go, as you could from the developer tools, without the step-by-step view the other browser tools give you. " +
-                          "On a website, that code acts as you while you are signed in there. Whether MinGent asks before it runs follows Auto, Ask and Full auto.";
+                          "On a website, that code acts as you while you are signed in there. Whether Mingent asks before it runs follows Auto, Ask and Full auto.";
             if (Alert.Confirm(this, Th, text, Text, "Allow any code", true)) return;
             reverting = true;
             consoleFree.Checked = false;
@@ -1050,16 +1050,16 @@ namespace MinGent
             offline = Switch(c, "Work offline", "No cloud models, web search, web pages or downloads, and the agent won't run commands that need the internet. Local models and everything on this PC keep working. It isn't a firewall: other programs can still go online.", s.Offline);
             Place(p, c);
 
-            Section(p, "Logs", "MinGent sends nothing about you anywhere: no telemetry, no crash reports, and no update checks except when you click Check for updates or switch on newer llama.cpp releases in Models.");
+            Section(p, "Logs", "Mingent sends nothing about you anywhere: no telemetry, no crash reports, and no update checks except when you click Check for updates or switch on newer llama.cpp releases in Models.");
             c = NewCard(p);
             PillButton show = new PillButton("Show...", Th, false);
             show.Click += delegate { using (ConnectionsDialog d = new ConnectionsDialog(Th)) d.ShowDialog(this); };
-            Row(c, "Connections", "Every internet address MinGent connected to since it started, and why. The list is gone when MinGent closes.", show, show.Width);
-            netLog = Switch(c, "Keep a connection log file", "Also writes each connection to connections.log in MinGent's data folder.", s.KeepNetLog);
-            errorLog = Switch(c, "Keep an error log", "Writes what went wrong to error.log in MinGent's data folder, for a bug report.", s.KeepErrorLog);
+            Row(c, "Connections", "Every internet address Mingent connected to since it started, and why. The list is gone when Mingent closes.", show, show.Width);
+            netLog = Switch(c, "Keep a connection log file", "Also writes each connection to connections.log in Mingent's data folder.", s.KeepNetLog);
+            errorLog = Switch(c, "Keep an error log", "Writes what went wrong to error.log in Mingent's data folder, for a bug report.", s.KeepErrorLog);
             Place(p, c);
 
-            Section(p, "Your data", "MinGent keeps everything it stores in one folder. The files the agent saves for you go to your own folders, not this one.");
+            Section(p, "Your data", "Mingent keeps everything it stores in one folder. The files the agent saves for you go to your own folders, not this one.");
             c = NewCard(p);
             PillButton open = new PillButton("Open", Th, false);
             open.Click += delegate
@@ -1084,7 +1084,7 @@ namespace MinGent
                     wipe.Enabled = true;
                     if (IsDisposed || !Visible) return;
                     Alert.Show(this, Th, ok ? "The built-in browser's data was wiped. You're signed out of every site in it."
-                                            : "Most of the browser's data was wiped. A few files were still in use; MinGent wipes them the next time it starts.",
+                                            : "Most of the browser's data was wiped. A few files were still in use; Mingent wipes them the next time it starts.",
                                Text, MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                 });
                 if (!started) return;
@@ -1100,7 +1100,7 @@ namespace MinGent
             Row(c, "Data folder", Program.DataDir ?? "", open, open.Width);
             Row(c, "Saved chats", "Rename, archive or delete a chat from its \"...\" menu in the sidebar. Deleting erases it for good.", del, del.Width);
             Row(c, "Browser data", "The built-in browser's sign-ins, history, cache and site data. Wiping signs you out of every site in it.", wipe, wipe.Width);
-            Row(c, "Erase everything", "Overwrites and deletes your chats, memory, API keys, browser data, logs and notes backups, then closes MinGent and removes it from its folder. You choose whether the agent's saved files, the engine and the models go too.", erase, erase.Width);
+            Row(c, "Erase everything", "Overwrites and deletes your chats, memory, API keys, browser data, logs and notes backups, then closes Mingent and removes it from its folder. You choose whether the agent's saved files, the engine and the models go too.", erase, erase.Width);
             Place(p, c);
             Finish(p);
         }
@@ -1119,7 +1119,7 @@ namespace MinGent
             {
                 string werr;
                 string wfull = AgentPaths.Resolve(wsText, null, out werr);
-                string why = wfull == null ? (werr ?? "it is not a valid folder path") : AgentPaths.InProgram(wfull) ? "it holds MinGent itself; choose its Files folder or a folder outside it" : AgentPaths.WriteBlocked(Path.Combine(wfull, "x.txt"));
+                string why = wfull == null ? (werr ?? "it is not a valid folder path") : AgentPaths.InProgram(wfull) ? "it holds Mingent itself; choose its Files folder or a folder outside it" : AgentPaths.WriteBlocked(Path.Combine(wfull, "x.txt"));
                 if (why != null)
                 {
                     Select(2);
@@ -1152,7 +1152,7 @@ namespace MinGent
             if (pLm == null || pAnthropic == null || pOpenAi == null || pGemini == null || pOpenRouter == null || pCustom == null)
             {
                 Select(1);
-                Alert.Show(this, Th, "Windows could not encrypt your API keys, so MinGent did not save the settings. MinGent never stores a key unencrypted.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, Th, "Windows could not encrypt your API keys, so Mingent did not save the settings. Mingent never stores a key unencrypted.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             s.ThemeName = ThemeChoice;

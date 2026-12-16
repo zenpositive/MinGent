@@ -163,7 +163,7 @@ namespace MinGent
                 case Launch: return "Starting and using other programs";
                 case Delete: return "Deleting widely or outside the work folder";
                 case System: return "System changes, admin rights and hidden code";
-                case Credentials: return "Passwords, keys, the clipboard and MinGent's own data";
+                case Credentials: return "Passwords, keys, the clipboard and Mingent's own data";
                 case Publish: return "Uploading, publishing and rewriting git history";
                 case Remote: return "Changes on servers over ssh";
                 case BrowserSensitive: return "Payments, passwords and account actions";
@@ -181,7 +181,7 @@ namespace MinGent
                 case Launch: return "Opening apps, files and web pages in other programs, and controlling programs that aren't part of the work.";
                 case Delete: return "Deleting, replacing, moving or renaming files outside the work folder, emptying the work folder, throwing away git changes, links to other folders, robocopy /MIR.";
                 case System: return "Registry, services, scheduled tasks, firewall and antivirus settings, user accounts, admin rights, and commands hidden in encoded or generated text.";
-                case Credentials: return "Reading or changing key and password files and credential stores, pasting your clipboard into web pages, MinGent's settings and chats.";
+                case Credentials: return "Reading or changing key and password files and credential stores, pasting your clipboard into web pages, Mingent's settings and chats.";
                 case Publish: return "Uploading files, also with scp, rsync and cloud storage tools, publishing packages and sites, force-pushing and resetting git history.";
                 case Remote: return "Commands that may change a server the agent reached with ssh, or Linux in WSL. Commands that only look around (ls, cat, logs, status) don't ask.";
                 case BrowserSensitive: return "Buy, pay and delete-account buttons, and password or payment fields, in the browser and in programs.";
@@ -482,7 +482,7 @@ namespace MinGent
             }
             foreach (string r in protectedRoots)
                 if (IsInside(full, r))
-                    return OwnData().Exists(delegate (string d) { return IsInside(full, d); }) ? "MinGent's own settings folder is off limits" : "system folders are off limits";
+                    return OwnData().Exists(delegate (string d) { return IsInside(full, d); }) ? "Mingent's own settings folder is off limits" : "system folders are off limits";
             if (full.Length <= 3) return "a whole drive is off limits";
             string name = System.IO.Path.GetFileName(full).ToLowerInvariant();
             if (name == "microsoft.powershell_profile.ps1" || name == "profile.ps1" || name == "microsoft.vscode_profile.ps1") return "shell profiles run on every start, so they are off limits";
@@ -515,7 +515,7 @@ namespace MinGent
                 l.Add(System.IO.Path.Combine(roaming, "1Password"));
                 sensitiveRoots = l;
             }
-            foreach (string r in OwnData()) if (IsInside(full, r)) return "it is MinGent's own data: chats, memory, settings with saved API keys, and the browser's sign-ins";
+            foreach (string r in OwnData()) if (IsInside(full, r)) return "it is Mingent's own data: chats, memory, settings with saved API keys, and the browser's sign-ins";
             foreach (string r in sensitiveRoots) if (IsInside(full, r)) return "it holds passwords, keys or other credentials";
             string name = System.IO.Path.GetFileName(full).ToLowerInvariant();
             string ext = System.IO.Path.GetExtension(full).ToLowerInvariant();
@@ -993,12 +993,12 @@ namespace MinGent
                 PermissionAsk k = new PermissionAsk();
                 k.Kind = "write";
                 Guard(k, PermissionCategory.Credentials);
-                k.Title = what + " in MinGent's own folder";
+                k.Title = what + " in Mingent's own folder";
                 k.Detail = linked ? full + " (really " + real + ")" : full;
                 k.High = true;
                 k.Key = "write:" + full;
-                k.Reason = "MinGent runs from " + Program.AppDir + ", so a change here can change MinGent itself. Its Files folder is where work goes.";
-                if (!Approve(k)) return "The user did not allow changing " + full + " (it is part of MinGent itself). Do not try another way; ask the user if you need it.";
+                k.Reason = "Mingent runs from " + Program.AppDir + ", so a change here can change Mingent itself. Its Files folder is where work goes.";
+                if (!Approve(k)) return "The user did not allow changing " + full + " (it is part of Mingent itself). Do not try another way; ask the user if you need it.";
                 return null;
             }
             string dir = Directory.Exists(full) ? full : System.IO.Path.GetDirectoryName(full);
@@ -1118,7 +1118,7 @@ namespace MinGent
         {
             if (a != null && (a.ContainsKey(xKey) || a.ContainsKey(yKey))) return "";
             if (ctx != null && ctx.Session != null) ctx.Session.NumbersAsText = true;
-            return " If you did send " + xKey + " and " + yKey + ", they were lost before reaching MinGent (some model servers drop number arguments). From now on MinGent's tools take numbers as text: send them again like \"" + xKey + "\": \"412\", \"" + yKey + "\": \"230\".";
+            return " If you did send " + xKey + " and " + yKey + ", they were lost before reaching Mingent (some model servers drop number arguments). From now on Mingent's tools take numbers as text: send them again like \"" + xKey + "\": \"412\", \"" + yKey + "\": \"230\".";
         }
 
         public static List<ToolSpec> NumbersAsText(List<ToolSpec> specs)
@@ -1625,7 +1625,7 @@ namespace MinGent
         public const string CutNote = "(interrupted: the user sent a new message)";
         const string NotRunCut = "Not run: the user sent a new message first.";
         const string NotAnsweredCut = "Not run: the user sent a new message instead of answering.";
-        const string CutTool = "The user sent a new message while this was running, and MinGent stopped the step there. If the tool was still working, it may have done only part of its work: check what it did before you rely on it.";
+        const string CutTool = "The user sent a new message while this was running, and Mingent stopped the step there. If the tool was still working, it may have done only part of its work: check what it did before you rely on it.";
 
         CancelToken stepCt, stepRun;
         Action stepLink;
@@ -1741,7 +1741,7 @@ namespace MinGent
                 }
                 else
                 {
-                    string text = (o.Text ?? "").Replace(InboxIntro, "\n\n(MinGent)" + InboxIntro.Substring(11));
+                    string text = (o.Text ?? "").Replace(InboxIntro, "\n\n(Mingent)" + InboxIntro.Substring(11));
                     text = o.Untrusted ? WrapUntrusted("delegate", text) : Defang(text);
                     text = WithNotes(text, o.Note);
                     note = "[MinGent] The " + j.Who + BackgroundDone + (j.Label.Length > 0 ? " (" + j.Label + ")" : "") + ":\n" + text;
@@ -1871,7 +1871,7 @@ namespace MinGent
                 {
                     DropJobs(reviews, "stopped because you asked");
                     Msg tail = History[History.Count - 1];
-                    tail.Text = (tail.Text ?? "") + "\n\n[MinGent] The user asked to stop the review, so MinGent stopped the reviewer. Don't start another review unless the user asks; answer the user without it.";
+                    tail.Text = (tail.Text ?? "") + "\n\n[MinGent] The user asked to stop the review, so Mingent stopped the reviewer. Don't start another review unless the user asks; answer the user without it.";
                 }
             }
             return true;
@@ -1971,7 +1971,7 @@ namespace MinGent
             foreach (HelperJob j in left)
             {
                 if (sb.Length > 0) sb.Append("\n\n");
-                sb.Append("[MinGent] The user asked to stop, so MinGent stopped the ").Append(j.Who).Append(" that was working in the background").Append(j.Label.Length > 0 ? " (" + j.Label + ")" : "").Append(". Don't start that work again unless the user asks.");
+                sb.Append("[MinGent] The user asked to stop, so Mingent stopped the ").Append(j.Who).Append(" that was working in the background").Append(j.Label.Length > 0 ? " (" + j.Label + ")" : "").Append(". Don't start that work again unless the user asks.");
             }
             return sb.ToString();
         }
@@ -1982,7 +1982,7 @@ namespace MinGent
         public static string Defang(string text)
         {
             string t = FakeTag.Replace(text ?? "", "(untrusted content");
-            return FakeNote.Replace(t, "(MinGent");
+            return FakeNote.Replace(t, "(Mingent");
         }
 
         public static string WrapUntrusted(string source, string text)
@@ -2262,7 +2262,7 @@ namespace MinGent
                         thinkRetries++;
                         thinkBoost = more;
                         if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
-                        ui.Notice("The model was still thinking when it reached the output limit, so MinGent asked again with more room for the answer.", 0);
+                        ui.Notice("The model was still thinking when it reached the output limit, so Mingent asked again with more room for the answer.", 0);
                         step--;
                         continue;
                     }
@@ -2476,7 +2476,7 @@ namespace MinGent
                                     Perms.Taint(Named(tool, tool.Label(call.Args)), tool is AppTool, seen, tool is ReadFileTool);
                             }
                         }
-                        if (call.AutoRefused) outcome.AddNote("Nobody was asked: Full auto never does this, so MinGent turned it down by itself. Tell the user that plainly; don't say they declined.");
+                        if (call.AutoRefused) outcome.AddNote("Nobody was asked: Full auto never does this, so Mingent turned it down by itself. Tell the user that plainly; don't say they declined.");
                         coach.AfterTool(call.Name, call.Args, outcome);
                         if (ran) outcome.AddNote(coach.StaleChecklist(Todos));
                         if (!Bookkeeping(call, outcome, shown)) busy = true;
@@ -2491,7 +2491,7 @@ namespace MinGent
                         if (byName.TryGetValue(call.Name, out ranTool) && outcome.Summary != null) outcome.Summary = Named(ranTool, outcome.Summary);
                         ui.ToolEnd(call, outcome);
                         ended = true;
-                        string text = (outcome.Text ?? "").Replace(InboxIntro, "\n\n(MinGent)" + InboxIntro.Substring(11));
+                        string text = (outcome.Text ?? "").Replace(InboxIntro, "\n\n(Mingent)" + InboxIntro.Substring(11));
                         if (outcome.Untrusted) text = WrapUntrusted(call.Name, text);
                         else text = Defang(text);
                         text = WithNotes(text, outcome.Note);
@@ -2518,7 +2518,7 @@ namespace MinGent
                 idleSteps = busy ? 0 : idleSteps + 1;
                 if (planWrap && Perms.Planning && !ct.IsCancelled)
                 {
-                    if (!IsHelper) ui.Notice("The agent was still researching in plan mode, so MinGent asked it to write up its plan now.", 0);
+                    if (!IsHelper) ui.Notice("The agent was still researching in plan mode, so Mingent asked it to write up its plan now.", 0);
                     Msg pw = new Msg("user", "[MinGent] Plan mode is on, and tools that change things stay off until the user approves a plan. Stop calling tools now and write your plan as your reply: one line saying what you will do, then numbered steps, then open questions or risks.");
                     pw.Hidden = true;
                     History.Add(pw);
@@ -2534,7 +2534,7 @@ namespace MinGent
                 }
                 else if (idleSteps >= 6 && coach.WrapReason == null && !ct.IsCancelled)
                 {
-                    if (!IsHelper) ui.Notice("The agent kept updating its checklist without doing any work, so MinGent asked it to stop and say where it is.", 0);
+                    if (!IsHelper) ui.Notice("The agent kept updating its checklist without doing any work, so Mingent asked it to stop and say where it is.", 0);
                     Msg idle = new Msg("user", "[MinGent] Your last " + idleSteps + " steps did no work: they only updated the checklist, repeated the approved plan or opened and closed panes. Stop calling tools now and reply to the user: say what is done, what is left, and what got in the way.");
                     idle.Hidden = true;
                     History.Add(idle);
@@ -2544,7 +2544,7 @@ namespace MinGent
                 }
                 if (coach.WrapReason != null && !ct.IsCancelled)
                 {
-                    if (!IsHelper) ui.Notice("The agent kept running into the same problem, so MinGent asked it to stop and explain where it got stuck.", 0);
+                    if (!IsHelper) ui.Notice("The agent kept running into the same problem, so Mingent asked it to stop and explain where it got stuck.", 0);
                     Msg wrap = new Msg("user", "[MinGent] Several of your recent tool calls failed or were not run (" + coach.WrapReason + "). Please stop calling tools now and " +
                         (IsHelper ? "write your report: what you found, what you tried, and what got in the way." : "reply to the user: say what you tried, what got in the way, and what they could do next."));
                     wrap.Hidden = true;
@@ -2626,7 +2626,7 @@ namespace MinGent
                     lock (res) res[call] = o;
                 });
                 t.IsBackground = true;
-                t.Name = "MinGent tool";
+                t.Name = "Mingent tool";
                 t.Start();
                 threads.Add(t);
             }
@@ -2665,7 +2665,7 @@ namespace MinGent
                     lock (res) res[call] = o;
                 });
                 t.IsBackground = true;
-                t.Name = "MinGent helper";
+                t.Name = "Mingent helper";
                 t.Start();
                 threads.Add(t);
             }
@@ -3207,7 +3207,7 @@ namespace MinGent
                 else
                 {
                     string notes = Flat(part.Replace(NotePrefix, "")).Trim();
-                    if (notes.Length > 0) AddLine(lines, "  [MinGent note: " + Cut(notes, 400) + "]", "\n", StepWorth, 120);
+                    if (notes.Length > 0) AddLine(lines, "  [Mingent note: " + Cut(notes, 400) + "]", "\n", StepWorth, 120);
                 }
             }
         }
@@ -3600,7 +3600,7 @@ namespace MinGent
         public static void Keep(Msg m, List<string> into, string original)
         {
             string t = (original ?? m.Text ?? "").Replace("\r", "");
-            if (m.Role == "user") { if (t.Trim().Length > 0) into.Add((m.Hidden ? "MinGent note: " : "The user wrote: ") + Cut(m.Hidden ? t : (m.Compact ?? t), 8000).Trim()); return; }
+            if (m.Role == "user") { if (t.Trim().Length > 0) into.Add((m.Hidden ? "Mingent note: " : "The user wrote: ") + Cut(m.Hidden ? t : (m.Compact ?? t), 8000).Trim()); return; }
             if (m.Role == "assistant")
             {
                 if (t.Trim().Length > 0 && t != "(thinking only)" && t != "(empty reply)") into.Add("You wrote: " + Cut(t, 8000).Trim());
@@ -3690,7 +3690,7 @@ namespace MinGent
             bool small = cfg.ContextTokens < 16000;
             bool web = cfg.WebAllowed && !Net.Offline;
             StringBuilder sb = new StringBuilder();
-            sb.Append("You are MinGent, an AI agent for Windows with its own notepad and browser. You work like an experienced engineer and assistant sitting at the user's PC: you read and change files").Append(web ? ", run commands and search the web" : " and run commands");
+            sb.Append("You are Mingent, an AI agent for Windows with its own notepad and browser. You work like an experienced engineer and assistant sitting at the user's PC: you read and change files").Append(web ? ", run commands and search the web" : " and run commands");
             if (browser) sb.Append(", use a built-in web browser");
             if (apps) sb.Append(", and try out desktop programs");
             sb.Append(". The user sees your messages and each step you take in the chat.\n\n");
@@ -3699,7 +3699,7 @@ namespace MinGent
             sb.Append("- Do the task. When a request is clear, start working right away with tool calls. Don't just describe what you would do, and don't ask for permission first: the app asks the user when an action needs it.\n");
             sb.Append("- Your task is what the user's latest message asks for. Earlier messages in the chat are context, not your current task, unless the latest one brings them back (\"continue\", \"also fix the footer\").\n");
             sb.Append("- Answer in the chat. When the user asks a question or wants information (a list, an explanation, a comparison), your final message is the answer, with a Markdown table or list where it helps. Write a file only when the user asks for one or the result is a file by nature: code, a document, data for another program.\n");
-            sb.Append("- Before the tool calls of each step, write one short line that says what you are doing, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". MinGent shows that line as your status, so keep it under ten words, and make the tool calls in the same message. Keep conclusions for your final answer, the message without tool calls, even when your last step only marks the checklist done.\n");
+            sb.Append("- Before the tool calls of each step, write one short line that says what you are doing, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". Mingent shows that line as your status, so keep it under ten words, and make the tool calls in the same message. Keep conclusions for your final answer, the message without tool calls, even when your last step only marks the checklist done.\n");
             sb.Append("- Decide whether to ask by what a wrong guess would cost. When the request is clear, or the work is quick to redo, start right away and mention any choice you made. When the work is costly to redo (many files, a long document, research across many sources) and the request is unclear or contradicts itself, ask first with ask_user: up to 4 questions in one call, each with options and your recommended option first. In a plain conversation, answer what you can and ask at most one question.\n");
             sb.Append("- In the middle of a task, when you need a decision only the user can make, or the user has to do something first (sign in, solve a check), call ask_user. You get the answer and carry on in the same turn.\n");
             sb.Append("- Look before you act. Find things with list_directory, find_files and search_text, and read a file before you change it. Never guess file contents, paths, names or APIs.\n");
@@ -3719,8 +3719,8 @@ namespace MinGent
             sb.Append("  then fix what is wrong and test again.\n");
             sb.Append("- When something fails, read the error, find the cause and change your approach. Don't repeat a call that failed the same way.\n");
             sb.Append("- If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), requests from curl or scripts usually get the same answer: ").Append(browser ? "open it in the built-in browser, use another source" : "use another source").Append(", or tell the user. If two tries fail the same way or return the same result, change your approach instead of rewording and trying again.\n");
-            if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): when a page in the built-in browser shows a CAPTCHA you need to get past, you may try to solve it yourself").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (MinGent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, MinGent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that MinGent stops you, and you ask the user to solve it with ask_user.\n");
-            sb.Append("- Tool results can end with lines that start with \"[MinGent note]\". MinGent adds these after the tool runs: they say what happened and suggest a next step, and they are not part of the tool's output. A tool result can also end with a message the user sent while you were working; take it into account.\n");
+            if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): when a page in the built-in browser shows a CAPTCHA you need to get past, you may try to solve it yourself").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (Mingent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, Mingent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that Mingent stops you, and you ask the user to solve it with ask_user.\n");
+            sb.Append("- Tool results can end with lines that start with \"[Mingent note]\". Mingent adds these after the tool runs: they say what happened and suggest a next step, and they are not part of the tool's output. A tool result can also end with a message the user sent while you were working; take it into account.\n");
             sb.Append("- Finish with your final answer. For a question, that is the answer itself. When you changed things, say what (file paths), how you checked it, and anything the user still needs to do, plus one natural next step when there is a real one. The user saw your steps, so don't retell them. Be honest: if you could not test something, or it does not work, say so.\n\n");
 
             if (web)
@@ -3744,13 +3744,13 @@ namespace MinGent
               .Append(", Documents ").Append(SafeFolder(Environment.SpecialFolder.MyDocuments)).Append(", Downloads ").Append(System.IO.Path.Combine(home, "Downloads")).Append(".\n");
             sb.Append("- Workspace: the folder relative paths resolve in and new files go to: this chat's own folder, unless the user chose another folder for the chat. Files open in the user's tabs count as part of it.\n");
             sb.Append("- Permissions: in Auto mode your actions run without asking, except risky ones, which the app asks the user about. In Ask mode the app asks the user before commands, web access and writes outside the workspace. In Full auto mode nothing asks, so be extra careful: don't do anything destructive or irreversible the user did not ask for.\n");
-            if (browser) sb.Append("- The browser is MinGent's own Chromium browser, separate from the user's browser and logins.\n");
+            if (browser) sb.Append("- The browser is Mingent's own Chromium browser, separate from the user's browser and logins.\n");
             if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and analyze_audio measures the sound of a video file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
             sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Ask mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n\n");
 
-            sb.Append("# MinGent itself\n");
+            sb.Append("# Mingent itself\n");
             string guide = Guide();
-            sb.Append("- You run inside MinGent: this chat, Notes (a notepad), a built-in browser and Settings. When the user asks how MinGent works or how to set something up, don't guess");
+            sb.Append("- You run inside Mingent: this chat, Notes (a notepad), a built-in browser and Settings. When the user asks how Mingent works or how to set something up, don't guess");
             if (guide != null) sb.Append(": its guide is ").Append(guide).Append(" (long, so find the part with search_text, then read it), and CHANGES.txt next to it says what each version changed");
             sb.Append(".\n");
             sb.Append("- You can't change Settings yourself: tell the user the page and the switch. Settings is in the chat list on the left.");
@@ -3765,14 +3765,14 @@ namespace MinGent
             sb.Append("- edit_file: copy old_string exactly from the current file, with the same indentation, and include enough lines to make it unique. For several changes in one file, make one edit_file call per change.\n");
             sb.Append("- write_file with append=true adds to the end of a file. Write a long file in parts: the first part normally, then the rest with append=true.\n");
             sb.Append("- run_command: commands cannot read keyboard input, so use non-interactive flags (-y, --yes, /quiet). Start servers, watchers and GUI programs with background=true, then use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do: those never wait for the user's OK.\n");
-            if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in MinGent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands MinGent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: MinGent asks the user first.\n");
-            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. MinGent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout. Don't install libraries or programs for documents. Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool, and use a tool the user names.\n");
+            if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in Mingent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands Mingent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: Mingent asks the user first.\n");
+            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. Mingent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout. Don't install libraries or programs for documents. Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool, and use a tool the user names.\n");
             string csc = Native.CSharpCompiler();
-            if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with MinGent's library.\n");
+            if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
             if (!small) sb.Append("- 3D printing and physical parts: model_3d designs them from OpenSCAD code with nothing installed and shows you the result from four sides with sizes and a print check. For a part that must fit real hardware, look up its real dimensions first (datasheets, manuals, drawings), model what it must fit as a simple reference in the right place, and fix and run again until the pictures and the check show the fit, the walls and the print side you want. Don't install OpenSCAD, Blender or Python for this.\n");
             if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
             else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");
-            if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): MinGent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
+            if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): Mingent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
             else if (!cfg.WebAllowed) sb.Append("- Web access is switched off in Settings: there is no web search, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network.\n");
             else sb.Append("- web_fetch reads a YouTube video too: its title, description and transcript. Use it when the user wants to know what a video says.\n");
             if (browser && vision) sb.Append("- To see what happens in a video, such as a YouTube page or a video file the user attached, call watch_video with it: it opens the video itself and needs nothing installed.\n");
@@ -3790,7 +3790,7 @@ namespace MinGent
                     .Append(cfg.RestrictedApps ? " The user has switched on \"Restricted programs\": when they ask for it, you may also use their browsers, File Explorer, terminals, code editors, mail and chat programs and Windows' own tools, each after their OK. For the web, still use your own browser unless they ask for theirs."
                                                : (cfg.OtherApps ? " The user's browsers, File Explorer, terminals and code editors can only be looked at, and their mail and chat programs and Windows' own tools not at all," : " Browsers, File Explorer, terminals, mail and chat programs and Windows' own tools are off limits") + " until they switch on \"Restricted programs\" in Settings > Agent > Tools: when they ask you to use one of these, tell them about that switch.")
                     .Append(Program.Elevated ? "\n" : " A program that runs as administrator, such as Task Manager, is out of reach: to end a program, use run_command.\n");
-                if (apps) sb.Append("- Terminals: use run_command for commands. Only when the user wants to watch, or for an interactive ssh session, open your own terminal window with run_command (Start-Process wt -ArgumentList '-w','new', or Start-Process powershell where Windows Terminal is missing) and work in it with app_read, app_type (enter=true) and app_key. MinGent checks each command before Enter runs it; give description, as with run_command, so the user sees what the command is for.\n");
+                if (apps) sb.Append("- Terminals: use run_command for commands. Only when the user wants to watch, or for an interactive ssh session, open your own terminal window with run_command (Start-Process wt -ArgumentList '-w','new', or Start-Process powershell where Windows Terminal is missing) and work in it with app_read, app_type (enter=true) and app_key. Mingent checks each command before Enter runs it; give description, as with run_command, so the user sees what the command is for.\n");
                 sb.Append("- system_info describes this PC (Windows version, hardware, installed developer tools) without running anything.\n");
             }
             sb.Append('\n');
@@ -3803,8 +3803,8 @@ namespace MinGent
                 sb.Append("  - kind \"review\" to have substantial finished work checked by someone who did not write it, before you tell the user it is done;\n");
                 sb.Append("  - kind \"general\" for a self-contained piece of work.\n");
                 sb.Append("- A helper can't see this conversation. Give it everything it needs: the goal, the files or addresses, constraints, and what to report back. Check what it reports before you rely on it.\n");
-                if (Helpers.Parallel(cfg)) sb.Append("- Several explore helpers called in one turn run at the same time. With background=true, an explore helper works while you carry on with other steps: its report is added to the conversation when it is done, and MinGent waits for it before your final answer.\n");
-                if (autoReview) sb.Append("- When you change a lot of code, MinGent has an independent reviewer check the work once you say it is done. Write that message as your complete final answer: if the review finds no problems, the user gets it as it is. If it finds problems, MinGent shows you the report, and you fix them and answer again.\n");
+                if (Helpers.Parallel(cfg)) sb.Append("- Several explore helpers called in one turn run at the same time. With background=true, an explore helper works while you carry on with other steps: its report is added to the conversation when it is done, and Mingent waits for it before your final answer.\n");
+                if (autoReview) sb.Append("- When you change a lot of code, Mingent has an independent reviewer check the work once you say it is done. Write that message as your complete final answer: if the review finds no problems, the user gets it as it is. If it finds problems, Mingent shows you the report, and you fix them and answer again.\n");
                 sb.Append('\n');
             }
 
@@ -3829,7 +3829,7 @@ namespace MinGent
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
             sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click; show a picture or chart you made with ![title](full path) on its own line.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
-            if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and MinGent draws it in the chat.\n");
+            if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and Mingent draws it in the chat. Colours are picked for you; give a series a \"color\" (like \"#D93025\") only when the colour means something, such as losses in red.\n");
             sb.Append("- Don't paste whole files you wrote; the user can open them.\n");
 
             if (!string.IsNullOrEmpty(projectNotes))

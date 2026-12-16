@@ -726,6 +726,7 @@ namespace MinGent
         public int Role;
         public string Link;
         public int Tag;
+        public Color Fill;
         public byte Brk, Blank;
         public bool NoSelect;
         public MBox Box;
@@ -1703,14 +1704,14 @@ namespace MinGent
                         using (Pen p = new Pen(th.Border)) g.DrawLine(p, r.X, r.Y, r.Right, r.Y);
                         break;
                     case DrawOp.KBar:
-                        using (SolidBrush fill = new SolidBrush(Charts.Shade(th, op.Tag))) g.FillRectangle(fill, r);
+                        using (SolidBrush fill = new SolidBrush(op.Fill.IsEmpty ? Charts.Shade(th, op.Tag) : op.Fill)) g.FillRectangle(fill, r);
                         break;
                     case DrawOp.KSeg:
                     case DrawOp.KDot:
                         {
                             SmoothingMode was = g.SmoothingMode;
                             g.SmoothingMode = SmoothingMode.AntiAlias;
-                            Color shade = Charts.Shade(th, op.Tag);
+                            Color shade = op.Fill.IsEmpty ? Charts.Shade(th, op.Tag) : op.Fill;
                             if (op.Kind == DrawOp.KDot)
                             {
                                 using (SolidBrush fill = new SolidBrush(shade)) g.FillEllipse(fill, r);

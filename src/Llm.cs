@@ -1009,7 +1009,7 @@ namespace MinGent
             if (ev == "__whole__")
             {
                 object whole = Json.TryParse(data);
-                if (whole == null) { r.Error = "The server sent an answer MinGent could not read."; return; }
+                if (whole == null) { r.Error = "The server sent an answer Mingent could not read."; return; }
                 string err0 = ErrorOf(whole);
                 if (err0 != null) { r.Error = err0; return; }
                 Dictionary<string, object> msg = Json.Obj(whole, "choices", 0, "message");

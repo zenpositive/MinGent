@@ -131,7 +131,7 @@ namespace MinGent
             HttpResult r = Http.PostJson(PlayerBase + "?prettyPrint=false" + (string.IsNullOrEmpty(apiKey) ? "" : "&key=" + Uri.EscapeDataString(apiKey)), h, body, 20000, ct);
             if (!r.Ok) { error = r.Error ?? "YouTube did not answer"; return null; }
             object player = r.Json;
-            if (player == null) { error = "YouTube sent something MinGent could not read"; return null; }
+            if (player == null) { error = "YouTube sent something Mingent could not read"; return null; }
             Video v = FromPlayer(player);
             if (v.Id.Length == 0) v.Id = id;
             else if (!string.Equals(v.Id, id, StringComparison.Ordinal)) { error = "YouTube answered with a different video"; return null; }

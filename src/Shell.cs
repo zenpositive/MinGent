@@ -241,7 +241,7 @@ namespace MinGent
                 Sandbox.Abandon(process, thread);
                 try { output.Dispose(); } catch { }
                 try { errors.Dispose(); } catch { }
-                error = "the sandboxed command stopped before MinGent could watch it";
+                error = "the sandboxed command stopped before Mingent could watch it";
                 lowFailed = true;
                 Cleanup(j);
                 return null;
@@ -431,7 +431,7 @@ namespace MinGent
         {
             ShellJob[] all;
             lock (jobs) all = jobs.ToArray();
-            foreach (ShellJob j in all) Kill(j, "MinGent closed");
+            foreach (ShellJob j in all) Kill(j, "Mingent closed");
         }
 
         public static string Decode(byte[] b)
@@ -584,8 +584,8 @@ namespace MinGent
                     category = rule.Category;
                     return rule.Why;
                 }
-            if (TouchesOwnData(flat, string.IsNullOrEmpty(cwd) ? workspace : cwd)) { category = PermissionCategory.Credentials; return "reads or changes MinGent's own settings, chats or browser sign-ins"; }
-            if (SecretWatch.Leaks(c) && LooksNetwork(c)) { category = PermissionCategory.Never; return "sends one of your API keys from MinGent's settings over the internet"; }
+            if (TouchesOwnData(flat, string.IsNullOrEmpty(cwd) ? workspace : cwd)) { category = PermissionCategory.Credentials; return "reads or changes Mingent's own settings, chats or browser sign-ins"; }
+            if (SecretWatch.Leaks(c) && LooksNetwork(c)) { category = PermissionCategory.Never; return "sends one of your API keys from Mingent's settings over the internet"; }
             string dir = string.IsNullOrEmpty(cwd) ? workspace : cwd;
             string launchCat;
             string install = InstallOrLaunch(flat, workspace, dir, out launchCat);
@@ -606,7 +606,7 @@ namespace MinGent
         {
             category = "";
             string c = command ?? "";
-            if (SecretWatch.Leaks(c)) { category = PermissionCategory.Never; return "sends one of your API keys from MinGent's settings to the server"; }
+            if (SecretWatch.Leaks(c)) { category = PermissionCategory.Never; return "sends one of your API keys from Mingent's settings to the server"; }
             if (ServerSecret.IsMatch(c) || ServerSecret.IsMatch(Flatten(c))) { category = PermissionCategory.Credentials; return "reads or changes password, key or token files"; }
             return null;
         }
@@ -3304,7 +3304,7 @@ namespace MinGent
             {
                 string d = Program.DataDir;
                 if (string.IsNullOrEmpty(d) || !Supported) return null;
-                return Secured(d) ? null : "MinGent's folder is on a drive without file permissions (" + FileSystem(d) + "), so the sandbox can't keep commands away from MinGent's settings, saved keys and chats";
+                return Secured(d) ? null : "Mingent's folder is on a drive without file permissions (" + FileSystem(d) + "), so the sandbox can't keep commands away from Mingent's settings, saved keys and chats";
             }
         }
 
@@ -3363,7 +3363,7 @@ namespace MinGent
         public static string Broad(string folder)
         {
             string f = Trim(folder);
-            if (f == null) return "MinGent can't read its path";
+            if (f == null) return "Mingent can't read its path";
             string why = BroadAt(f);
             if (why != null) return why;
             string real = null;
@@ -3414,7 +3414,7 @@ namespace MinGent
             try { if (new DriveInfo(Path.GetPathRoot(f)).DriveType == DriveType.Network) return "it is on a network drive"; } catch { }
             foreach (KeyValuePair<string, string> w in Whole()) if (Under(w.Key, f)) return string.Equals(w.Key, f, StringComparison.OrdinalIgnoreCase) ? "it is " + w.Value : "it holds " + w.Value;
             string app = Trim(Program.AppDir ?? AppDomain.CurrentDomain.BaseDirectory), files = Trim(Program.FilesDir);
-            if (app != null && (Under(app, f) || (Under(f, app) && !(files != null && Under(f, files))))) return "it holds MinGent itself";
+            if (app != null && (Under(app, f) || (Under(f, app) && !(files != null && Under(f, files))))) return "it holds Mingent itself";
             List<string> inside = new List<string>();
             foreach (Environment.SpecialFolder sf in new Environment.SpecialFolder[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData })
                 inside.Add(Trim(Environment.GetFolderPath(sf)));
@@ -3423,7 +3423,7 @@ namespace MinGent
             foreach (string s in new string[] { Trim(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), Trim(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) })
                 if (s != null && ((Under(f, s) && !ours) || Under(s, f))) return "it is a folder where programs keep their own data";
             string data = Trim(Program.DataDir);
-            if (data != null && (Under(f, data) || Under(data, f))) return "it holds MinGent's own data";
+            if (data != null && (Under(f, data) || Under(data, f))) return "it holds Mingent's own data";
             return null;
         }
 
@@ -3657,7 +3657,7 @@ namespace MinGent
         {
             if (!Supported) return "the sandbox only works on Windows";
             string ws = Trim(workspace);
-            if (ws == null) return "MinGent can't read the workspace's path";
+            if (ws == null) return "Mingent can't read the workspace's path";
             lock (gate)
             {
                 GuardData();
@@ -3671,7 +3671,7 @@ namespace MinGent
                     if (ready.TryGetValue(ws, out known) && (known != null || Labeled(ws))) return known;
                     if (!busy.Contains(ws)) { busy.Add(ws); break; }
                 }
-                if (ct != null && ct.IsCancelled) return "MinGent was still setting up the sandbox for " + ws;
+                if (ct != null && ct.IsCancelled) return "Mingent was still setting up the sandbox for " + ws;
                 Thread.Sleep(200);
             }
             string note = null;
@@ -3680,15 +3680,15 @@ namespace MinGent
             {
                 string why = Broad(ws);
                 if (why == null && Directory.Exists(ws) && Secured(ws) && !Labeled(ws)) why = LabelTree(ws, ct, progress, out stopped);
-                if (!stopped && why != null) note = "MinGent did not open " + ws + " to sandboxed commands because " + Lower(why);
+                if (!stopped && why != null) note = "Mingent did not open " + ws + " to sandboxed commands because " + Lower(why);
             }
-            catch (Exception ex) { note = "MinGent did not open " + ws + " to sandboxed commands because " + Lower(ex.Message); }
+            catch (Exception ex) { note = "Mingent did not open " + ws + " to sandboxed commands because " + Lower(ex.Message); }
             lock (gate)
             {
                 busy.Remove(ws);
                 if (!stopped) ready[ws] = note;
             }
-            return stopped ? "MinGent stopped setting up the sandbox for " + ws : note;
+            return stopped ? "Mingent stopped setting up the sandbox for " + ws : note;
         }
 
         static string Lower(string s) { return s.Length > 0 && char.IsUpper(s[0]) && (s.Length == 1 || !char.IsUpper(s[1])) ? char.ToLowerInvariant(s[0]) + s.Substring(1) : s; }
@@ -3716,7 +3716,7 @@ namespace MinGent
         {
             error = null;
             IntPtr own, dup = IntPtr.Zero, sid = IntPtr.Zero, info = IntPtr.Zero;
-            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, out own)) { error = "could not open MinGent's own sign-in token (error " + Marshal.GetLastWin32Error() + ")"; return IntPtr.Zero; }
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, out own)) { error = "could not open Mingent's own sign-in token (error " + Marshal.GetLastWin32Error() + ")"; return IntPtr.Zero; }
             try
             {
                 if (!DuplicateTokenEx(own, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out dup)) { error = "could not copy the sign-in token (error " + Marshal.GetLastWin32Error() + ")"; return IntPtr.Zero; }

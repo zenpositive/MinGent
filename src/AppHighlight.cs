@@ -371,7 +371,7 @@ namespace MinGent
             using (Pen p = new Pen(a, line))
             using (GraphicsPath gp = RoundRect(edge, radius))
                 g.DrawPath(p, gp);
-            string text = win.Width >= UI.S(340) ? "MinGent is using this window" : "MinGent";
+            string text = win.Width >= UI.S(340) ? "Mingent is using this window" : "Mingent";
             using (Font f = new Font("Segoe UI Semibold", 8.5f * (float)UI.Scale, FontStyle.Regular, GraphicsUnit.Point))
             {
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -450,7 +450,7 @@ namespace MinGent
             public Frame()
             {
                 CreateParams cp = new CreateParams();
-                cp.Caption = "MinGent";
+                cp.Caption = "Mingent";
                 cp.Style = WS_POPUP;
                 cp.ExStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
                 cp.X = -32000;
@@ -694,7 +694,7 @@ namespace MinGent
             public Pointer()
             {
                 CreateParams cp = new CreateParams();
-                cp.Caption = "MinGent pointer";
+                cp.Caption = "Mingent pointer";
                 cp.Style = WS_POPUP;
                 cp.ExStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
                 cp.X = -32000;
@@ -843,7 +843,7 @@ namespace MinGent
                 using (Font f = new Font("Segoe UI Semibold", 7.5f * (float)UI.Scale, FontStyle.Regular, GraphicsUnit.Point))
                 {
                     gr.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    const string text = "MinGent";
+                    const string text = "Mingent";
                     SizeF ts = gr.MeasureString(text, f, PointF.Empty, StringFormat.GenericTypographic);
                     float h = UI.S(18), padX = UI.S(7);
                     RectangleF pill = new RectangleF(hot.X + 12.5f * s, hot.Y + 18.5f * s, ts.Width + padX * 2, h);

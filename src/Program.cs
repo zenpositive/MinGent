@@ -8,19 +8,19 @@ using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("MinGent")]
-[assembly: AssemblyDescription("MinGent - an AI agent for Windows with its own notepad and browser")]
-[assembly: AssemblyProduct("MinGent")]
+[assembly: AssemblyTitle("Mingent")]
+[assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
+[assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.16.0.0")]
-[assembly: AssemblyFileVersion("1.16.0.0")]
-[assembly: AssemblyInformationalVersion("1.16.0")]
+[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyFileVersion("1.17.0.0")]
+[assembly: AssemblyInformationalVersion("1.17.0")]
 
 namespace MinGent
 {
     static class Program
     {
-        public const string AppName = "MinGent";
+        public const string AppName = "Mingent";
         public static string IpcTitle = "MinGent.IPC.Window.v1";
         public static string AppDir, DataDir, SessionDir;
         public static bool Elevated, Primary = true;
@@ -167,7 +167,7 @@ namespace MinGent
         {
             string why = null;
             try { why = Sandbox.Personal(appDir); } catch { why = null; }
-            if (why != null) return "MinGent keeps your chats, settings and work files in the folder it runs from, and it runs from " + appDir + " (" + why + "). Put MinGent in a folder of its own, for example a MinGent folder in Documents, and start it from there.";
+            if (why != null) return "Mingent keeps your chats, settings and work files in the folder it runs from, and it runs from " + appDir + " (" + why + "). Put Mingent in a folder of its own, for example a Mingent folder in Documents, and start it from there.";
             try
             {
                 Directory.CreateDirectory(dataDir);
@@ -177,7 +177,7 @@ namespace MinGent
                 return null;
             }
             catch (Exception ex) { why = ex.Message; }
-            string text = "MinGent can't write to its folder:\n" + appDir + "\n\nIt keeps your chats, settings and work files in this folder, next to MinGent.exe, so it needs a folder it is allowed to change. Move the MinGent folder into your own user folder, for example Documents, and start it from there.";
+            string text = "Mingent can't write to its folder:\n" + appDir + "\n\nIt keeps your chats, settings and work files in this folder, next to MinGent.exe, so it needs a folder it is allowed to change. Move the Mingent folder into your own user folder, for example Documents, and start it from there.";
             if (ControlledFolderAccess())
                 text += "\n\nControlled folder access in Windows Security is on and may be blocking it. Allow MinGent.exe there (Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access), or move the folder outside your protected folders.";
             return text + "\n\n(" + why + ")";
@@ -818,7 +818,7 @@ namespace MinGent
                     using (RegistryKey app = Registry.CurrentUser.OpenSubKey(Classes + n.AppExe, true))
                     {
                         ours = app != null && (app.GetValue(n.Added) != null ||
-                               (app.GetValue(n.Existed) == null && string.Equals(app.GetValue("FriendlyAppName") as string, n.Friendly, StringComparison.Ordinal)));
+                               (app.GetValue(n.Existed) == null && string.Equals(app.GetValue("FriendlyAppName") as string, n.Friendly, StringComparison.OrdinalIgnoreCase)));
                         if (app != null && !ours)
                         {
                             app.DeleteValue("FriendlyAppName", false);

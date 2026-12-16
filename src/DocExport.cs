@@ -125,7 +125,7 @@ namespace MinGent
                             r.Problems.AddRange(m.Problems);
                             int pages;
                             r.Data = PdfWriter.Build(m, r.Problems, out pages);
-                            if (r.Data == null) { r.Error = "MinGent found no font it can use for the PDF on this PC"; return r; }
+                            if (r.Data == null) { r.Error = "Mingent found no font it can use for the PDF on this PC"; return r; }
                             r.Summary = pages + (pages == 1 ? "-page PDF" : "-page PDF") + Describe(m);
                             break;
                         }
@@ -156,11 +156,11 @@ namespace MinGent
             }
             catch (Exception ex)
             {
-                r.Error = "MinGent could not build the " + kind + " (" + ex.Message + ")";
+                r.Error = "Mingent could not build the " + kind + " (" + ex.Message + ")";
                 r.Data = null;
                 return r;
             }
-            if (r.Data == null) r.Error = "MinGent could not build the " + kind;
+            if (r.Data == null) r.Error = "Mingent could not build the " + kind;
             else if (r.Data.Length > MaxOutput) { r.Error = "the " + kind + " would be larger than 256 MB"; r.Data = null; }
             return r;
         }

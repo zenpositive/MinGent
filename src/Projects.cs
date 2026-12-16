@@ -37,14 +37,14 @@ namespace MinGent
         public static string Check(string folder)
         {
             string f = Clean(folder);
-            if (f == null) return "MinGent can't use that as a folder.";
+            if (f == null) return "Mingent can't use that as a folder.";
             bool there;
             try { there = Directory.Exists(f); } catch { there = false; }
             if (!there) return "That folder doesn't exist.";
             string broad = null;
             try { broad = Sandbox.Personal(f); } catch { broad = "it can't be checked"; }
-            if (broad != null) return "The agent changes files in its work folder without asking each time, so MinGent doesn't take this folder: " + broad + (broad.StartsWith("it is a folder where programs", StringComparison.Ordinal) ? ". Choose another folder." : ". Choose a folder inside it.");
-            if (AgentPaths.InProgram(f)) return "That folder holds MinGent itself, so it can't be a work folder. Its Files folder can.";
+            if (broad != null) return "The agent changes files in its work folder without asking each time, so Mingent doesn't take this folder: " + broad + (broad.StartsWith("it is a folder where programs", StringComparison.Ordinal) ? ". Choose another folder." : ". Choose a folder inside it.");
+            if (AgentPaths.InProgram(f)) return "That folder holds Mingent itself, so it can't be a work folder. Its Files folder can.";
             if (AgentPaths.WriteBlocked(Path.Combine(f, "x.txt")) != null) return "The agent is not allowed to write in that folder, so it can't be a work folder.";
             return null;
         }

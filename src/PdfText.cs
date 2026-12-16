@@ -718,7 +718,7 @@ namespace MinGent
                 data = PdfFilters.Apply(fn.V, data, pd, this);
                 if (data == null) return null;
                 inflated += data.Length;
-                if (inflated > MaxInflated) throw new LimitException("the PDF unpacks to more data than MinGent reads");
+                if (inflated > MaxInflated) throw new LimitException("the PDF unpacks to more data than Mingent reads");
             }
             return data;
         }
@@ -757,7 +757,7 @@ namespace MinGent
                     while ((n = z.Read(buf, 0, buf.Length)) > 0)
                     {
                         dst.Write(buf, 0, n);
-                        if (dst.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than MinGent reads");
+                        if (dst.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than Mingent reads");
                     }
                 }
                 catch (InvalidDataException) { }
@@ -855,7 +855,7 @@ namespace MinGent
                     }
                     else break;
                     o.Write(entry, 0, entry.Length);
-                    if (o.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than MinGent reads");
+                    if (o.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than Mingent reads");
                     if (prev != null && table.Count < 4096)
                     {
                         byte[] add = new byte[prev.Length + 1];
@@ -938,7 +938,7 @@ namespace MinGent
                         byte v = data[i++];
                         for (int k = 0; k < 257 - len; k++) o.WriteByte(v);
                     }
-                    if (o.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than MinGent reads");
+                    if (o.Length > MaxStream) throw new LimitException("a part of the PDF unpacks to more data than Mingent reads");
                 }
                 return o.ToArray();
             }
@@ -1356,7 +1356,7 @@ namespace MinGent
                 foreach (Dictionary<string, object> pd in f.Typed("Page"))
                     CollectPages(f, pd, null, null, null, pages, seen, 0);
             pageCount = pages.Count;
-            if (pages.Count == 0) return header ? "the PDF is damaged (MinGent could not find its pages)" : "this is not a PDF file";
+            if (pages.Count == 0) return header ? "the PDF is damaged (Mingent could not find its pages)" : "this is not a PDF file";
             int start = sb.Length, withText = 0, problems = 0;
             string limit = null;
             PageText pt = new PageText(f, sb, maxChars, ct);
@@ -1372,7 +1372,7 @@ namespace MinGent
                 string problem = null;
                 bool stop = false;
                 try { pt.Run(pages[i]); }
-                catch (LimitException ex) { problem = ex.Message + ", so MinGent stopped here"; limit = ex.Message; stop = true; }
+                catch (LimitException ex) { problem = ex.Message + ", so Mingent stopped here"; limit = ex.Message; stop = true; }
                 catch (Exception) { problem = "part of this page could not be read"; }
                 bool any = false;
                 for (int k = before; k < sb.Length && !any; k++) if (!char.IsWhiteSpace(sb[k])) any = true;
@@ -1392,7 +1392,7 @@ namespace MinGent
             if (withText > 0) return null;
             sb.Length = start;
             if (limit != null) return limit;
-            return problems > 0 ? "MinGent could not read the text in this PDF" : null;
+            return problems > 0 ? "Mingent could not read the text in this PDF" : null;
         }
 
         static HashSet<Dictionary<string, object>> HiddenLayers(PdfFile f, Dictionary<string, object> root)
@@ -2477,7 +2477,7 @@ namespace MinGent
             Dictionary<string, object> xobjs = f.Dict(f.Get(res, "XObject"));
             while (!lx.AtEnd)
             {
-                if (++ops > MaxOps) throw new LimitException("the PDF has more drawing commands than MinGent reads");
+                if (++ops > MaxOps) throw new LimitException("the PDF has more drawing commands than Mingent reads");
                 if ((ops & 0xFFFF) == 0 && ct != null && ct.IsCancelled) return;
                 if (sb.Length + pending > max) return;
                 object o = lx.Read();

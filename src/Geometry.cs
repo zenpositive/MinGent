@@ -1554,7 +1554,7 @@ namespace MinGent.Workspace
             using (BinaryWriter w = new BinaryWriter(fs))
             {
                 byte[] header = new byte[80];
-                byte[] text = Encoding.ASCII.GetBytes("MinGent STL, units mm");
+                byte[] text = Encoding.ASCII.GetBytes("Mingent STL, units mm");
                 Array.Copy(text, header, text.Length);
                 w.Write(header);
                 w.Write((uint)Triangles.Count);
@@ -1618,7 +1618,7 @@ namespace MinGent.Workspace
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext == ".3mf") return Load3mf(path);
             if (ext == ".stl") return LoadStl(path);
-            throw new ArgumentException("MinGent opens 3D models from .stl and .3mf files, not " + ext);
+            throw new ArgumentException("Mingent opens 3D models from .stl and .3mf files, not " + ext);
         }
 
         public static Mesh LoadStl(string path)

@@ -106,7 +106,7 @@ namespace MinGent
 
         public string Setup(SpeechModel m, Action<long, long> progress, CancelToken ct)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so MinGent can't download the speech model.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download the speech model.";
             long total = MissingBytes(m), done = 0;
             try
             {
@@ -455,7 +455,7 @@ namespace MinGent
             return null;
         }
 
-        public const string NoMic = "MinGent can't use the microphone. Check that one is connected, and that Windows Settings > Privacy & security > Microphone lets desktop apps use it.";
+        public const string NoMic = "Mingent can't use the microphone. Check that one is connected, and that Windows Settings > Privacy & security > Microphone lets desktop apps use it.";
 
         void Pump()
         {

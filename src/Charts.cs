@@ -9,6 +9,7 @@ namespace MinGent
     {
         public string Name = "";
         public double[] Values = new double[0];
+        public Color Color = Color.Empty;
     }
 
     class ChartSpec
@@ -27,11 +28,29 @@ namespace MinGent
         static readonly Color[] Light = { Color.FromArgb(0x4C, 0x78, 0xA8), Color.FromArgb(0x59, 0xA1, 0x4F), Color.FromArgb(0xB0, 0x7A, 0xA1), Color.FromArgb(0xE1, 0x57, 0x59), Color.FromArgb(0x79, 0x70, 0x6E), Color.FromArgb(0x2E, 0x91, 0x93), Color.FromArgb(0x9C, 0x75, 0x5F) };
         static readonly Color[] Dark = { Color.FromArgb(0x7B, 0xA7, 0xD7), Color.FromArgb(0x86, 0xC9, 0x7B), Color.FromArgb(0xD4, 0xA6, 0xC8), Color.FromArgb(0xF2, 0x8E, 0x8E), Color.FromArgb(0xB5, 0xAD, 0xAA), Color.FromArgb(0x6C, 0xC5, 0xC6), Color.FromArgb(0xC9, 0xA4, 0x8E) };
 
-        public static Color Shade(Theme th, int series)
+        static Color[] order;
+        static Color orderAccent;
+        static bool orderDark;
+
+        public static Color Shade(Theme th, int slot)
         {
-            if (series <= 0) return th.Accent;
-            Color[] set = th.Dark ? Dark : Light;
-            return set[(series - 1) % set.Length];
+            Color[] o = order;
+            if (o == null || orderAccent != th.Accent || orderDark != th.Dark)
+            {
+                o = Workspace.ChartColors.Order(th.Accent, th.Dark ? Dark : Light, null);
+                orderAccent = th.Accent;
+                orderDark = th.Dark;
+                order = o;
+            }
+            return o[((slot % o.Length) + o.Length) % o.Length];
+        }
+
+        static int[] Slots(ChartSpec c)
+        {
+            int[] slots = new int[c.Series.Count];
+            int k = 0;
+            for (int i = 0; i < slots.Length; i++) slots[i] = c.Series[i].Color.IsEmpty ? k++ : 0;
+            return slots;
         }
 
         public static ChartSpec Parse(string json)
@@ -54,6 +73,7 @@ namespace MinGent
                     if (sd == null) return null;
                     ChartSeries s = new ChartSeries();
                     s.Name = OneLine(Json.Str(sd, "name"), 40);
+                    s.Color = Workspace.ChartColors.Parse(Json.Str(sd, "color") ?? Json.Str(sd, "colour"));
                     s.Values = Numbers(Json.List(sd, "values") ?? Json.List(sd, "data"));
                     if (s.Values == null) return null;
                     c.Series.Add(s);
@@ -167,7 +187,7 @@ namespace MinGent
             return t;
         }
 
-        static void Mark(MdLayout L, int kind, int series, int x, int y, int w, int h, int role)
+        static DrawOp Mark(MdLayout L, int kind, int series, int x, int y, int w, int h, int role)
         {
             DrawOp m = new DrawOp();
             m.Kind = kind;
@@ -175,6 +195,12 @@ namespace MinGent
             m.Role = role;
             m.R = new Rectangle(x, y, w, h);
             L.Ops.Add(m);
+            return m;
+        }
+
+        static void Mark(MdLayout L, int kind, ChartSpec c, int[] slots, int si, int x, int y, int w, int h, int role)
+        {
+            Mark(L, kind, slots[si], x, y, w, h, role).Fill = c.Series[si].Color;
         }
 
         static string Fit(Graphics g, ChatFonts f, string text, Font font, int room)
@@ -332,6 +358,7 @@ namespace MinGent
                 string label = Num(t, step, scale);
                 Text(L, label, f.Small, DrawOp.RDim, left - UI.S(8) - f.Width(g, label, f.Small), ty - f.SmallLineH / 2, labelW, f.SmallLineH);
             }
+            int[] slots = Slots(c);
             double floor = Math.Max(lo, Math.Min(hi, 0));
             int zeroY = plotTop + (int)Math.Round((hi - floor) / (hi - lo) * plotH);
             double slot = (double)plotW / c.Points;
@@ -347,8 +374,8 @@ namespace MinGent
                         if (double.IsNaN(v[i])) { have = false; continue; }
                         int x = left + (int)Math.Round(slot * i + slot / 2);
                         int vy = plotTop + (int)Math.Round((hi - v[i]) / (hi - lo) * plotH);
-                        if (have) Mark(L, DrawOp.KSeg, si, px, Math.Min(py, vy), x - px, Math.Abs(vy - py), vy < py ? 1 : 0);
-                        if (c.Points <= 31) Mark(L, DrawOp.KDot, si, x - UI.S(3), vy - UI.S(3), UI.S(6), UI.S(6), 0);
+                        if (have) Mark(L, DrawOp.KSeg, c, slots, si, px, Math.Min(py, vy), x - px, Math.Abs(vy - py), vy < py ? 1 : 0);
+                        if (c.Points <= 31) Mark(L, DrawOp.KDot, c, slots, si, x - UI.S(3), vy - UI.S(3), UI.S(6), UI.S(6), 0);
                         px = x;
                         py = vy;
                         have = true;
@@ -369,7 +396,7 @@ namespace MinGent
                         int x1 = left + (int)Math.Round(slot * i + (slot - group) / 2 + bar * (si + 1));
                         int vy = plotTop + (int)Math.Round((hi - v[i]) / (hi - lo) * plotH);
                         int gapW = c.Series.Count > 1 && x1 - x0 > UI.S(4) ? 1 : 0;
-                        Mark(L, DrawOp.KBar, si, x0, Math.Min(vy, zeroY), Math.Max(1, x1 - x0 - gapW), Math.Max(1, Math.Abs(zeroY - vy)), 0);
+                        Mark(L, DrawOp.KBar, c, slots, si, x0, Math.Min(vy, zeroY), Math.Max(1, x1 - x0 - gapW), Math.Max(1, Math.Abs(zeroY - vy)), 0);
                     }
                 }
             }
@@ -401,7 +428,7 @@ namespace MinGent
                     name = Fit(g, f, name, f.Small, Math.Max(UI.S(40), width - left - pad - sw - UI.S(6)));
                     int w = sw + UI.S(6) + f.Width(g, name, f.Small);
                     if (x > left && x + w > width - pad) { x = left; y += f.SmallLineH + UI.S(4); }
-                    Mark(L, DrawOp.KBar, si, x, y + (f.SmallLineH - sw) / 2, sw, sw, 1);
+                    Mark(L, DrawOp.KBar, c, slots, si, x, y + (f.SmallLineH - sw) / 2, sw, sw, 1);
                     Text(L, name, f.Small, DrawOp.RFore, x + sw + UI.S(6), y, w - sw - UI.S(6), f.SmallLineH);
                     x += w + UI.S(16);
                 }

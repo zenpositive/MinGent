@@ -478,8 +478,8 @@ namespace MinGent
             AccessibleDescription = Head + " " + Body;
         }
 
-        public const string Head = "Erase everything MinGent stored on this PC?";
-        public const string Body = "Your chats, memory, saved API keys, the built-in browser's data and sign-ins, logs and backups of your notes tabs are overwritten with random data, then deleted. MinGent then closes and removes itself from its folder. This can't be undone.";
+        public const string Head = "Erase everything Mingent stored on this PC?";
+        public const string Body = "Your chats, memory, saved API keys, the built-in browser's data and sign-ins, logs and backups of your notes tabs are overwritten with random data, then deleted. Mingent then closes and removes itself from its folder. This can't be undone.";
         public const string OwnFilesStay = "Files in your own folders stay.";
         public const string SsdNote = "On an SSD, no program can guarantee that old copies are physically gone. Device encryption (BitLocker) keeps any leftovers unreadable.";
 
@@ -533,8 +533,8 @@ namespace MinGent
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             int pad = UI.S(20), w = ClientSize.Width - pad * 2;
-            string text = (Net.Offline ? "Offline mode is on, so MinGent makes no internet connections now. " : "") +
-                          "Internet addresses MinGent connected to since it started, newest first. For the built-in browser, only the pages it opened are listed, not the files those pages load from other sites. Programs that you or the agent start aren't listed either.";
+            string text = (Net.Offline ? "Offline mode is on, so Mingent makes no internet connections now. " : "") +
+                          "Internet addresses Mingent connected to since it started, newest first. For the built-in browser, only the pages it opened are listed, not the files those pages load from other sites. Programs that you or the agent start aren't listed either.";
             Label note = Dialogs.MakeLabel(text, Th, true);
             int h = Fonts.Height(text, UI.Font, w);
             note.SetBounds(pad, pad, w, h + UI.S(2));

@@ -693,7 +693,7 @@ namespace MinGent
             {
                 bannerMode = "setup";
                 banner.Visible = true;
-                bannerText.Text = "The built-in engine runs models on this PC: llama.cpp " + Engine.BuildVersion + " from GitHub, checked against checksums built into MinGent.\nRecommended for this PC: " + (b != null ? b.Title + " (about " + ModelCatalog.Size(b.ApproxBytes) + ")" : rec) + ".";
+                bannerText.Text = "The built-in engine runs models on this PC: llama.cpp " + Engine.BuildVersion + " from GitHub, checked against checksums built into Mingent.\nRecommended for this PC: " + (b != null ? b.Title + " (about " + ModelCatalog.Size(b.ApproxBytes) + ")" : rec) + ".";
                 bannerButton.Text = "Set up the engine";
                 bannerButton.Visible = true;
             }
@@ -710,8 +710,8 @@ namespace MinGent
             {
                 bannerMode = "tested";
                 banner.Visible = true;
-                bannerText.Text = "MinGent now uses llama.cpp " + Engine.BuildVersion + ", which runs newer models that " + e.InstalledText + " can't load.\n" +
-                                  "The update (about " + ModelCatalog.Size(have.ApproxBytes) + ") is checked against checksums built into MinGent.";
+                bannerText.Text = "Mingent now uses llama.cpp " + Engine.BuildVersion + ", which runs newer models that " + e.InstalledText + " can't load.\n" +
+                                  "The update (about " + ModelCatalog.Size(have.ApproxBytes) + ") is checked against checksums built into Mingent.";
                 bannerButton.Text = "Update";
                 bannerButton.Visible = true;
                 bannerSkip.Visible = true;
@@ -720,7 +720,7 @@ namespace MinGent
             {
                 bannerMode = "update";
                 banner.Visible = true;
-                bannerText.Text = "llama.cpp " + upd.Version + " is out. You have " + e.InstalledText + (e.OnTestedBuild ? ", the release MinGent was tested with" : "") + ".\n" +
+                bannerText.Text = "llama.cpp " + upd.Version + " is out. You have " + e.InstalledText + (e.OnTestedBuild ? ", the release Mingent was tested with" : "") + ".\n" +
                                   "The update (" + ModelCatalog.Size(upd.Bytes) + ") is checked against the checksums GitHub lists for it. If it runs worse, go back from the Engine menu.";
                 bannerButton.Text = "Update";
                 bannerButton.Visible = true;
@@ -1043,7 +1043,7 @@ namespace MinGent
                     local.Invalidate();
                     if (v == null)
                     {
-                        Alert.Show(this, Th, vs.Count == 0 ? "MinGent could not reach Hugging Face to continue this download: " + (err ?? "no answer").TrimEnd('.', ' ') + "." : "These files are no longer on Hugging Face, so this download can't be continued. You can delete it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Alert.Show(this, Th, vs.Count == 0 ? "Mingent could not reach Hugging Face to continue this download: " + (err ?? "no answer").TrimEnd('.', ' ') + "." : "These files are no longer on Hugging Face, so this download can't be continued. You can delete it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                     if (!CanStore(v, u.Bytes)) return;
@@ -1148,7 +1148,7 @@ namespace MinGent
                 {
                     if (seq != searchSeq) return;
                     repos.Items.Clear();
-                    if (err != null && Net.Offline) repos.EmptyText = "Offline mode is on (Settings > Privacy), so MinGent doesn't connect to Hugging Face. The models you already have are under On this PC.";
+                    if (err != null && Net.Offline) repos.EmptyText = "Offline mode is on (Settings > Privacy), so Mingent doesn't connect to Hugging Face. The models you already have are under On this PC.";
                     else if (err != null) repos.EmptyText = (suggest ? "Could not load suggestions from Hugging Face: " : "Could not search Hugging Face: ") + err;
                     else repos.EmptyText = suggest ? "No suggestions right now. Search for a model by name, for example \"qwen\" or \"gemma\"." : "Nothing found. Try a shorter name.";
                     double lo, hi;
@@ -1485,7 +1485,7 @@ namespace MinGent
             }
             catch (Exception ex)
             {
-                Alert.Show(this, Th, "MinGent can't use the model folder " + ModelLibrary.OwnRoot + ": " + ex.Message + "\n\nPick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, Th, "Mingent can't use the model folder " + ModelLibrary.OwnRoot + ": " + ex.Message + "\n\nPick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             return true;
@@ -1514,7 +1514,7 @@ namespace MinGent
             error = null;
             string start = null;
             try { if (Directory.Exists(ModelLibrary.OwnRoot)) start = ModelLibrary.OwnRoot; } catch { }
-            string picked = FolderPicker.Pick(owner, "Choose where models are saved", "Choose where MinGent saves the models it downloads. Models already downloaded stay where they are and keep working.", start);
+            string picked = FolderPicker.Pick(owner, "Choose where models are saved", "Choose where Mingent saves the models it downloads. Models already downloaded stay where they are and keep working.", start);
             if (string.IsNullOrEmpty(picked)) return false;
             return Set(s, picked, out error);
         }

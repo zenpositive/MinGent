@@ -1501,7 +1501,7 @@ namespace MinGent
             return FaceMood(a, out step, out dim);
         }
 
-        public const string FirstStep = "MinGenting", AfterAnswer = "Thinking about your answer";
+        public const string FirstStep = "Mingenting", AfterAnswer = "Thinking about your answer";
 
         static string FirstWord(string t)
         {

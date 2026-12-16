@@ -661,7 +661,7 @@ namespace MinGent
             if (doc != null) sb.Append(name).Append(" (text of ").Append(DocText.Describe(doc)).Append("; lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(total).Append(")\n");
             else sb.Append(name).Append(" (lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(total).Append(")\n");
             sb.Append(body);
-            if (doc != null && doc.Cut && to >= total) sb.Append("(The document is longer than MinGent reads; the text stops here.)\n");
+            if (doc != null && doc.Cut && to >= total) sb.Append("(The document is longer than Mingent reads; the text stops here.)\n");
             if (doc != null && DocExport.CanWrite(t.Full)) sb.Append("(This text was taken from the ").Append(doc.Kind).Append(". edit_file can't change this file; to change it, write the complete new version with write_file.)\n");
             else if (doc != null) sb.Append("(This text was taken from the ").Append(doc.Kind).Append(". edit_file and write_file can't change this file.)\n");
             if (to < total)
@@ -700,7 +700,7 @@ namespace MinGent
         {
             string root = System.IO.Path.GetPathRoot(full) ?? "";
             if (Same(full, root)) return "that is a whole drive";
-            if (Holds(full, Program.DataDir)) return "that holds MinGent's own data";
+            if (Holds(full, Program.DataDir)) return "that holds Mingent's own data";
             foreach (Environment.SpecialFolder f in new Environment.SpecialFolder[] {
                 Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyDocuments,
                 Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.ApplicationData,
@@ -793,7 +793,7 @@ namespace MinGent
                 ask.Kind = "write";
                 bool own = AgentPaths.InProgram(full) || (through && AgentPaths.InProgram(realPath));
                 ctx.Guard(ask, own ? PermissionCategory.Credentials : PermissionCategory.Delete);
-                ask.Title = own ? (isDir ? "Delete a folder of MinGent itself" : "Delete a file of MinGent itself") : isDir ? "Delete a folder outside the work folder" : "Delete a file outside the work folder";
+                ask.Title = own ? (isDir ? "Delete a folder of Mingent itself" : "Delete a file of Mingent itself") : isDir ? "Delete a folder outside the work folder" : "Delete a file outside the work folder";
                 ask.High = true;
                 ask.Detail = full + (through ? " (really " + realPath + ")" : "") + (isDir && !link ? (tooMany ? " (a large folder)" : " (" + files.Count + (files.Count == 1 ? " file)" : " files)")) : "");
                 ask.Key = "delete:" + full;
@@ -836,7 +836,7 @@ namespace MinGent
     class WriteFileTool : AgentTool
     {
         public override string Name { get { return "write_file"; } }
-        public override string Description { get { return "Create a new file, or replace the whole content of a file or open tab. Missing folders are created. Prefer edit_file to change part of an existing file. To replace an existing file you must read it first. Set append=true to add to the end of a file instead (write long files in parts). For a Word document, PDF or PowerPoint, write Markdown to a .docx, .pdf or .pptx path (headings, lists, tables, images as ![alt](path), $$math$$, charts as ```chart blocks with JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Q1\", \"Q2\"], \"series\": [{\"name\": \"2026\", \"values\": [4, 6]}]} (bar, hbar, stacked, line, area, pie, donut, scatter), which become real editable charts in Word and PowerPoint; separate slides with --- lines; a deck can start with ---, theme: light, dark, warm or ocean, accent: #hex, ---). For Excel, write CSV, Markdown tables or JSON rows to a .xlsx path. To change an existing .docx, .xlsx or .pptx, use the office tool instead."; } }
+        public override string Description { get { return "Create a new file, or replace the whole content of a file or open tab. Missing folders are created. Prefer edit_file to change part of an existing file. To replace an existing file you must read it first. Set append=true to add to the end of a file instead (write long files in parts). For a Word document, PDF or PowerPoint, write Markdown to a .docx, .pdf or .pptx path (headings, lists, tables, images as ![alt](path), $$math$$, charts as ```chart blocks with JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Q1\", \"Q2\"], \"series\": [{\"name\": \"2026\", \"values\": [4, 6]}]} (bar, hbar, stacked, line, area, pie, donut, scatter; a series can take a \"color\" when the colour means something), which become real editable charts in Word and PowerPoint; separate slides with --- lines; a deck can start with ---, theme: light, dark, warm or ocean, accent: #hex, ---). For Excel, write CSV, Markdown tables or JSON rows to a .xlsx path. To change an existing .docx, .xlsx or .pptx, use the office tool instead."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -875,7 +875,7 @@ namespace MinGent
                 return ToolOutcome.Fail(System.IO.Path.GetFileName(full) + " changed since you wrote it (the user may have edited it). Read it with read_file first, then write the complete new version, so those changes are kept.");
             }
             if (existed && append && prior == null)
-                return ToolOutcome.Fail(System.IO.Path.GetFileName(full) + " was not made in this chat, so MinGent can't add to it. Write the whole " + kind + " with write_file instead (without append).");
+                return ToolOutcome.Fail(System.IO.Path.GetFileName(full) + " was not made in this chat, so Mingent can't add to it. Write the whole " + kind + " with write_file instead (without append).");
             if (existed && !append && prior == null && !ctx.Session.ReadFiles.Contains(full))
                 return ToolOutcome.Fail(full + " already exists. Read it first with read_file, then write the complete new version with write_file.");
             string deny = ctx.CheckWrite(full, existed ? (append ? "Add to a file" : "Replace a file") : "Create a file");
@@ -1576,7 +1576,7 @@ namespace MinGent
             if (j == null || j.GitWarned || !j.Sandboxed || !Sandbox.GitReplaced(j.GitWatch)) return null;
             j.GitWarned = true;
             if (ctx != null && ctx.Ui != null) ctx.Ui.Notice("A sandboxed command replaced the .git folder in " + Path.GetDirectoryName(j.GitWatch) + ". Git run outside the sandbox there, by you, your editor or an approved command, would use what is in it now, hooks and settings included. Check it before you use git in that folder.", 2);
-            return "[MinGent] Warning: this sandboxed command replaced the workspace's .git folder. Git run outside the sandbox there would use it, hooks and settings included. MinGent told the user. Don't run git outside the sandbox in that folder until the user has checked it.";
+            return "[MinGent] Warning: this sandboxed command replaced the workspace's .git folder. Git run outside the sandbox there would use it, hooks and settings included. Mingent told the user. Don't run git outside the sandbox in that folder until the user has checked it.";
         }
 
         public static string SandboxHint(ShellJob j, string output)
@@ -1584,7 +1584,7 @@ namespace MinGent
             if (j == null || !j.Sandboxed || j.ExitCode == 0 || string.IsNullOrEmpty(output) || !Sandbox.Blocked.IsMatch(output)) return null;
             return "[MinGent] The sandbox may have blocked this. Sandboxed commands can change files only in the workspace" +
                 (j.SandboxNote != null ? " (and not even there right now: " + j.SandboxNote + ")" : ", not in its .git folder,") +
-                " and in MinGent's own temp and cache folders, and they can't change other programs, settings or the user's saved sign-ins. If the command needs more, run it again with outside_sandbox=true; MinGent asks the user first.";
+                " and in Mingent's own temp and cache folders, and they can't change other programs, settings or the user's saved sign-ins. If the command needs more, run it again with outside_sandbox=true; Mingent asks the user first.";
         }
 
         static ToolOutcome Waited(ToolContext ctx, double seconds, string said, int timeout)
@@ -1614,7 +1614,7 @@ namespace MinGent
                 Dictionary<string, object> shell = P("string", "powershell (default) or cmd");
                 shell["enum"] = Json.A("powershell", "cmd");
                 Dictionary<string, object> o = Obj("command", P("string", "The command or script to run"), true,
-                           "description", P("string", "A few plain words saying what the command does, shown to the user when MinGent asks before running it, e.g. \"Install the project's packages\""), false,
+                           "description", P("string", "A few plain words saying what the command does, shown to the user when Mingent asks before running it, e.g. \"Install the project's packages\""), false,
                            "cwd", P("string", "Working folder (default: the workspace)"), false,
                            "shell", shell, false,
                            "timeout_seconds", P("integer", "Stop the command after this many seconds (default 120, max 1800)"), false,
@@ -1622,7 +1622,7 @@ namespace MinGent
                 if (Sandboxed)
                 {
                     Dictionary<string, object> props = (Dictionary<string, object>)o["properties"];
-                    props["outside_sandbox"] = P("boolean", "Run it without the sandbox. Only for a command that needs to change files outside the workspace, change other programs or settings, or use the user's saved sign-ins, usually after it failed in the sandbox. MinGent asks the user first.");
+                    props["outside_sandbox"] = P("boolean", "Run it without the sandbox. Only for a command that needs to change files outside the workspace, change other programs or settings, or use the user's saved sign-ins, usually after it failed in the sandbox. Mingent asks the user first.");
                 }
                 return o;
             }
@@ -1692,7 +1692,7 @@ namespace MinGent
             if (window != null)
             {
                 bool browser = ctx.Cfg.BrowserAllowed && ctx.Browser != null;
-                ToolOutcome w = ToolOutcome.Fail("Not run: this command " + window + ". A helper can't see or use other programs' windows, so MinGent doesn't open them for helpers. " +
+                ToolOutcome w = ToolOutcome.Fail("Not run: this command " + window + ". A helper can't see or use other programs' windows, so Mingent doesn't open them for helpers. " +
                     (browser ? "Open web pages and local .html files with browser_navigate instead." : "Judge web pages by reading their code, or start a server with background=true and check it with web_fetch."));
                 w.Summary = "Not run: helpers don't open other programs";
                 return w;
@@ -1715,7 +1715,7 @@ namespace MinGent
                 ask = new PermissionAsk();
                 ask.High = true;
                 ask.Category = "";
-                ask.Reason = terminal ? "It opens a terminal window, and MinGent can't sandbox what gets typed into it." : "The agent asked to run it without the sandbox, so it can change files outside the work folder, other programs and settings.";
+                ask.Reason = terminal ? "It opens a terminal window, and Mingent can't sandbox what gets typed into it." : "The agent asked to run it without the sandbox, so it can change files outside the work folder, other programs and settings.";
                 if (ps.WebGuard && ps.Tainted) ask.Reason += " " + ps.HasRead + " (" + ps.TaintSource + "), so make sure " + ps.Planter + " didn't slip in this request.";
             }
             else if (!ps.Auto)
@@ -1783,14 +1783,14 @@ namespace MinGent
                 fb.High = true;
                 fb.Category = "";
                 fb.Title = code != null ? code.Title + " outside the sandbox" : bg ? "Start a background command outside the sandbox" : "Run a command outside the sandbox";
-                fb.Reason = "MinGent couldn't start the sandbox: " + err + ".";
+                fb.Reason = "Mingent couldn't start the sandbox: " + err + ".";
                 fb.Summary = code != null ? (string.IsNullOrEmpty(S(a, "description")) ? code.What : S(a, "description")) : CommandWords.Explain(S(a, "description"), original);
                 fb.Detail = code != null ? code.Source : cmd;
                 fb.Where = "Runs in " + cwd + (shell == "cmd" ? " with cmd.exe" : " with " + Shell.PowerShellName) + ", outside the sandbox";
                 fb.Key = code != null ? "sbx:" + code.Key : "sbx:" + shell + ":" + cmd.Trim();
                 if (!ctx.Approve(fb))
                 {
-                    ToolOutcome d = ToolOutcome.Fail("Not run: MinGent couldn't start the sandbox (" + err + "), and the user chose not to run the command outside it. Do not run it another way; continue without it or ask the user.");
+                    ToolOutcome d = ToolOutcome.Fail("Not run: Mingent couldn't start the sandbox (" + err + "), and the user chose not to run the command outside it. Do not run it another way; continue without it or ask the user.");
                     d.Denied = true;
                     d.Summary = "Not run";
                     return d;
@@ -1989,7 +1989,7 @@ namespace MinGent
             string shown = SecretWatch.Mask(Decoded(detail));
             a.Detail = shown.Length > 600 ? shown.Substring(0, 600) + "..." : shown;
             a.Where = where ?? "";
-            a.Reason = "This contains one of your API keys from MinGent's settings. Sending it to a website gives that site your key.";
+            a.Reason = "This contains one of your API keys from Mingent's settings. Sending it to a website gives that site your key.";
             return a;
         }
 
@@ -2732,7 +2732,7 @@ namespace MinGent
                 else if (google && (GoogleConsent.IsMatch(final ?? "") || GoogleConsent.IsMatch(html ?? "")))
                 {
                     GoogleRest = DateTime.UtcNow.AddMinutes(3);
-                    note = "(Google first wants an answer about cookies, so this comes from another engine. To let MinGent search with Google, the user can open google.com in the browser pane once and answer that question; MinGent tries Google again a few minutes later.)\n";
+                    note = "(Google first wants an answer about cookies, so this comes from another engine. To let Mingent search with Google, the user can open google.com in the browser pane once and answer that question; Mingent tries Google again a few minutes later.)\n";
                 }
                 else if (google ? GoogleRefusal.IsMatch(html ?? "") || (final ?? "").IndexOf("/sorry/", StringComparison.OrdinalIgnoreCase) >= 0
                                 : bing ? BingRefusal.IsMatch(html ?? "") : DuckRefusal.IsMatch(html ?? ""))
@@ -2748,7 +2748,7 @@ namespace MinGent
                         if (a == CheckAnswer.Skipped)
                         {
                             GoogleRest = DateTime.UtcNow.AddMinutes(30);
-                            note = "(The user skipped Google's CAPTCHA, so this comes from another engine. MinGent tries Google again in 30 minutes.)\n";
+                            note = "(The user skipped Google's CAPTCHA, so this comes from another engine. Mingent tries Google again in 30 minutes.)\n";
                         }
                         else note = "(Google asked for a CAPTCHA, and the user wrote to you instead of solving it. Their message follows: do what it says. Meanwhile this comes from another engine.)\n";
                     }
@@ -2911,7 +2911,7 @@ namespace MinGent
                     }
                 });
                 t.IsBackground = true;
-                t.Name = "MinGent link resolver";
+                t.Name = "Mingent link resolver";
                 t.Start();
                 workers.Add(t);
             }
@@ -3365,7 +3365,7 @@ namespace MinGent
                     }
                     ms.Position = 0;
                     try { using (Image img = Image.FromStream(ms)) return ImageTools.Encode(img, 1568); }
-                    catch { error = "MinGent can't open this kind of picture (" + resp.ContentType + "). Open it with browser_navigate and look at it there"; return null; }
+                    catch { error = "Mingent can't open this kind of picture (" + resp.ContentType + "). Open it with browser_navigate and look at it there"; return null; }
                 }
             }
             catch (WebException wex)
@@ -3408,7 +3408,7 @@ namespace MinGent
             string text = html ? HtmlToText(body) : body;
             if (html && text.Trim().Length < 200) block = "js";
             if (w.Title.Length > 0 && html) text = "Title: " + w.Title + "\n\n" + text;
-            if (text.Length > 400000) text = text.Substring(0, 400000) + "\n...(the page is very long; MinGent keeps the first 400,000 characters)";
+            if (text.Length > 400000) text = text.Substring(0, 400000) + "\n...(the page is very long; Mingent keeps the first 400,000 characters)";
             ok = true;
             return "Page: " + u.AbsoluteUri + "\n\n" + text.Trim();
         }
@@ -3546,8 +3546,8 @@ namespace MinGent
             if (d == null) { w.Error = err; return; }
             w.Document = d.Kind;
             string head = d.Kind + (d.Pages > 0 ? ", " + d.Pages + (d.Pages == 1 ? " page" : " pages") : "");
-            if (d.NoText) w.Body = head + ". " + (d.Kind == "PDF" ? "It has no text MinGent can read: it is probably scanned images (MinGent does not read text out of pictures), or it uses fonts that hide their characters." : "It has no text.");
-            else w.Body = head + ":\n\n" + d.Text + (d.Cut ? "\n...(the document is very long; MinGent read the first " + DocText.MaxChars.ToString("N0", CultureInfo.InvariantCulture) + " characters)" : "");
+            if (d.NoText) w.Body = head + ". " + (d.Kind == "PDF" ? "It has no text Mingent can read: it is probably scanned images (Mingent does not read text out of pictures), or it uses fonts that hide their characters." : "It has no text.");
+            else w.Body = head + ":\n\n" + d.Text + (d.Cut ? "\n...(the document is very long; Mingent read the first " + DocText.MaxChars.ToString("N0", CultureInfo.InvariantCulture) + " characters)" : "");
         }
 
         static readonly TimeSpan PageTime = TimeSpan.FromSeconds(3), ScanTime = TimeSpan.FromSeconds(1);
@@ -3664,7 +3664,7 @@ namespace MinGent
         protected static bool OwnControl(ToolContext ctx, string kind)
         {
             string k = kind ?? "";
-            if (k.StartsWith("a payment box", StringComparison.Ordinal) || k.StartsWith("a CAPTCHA", StringComparison.Ordinal) || k == "a spot MinGent could not check") return false;
+            if (k.StartsWith("a payment box", StringComparison.Ordinal) || k.StartsWith("a CAPTCHA", StringComparison.Ordinal) || k == "a spot Mingent could not check") return false;
             return OwnPage(ctx, ctx.Browser.CurrentUrl);
         }
 
@@ -3722,7 +3722,7 @@ namespace MinGent
             a.Title = "Use the browser on " + host;
             a.Detail = url;
             a.Key = "site:" + host.ToLowerInvariant();
-            a.Reason = "The agent will be able to read, click and type on " + host + " in MinGent's browser.";
+            a.Reason = "The agent will be able to read, click and type on " + host + " in Mingent's browser.";
             return ctx.Approve(a) ? null : "The user did not allow browsing " + host + ".";
         }
 
@@ -3972,7 +3972,7 @@ namespace MinGent
     class BrowserNavigateTool : BrowserTool
     {
         public override string Name { get { return "browser_navigate"; } }
-        public override string Description { get { return "Open a web address in MinGent's built-in browser (the user can watch), or a local .html file to preview it, or a local video file. Also accepts \"back\", \"forward\" or \"reload\". Returns the page text with refs for its links, buttons and fields. To close the browser pane, use close_pane."; } }
+        public override string Description { get { return "Open a web address in Mingent's built-in browser (the user can watch), or a local .html file to preview it, or a local video file. Also accepts \"back\", \"forward\" or \"reload\". Returns the page text with refs for its links, buttons and fields. To close the browser pane, use close_pane."; } }
         public override Dictionary<string, object> Schema { get { return Obj("url", P("string", "Address or local file path to open, or back / forward / reload"), true); } }
         public override string Label(Dictionary<string, object> a)
         {
@@ -4137,7 +4137,7 @@ namespace MinGent
                 props.AddRange(new object[] { "clicks", P("integer", "Number of clicks (1-3; 3 selects a paragraph)"), false });
                 props.AddRange(new object[] { "modifiers", P("string", "Keys held during the click: ctrl, shift, alt, or combined like \"ctrl+shift\""), false });
                 props.AddRange(new object[] { "hold_ms", P("integer", "Hold the button down this many milliseconds (up to 15000) before releasing"), false });
-                props.AddRange(new object[] { "dialog", P("string", "If the click opens a page dialog: \"cancel\" to answer Cancel, or the text to enter into a prompt. Without it MinGent answers OK and leaves prompts empty"), false });
+                props.AddRange(new object[] { "dialog", P("string", "If the click opens a page dialog: \"cancel\" to answer Cancel, or the text to enter into a prompt. Without it Mingent answers OK and leaves prompts empty"), false });
                 return Obj(props.ToArray());
             }
         }
@@ -4660,7 +4660,7 @@ namespace MinGent
     class BrowserUploadTool : BrowserTool
     {
         public override string Name { get { return "browser_upload"; } }
-        public override string Description { get { return "Give a file from this PC to the web page in the browser, the way a person chooses a file in the page's file picker, for example to attach it to a form. Give ref: the file field (browser_read lists it as file-picker) or the button that opens the file picker; MinGent finds the page's file field from there. Never click a file field: that opens a window only the user can use. The page gets the file; sending the form is a separate step."; } }
+        public override string Description { get { return "Give a file from this PC to the web page in the browser, the way a person chooses a file in the page's file picker, for example to attach it to a form. Give ref: the file field (browser_read lists it as file-picker) or the button that opens the file picker; Mingent finds the page's file field from there. Never click a file field: that opens a window only the user can use. The page gets the file; sending the form is a separate step."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -4729,7 +4729,7 @@ namespace MinGent
     class WatchVideoTool : BrowserTool
     {
         public override string Name { get { return "watch_video"; } }
-        public override string Description { get { return "See what happens in a video: pictures of it at moments you choose. Give video, a page with a video on it (such as a YouTube page) or a video file on this PC, and MinGent opens it in the built-in browser; it needs nothing installed. Without video it uses the video on the page open in the browser. Without times you get an overview: " + VideoFrames.SheetCount + " moments spread over the video, or over the part between from and to, on one sheet with the time on each picture. With times you get up to " + VideoFrames.CloseCount + " moments as full pictures. It shows pictures only: for what is said in a YouTube video read its address with web_fetch, and for the sound of a video file use analyze_audio."; } }
+        public override string Description { get { return "See what happens in a video: pictures of it at moments you choose. Give video, a page with a video on it (such as a YouTube page) or a video file on this PC, and Mingent opens it in the built-in browser; it needs nothing installed. Without video it uses the video on the page open in the browser. Without times you get an overview: " + VideoFrames.SheetCount + " moments spread over the video, or over the part between from and to, on one sheet with the time on each picture. With times you get up to " + VideoFrames.CloseCount + " moments as full pictures. It shows pictures only: for what is said in a YouTube video read its address with web_fetch, and for the sound of a video file use analyze_audio."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -4852,7 +4852,7 @@ namespace MinGent
                        "variables, app state, storage, element details, or calling the page's own functions to test them. The value of the last expression comes back, and await works. " +
                        "Keep it efficient: check several things in one call, and return only the values you need. What the page says, read with browser_read. " +
                        (Free ? "It can also click, type, submit and navigate when code is the better way to do a job, such as many steps at once; the other browser tools do those one step at a time and show the user each one. "
-                             : "Never use it to click, type, press keys, scroll, submit forms, navigate or open windows: the other browser tools do that, and MinGent refuses such code. ") +
+                             : "Never use it to click, type, press keys, scroll, submit forms, navigate or open windows: the other browser tools do that, and Mingent refuses such code. ") +
                        "On a website, code runs as the signed-in user; if the user asks you to run some there, tell them that.";
             }
         }
@@ -4861,7 +4861,7 @@ namespace MinGent
             get
             {
                 return Obj("code", P("string", "JavaScript to run in the page. Leave it out to read the console."), false,
-                           "description", P("string", "With code: a few plain words saying what the code is for, shown to the user when MinGent asks before running it, e.g. \"Check why the Save button stays disabled\""), false);
+                           "description", P("string", "With code: a few plain words saying what the code is for, shown to the user when Mingent asks before running it, e.g. \"Check why the Save button stays disabled\""), false);
             }
         }
         public override string Label(Dictionary<string, object> a) { return (S(a, "code") ?? "").Trim().Length == 0 ? "Read the console" : "Run code in the console"; }
@@ -4938,7 +4938,7 @@ namespace MinGent
                         : ctx.Cfg.Vision ? "Take browser_screenshot and solve it by clicking, dragging or typing in it by position."
                         : "Click its captcha ref from browser_read, or ask the user to solve it with ask_user.";
             if (showing) return "Not run: a CAPTCHA is showing on this page, and the console runs no code on a website while one is. " + next + " Once it's gone, the console runs code again.";
-            return "Not run: this code reaches into a CAPTCHA (" + word + "). MinGent never reads, solves or gets around a CAPTCHA with code. " + next;
+            return "Not run: this code reaches into a CAPTCHA (" + word + "). Mingent never reads, solves or gets around a CAPTCHA with code. " + next;
         }
     }
 
@@ -5239,7 +5239,7 @@ namespace MinGent
     class ClosePaneTool : AgentTool
     {
         public override string Name { get { return "close_pane"; } }
-        public override string Description { get { return "Close MinGent's browser pane, the console under the browser page, or the notes pane. Use it when the user asks you to close one, or when you are done with a pane and it shows nothing the user needs (for example the browser after you finished checking the pages you opened). Set user_asked to true only when the user asked you to close it. Closing only hides the pane: open pages and notes stay, and it opens again when needed."; } }
+        public override string Description { get { return "Close Mingent's browser pane, the console under the browser page, or the notes pane. Use it when the user asks you to close one, or when you are done with a pane and it shows nothing the user needs (for example the browser after you finished checking the pages you opened). Set user_asked to true only when the user asked you to close it. Closing only hides the pane: open pages and notes stay, and it opens again when needed."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -5299,7 +5299,7 @@ namespace MinGent
     class OpenInEditorTool : AgentTool
     {
         public override string Name { get { return "open_in_editor"; } }
-        public override string Description { get { return "Open a file in a MinGent tab so the user can see it, optionally at a line number. Without a path it just opens MinGent's notes pane, its built-in notepad: use that when the user asks to open the notepad or notes, instead of starting Windows Notepad."; } }
+        public override string Description { get { return "Open a file in a Mingent tab so the user can see it, optionally at a line number. Without a path it just opens Mingent's notes pane, its built-in notepad: use that when the user asks to open the notepad or notes, instead of starting Windows Notepad."; } }
         public override Dictionary<string, object> Schema { get { return Obj("path", P("string", "File path or tab name; leave it out to just open the notes pane"), false, "line", P("integer", "Line to show"), false); } }
         public override string Label(Dictionary<string, object> a) { return NoPath(a) ? "Open the notes" : "Show " + ReadFileTool.Short(S(a, "path")) + (I(a, "line", 0) > 0 ? ":" + I(a, "line", 0) : ""); }
 
@@ -5509,7 +5509,7 @@ namespace MinGent
     {
         public const string ToolName = "recall";
         public override string Name { get { return ToolName; } }
-        public override string Description { get { return "Search the earlier part of this conversation that MinGent summarized to save room. Use it when you need an exact detail the summary leaves out, such as an error message, a value, a command, or what a file or page said. Give a few distinctive words to look for."; } }
+        public override string Description { get { return "Search the earlier part of this conversation that Mingent summarized to save room. Use it when you need an exact detail the summary leaves out, such as an error message, a value, a command, or what a file or page said. Give a few distinctive words to look for."; } }
         public override Dictionary<string, object> Schema { get { return Obj("query", P("string", "Words to look for, such as \"connection refused\" or \"cart.js\""), true); } }
         public override string Label(Dictionary<string, object> a) { return "Look back in the chat for \u201C" + (S(a, "query") ?? "").Trim() + "\u201D"; }
 

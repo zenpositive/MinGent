@@ -177,7 +177,7 @@ namespace MinGent.Workspace
 
             StringBuilder file = new StringBuilder();
             file.Append("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('").Append(nm).Append("'),'2;1');\n");
-            file.Append("FILE_NAME('").Append(Text(Path.GetFileName(path))).Append("','").Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)).Append("',(''),(''),'MinGent','MinGent','');\n");
+            file.Append("FILE_NAME('").Append(Text(Path.GetFileName(path))).Append("','").Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)).Append("',(''),(''),'Mingent','Mingent','');\n");
             file.Append("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n");
             file.Append(sb);
             file.Append("ENDSEC;\nEND-ISO-10303-21;\n");

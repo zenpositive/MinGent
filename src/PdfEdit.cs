@@ -46,11 +46,11 @@ namespace MinGent.Workspace
             s.Path = path;
             s.Id = id;
             s.F = new PdfFile(File.ReadAllBytes(path));
-            if (s.F.Crypt != null && s.F.Crypt.Failed) throw new UnauthorizedAccessException(System.IO.Path.GetFileName(path) + " needs a password to open, so MinGent can't change it.");
+            if (s.F.Crypt != null && s.F.Crypt.Failed) throw new UnauthorizedAccessException(System.IO.Path.GetFileName(path) + " needs a password to open, so Mingent can't change it.");
             s.Root = s.F.Dict(s.F.Trailer.ContainsKey("Root") ? s.F.Trailer["Root"] : null);
             if (s.Root == null) throw new InvalidDataException(System.IO.Path.GetFileName(path) + " has no document catalog; it may be damaged.");
             s.Walk(s.Root.ContainsKey("Pages") ? s.Root["Pages"] : null, new Dictionary<string, object>(), 0, new HashSet<int>());
-            if (s.Pages.Count == 0) throw new InvalidDataException(System.IO.Path.GetFileName(path) + " has no pages MinGent can read.");
+            if (s.Pages.Count == 0) throw new InvalidDataException(System.IO.Path.GetFileName(path) + " has no pages Mingent can read.");
             return s;
         }
 
@@ -450,7 +450,7 @@ namespace MinGent.Workspace
             Dictionary<string, object> src = s.F.Dict(info);
             int owner = info is PdfRef ? ((PdfRef)info).Num : 0;
             if (src != null) foreach (KeyValuePair<string, object> kv in src) d[kv.Key] = b.Copy(s, kv.Value, owner);
-            d["Producer"] = new PdfText2(Encoding.ASCII.GetBytes("MinGent"));
+            d["Producer"] = new PdfText2(Encoding.ASCII.GetBytes("Mingent"));
             d["ModDate"] = new PdfText2(Encoding.ASCII.GetBytes("D:" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "Z"));
             return d;
         }

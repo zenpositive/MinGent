@@ -55,7 +55,7 @@ namespace MinGent
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                     StringBuilder sb = new StringBuilder();
-                    sb.Append("# What the MinGent assistant remembers about you and this PC\r\n");
+                    sb.Append("# What the Mingent assistant remembers about you and this PC\r\n");
                     sb.Append("# One fact per line. You can edit or delete lines; the agent reads this file at the start of every chat.\r\n\r\n");
                     foreach (string i in items) sb.Append("- ").Append(i.Replace("\r", " ").Replace("\n", " ").Trim()).Append("\r\n");
                     string tmp = FilePath + ".tmp";
@@ -331,7 +331,7 @@ namespace MinGent
     class ScheduleTaskTool : AgentTool
     {
         public override string Name { get { return "schedule_task"; } }
-        public override string Description { get { return "Scheduled tasks: jobs MinGent starts by itself at a set time, each in a new chat that can't see this one, so write prompt as a complete instruction. Use it when the user asks for something to be done later or regularly. MinGent asks the user before it saves a change."; } }
+        public override string Description { get { return "Scheduled tasks: jobs Mingent starts by itself at a set time, each in a new chat that can't see this one, so write prompt as a complete instruction. Use it when the user asks for something to be done later or regularly. Mingent asks the user before it saves a change."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -440,7 +440,7 @@ namespace MinGent
                     {
                         string clean = WorkFolders.Clean(folder);
                         string no = WorkFolders.Check(folder);
-                        if (clean == null || no != null) return ToolOutcome.Fail("The folder can't be used for a scheduled task: " + (no ?? "MinGent can't use that as a folder."));
+                        if (clean == null || no != null) return ToolOutcome.Fail("The folder can't be used for a scheduled task: " + (no ?? "Mingent can't use that as a folder."));
                         folder = clean;
                     }
                     t.Folder = folder;
@@ -455,7 +455,7 @@ namespace MinGent
                 ask.Title = was == null ? "Schedule a task: " + t.Name : "Change the scheduled task \"" + t.Name + "\"";
                 ask.Summary = Schedule.When(t) + (t.On ? "" : " (paused)") + (string.IsNullOrEmpty(t.Folder) ? "" : ", in " + t.Folder);
                 ask.Detail = t.Prompt;
-                ask.Reason = "MinGent will start this task by itself at that time, in a new chat, and do what is written here. Settings > Scheduled shows all tasks.";
+                ask.Reason = "Mingent will start this task by itself at that time, in a new chat, and do what is written here. Settings > Scheduled shows all tasks.";
             }
             else
             {
@@ -488,9 +488,9 @@ namespace MinGent
                 if (tasks[at].LastRun > t.LastRun && t.LastRun != DateTime.MinValue) t.LastRun = tasks[at].LastRun;
                 tasks[at] = t;
             }
-            if (!Schedule.Save(tasks)) return ToolOutcome.Fail("MinGent could not save the scheduled tasks.");
+            if (!Schedule.Save(tasks)) return ToolOutcome.Fail("Mingent could not save the scheduled tasks.");
             if (act == "remove") return ToolOutcome.Ok("Removed the scheduled task \"" + was.Name + "\".", "Removed");
-            return ToolOutcome.Ok((was == null ? "Scheduled. " : "Changed. ") + Line(t, now).Substring(2).TrimEnd() + "\nIt runs only while MinGent is open, and waits until the user is not in the middle of something. The user can change it in Settings > Scheduled.", was == null ? "Scheduled" : "Changed");
+            return ToolOutcome.Ok((was == null ? "Scheduled. " : "Changed. ") + Line(t, now).Substring(2).TrimEnd() + "\nIt runs only while Mingent is open, and waits until the user is not in the middle of something. The user can change it in Settings > Scheduled.", was == null ? "Scheduled" : "Changed");
         }
     }
 
@@ -1318,7 +1318,7 @@ namespace MinGent
         public static string NeverWhy(string process)
         {
             string p = process ?? "";
-            if (string.Equals(p, "mingent", StringComparison.OrdinalIgnoreCase)) return "it is MinGent itself";
+            if (string.Equals(p, "mingent", StringComparison.OrdinalIgnoreCase)) return "it is Mingent itself";
             if (Vault.Contains(p)) return "it handles your passwords, money or remote access";
             return "it is part of Windows' sign-in and security";
         }
@@ -1326,8 +1326,8 @@ namespace MinGent
         public static string Refusal(string name, string process)
         {
             string p = process ?? "";
-            if (Hard(p)) return "MinGent never lets the agent use " + name + ", because " + NeverWhy(p) + ".";
-            return name + " is " + Kind(p, "") + ", which MinGent keeps off limits." + LockedNote;
+            if (Hard(p)) return "Mingent never lets the agent use " + name + ", because " + NeverWhy(p) + ".";
+            return name + " is " + Kind(p, "") + ", which Mingent keeps off limits." + LockedNote;
         }
 
         public static string Kind(string process, string cls)
@@ -1346,7 +1346,7 @@ namespace MinGent
         {
             return kind == "a web browser" ? "This is your own browser, with your sign-ins. The agent will see its windows and can click and type in them, so it can act on any site you are signed in to." :
                    kind == "File Explorer" ? "The agent will see File Explorer's windows and can click and type in them, so it can move, rename or delete files and start programs there without asking for each one." :
-                   kind == "a terminal" ? "The agent will see this terminal and can type in it. Commands typed there run without MinGent checking them first." :
+                   kind == "a terminal" ? "The agent will see this terminal and can type in it. Commands typed there run without Mingent checking them first." :
                    kind == "a code editor" ? "The agent will see this editor's windows and can click and type in them, including a terminal built into it." :
                    kind == "a mail or chat program" ? "This program holds your messages. The agent will see them and can click and type in it, so it can send messages as you." :
                    kind == "one of Windows' own tools" ? "This is one of Windows' own tools. The agent will see its windows and can click and type in them, so it can change how your PC works." : null;
@@ -1431,7 +1431,7 @@ namespace MinGent
 
         public static string AdminNote(string name)
         {
-            return "\"" + name + "\" runs with administrator rights, and Windows does not let a program without them read, click or type in its window, so it is out of your reach unless MinGent itself is started as administrator. It stays open for the user. Do the job another way, for example with run_command (to end a program: Stop-Process -Name <name>), or tell the user.";
+            return "\"" + name + "\" runs with administrator rights, and Windows does not let a program without them read, click or type in its window, so it is out of your reach unless Mingent itself is started as administrator. It stays open for the user. Do the job another way, for example with run_command (to end a program: Stop-Process -Name <name>), or tell the user.";
         }
 
         public static string AdminMatch(string part)
@@ -1724,15 +1724,15 @@ namespace MinGent
             string x, n = (name ?? "").Trim();
             string kind = OpenKind(name, id, out x);
             if (kind == null) return null;
-            if (kind == "never") return RemoteTerminals.Contains(x) ? n + " reaches other computers, so MinGent never lets the agent use it. For a server, open a terminal with run_command as your instructions say." : "MinGent never lets the agent use " + n + ", because " + NeverWhy(x) + ".";
+            if (kind == "never") return RemoteTerminals.Contains(x) ? n + " reaches other computers, so Mingent never lets the agent use it. For a server, open a terminal with run_command as your instructions say." : "Mingent never lets the agent use " + n + ", because " + NeverWhy(x) + ".";
             if (kind == "a terminal" && Unlocked) return n + " is a terminal. Run commands with run_command; to work in a terminal window the user can watch, open one with run_command as your instructions say. To type in a terminal the user already has open, ask for it with app_access.";
             if (kind == "File Explorer" && Unlocked) return "File Explorer opens inside the user's own session, so it can't be opened for you. Work with files through your file tools; to click and type in a File Explorer window the user has open, ask for it with app_access.";
             if (Unlocked) return null;
-            if (kind == "a mail or chat program") return n + " is a mail or chat program, which MinGent keeps off limits." + LockedNote;
-            if (kind == "a web browser") return n + " is a web browser, and MinGent keeps the user's own browser off limits. For the web, use your browser tools." + LockedNote;
+            if (kind == "a mail or chat program") return n + " is a mail or chat program, which Mingent keeps off limits." + LockedNote;
+            if (kind == "a web browser") return n + " is a web browser, and Mingent keeps the user's own browser off limits. For the web, use your browser tools." + LockedNote;
             if (kind == "a terminal") return n + " is a terminal. Run commands with run_command; to work in a terminal window the user can watch, open one with run_command as your instructions say." + LockedNote;
             if (kind == "File Explorer") return "Work with files through your file tools. To show the user a folder in File Explorer, start it with run_command: explorer \"<folder>\"." + LockedNote;
-            return n + " is one of Windows' own tools, which MinGent keeps off limits. If the user only wants it opened for themselves, start it with run_command" + (string.Equals(x, "taskmgr", StringComparison.OrdinalIgnoreCase) ? "; to end a program, use run_command (Stop-Process -Name <name>)." : ".") + LockedNote;
+            return n + " is one of Windows' own tools, which Mingent keeps off limits. If the user only wants it opened for themselves, start it with run_command" + (string.Equals(x, "taskmgr", StringComparison.OrdinalIgnoreCase) ? "; to end a program, use run_command (Stop-Process -Name <name>)." : ".") + LockedNote;
         }
 
         static readonly object startGate = new object();
@@ -2196,7 +2196,7 @@ namespace MinGent
                 }
             });
             t.IsBackground = true;
-            t.Name = "MinGent terminal watch";
+            t.Name = "Mingent terminal watch";
             t.Start();
         }
 
@@ -2356,12 +2356,12 @@ namespace MinGent
             if (w.Granted)
             {
                 if (TierFor(w.Process, w.Class) != AppTier.Never) return null;
-                return Hard(w.Process) ? "'" + w.Process + "' can't be used because " + NeverWhy(w.Process) : "'" + w.Process + "' is " + Kind(w.Process, w.Class) + ", which MinGent keeps off limits." + LockedNote;
+                return Hard(w.Process) ? "'" + w.Process + "' can't be used because " + NeverWhy(w.Process) : "'" + w.Process + "' is " + Kind(w.Process, w.Class) + ", which Mingent keeps off limits." + LockedNote;
             }
             if (RemoteTerminals.Contains(w.Process)) return "'" + w.Process + "' reaches other computers, so the assistant may not control it. For a server, open a terminal with run_command as your instructions say";
             if (Unlocked) return null;
             if (Blocked.Contains(w.Process) || SystemTools.Contains(w.Process)) return "'" + w.Process + "' is a shell or system tool, which the assistant may not control (use run_command for commands)." + LockedNote;
-            if (Browsers.Contains(w.Process)) return "'" + w.Process + "' is a web browser with the user's own sign-ins, which the assistant may not control. Use MinGent's built-in browser (browser_navigate) instead." + LockedNote;
+            if (Browsers.Contains(w.Process)) return "'" + w.Process + "' is a web browser with the user's own sign-ins, which the assistant may not control. Use Mingent's built-in browser (browser_navigate) instead." + LockedNote;
             if (Messaging.Contains(w.Process)) return "'" + w.Process + "' handles the user's messages, so the assistant may not control it." + LockedNote;
             if (w.Class == "ConsoleWindowClass" || w.Class == "CASCADIA_HOSTING_WINDOW_CLASS" || w.Class == "PseudoConsoleWindow") return "console windows cannot be controlled (use run_command for commands)." + LockedNote;
             return null;
@@ -3239,7 +3239,7 @@ namespace MinGent
                 IntPtr root = GetAncestor(h, 2);
                 if (root == IntPtr.Zero) root = h;
                 if (root == w.Hwnd || root == GetAncestor(w.Hwnd, 2) || OwnedBy(root, w.Hwnd)) return null;
-                return (pid == OwnPid ? "MinGent's own window" : "another window") + " is in front of " + spot;
+                return (pid == OwnPid ? "Mingent's own window" : "another window") + " is in front of " + spot;
             }
             catch { return spot + " could not be checked"; }
         }
@@ -3277,7 +3277,7 @@ namespace MinGent
         public static string NotDone(string why, string nothing)
         {
             string s = why + ", so " + nothing + ".";
-            if (why.StartsWith("MinGent's own window", StringComparison.Ordinal)) return s + " Use a part of the program that MinGent doesn't cover, or ask the user to move the two windows apart.";
+            if (why.StartsWith("Mingent's own window", StringComparison.Ordinal)) return s + " Use a part of the program that Mingent doesn't cover, or ask the user to move the two windows apart.";
             if (why.StartsWith("another window", StringComparison.Ordinal)) return s + " It may be a notification or a window that stays on top: try again in a moment, or ask the user to move it.";
             return s;
         }
@@ -3797,7 +3797,7 @@ namespace MinGent
             }
             if (!tried) return null;
             if (AppControl.KeysToPopup(w, open)) { left = true; return null; }
-            return "MinGent closed the program's open pop-up first, since a click outside a pop-up only closes it";
+            return "Mingent closed the program's open pop-up first, since a click outside a pop-up only closes it";
         }
 
         protected static string LeftNote(ToolContext ctx, AppWindow w, bool left)
@@ -3854,7 +3854,7 @@ namespace MinGent
             if (act == "look" || act == "scroll" || act == "hover") return null;
             string kind = AppControl.Kind(w.Process, w.Class);
             return "'" + w.Process + "' is " + kind + " the user opened, so you may only look at it: app_read" + (vision ? ", app_screenshot" : "") + ", app_scroll and app_hover. " +
-                   (kind == "a web browser" ? "To open pages, click or type on the web, use MinGent's own browser (browser_navigate)." :
+                   (kind == "a web browser" ? "To open pages, click or type on the web, use Mingent's own browser (browser_navigate)." :
                     kind == "a terminal" ? "Run commands with run_command instead." :
                     kind == "File Explorer" ? "Work with files through your file tools instead." :
                     "Change files with your file tools and run commands with run_command instead.") +
@@ -4003,7 +4003,7 @@ namespace MinGent
             a.Detail = exe + (w.Adopted ? " (Windows opened it for a command the agent ran in this chat)" : " (started by the agent in this chat)");
             a.Key = use ? useKey : "appview:" + UseName(w);
             if (w.Terminal) a.Title = (use ? "Type commands in " : "Look at ") + "the terminal \"" + (w.Title.Length > 0 ? w.Title : w.Process) + "\"";
-            a.Reason = w.Terminal ? "The agent opened this terminal in this chat, and you can watch it work there. MinGent checks each command before Enter runs it and asks before risky ones, also on servers reached with ssh." :
+            a.Reason = w.Terminal ? "The agent opened this terminal in this chat, and you can watch it work there. Mingent checks each command before Enter runs it and asks before risky ones, also on servers reached with ssh." :
                        tainted && acting ? ps.HasRead + ", so controlling programs needs your OK." :
                        w.Adopted ? "Windows started this program outside the agent's own process group, so it can't be fully told apart from a program you opened yourself. The agent will look at its window, move the mouse and type in it." :
                        acting && !trusted ? "This program is not part of the project in the workspace. The agent will move the mouse and type in its window." :
@@ -4137,7 +4137,7 @@ namespace MinGent
             {
                 ctx.Ct.Sleep(400);
                 AppControl.Refresh(now);
-                note = (note != null ? note + " " : "") + "The window went full screen, so MinGent put it back on its half of the screen, next to MinGent, where the user can follow along.";
+                note = (note != null ? note + " " : "") + "The window went full screen, so Mingent put it back on its half of the screen, next to Mingent, where the user can follow along.";
             }
             ToolOutcome o = ToolOutcome.Ok(Read(ctx, now, State(ctx), how + "." + (note != null ? " " + note : "")), how);
             o.Untrusted = true;
@@ -4247,7 +4247,7 @@ namespace MinGent
                 refused = (act == null ? "The user did not allow running " + what : "The user did not allow the agent to " + act + " while " + what + " is on the command line") + (place.Name != null ? " on " + place.Name : "") + ".";
             }
             bool cleared = ClearLine(w, t);
-            return refused + (cleared ? " MinGent cleared the command line, so nothing runs by accident." : " It is still typed in the terminal: press Ctrl+C there to clear it.") + " Don't run it another way.";
+            return refused + (cleared ? " Mingent cleared the command line, so nothing runs by accident." : " It is still typed in the terminal: press Ctrl+C there to clear it.") + " Don't run it another way.";
         }
 
         static string OfflineRemote(AppWindow w, TerminalState t)
@@ -4372,7 +4372,7 @@ namespace MinGent
             if (header != null) sb.Append(header).Append('\n');
             sb.Append("Terminal \"").Append(w.Title).Append("\" (").Append(w.Process).Append("), ").Append(place != null ? (at.Sure ? "connected to " : "maybe connected to ") + place : "on this PC").Append('\n');
             sb.Append("What it shows now, newest at the bottom:\n").Append(text.Length > 0 ? text : "(nothing yet)").Append('\n');
-            sb.Append("Type with app_type (enter=true runs the line) and press keys with app_key. MinGent checks the command line before Enter and before other special keys or clicks");
+            sb.Append("Type with app_type (enter=true runs the line) and press keys with app_key. Mingent checks the command line before Enter and before other special keys or clicks");
             if (unsure) sb.Append("; the command line may hold text it hasn't checked, so the next Enter or special key asks the user (Ctrl+C clears the line)");
             sb.Append(".\n");
             return sb.ToString();
@@ -4405,7 +4405,7 @@ namespace MinGent
                             : "(" + n + " more controls are not listed: app_read with part=" + (part + 1) + " lists them.)\n";
             int parts = Math.Max(1, (count + ReadSize - 1) / ReadSize);
             if (part > parts) return "(There is no part " + part + ": all of this window's controls are in " + (parts == 1 ? "part 1" : "parts 1-" + parts) + ".)\n";
-            if (!whole && count > 0) return "(Some of this window's controls may be missing: it has more than MinGent reads at once." + (vision ? " app_screenshot shows the whole window." : "") + ")\n";
+            if (!whole && count > 0) return "(Some of this window's controls may be missing: it has more than Mingent reads at once." + (vision ? " app_screenshot shows the whole window." : "") + ")\n";
             return "";
         }
 
@@ -4510,7 +4510,7 @@ namespace MinGent
             if (dialog != null)
             {
                 if (ctx.Cfg.WorkspaceIsDefault) ctx.EnsureWorkspace();
-                sb.Append("[MinGent note] ").Append(dialog).Append('\n');
+                sb.Append("[Mingent note] ").Append(dialog).Append('\n');
             }
             return sb.ToString();
         }
@@ -4519,7 +4519,7 @@ namespace MinGent
     class AppAccessTool : AppTool
     {
         public override string Name { get { return "app_access"; } }
-        public override string Description { get { return "Ask to use a program the user opened themselves (one you didn't start). Without app it lists the open programs you can ask for. With app MinGent asks the user, and once they allow it, its windows show up in app_read for the rest of this chat." + (AppControl.Unlocked ? "" : " Web browsers, File Explorer, terminals and code editors can only be looked at."); } }
+        public override string Description { get { return "Ask to use a program the user opened themselves (one you didn't start). Without app it lists the open programs you can ask for. With app Mingent asks the user, and once they allow it, its windows show up in app_read for the rest of this chat." + (AppControl.Unlocked ? "" : " Web browsers, File Explorer, terminals and code editors can only be looked at."); } }
         public override Dictionary<string, object> Schema { get { return Obj("app", P("string", "The program's name from the list, e.g. \"Notepad\""), false, "reason", P("string", "One short sentence for the user: what you need the program for"), false); } }
         public override string Label(Dictionary<string, object> a) { string n = (S(a, "app") ?? "").Trim(); return n.Length == 0 ? "List the open programs" : "Ask to use " + (n.Length > 40 ? n.Substring(0, 40) + "\u2026" : n); }
         public override bool Untrusted { get { return true; } }
@@ -4550,7 +4550,7 @@ namespace MinGent
                 }
                 string head = allowed.Count > 0 ? "Already allowed in this chat (see app_read): " + string.Join(", ", allowed.ToArray()) + ".\n" : "";
                 if (sb.Length == 0) return ToolOutcome.Ok(head + "No other programs you could ask for are open. " + (AppControl.Unlocked ? "Programs for passwords, money and remote access and Windows' sign-in and security are never offered." : "Programs for passwords, money and remote access are never offered, and mail, chat and Windows' own tools only when the user switches on " + AppControl.Switch + "."), "No programs to ask for");
-                ToolOutcome lo = ToolOutcome.Ok(head + "Programs the user has open that you can ask to use:\n" + sb + "Ask with app_access app=\"<name>\" only when the task needs that program; MinGent asks the user first.", "Listed open programs");
+                ToolOutcome lo = ToolOutcome.Ok(head + "Programs the user has open that you can ask to use:\n" + sb + "Ask with app_access app=\"<name>\" only when the task needs that program; Mingent asks the user first.", "Listed open programs");
                 lo.Untrusted = true;
                 return lo;
             }
@@ -4584,7 +4584,7 @@ namespace MinGent
                 ask.Where = "Until this chat ends";
                 ask.Reason = risk != null ? "You opened this program yourself. " + risk :
                              hit.Tier == AppTier.Full ? "You opened this program yourself. The agent will see its windows and can click, type and press keys in them, like a person at your PC. Whatever the program can do, such as running macros or scripts, the agent can do in it too." :
-                             kind == "a web browser" ? "You opened this browser yourself. The agent will see its windows, including the pages you have open, but can't click or type in them; for the web it uses MinGent's own browser." :
+                             kind == "a web browser" ? "You opened this browser yourself. The agent will see its windows, including the pages you have open, but can't click or type in them; for the web it uses Mingent's own browser." :
                              kind == "File Explorer" ? "You opened File Explorer yourself. The agent will see its windows, but can't click or type in them; it works with files through its own file tools." :
                              kind == "a terminal" ? "You opened this terminal yourself. The agent will see what it shows, but can't click or type in it, so it can't run anything there." :
                              "You opened this editor yourself. The agent will see its windows, but can't click or type in them; it changes files with its own file tools.";
@@ -4651,7 +4651,7 @@ namespace MinGent
 
         static string StillStarting(string name)
         {
-            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. MinGent hands you its windows as they show up, so look with app_read in a few seconds, and don't open " + name + " again.";
+            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. Mingent hands you its windows as they show up, so look with app_read in a few seconds, and don't open " + name + " again.";
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
@@ -4695,7 +4695,7 @@ namespace MinGent
                 List<AppWindow> cur = All(ctx);
                 for (int i = 0; i < 20 && Usable(cur).Length == 0 && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(400); cur = All(ctx); }
                 string list = Usable(cur);
-                ToolOutcome again = ToolOutcome.Ok("Windows was asked to open " + name + " " + ago + " seconds ago, so MinGent doesn't open it a second time. " +
+                ToolOutcome again = ToolOutcome.Ok("Windows was asked to open " + name + " " + ago + " seconds ago, so Mingent doesn't open it a second time. " +
                     (list.Length > 0 ? "Windows you may use now:\n" + list + "If none of them is " + name + ", it is still starting: look again with app_read in a few seconds." : StillStarting(name)),
                     list.Length > 0 ? "Already opening " + name : name + " is still starting");
                 again.Untrusted = list.Length > 0;
@@ -4773,7 +4773,7 @@ namespace MinGent
                     (have.Length > 0 ? "Windows you may use now:\n" + have : "") + StillStarting(name) +
                     " If nothing comes within a few minutes, either it was already running and came to the front, which makes it the user's" +
                     (Others ? " (ask for it with app_access)" : " (off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools)") +
-                    ", or it is a kind of program MinGent never hands to you: " + (AppControl.Unlocked ? "" : "browsers, mail, chat, ") + "password, money and remote-access programs and Windows' " + (AppControl.Unlocked ? "sign-in and security." : "own tools."), "Asked to open " + name);
+                    ", or it is a kind of program Mingent never hands to you: " + (AppControl.Unlocked ? "" : "browsers, mail, chat, ") + "password, money and remote-access programs and Windows' " + (AppControl.Unlocked ? "sign-in and security." : "own tools."), "Asked to open " + name);
                 late.Untrusted = have.Length > 0;
                 return late;
             }
@@ -5200,7 +5200,7 @@ namespace MinGent
             string g = Gate(ctx, w, true, false, leftOnly ? "click" : "click+");
             if (g != null) return Denied(g);
             if (w.Terminal && mouse.Button != "left") return ToolOutcome.Fail("in a terminal, right and middle clicks paste the clipboard, so the agent can't use them. Type with app_type instead.");
-            if (w.Terminal && el != null && ClipboardGuard.PasteLabel(el.Name)) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so MinGent can check each command before it runs");
+            if (w.Terminal && el != null && ClipboardGuard.PasteLabel(el.Name)) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so Mingent can check each command before it runs");
             TerminalState term = AppControl.TerminalOf(w);
             if (term != null)
             {
@@ -5297,7 +5297,7 @@ namespace MinGent
                            "ref", P("string", "Field ref from app_read, e.g. a7"), false,
                            "clear", P("boolean", "With a ref: true replaces all the text in the field, false adds to the end of it (default: true for a one-line field, false for a larger text area)"), false,
                            "enter", P("boolean", "Press Enter after typing"), false,
-                           "description", P("string", "In a terminal, when this runs a command: a few plain words saying what it does, shown to the user when MinGent asks first, e.g. \"Restart the web server\""), false,
+                           "description", P("string", "In a terminal, when this runs a command: a few plain words saying what it does, shown to the user when Mingent asks first, e.g. \"Restart the web server\""), false,
                            "window", WindowArg(), false);
             }
         }
@@ -5432,7 +5432,7 @@ namespace MinGent
                 return Obj("key", P("string", "Key, shortcut or space-separated sequence"), true,
                            "repeat", P("integer", "How many times to press it (default 1)"), false,
                            "hold_ms", P("integer", "Hold the keys down this many milliseconds before letting go (at most 10000)"), false,
-                           "description", P("string", "In a terminal, when Enter runs the command on the line: a few plain words saying what it does, shown to the user when MinGent asks first"), false,
+                           "description", P("string", "In a terminal, when Enter runs the command on the line: a few plain words saying what it does, shown to the user when Mingent asks first"), false,
                            "window", WindowArg(), false);
             }
         }
@@ -5464,7 +5464,7 @@ namespace MinGent
             if (waiting != null) return ToolOutcome.Fail(waiting);
             string g = Gate(ctx, w, true, escOnly);
             if (g != null) return Denied(g);
-            if (paste && w.Terminal) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so MinGent can check each command before it runs");
+            if (paste && w.Terminal) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so Mingent can check each command before it runs");
             if (paste)
             {
                 string pg = PasteGate(ctx, w);

@@ -2005,7 +2005,7 @@ namespace MinGent
                 return;
             }
             ask.Summary = d;
-            ask.Reading = words.Length > 0 ? "MinGent's reading: the code " + words + "." : "";
+            ask.Reading = words.Length > 0 ? "Mingent's reading: the code " + words + "." : "";
         }
     }
 

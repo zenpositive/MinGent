@@ -13,6 +13,7 @@ namespace MinGent
         public List<string> Names = new List<string>();
         public List<double[]> Values = new List<double[]>();
         public List<double[]> Xs = new List<double[]>();
+        public List<string> Colors = new List<string>();
 
         public bool Scatter { get { return Type == "scatter"; } }
         public bool Round { get { return Type == "pie" || Type == "donut"; } }
@@ -50,12 +51,13 @@ namespace MinGent
                 c.Names.Add(Json.Str(s, "name") ?? "Series " + (c.Names.Count + 1));
                 c.Values.Add(Nums(Json.Get(s, c.Scatter && Json.Get(s, "y") != null ? "y" : "values") ?? Json.Get(s, "data")));
                 c.Xs.Add(c.Scatter ? Nums(Json.Get(s, "x")) : null);
+                c.Colors.Add(Json.Str(s, "color") ?? Json.Str(s, "colour"));
             }
             int n = 0;
             foreach (double[] v in c.Values) n = Math.Max(n, v.Length);
             if (n == 0) { problem = "the chart has no values"; return null; }
             if (!c.Scatter) while (c.Labels.Count < n) c.Labels.Add((c.Labels.Count + 1).ToString(CultureInfo.InvariantCulture));
-            if (c.Round && c.Values.Count > 1) { c.Values.RemoveRange(1, c.Values.Count - 1); c.Names.RemoveRange(1, c.Names.Count - 1); c.Xs.RemoveRange(1, c.Xs.Count - 1); }
+            if (c.Round && c.Values.Count > 1) { c.Values.RemoveRange(1, c.Values.Count - 1); c.Names.RemoveRange(1, c.Names.Count - 1); c.Xs.RemoveRange(1, c.Xs.Count - 1); c.Colors.Clear(); }
             return c;
         }
 
@@ -83,12 +85,14 @@ namespace MinGent
         {
             string t = Type == "column" ? "bar" : Type;
             Workspace.Chart ch = new Workspace.Chart(t, Title);
+            ch.Accent = "";
             if (!Scatter) ch.Labels = Labels.ToArray();
+            string[] colors = OfficeChart.SeriesColors(this, null, null);
             for (int i = 0; i < Values.Count; i++)
             {
                 if (Scatter && Xs[i] != null && Xs[i].Length > 0) ch.Add(Names[i], Xs[i], Values[i]);
                 else ch.Add(Names[i], Values[i]);
-                if (!Round) ch.Series[ch.Series.Count - 1].Color = "#" + OfficeChart.Palette[i % OfficeChart.Palette.Length];
+                if (!Round) ch.Series[ch.Series.Count - 1].Color = "#" + colors[i];
             }
             if (!string.IsNullOrEmpty(Format)) ch.Format = Format;
             return ch;
@@ -152,6 +156,29 @@ namespace MinGent
         public const string C = "http://schemas.openxmlformats.org/drawingml/2006/chart";
         const string A = "http://schemas.openxmlformats.org/drawingml/2006/main";
         const string R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        public static string[] SeriesColors(OfficeChartSpec c, string accent, string[] extra)
+        {
+            List<System.Drawing.Color> taken = new List<System.Drawing.Color>();
+            System.Drawing.Color[] own = new System.Drawing.Color[c.Values.Count];
+            for (int i = 0; i < own.Length; i++)
+            {
+                own[i] = Workspace.ChartColors.Parse(i < c.Colors.Count ? c.Colors[i] : null);
+                if (!own[i].IsEmpty) taken.Add(own[i]);
+            }
+            string[] pal = accent == null ? Palette : extra;
+            System.Drawing.Color[] set = new System.Drawing.Color[pal.Length];
+            for (int i = 0; i < pal.Length; i++) set[i] = Workspace.ChartColors.Parse("#" + pal[i]);
+            System.Drawing.Color[] auto = Workspace.ChartColors.Order(accent == null ? System.Drawing.Color.Empty : Workspace.ChartColors.Parse("#" + accent), set, taken);
+            string[] r = new string[own.Length];
+            int k = 0;
+            for (int i = 0; i < own.Length; i++)
+            {
+                System.Drawing.Color col = own[i].IsEmpty ? auto[k++ % auto.Length] : own[i];
+                r[i] = col.R.ToString("X2") + col.G.ToString("X2") + col.B.ToString("X2");
+            }
+            return r;
+        }
+
         public static readonly string[] Palette = { "2B59C3", "1A7F64", "B35900", "8250DF", "0E7490", "B42318", "6E7781", "BF3989" };
 
         static string Esc(string s) { return DocXml.Esc(s ?? ""); }
@@ -231,7 +258,7 @@ namespace MinGent
         public static string Xml(OfficeChartSpec c, Source src, bool external, string ink, string gridColor, string axisColor, string accent, string[] extra, int size)
         {
             string sz = size.ToString(CultureInfo.InvariantCulture), titleSz = (size + 300).ToString(CultureInfo.InvariantCulture);
-            string[] colors = accent == null ? Palette : new[] { accent, extra[0], extra[1], extra[2], extra[3], extra[4] };
+            string[] colors = SeriesColors(c, accent, extra);
             StringBuilder sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<c:chartSpace xmlns:c=\"").Append(C).Append("\" xmlns:a=\"").Append(A).Append("\" xmlns:r=\"").Append(R).Append("\">");
             sb.Append("<c:date1904 val=\"0\"/><c:roundedCorners val=\"0\"/><c:chart>");
@@ -252,7 +279,7 @@ namespace MinGent
             int pts = c.Points;
             for (int i = 0; i < c.Values.Count; i++)
             {
-                string color = colors[i % colors.Length];
+                string color = colors[i];
                 sb.Append("<c:ser><c:idx val=\"").Append(i).Append("\"/><c:order val=\"").Append(i).Append("\"/>");
                 if (src.NameRow >= 0) sb.Append("<c:tx><c:strRef><c:f>").Append(Esc(Ref(src, src.ValueCols[i], src.NameRow, src.NameRow))).Append("</c:f>").Append(StrCache(new[] { c.Names[i] })).Append("</c:strRef></c:tx>");
                 else sb.Append("<c:tx><c:v>").Append(Esc(c.Names[i])).Append("</c:v></c:tx>");

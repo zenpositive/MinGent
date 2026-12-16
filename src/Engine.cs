@@ -159,7 +159,7 @@ namespace MinGent
                 object a;
                 if (!byName.TryGetValue(names[i], out a)) { names.Clear(); break; }
                 System.Text.RegularExpressions.Match d = System.Text.RegularExpressions.Regex.Match(Json.Str(a, "digest") ?? "", @"^sha256:([0-9a-f]{64})\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-                if (!d.Success) { error = "GitHub lists no SHA-256 checksum for " + names[i] + ", so MinGent won't install it."; return null; }
+                if (!d.Success) { error = "GitHub lists no SHA-256 checksum for " + names[i] + ", so Mingent won't install it."; return null; }
                 long size = Json.Long(a, "size");
                 if (size <= 0 || size > 2L * 1024 * 1024 * 1024) { error = names[i] + " has an unexpected size."; return null; }
                 r.Sha256[i] = d.Groups[1].Value;
@@ -352,7 +352,7 @@ namespace MinGent
 
         string InstallFiles(string tag, string version, string backend, string[] assets, string[] sha, long approx, bool listed, Action<string, long, long> progress, CancelToken ct)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so MinGent can't download the engine.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download the engine.";
             foreach (string a in assets)
                 if (string.IsNullOrEmpty(a) || a.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0 || a.Contains("..")) return "Unknown engine build.";
             string dir = DirFor(tag, backend);
@@ -460,7 +460,7 @@ namespace MinGent
                             DateTime last = DateTime.MinValue;
                             while ((n = s.Read(buf, 0, buf.Length)) > 0)
                             {
-                                if (Net.Offline) { fs.Close(); try { File.Delete(target); } catch { } return "Offline mode is on (Settings > Privacy), so MinGent stopped the download."; }
+                                if (Net.Offline) { fs.Close(); try { File.Delete(target); } catch { } return "Offline mode is on (Settings > Privacy), so Mingent stopped the download."; }
                                 fs.Write(buf, 0, n);
                                 sha.TransformBlock(buf, 0, n, null, 0);
                                 got += n;
@@ -474,7 +474,7 @@ namespace MinGent
                             {
                                 fs.Close();
                                 try { File.Delete(target); } catch { }
-                                return "Security check failed: " + Path.GetFileName(target) + " does not match the SHA-256 checksum " + (listed ? "GitHub lists for it" : "built into MinGent") + ", so it was deleted and not installed.";
+                                return "Security check failed: " + Path.GetFileName(target) + " does not match the SHA-256 checksum " + (listed ? "GitHub lists for it" : "built into Mingent") + ", so it was deleted and not installed.";
                             }
                             return null;
                         }

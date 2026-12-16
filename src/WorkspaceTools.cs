@@ -787,8 +787,10 @@ namespace MinGent
                 files["items"] = Json.O("type", "string");
                 Dictionary<string, object> y = P("array", "chart: value columns (default: every number column)");
                 y["items"] = Json.O("type", "string");
-                Dictionary<string, object> chart = Json.O("type", "object", "description", "Draw the result: type, title, x (label or x column), y, x_label and y_label (axis titles with units), file (.png)",
-                    "properties", Json.O("type", Json.O("type", "string"), "title", Json.O("type", "string"), "x", Json.O("type", "string"), "y", y, "x_label", Json.O("type", "string"), "y_label", Json.O("type", "string"), "file", Json.O("type", "string")));
+                Dictionary<string, object> colors = P("array", "chart: one colour per y column, only when a colour means something (losses in red); otherwise colours are picked for you");
+                colors["items"] = Json.O("type", "string");
+                Dictionary<string, object> chart = Json.O("type", "object", "description", "Draw the result: type, title, x (label or x column), y, x_label and y_label (axis titles with units), file (.png), colors",
+                    "properties", Json.O("type", Json.O("type", "string"), "title", Json.O("type", "string"), "x", Json.O("type", "string"), "y", y, "x_label", Json.O("type", "string"), "y_label", Json.O("type", "string"), "file", Json.O("type", "string"), "colors", colors));
                 return Obj("files", files, true,
                            "sql", P("string", "A SQLite query over the tables"), false,
                            "output", P("string", "Save the result as .csv, .xlsx or .json"), false,
@@ -859,6 +861,8 @@ namespace MinGent
                         if (type == "histogram" || type == "box")
                             foreach (string col in ys.Count > 0 ? ys : new List<string> { r.Columns[r.Columns.Length - 1] }) c.Add(col, r.Numbers(col));
                         c.Title = S(chart, "title") ?? "";
+                        List<string> shades = Strings(chart, "colors");
+                        for (int i = 0; i < shades.Count && i < c.Series.Count; i++) c.Series[i].Color = shades[i];
                         if (!string.IsNullOrEmpty(S(chart, "x_label"))) c.XLabel = S(chart, "x_label");
                         if (!string.IsNullOrEmpty(S(chart, "y_label"))) c.YLabel = S(chart, "y_label");
                         string file = Output(ctx, S(chart, "file"), "chart.png", out fail);

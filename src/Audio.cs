@@ -907,7 +907,7 @@ namespace MinGent
                     else if (comp == "in24") f.Bits = 24;
                     else if (comp == "in32") f.Bits = 32;
                     else if (comp == "raw ") f.Unsigned = true;
-                    else if (comp != "NONE" && comp != "twos") { why = "this AIFF file uses compression (" + comp.Trim() + ") that MinGent can't read"; return null; }
+                    else if (comp != "NONE" && comp != "twos") { why = "this AIFF file uses compression (" + comp.Trim() + ") that Mingent can't read"; return null; }
                     comm = true;
                 }
                 else if (id == "SSND" && size >= 8)
@@ -1304,7 +1304,7 @@ namespace MinGent
                         {
                             Release(sample);
                             if (sawData) info.Note = "The sound format changes at " + AudioTime.Clock(info.Start + info.Data.Seconds) + "; only the part before it was analyzed.";
-                            else info.Error = "the sound format changes in a way MinGent can't follow";
+                            else info.Error = "the sound format changes in a way Mingent can't follow";
                             break;
                         }
                         if (!sawData && (c2 != ch || r2 != rate || b2 != bits))
@@ -2310,7 +2310,7 @@ namespace MinGent
             }
             catch (Exception ex) { error = "could not read " + name + ": " + ex.Message; return null; }
             if ((ct != null && ct.IsCancelled) || info.Error == "stopped") { error = "stopped by the user"; return null; }
-            if (info.Error == "unsupported") info.Error = "this WAV file uses an encoding MinGent can't read";
+            if (info.Error == "unsupported") info.Error = "this WAV file uses an encoding Mingent can't read";
             if (info.Data == null || info.Data.Frames == 0)
             {
                 if (info.Error != null) { error = "could not read " + name + ": " + info.Error + "."; return null; }

@@ -493,7 +493,7 @@ namespace MinGent
 
         static string PermissionWords(PermissionAsk a)
         {
-            StringBuilder sb = new StringBuilder("MinGent needs your OK: ");
+            StringBuilder sb = new StringBuilder("Mingent needs your OK: ");
             sb.Append(a.Title.TrimEnd('.')).Append(". ");
             if (!string.IsNullOrEmpty(a.Reason)) sb.Append(a.Reason.Trim()).Append(' ');
             sb.Append(a.High ? "This one needs a click on the screen." : "Say yes or no.");
@@ -718,7 +718,7 @@ namespace MinGent
             {
                 NewChatFile(t.Name);
                 titleSet = true;
-                Notice("Scheduled task \"" + t.Name + "\" did not run, because MinGent can't work in its folder " + ShortPath(folder) + " right now. Settings > Scheduled has the folder.", 1);
+                Notice("Scheduled task \"" + t.Name + "\" did not run, because Mingent can't work in its folder " + ShortPath(folder) + " right now. Settings > Scheduled has the folder.", 1);
                 SaveChat();
                 Changed();
                 Attention(FindForm());
@@ -1128,7 +1128,7 @@ namespace MinGent
                 string folder = where.Length > 0 ? ShortPath(where) : "";
                 if (temporary)
                 {
-                    chat.EmptyText = "Not saved to your chats, and memory stays off. It's gone, with the files it makes in its folder, when you start a new chat or close MinGent.";
+                    chat.EmptyText = "Not saved to your chats, and memory stays off. It's gone, with the files it makes in its folder, when you start a new chat or close Mingent.";
                     chat.Invalidate();
                     return;
                 }
@@ -1220,7 +1220,7 @@ namespace MinGent
                        (settings.AiWebGuard ? ", and before commands that could change things once it has read web content" : "") + ". You choose what Auto asks before in Settings > Safety, and Undo under a reply reverts file changes.", 0);
             }
             if (lv == "full" && was != "full")
-                Notice("Full auto is on: the agent asks nothing. Click the red switch to turn it off; it also turns back into your Auto choice when MinGent closes." + (LocalModelPicked() ? " " + LocalFullAutoNote : ""), 2);
+                Notice("Full auto is on: the agent asks nothing. Click the red switch to turn it off; it also turns back into your Auto choice when Mingent closes." + (LocalModelPicked() ? " " + LocalFullAutoNote : ""), 2);
             ChatItem pending = chat.PendingPermission();
             if (pending == null || lv == "ask" || pending.Ask.EvenInFull) return;
             if (lv == "full") { chat.Resolve(pending, pending.Ask.Never ? PermissionDecision.Deny : PermissionDecision.Allow); return; }
@@ -1795,7 +1795,7 @@ namespace MinGent
                         foreach (ModelEntry e in snap.Models) if (e.Provider == "lmstudio") { count++; if (count == 1) m = e; }
                         if (count != 1) m = null;
                     }
-                    if (m == null) return "No model is loaded in LM Studio. Pick one from the model menu at the top and MinGent loads it.";
+                    if (m == null) return "No model is loaded in LM Studio. Pick one from the model menu at the top and Mingent loads it.";
                 }
                 if (m == null) return "That model is no longer in LM Studio. Choose another one from the model menu.";
                 if (!m.Loaded)
@@ -2026,7 +2026,7 @@ namespace MinGent
             string full = LinkTarget(u, WorkFolder(out def), out line);
             if (full == null || !(File.Exists(full) || Directory.Exists(full)))
             {
-                Notice("MinGent can't find " + (full ?? u) + ". It may have been moved or deleted.", 1);
+                Notice("Mingent can't find " + (full ?? u) + ". It may have been moved or deleted.", 1);
                 return;
             }
             try
@@ -2594,7 +2594,7 @@ namespace MinGent
                 }
             });
             t.IsBackground = true;
-            t.Name = "MinGent agent";
+            t.Name = "Mingent agent";
             t.Start();
         }
 
@@ -3450,7 +3450,7 @@ namespace MinGent
             }
             catch (Exception ex)
             {
-                Alert.Show(FindForm(), th, "MinGent could not archive this chat: " + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(FindForm(), th, "Mingent could not archive this chat: " + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             titleCache.Remove(path);
             if (string.Equals(settings.AiLastChat, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) { settings.AiLastChat = ""; settings.Save(); }
@@ -3474,7 +3474,7 @@ namespace MinGent
             }
             catch (Exception ex)
             {
-                Alert.Show(FindForm(), th, "MinGent could not bring this chat back: " + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(FindForm(), th, "Mingent could not bring this chat back: " + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return null;
             }
         }
@@ -3802,8 +3802,8 @@ namespace MinGent
             titleCache.Remove(path);
             host.ClearBrowserHistory();
             bool folderGone = !gone || own.Length == 0 || WorkFolders.Delete(own, FilesRoot);
-            if (tell && !gone) Alert.Show(FindForm(), th, "MinGent could not erase this chat file. Another program may have it open:\n" + path, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            else if (tell && !folderGone) Alert.Show(FindForm(), th, "The chat is deleted, but MinGent could not delete all of its folder. A program may have a file in it open:\n" + own, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (tell && !gone) Alert.Show(FindForm(), th, "Mingent could not erase this chat file. Another program may have it open:\n" + path, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else if (tell && !folderGone) Alert.Show(FindForm(), th, "The chat is deleted, but Mingent could not delete all of its folder. A program may have a file in it open:\n" + own, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             if (string.Equals(settings.AiLastChat, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) { settings.AiLastChat = ""; settings.Save(); }
             if (gone) deletedChats.Add(Path.GetFileName(path));
             NotesChanged();
@@ -4837,7 +4837,7 @@ namespace MinGent
                 }
             });
             t.IsBackground = true;
-            t.Name = "MinGent compact";
+            t.Name = "Mingent compact";
             t.Start();
         }
 
@@ -5654,7 +5654,7 @@ namespace MinGent
             m.Items.Add(Menus.Detail("Auto", "asks only before the steps you chose", cur == "auto", delegate { if (LevelChosen != null) LevelChosen("auto"); }));
             if (cur == "full")
             {
-                ToolStripMenuItem full = Menus.Detail("Full auto", "asks nothing until MinGent closes", true, delegate { });
+                ToolStripMenuItem full = Menus.Detail("Full auto", "asks nothing until Mingent closes", true, delegate { });
                 full.ForeColor = th.HighContrast ? th.Fore : th.Error;
                 m.Items.Add(full);
             }

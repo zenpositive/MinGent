@@ -153,7 +153,7 @@ namespace MinGent
                 }
                 Thread t = new Thread(delegate () { Accept(l); });
                 t.IsBackground = true;
-                t.Name = "MinGent Gemini helper link";
+                t.Name = "Mingent Gemini helper link";
                 t.Start();
                 return null;
             }
@@ -162,8 +162,8 @@ namespace MinGent
                 string number = onPort.ToString(CultureInfo.InvariantCulture);
                 SocketException taken = ex as SocketException;
                 if (taken != null && taken.SocketErrorCode == SocketError.AddressAlreadyInUse)
-                    return "Another program on this PC uses port " + number + ", which the Gemini helper needs to reach MinGent. Open Settings > Models and set the helper up again: that moves it to a free port.";
-                return "MinGent could not open port " + number + " on this PC for the Gemini helper: " + ex.Message;
+                    return "Another program on this PC uses port " + number + ", which the Gemini helper needs to reach Mingent. Open Settings > Models and set the helper up again: that moves it to a free port.";
+                return "Mingent could not open port " + number + " on this PC for the Gemini helper: " + ex.Message;
             }
         }
 
@@ -192,7 +192,7 @@ namespace MinGent
                 TcpClient one = tcp;
                 Thread t = new Thread(delegate () { Serve(one); });
                 t.IsBackground = true;
-                t.Name = "MinGent Gemini helper";
+                t.Name = "Mingent Gemini helper";
                 t.Start();
             }
         }
@@ -488,7 +488,7 @@ namespace MinGent
     static class GeminiHelper
     {
         public const string FolderName = "GeminiHelper";
-        public const string ExtensionName = "MinGent Gemini helper";
+        public const string ExtensionName = "Mingent Gemini helper";
         public const string ExtensionsPage = "chrome://extensions";
         static readonly string[] Bundle = { "manifest.json", "background.js", "content.js", "icon48.png", "icon128.png" };
         public static string SourceDir { get; set; }
@@ -612,14 +612,14 @@ namespace MinGent
 
         public static string WriteFiles(string testOrigin)
         {
-            if (Program.Erased) return "MinGent's data is being erased.";
+            if (Program.Erased) return "Mingent's data is being erased.";
             try
             {
                 Directory.CreateDirectory(Dir);
                 foreach (string name in Bundle)
                 {
                     byte[] bytes = Bundled(name);
-                    if (bytes == null) return "The helper's files are missing from this copy of MinGent. Download MinGent again, or build it from the full folder.";
+                    if (bytes == null) return "The helper's files are missing from this copy of Mingent. Download Mingent again, or build it from the full folder.";
                     if (name == "manifest.json" && testOrigin != null)
                         bytes = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\"https://gemini.google.com/*\"", "\"https://gemini.google.com/*\", " + Json.Quote(testOrigin + "/*")));
                     string path = Path.Combine(Dir, name);
@@ -630,7 +630,7 @@ namespace MinGent
                 if (!ReadConfig(out port, out token))
                 {
                     port = GeminiBridge.Running ? GeminiBridge.Port : FreePort();
-                    if (port == 0) return "MinGent found no free port on this PC for the helper.";
+                    if (port == 0) return "Mingent found no free port on this PC for the helper.";
                     byte[] raw = new byte[16];
                     using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(raw);
                     StringBuilder hex = new StringBuilder();
@@ -799,7 +799,7 @@ namespace MinGent
             string exe = BrowserExe ?? "";
             bool there;
             try { there = exe.Length > 0 && Path.IsPathRooted(exe) && File.Exists(exe); } catch { there = false; }
-            if (!there) return "MinGent no longer finds the browser the helper was set up in. Set up the helper again in Settings.";
+            if (!there) return "Mingent no longer finds the browser the helper was set up in. Set up the helper again in Settings.";
             try
             {
                 IntPtr front = aside ? AppControl.OwnFront() : IntPtr.Zero;

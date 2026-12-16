@@ -854,7 +854,7 @@ namespace MinGent
             if (!NavigationAllowed(uri) || (Net.Offline && !Net.IsLocal(uri)))
             {
                 a.SetCancel(1);
-                if (Net.Offline && !Net.IsLocal(uri)) ShowNotice("Offline mode is on (Settings > Privacy), so MinGent doesn't open web pages. Pages on this PC still work.");
+                if (Net.Offline && !Net.IsLocal(uri)) ShowNotice("Offline mode is on (Settings > Privacy), so Mingent doesn't open web pages. Pages on this PC still work.");
                 return;
             }
             Net.Record(uri, "Built-in browser");
@@ -1139,8 +1139,8 @@ namespace MinGent
                 string text = reply != null && !cancel && !reply.Trim().Equals("ok", StringComparison.OrdinalIgnoreCase) ? reply : null;
                 if (cancel && kind != 0)
                 {
-                    if (kind == 3) AddEvent("The page warned that unsaved changes may be lost; MinGent stayed on the page.");
-                    else AddEvent((kind == 2 ? "The page asked for text: \"" : "The page asked \"") + Clip(msg, 300) + "\" and MinGent answered Cancel.");
+                    if (kind == 3) AddEvent("The page warned that unsaved changes may be lost; Mingent stayed on the page.");
+                    else AddEvent((kind == 2 ? "The page asked for text: \"" : "The page asked \"") + Clip(msg, 300) + "\" and Mingent answered Cancel.");
                     return;
                 }
                 if (!((kind == 1 || (kind == 2 && text != null)) && Destructive.IsMatch(msg)))
@@ -1148,10 +1148,10 @@ namespace MinGent
                     if (kind == 2) a.SetResultText(text ?? def);
                     a.Accept();
                     if (kind == 0) AddEvent("The page showed a message: \"" + Clip(msg, 300) + "\" (closed automatically).");
-                    else if (kind == 1) AddEvent("The page asked \"" + Clip(msg, 300) + "\" and MinGent answered OK." + (reply == null ? " To answer Cancel, click with dialog=\"cancel\"." : ""));
-                    else if (kind == 2 && text != null) AddEvent("The page asked for text: \"" + Clip(msg, 300) + "\"; MinGent entered \"" + Clip(text, 80) + "\".");
-                    else if (kind == 2) AddEvent("The page asked for text: \"" + Clip(msg, 300) + "\"; MinGent left it at " + (def.Length > 0 ? "\"" + Clip(def, 80) + "\"" : "empty") + ". To enter text, click with dialog set to the text.");
-                    else AddEvent("The page warned that unsaved changes may be lost; MinGent left the page.");
+                    else if (kind == 1) AddEvent("The page asked \"" + Clip(msg, 300) + "\" and Mingent answered OK." + (reply == null ? " To answer Cancel, click with dialog=\"cancel\"." : ""));
+                    else if (kind == 2 && text != null) AddEvent("The page asked for text: \"" + Clip(msg, 300) + "\"; Mingent entered \"" + Clip(text, 80) + "\".");
+                    else if (kind == 2) AddEvent("The page asked for text: \"" + Clip(msg, 300) + "\"; Mingent left it at " + (def.Length > 0 ? "\"" + Clip(def, 80) + "\"" : "empty") + ". To enter text, click with dialog set to the text.");
+                    else AddEvent("The page warned that unsaved changes may be lost; Mingent left the page.");
                     return;
                 }
                 if (text != null) def = text;
@@ -1237,7 +1237,7 @@ namespace MinGent
             }
             catch { }
             a.SetState(2);
-            AddEvent("The page asked for access to " + PermissionName(kind) + "; MinGent said no because the assistant was in control.");
+            AddEvent("The page asked for access to " + PermissionName(kind) + "; Mingent said no because the assistant was in control.");
         }
 
         void OnDownload(ICoreWebView2DownloadStartingEventArgs a)
@@ -1436,7 +1436,7 @@ namespace MinGent
                 if ((DateTime.UtcNow - lastCrashReload).TotalSeconds > 60) crashReloads = 0;
                 lastCrashReload = DateTime.UtcNow;
                 if (++crashReloads <= 2) { try { wv.Reload(); } catch { } }
-                else ShowNotice("This page keeps crashing, so MinGent stopped reloading it.");
+                else ShowNotice("This page keeps crashing, so Mingent stopped reloading it.");
             }
         }
 
@@ -1834,7 +1834,7 @@ namespace MinGent
                 value = Unwrap(Json.Get(res, "result", "value"));
                 return null;
             }
-            return "MinGent could not reach this frame (" + Clip(last ?? "", 120) + ")";
+            return "Mingent could not reach this frame (" + Clip(last ?? "", 120) + ")";
         }
 
         string FrameFor(SiteFrame parent, string elementJs, CancelToken ct, out SiteFrame f)
@@ -1939,7 +1939,7 @@ namespace MinGent
             if (scroll) PlaceOf(f, true, false, 0, 0, ct, out place);
             object v;
             string err = JsIn(f, "(" + BrowserScripts.Prep + ")(" + Json.Quote(r) + "," + (scroll ? "true" : "false") + ")", ct, out v);
-            if (err != null) return err.StartsWith("MinGent could not reach this frame", StringComparison.Ordinal) ? gone : err;
+            if (err != null) return err.StartsWith("Mingent could not reach this frame", StringComparison.Ordinal) ? gone : err;
             info = v as Dictionary<string, object>;
             if (info == null) return "could not find " + r + " on the page";
             if (Json.Str(info, "err") == "stale") return gone;
@@ -2020,7 +2020,7 @@ namespace MinGent
             string body = WithFrames(f, Json.Str(v, "text") ?? "", Json.Int(v, "xf"), ct, ref left);
             if (body.Trim().Length == 0) return small ? null : "[frame from " + label + ": it shows no text]";
             string title = Clip(Json.Str(v, "title") ?? "", 60).Replace('"', '\'').Replace('\n', ' ');
-            return "[frame from " + host + (title.Length > 0 ? " \"" + title + "\"" : "") + "]\n" + body.TrimEnd() + "\n" + (Json.Bool(v, "cut") ? "(the frame has more text than MinGent reads here)\n" : "") + "[end of frame]";
+            return "[frame from " + host + (title.Length > 0 ? " \"" + title + "\"" : "") + "]\n" + body.TrimEnd() + "\n" + (Json.Bool(v, "cut") ? "(the frame has more text than Mingent reads here)\n" : "") + "[end of frame]";
         }
 
         string FocusedDeep(CancelToken ct, out object v)
@@ -2106,7 +2106,7 @@ namespace MinGent
                     {
                         last = we;
                         if (attempt < 2 && (unsupported || ContextGone(we))) { ct.Sleep(150); continue; }
-                        return "MinGent could not read this page safely (" + we + "). Wait a moment or reload the page, then try again.";
+                        return "Mingent could not read this page safely (" + we + "). Wait a moment or reload the page, then try again.";
                     }
                     worldId = id;
                 }
@@ -2382,7 +2382,7 @@ namespace MinGent
             if (Json.Bool(v, "pdf") && !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
             {
                 string why = PdfHere(url, ct, out pdfText);
-                if (why != null) pageNote = "This page is a PDF in the browser's own viewer, and MinGent could not read its text here (" + Clip(why, 120) + "). web_fetch may read it: call web_fetch with this URL. If the PDF needs this site's sign-in, ask the user to download it and give you the file.";
+                if (why != null) pageNote = "This page is a PDF in the browser's own viewer, and Mingent could not read its text here (" + Clip(why, 120) + "). web_fetch may read it: call web_fetch with this URL. If the PDF needs this site's sign-in, ask the user to download it and give you the file.";
             }
             else if (Json.Bool(v, "pdf"))
                 pageNote = "This page is a PDF file on this PC in the browser's own viewer, whose text can't be read from the page. Read the file itself with read_file.";
@@ -2395,13 +2395,13 @@ namespace MinGent
             {
                 bool typedCheck = Json.Bool(v, "captchaPicture") && Json.Bool(v, "captchaAnswer");
                 pageNote = HostLabel(url) + " shows a human-verification check (CAPTCHA). CAPTCHA mode is on (the user turned it on in Settings), so you may try to solve it yourself: " +
-                           (AgentCanSee ? "what it shows can only be seen in a screenshot. " + (typedCheck ? "Take browser_screenshot (MinGent adds a zoomed copy of the CAPTCHA picture), then type the characters it shows into its answer box with browser_type and submit."
-                                                      : "Take browser_screenshot, then click, drag or type in it by position (browser_click with x and y). Look carefully before each click.") + " When MinGent says the tries are used up, ask the user to solve it with ask_user."
+                           (AgentCanSee ? "what it shows can only be seen in a screenshot. " + (typedCheck ? "Take browser_screenshot (Mingent adds a zoomed copy of the CAPTCHA picture), then type the characters it shows into its answer box with browser_type and submit."
+                                                      : "Take browser_screenshot, then click, drag or type in it by position (browser_click with x and y). Look carefully before each click.") + " When Mingent says the tries are used up, ask the user to solve it with ask_user."
                                         : "this model can't see images, so you can only click the captcha refs in the page text. If that does not get through, ask the user to solve it with ask_user.");
             }
             else if (lastChallenge)
             {
-                pageNote = HostLabel(url) + " shows a human-verification check (CAPTCHA) on this page. MinGent does not solve these checks; only the user can.";
+                pageNote = HostLabel(url) + " shows a human-verification check (CAPTCHA) on this page. Mingent does not solve these checks; only the user can.";
                 pageNeedsUser = true;
             }
             string widget = Json.Str(v, "widget") ?? "";
@@ -2411,11 +2411,11 @@ namespace MinGent
             if (!lastChallenge && widget.Length > 0 && pageNote == null)
                 pageNote = HostLabel(url) + " has a CAPTCHA box on this page (" + Clip(widget, 80) + "), usually next to a form. You can read and fill in the page normally. " +
                            (CaptchaMode ? "CAPTCHA mode is on, so when the form needs it you may try it yourself: click its captcha ref" + (AgentCanSee ? ", then take browser_screenshot to see if a picture puzzle opened." : ".") + " If it does not let you through, ask the user."
-                                        : "When you get to the point where the form needs it, ask the user to tick it with ask_user; MinGent leaves CAPTCHAs to the user.");
+                                        : "When you get to the point where the form needs it, ask the user to tick it with ask_user; Mingent leaves CAPTCHAs to the user.");
             else if (!lastChallenge && (picture || box.Length > 0) && pageNote == null)
                 pageNote = HostLabel(url) + (box.Length > 0 ? " has a CAPTCHA puzzle on this page (" + Clip(box, 40) + ")" : " has a CAPTCHA picture on this page" + (typed ? ", with a box to type what it shows" : "")) + ". You can read and fill in the page normally. " +
-                           (!CaptchaMode ? "When you get to the point where the form needs it, ask the user to solve it with ask_user; MinGent leaves CAPTCHAs to the user."
-                            : AgentCanSee ? "CAPTCHA mode is on, so when the form needs it you may try it yourself: take browser_screenshot (MinGent adds a zoomed copy of the CAPTCHA)" + (box.Length == 0 && typed ? ", then type the characters it shows into its answer box with browser_type." : ", then do what it asks with browser_click or browser_drag by position.") + " If it does not let you through, ask the user."
+                           (!CaptchaMode ? "When you get to the point where the form needs it, ask the user to solve it with ask_user; Mingent leaves CAPTCHAs to the user."
+                            : AgentCanSee ? "CAPTCHA mode is on, so when the form needs it you may try it yourself: take browser_screenshot (Mingent adds a zoomed copy of the CAPTCHA)" + (box.Length == 0 && typed ? ", then type the characters it shows into its answer box with browser_type." : ", then do what it asks with browser_click or browser_drag by position.") + " If it does not let you through, ask the user."
                             : "CAPTCHA mode is on, but this model can't see pictures, so ask the user to solve it with ask_user when the form needs it.");
             if (Json.Bool(v, "modal")) sb.Append("Note: a dialog is open on top of the page. Deal with it first: answer or close it, and to a question about cookies, turn down the optional ones.\n");
             if (Json.Int(v, "xframes") > 0 && pageText.IndexOf(": its content cannot be read here]", StringComparison.Ordinal) >= 0) sb.Append("Note: parts of this page are frames from other sites, which can't be read as text here").Append(AgentCanSee ? "; browser_screenshot shows them.\n" : ".\n");
@@ -2428,7 +2428,7 @@ namespace MinGent
             else sb.Append(shown.Trim().Length > 0 ? shown.TrimEnd() : "(the page shows no text)");
             sb.Append('\n');
             if (more && part < MaxParts) sb.Append("(the page continues: browser_read with part=").Append(part + 1).Append(" reads the next part)\n");
-            else if (more) sb.Append("(the page continues past what MinGent reads; use web_fetch for the rest)\n");
+            else if (more) sb.Append("(the page continues past what Mingent reads; use web_fetch for the rest)\n");
             int refs = Json.Int(v, "refs");
             if (refs > 0) sb.Append("Refs like e12 identify elements for browser_click and browser_type until the page changes.\n");
             text = sb.ToString();
@@ -2469,10 +2469,10 @@ namespace MinGent
             {
                 if (CaptchaMode)
                     pageNote = HostLabel(currentUrl) + " shows a bot check that did not clear by itself within about 12 seconds. CAPTCHA mode is on, so you may try it yourself" +
-                               (AgentCanSee ? " with browser_screenshot and clicks by position" : " by clicking its captcha ref") + "; when MinGent says the tries are used up, ask the user to solve it with ask_user.";
+                               (AgentCanSee ? " with browser_screenshot and clicks by position" : " by clicking its captcha ref") + "; when Mingent says the tries are used up, ask the user to solve it with ask_user.";
                 else
                 {
-                    pageNote = HostLabel(currentUrl) + " shows a bot check that did not clear by itself within about 12 seconds. MinGent does not solve these checks; only the user can.";
+                    pageNote = HostLabel(currentUrl) + " shows a bot check that did not clear by itself within about 12 seconds. Mingent does not solve these checks; only the user can.";
                     pageNeedsUser = true;
                 }
             }
@@ -2904,8 +2904,8 @@ namespace MinGent
             string derr;
             DocInfo d = DocText.FromBytes(data, ".pdf", ct, out derr);
             if (d == null) return derr;
-            string head = "(This page is a PDF of " + d.Pages + (d.Pages == 1 ? " page" : " pages") + ". MinGent read its text from the file:)\n";
-            text = d.NoText ? head + "(It has no text MinGent can read: it is probably scanned images, or it uses fonts that hide their characters.)\n" : head + d.Text;
+            string head = "(This page is a PDF of " + d.Pages + (d.Pages == 1 ? " page" : " pages") + ". Mingent read its text from the file:)\n";
+            text = d.NoText ? head + "(It has no text Mingent can read: it is probably scanned images, or it uses fonts that hide their characters.)\n" : head + d.Text;
             pdfUrl = url;
             pdfRead = text;
             return null;
@@ -3011,7 +3011,7 @@ namespace MinGent
                 catch { wiping = false; }
             });
             t.IsBackground = true;
-            t.Name = "MinGent browser restart";
+            t.Name = "Mingent browser restart";
             t.Start();
         }
 
@@ -3156,7 +3156,7 @@ namespace MinGent
                 catch { wiping = false; }
             });
             t.IsBackground = true;
-            t.Name = "MinGent browser wipe";
+            t.Name = "Mingent browser wipe";
             t.Start();
         }
 
@@ -3313,7 +3313,7 @@ namespace MinGent
             {
                 if (userDialogOpen) return err;
                 sensitive = true;
-                kind = "a spot MinGent could not check";
+                kind = "a spot Mingent could not check";
                 return null;
             }
             SiteFrame under = null;
@@ -3853,7 +3853,7 @@ namespace MinGent
                             string fk = Json.Str(fv, "kind") ?? "";
                             bool fs = Json.Bool(fv, "sensitive") || Json.Bool(fv, "frame");
                             FrameKind.Inside(fv, ref fk, ref fs);
-                            if (fs) return "the click on " + r + " put the cursor in " + (Json.Bool(fv, "frame") ? "a field inside a frame from another site" : fk.Length > 0 ? (fk.StartsWith("a ", StringComparison.Ordinal) ? fk : "a " + fk + " field") : "a sensitive field") + ", so nothing was typed. Type into that field by its own ref from browser_read, so MinGent can ask the user first.";
+                            if (fs) return "the click on " + r + " put the cursor in " + (Json.Bool(fv, "frame") ? "a field inside a frame from another site" : fk.Length > 0 ? (fk.StartsWith("a ", StringComparison.Ordinal) ? fk : "a " + fk + " field") : "a sensitive field") + ", so nothing was typed. Type into that field by its own ref from browser_read, so Mingent can ask the user first.";
                         }
                     }
                     if (!string.IsNullOrEmpty(text))
@@ -4341,7 +4341,7 @@ namespace MinGent
         {
             bool off = !consoleOn && !ThisPc(currentUrl);
             drawer.Notice = drawerOpen && off ? "Not reading this site's console." : null;
-            drawer.View.EmptyText = off ? "MinGent reads the console of websites only when you or the agent ask, since some sites turn away browsers that do. Pages on this PC are always read."
+            drawer.View.EmptyText = off ? "Mingent reads the console of websites only when you or the agent ask, since some sites turn away browsers that do. Pages on this PC are always read."
                                         : "Nothing logged yet.";
             drawer.View.Invalidate();
         }
@@ -4541,7 +4541,7 @@ namespace MinGent
                     }, 30000, ct, out json);
                     if (err != null)
                     {
-                        string why = err == "the browser did not respond in time" ? "the code was still running after 30 seconds, maybe waiting for something that never happens, so MinGent stopped waiting for it"
+                        string why = err == "the browser did not respond in time" ? "the code was still running after 30 seconds, maybe waiting for something that never happens, so Mingent stopped waiting for it"
                                    : (DateTime.UtcNow - start).TotalSeconds >= 19 && err.IndexOf("Internal error", StringComparison.OrdinalIgnoreCase) >= 0 ? "the code ran for 20 seconds without finishing, so it was stopped"
                                    : err;
                         consoleLog.Add("fault", why, true);
@@ -4615,7 +4615,7 @@ namespace MinGent
             if (err != "the browser did not respond in time") return null;
             try { BeginInvoke(new Action(delegate { Fire("Runtime.terminateExecution", "{}"); })); } catch { return null; }
             err = CdpCall("Runtime.evaluate", Json.O("expression", "0", "returnByValue", true, "silent", true), 3000, own, out res);
-            return err == null ? "The page stayed busy running script, probably a loop that never ends, so MinGent stopped that script. The page may need a reload (browser_navigate)."
+            return err == null ? "The page stayed busy running script, probably a loop that never ends, so Mingent stopped that script. The page may need a reload (browser_navigate)."
                                : "The page is not responding: a script in it never finishes. Reload it with browser_navigate.";
         }
 

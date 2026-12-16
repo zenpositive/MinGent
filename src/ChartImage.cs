@@ -27,6 +27,10 @@ namespace MinGent.Workspace
         public bool Dark, ShowValues, StartAtZero;
         public string Format;
         public int Bins;
+        public string Accent;
+        Color[] shades, own;
+        int[] slot;
+        int mine;
 
         static readonly Color[] Light = { C(0x4C78A8), C(0x59A14F), C(0xE15759), C(0xF28E2B), C(0xB07AA1), C(0x76B7B2), C(0xEDC948), C(0x9C755F), C(0xFF9DA7), C(0x79706E) };
         static readonly Color[] DarkSet = { C(0x7BA7D7), C(0x86C97B), C(0xF28E8E), C(0xF5B26B), C(0xD4A6C8), C(0x8FD1CC), C(0xF0D878), C(0xC9A48E), C(0xFFB8C0), C(0xB5ADAA) };
@@ -128,6 +132,7 @@ namespace MinGent.Workspace
             height = Math.Max(240, Math.Min(6000, height));
             scale = Math.Max(1, Math.Min(4, scale));
             Bitmap bm = new Bitmap((int)Math.Round(width * scale), (int)Math.Round(height * scale), PixelFormat.Format32bppArgb);
+            shades = null;
             using (Graphics g = Graphics.FromImage(bm))
             using (Painter p = new Painter(g, width, height, Dark))
             {
@@ -151,10 +156,30 @@ namespace MinGent.Workspace
 
         Color Shade(int i)
         {
-            if (i >= 0 && i < Series.Count && !string.IsNullOrEmpty(Series[i].Color))
-                try { return ColorTranslator.FromHtml(Series[i].Color); } catch (Exception) { }
-            Color[] set = Dark ? DarkSet : Light;
-            return set[((i % set.Length) + set.Length) % set.Length];
+            if (shades == null)
+            {
+                own = new Color[Series.Count];
+                slot = new int[Series.Count];
+                List<Color> taken = new List<Color>();
+                int k = 0;
+                for (int s = 0; s < Series.Count; s++)
+                {
+                    own[s] = ChartColors.Parse(Series[s].Color);
+                    if (own[s].IsEmpty) slot[s] = k++;
+                    else taken.Add(own[s]);
+                }
+                mine = taken.Count;
+                Color accent = Accent == null ? ChartColors.AppAccent(Dark) : ChartColors.Parse(Accent);
+                shades = ChartColors.Order(accent, Dark ? DarkSet : Light, taken);
+            }
+            int n = i;
+            if (i >= 0 && i < own.Length)
+            {
+                if (!own[i].IsEmpty) return own[i];
+                n = slot[i];
+            }
+            else if (i >= own.Length) n = i - mine;
+            return shades[((n % shades.Length) + shades.Length) % shades.Length];
         }
 
         RectangleF Legend(Painter p, RectangleF area)
@@ -576,6 +601,70 @@ namespace MinGent.Workspace
                 ly += p.Small.Height + 10;
             }
         }
+    }
+
+    public static class ChartColors
+    {
+        public static Color Parse(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Trim().Length == 0) return Color.Empty;
+            try
+            {
+                Color c = ColorTranslator.FromHtml(text.Trim());
+                return c.IsEmpty || c.A == 0 ? Color.Empty : Color.FromArgb(255, c.R, c.G, c.B);
+            }
+            catch (Exception) { return Color.Empty; }
+        }
+
+        public static Color AppAccent(bool dark)
+        {
+            return Parse(Environment.GetEnvironmentVariable(dark ? "MINGENT_ACCENT_DARK" : "MINGENT_ACCENT"));
+        }
+
+        public static Color[] Order(Color accent, Color[] palette, IList<Color> taken)
+        {
+            List<Color> seen = new List<Color>();
+            if (taken != null) seen.AddRange(taken);
+            List<Color> order = new List<Color>(), later = new List<Color>();
+            if (!accent.IsEmpty && Apart(accent, seen)) { order.Add(accent); seen.Add(accent); }
+            int fixedCount = seen.Count;
+            foreach (Color c in palette)
+            {
+                if (Apart(c, seen.GetRange(0, fixedCount))) order.Add(c);
+                else later.Add(c);
+            }
+            order.AddRange(later);
+            return order.ToArray();
+        }
+
+        static bool Apart(Color c, List<Color> others)
+        {
+            foreach (Color o in others) if (Distance(c, o) < 40) return false;
+            return true;
+        }
+
+        public static double Distance(Color a, Color b)
+        {
+            double[] p = Lab(a), q = Lab(b);
+            return Math.Sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]));
+        }
+
+        static double[] Lab(Color c)
+        {
+            double r = Linear(c.R), g = Linear(c.G), b = Linear(c.B);
+            double x = F((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+            double y = F(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            double z = F((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+            return new[] { 116 * y - 16, 500 * (x - y), 200 * (y - z) };
+        }
+
+        static double Linear(byte v)
+        {
+            double c = v / 255.0;
+            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+
+        static double F(double t) { return t > 0.008856 ? Math.Pow(t, 1.0 / 3) : 7.787 * t + 16.0 / 116; }
     }
 
     sealed class Painter : IDisposable

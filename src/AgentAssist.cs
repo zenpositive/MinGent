@@ -1639,7 +1639,7 @@ namespace MinGent
 
     static class CommandHelp
     {
-        public const string BuiltInDocuments = "MinGent writes PDF, Word, PowerPoint and Excel files itself: write Markdown with write_file to a path ending in .pdf, .docx or .pptx, or CSV, a Markdown table or JSON rows to .xlsx.";
+        public const string BuiltInDocuments = "Mingent writes PDF, Word, PowerPoint and Excel files itself: write Markdown with write_file to a path ending in .pdf, .docx or .pptx, or CSV, a Markdown table or JSON rows to .xlsx.";
 
         static readonly HashSet<string> DocumentModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "reportlab", "fpdf", "fpdf2", "docx", "docxtpl", "openpyxl", "xlsxwriter", "pptx", "weasyprint", "pdfkit", "xhtml2pdf", "md2pdf", "pypandoc", "docx2pdf" };
@@ -1819,7 +1819,7 @@ namespace MinGent
                 string mod = m.Groups[1].Value.Split('.')[0], pkg;
                 if (!PipNames.TryGetValue(mod, out pkg)) pkg = mod;
                 if (DocumentModule(mod)) hints.Add("The Python package " + pkg + " is not installed, and it isn't needed: " + BuiltInDocuments + " Use another tool only if the user asked for it or wants something that can't do, such as custom fonts, colors or an exact layout.");
-                else hints.Add("The Python package " + pkg + " is not installed. Installing packages always needs the user's OK, also in Auto mode: if the task really needs it, run python -m pip install " + pkg + " with a description saying why (MinGent asks the user); otherwise solve it without the package.");
+                else hints.Add("The Python package " + pkg + " is not installed. Installing packages always needs the user's OK, also in Auto mode: if the task really needs it, run python -m pip install " + pkg + " with a description saying why (Mingent asks the user); otherwise solve it without the package.");
             }
             m = NpmScript.Match(o);
             if (m.Success) hints.Add("package.json has no \"" + m.Groups[1].Value + "\" script. Read package.json to see which scripts it has.");
@@ -2171,7 +2171,7 @@ namespace MinGent
                 if (key.StartsWith("site:", StringComparison.Ordinal) && trails.TryGetValue(key, out t) && t.Blocks >= 3)
                 {
                     string host = key.Substring(5);
-                    return "Not run: " + host + " answered the last " + t.Blocks + " requests from this chat with a bot check or a refusal, so MinGent did not send another one. Next: " + Routes(host) + ".";
+                    return "Not run: " + host + " answered the last " + t.Blocks + " requests from this chat with a bot check or a refusal, so Mingent did not send another one. Next: " + Routes(host) + ".";
                 }
             }
             if (name == "web_search" && trails.TryGetValue("search", out t) && t.Engines >= 3)
@@ -2362,8 +2362,8 @@ namespace MinGent
                     if (Claims(sentence))
                     {
                         limit++;
-                        Told = "The agent said it could not use its tools any more. They work and MinGent sets no limit on them, so it asked the agent to carry on.";
-                        return "[MinGent] Your tools work right now and MinGent sets no limit on them: none has been reached, none are switched off, and you can use them in this very reply. If you stopped because you thought otherwise, carry on with the task and use the next tool now. If the task is done, give your final answer. " + Standalone;
+                        Told = "The agent said it could not use its tools any more. They work and Mingent sets no limit on them, so it asked the agent to carry on.";
+                        return "[MinGent] Your tools work right now and Mingent sets no limit on them: none has been reached, none are switched off, and you can use them in this very reply. If you stopped because you thought otherwise, carry on with the task and use the next tool now. If the task is done, give your final answer. " + Standalone;
                     }
             if (Nudges >= 4) return null;
             bool question = EndsWithQuestion(t);
@@ -2372,7 +2372,7 @@ namespace MinGent
                 handed++;
                 handedNow = true;
                 Nudges++;
-                Told = "The agent stopped and left the last steps to you, so MinGent asked it to do them itself.";
+                Told = "The agent stopped and left the last steps to you, so Mingent asked it to do them itself.";
                 return "[MinGent] You stopped and left steps for the user to do by hand. Your tools work right now and nothing limits them, so do those steps yourself: use the next tool now. Leave a step to the user only when no tool can do it or the user asked to do it themselves, and then say which step and why. " + Standalone;
             }
             if (!AnyTool && refusal == 0 && t.Length > 0 && t.Length < 2500)
@@ -2387,7 +2387,7 @@ namespace MinGent
                     {
                         refusal++;
                         Nudges++;
-                        Told = "The agent said it can't do this itself, so MinGent reminded it of its tools.";
+                        Told = "The agent said it can't do this itself, so Mingent reminded it of its tools.";
                         return "[MinGent] You can do this yourself. In this app you have tools to read and write files, run commands on this PC, search the web and use a browser, and the app asks the user for permission when it is needed. Use the tools to do what the user asked. " + Standalone;
                     }
                 }
@@ -2396,14 +2396,14 @@ namespace MinGent
             {
                 announce++;
                 Nudges++;
-                Told = "The agent said what it would do next but stopped, so MinGent asked it to carry on.";
+                Told = "The agent said what it would do next but stopped, so Mingent asked it to carry on.";
                 return "[MinGent] Your message says you are about to do something, but you ended your turn without calling a tool. If you meant to continue, make the tool call now. If you are finished, give your final answer. " + Standalone;
             }
             if (!question && !WaitingOnUser && status < 2 && StatusWords.StatusOnly(t))
             {
                 status++;
                 Nudges++;
-                Told = "The agent wrote what it was doing but stopped, so MinGent asked it to carry on.";
+                Told = "The agent wrote what it was doing but stopped, so Mingent asked it to carry on.";
                 return "[MinGent] Your message only says what you are doing, and you ended your turn without calling a tool. If you meant to continue, make the tool call now. If you are finished, give your final answer. " + Standalone;
             }
             string best = Beside.Length >= 100 ? Beside : Said;
@@ -2418,7 +2418,7 @@ namespace MinGent
             {
                 folded++;
                 Nudges++;
-                Told = "The agent's last message left out what it had found, so MinGent asked it for the whole answer.";
+                Told = "The agent's last message left out what it had found, so Mingent asked it for the whole answer.";
                 return "[MinGent] The user sees only your last message as the answer. What you wrote next to your tool calls before it is folded away with the steps and does not count. Write the complete answer now, with the results in it.";
             }
             if (!question && !WaitingOnUser && todo == 0 && todos != null)
@@ -2429,7 +2429,7 @@ namespace MinGent
                 {
                     todo++;
                     Nudges++;
-                    Told = "The checklist still has open items, so MinGent asked the agent to carry on.";
+                    Told = "The checklist still has open items, so Mingent asked the agent to carry on.";
                     StringBuilder sb = new StringBuilder("[MinGent] Your checklist still has unfinished items:\n");
                     foreach (string s in open) sb.Append("- ").Append(s).Append('\n');
                     sb.Append("Continue working on them. If an item is no longer needed or cannot be done, update the checklist with todo_write and explain why in your answer. " + Standalone);
@@ -2440,7 +2440,7 @@ namespace MinGent
             {
                 verify++;
                 Nudges++;
-                Told = "MinGent asked the agent to test its changes before it finishes.";
+                Told = "Mingent asked the agent to test its changes before it finishes.";
                 List<string> names = new List<string>();
                 foreach (string p in unverified) { if (names.Count < 5) names.Add(System.IO.Path.GetFileName(p)); }
                 return "[MinGent] You changed code (" + string.Join(", ", names.ToArray()) + ") but did not run or test it after the last change. If it can be checked here, check it now the way a person would - run it, run its tests or build it, or open it in the browser - and fix any problems you find. If it cannot be checked here, say so in your final answer. " + Standalone;
@@ -2449,7 +2449,7 @@ namespace MinGent
             {
                 summary++;
                 Nudges++;
-                Told = "MinGent asked the agent to sum up what it did.";
+                Told = "Mingent asked the agent to sum up what it did.";
                 return "[MinGent] Give the user a short final summary: what you changed (with file paths), how you checked it, and anything they still need to do.";
             }
             return null;

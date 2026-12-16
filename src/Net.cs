@@ -15,13 +15,13 @@ namespace MinGent
     static class Net
     {
         public static volatile bool Offline, KeepLog;
-        public const string OfflineMessage = "Offline mode is on (the user turned it on in Settings > Privacy), so MinGent makes no internet connections. Work with what is on this PC, or ask the user to turn offline mode off.";
+        public const string OfflineMessage = "Offline mode is on (the user turned it on in Settings > Privacy), so Mingent makes no internet connections. Work with what is on this PC, or ask the user to turn offline mode off.";
 
         public static string Blocked(string url)
         {
             Uri u;
             string host = Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out u) ? u.Host : "";
-            return "Offline mode is on (Settings > Privacy), so MinGent did not connect" + (host.Length > 0 ? " to " + host : "") + ".";
+            return "Offline mode is on (Settings > Privacy), so Mingent did not connect" + (host.Length > 0 ? " to " + host : "") + ".";
         }
 
         public class Entry
@@ -70,7 +70,7 @@ namespace MinGent
         {
             string h = (host ?? "").ToLowerInvariant();
             if (h == "huggingface.co" || h.EndsWith(".huggingface.co", StringComparison.Ordinal) || h.EndsWith(".hf.co", StringComparison.Ordinal) || h == "hf.co") return "Hugging Face (models)";
-            if (h == "api.github.com") return "GitHub (engine and MinGent releases)";
+            if (h == "api.github.com") return "GitHub (engine and Mingent releases)";
             if (h == "github.com" || h.EndsWith(".githubusercontent.com", StringComparison.Ordinal)) return "GitHub (downloads)";
             if (h == "api.anthropic.com") return "Claude";
             if (h == "openrouter.ai" || h.EndsWith(".openrouter.ai", StringComparison.Ordinal)) return "OpenRouter";

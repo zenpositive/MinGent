@@ -247,7 +247,7 @@ namespace MinGent.Workspace
         }
 #else
         public static readonly bool Available = false;
-        const string Missing = "This needs Windows 10 or newer (MinGent was built without the Windows parts it uses).";
+        const string Missing = "This needs Windows 10 or newer (Mingent was built without the Windows parts it uses).";
 
         public static int PdfPageCount(string path, string password) { throw new NotSupportedException(Missing); }
         public static List<byte[]> PdfPages(string path, string password, List<int> pages, int widthPx, out List<double[]> sizes) { throw new NotSupportedException(Missing); }

@@ -174,12 +174,12 @@ static class MinGentRun
                 if (++n > 25) { sb.Append("(more errors not shown)\n"); break; }
                 sb.Append(line).Append('\n');
             }
-            if (n == 0) sb.Append(runner ? "MinGent's runner failed to compile, which points at a problem in MinGent itself.\n" : output.Trim().Length > 0 ? Shell.ForModel(output, 3000) + "\n" : "(the compiler printed nothing)\n");
+            if (n == 0) sb.Append(runner ? "Mingent's runner failed to compile, which points at a problem in Mingent itself.\n" : output.Trim().Length > 0 ? Shell.ForModel(output, 3000) + "\n" : "(the compiler printed nothing)\n");
             string all = sb.ToString();
             List<string> hints = new List<string>();
             if (Regex.IsMatch(all, @"CS1056|CS1525|CS1002|CS1003|CS1513|CS1519|CS8|CS1061.*Deconstruct|CS1644|CS0246.*\(|\$""", RegexOptions.CultureInvariant))
                 hints.Add("Windows' compiler knows only C# 5: no $\"...\" strings, ?. or ??=, nameof, => bodies on methods or properties, out var, tuples, local functions, pattern matching or default literals.");
-            if (all.Contains("CS0246") || all.Contains("CS0103")) hints.Add("A name was not found: check the spelling and the using lines. MinGent's library is in namespace MinGent.Workspace (run_code with topic shows each part).");
+            if (all.Contains("CS0246") || all.Contains("CS0103")) hints.Add("A name was not found: check the spelling and the using lines. Mingent's library is in namespace MinGent.Workspace (run_code with topic shows each part).");
             if (all.Contains("CS0161")) hints.Add("Every code path of a method that returns a value must return one.");
             foreach (string h in hints) all += h + "\n";
             return all;
@@ -259,7 +259,7 @@ static class MinGentRun
         static readonly Regex ShowMark = new Regex("\u0001show:([^\r\n]+)\r?\n?");
 
         public override string Name { get { return "run_code"; } }
-        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, solving equations, optimisation, unit conversion, signal analysis, data analysis, statistics, charts, image editing, PDF work, text recognition, QR codes and barcodes, and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with MinGent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr; 3D with Solid, Shape2D and Scad; math with Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; QR codes and barcodes with Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
+        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, solving equations, optimisation, unit conversion, signal analysis, data analysis, statistics, charts, image editing, PDF work, text recognition, QR codes and barcodes, and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with Mingent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr; 3D with Solid, Shape2D and Scad; math with Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; QR codes and barcodes with Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -269,7 +269,7 @@ static class MinGentRun
                 topic["enum"] = Json.A(WorkspaceDocs.Topics);
                 return Obj("code", P("string", "C# 5 source: statements, or a whole program with a static Main"), false,
                            "topic", topic, false,
-                           "description", P("string", "A few plain words saying what the program does, shown to the user when MinGent asks before running it"), false,
+                           "description", P("string", "A few plain words saying what the program does, shown to the user when Mingent asks before running it"), false,
                            "timeout_seconds", P("integer", "Stop the program after this many seconds (default 300, max 1800)"), false);
             }
         }
@@ -374,7 +374,7 @@ static class MinGentRun
         }
 
         const string Basics = @"run_code basics
-- Send plain statements (MinGent wraps them in a Main), or a whole program with a static Main. Usings for System, System.Collections.Generic, System.IO, System.Linq, System.Text, System.Text.RegularExpressions, System.Globalization and MinGent.Workspace are added for you. Also referenced: System.Drawing, System.Xml(.Linq), System.Numerics, System.Net.Http, System.IO.Compression.
+- Send plain statements (Mingent wraps them in a Main), or a whole program with a static Main. Usings for System, System.Collections.Generic, System.IO, System.Linq, System.Text, System.Text.RegularExpressions, System.Globalization and MinGent.Workspace are added for you. Also referenced: System.Drawing, System.Xml(.Linq), System.Numerics, System.Net.Http, System.IO.Compression.
 - It runs in the workspace folder, so relative paths are files there. Print results with Console.WriteLine; output up to about 16,000 characters comes back. Files.Show(""chart.png"") shows a picture to you; new pictures in the workspace are shown anyway.
 - The compiler is C# 5: no $""..."" strings (use string.Format or +), no ?. or ??=, no nameof, no => bodies on methods or properties, no out var, no tuples, no local functions, no pattern matching. var, lambdas, LINQ, generics and anonymous types all work.
 - Each run is a fresh program: keep data in files (CSV, JSON, a SQLite file with Db.Open(""data.db"")) to carry it to the next run.
@@ -394,7 +394,7 @@ Db: using (Db db = Db.Open()) { ... } is an in-memory database; Db.Open(""data.d
   db.Query(sql, args...) -> Table (? placeholders), db.Exec(sql) for statements (several separated by ;), db.Scalar(sql), db.Tables(), db.Describe() (tables, row counts, column types).
   Db.Run(sql, files...) imports the files into a fresh database and returns the result.
 SQL is SQLite: JSON functions, window functions (sum(x) over (partition by ... order by ...)), common table expressions, strftime for dates (dates are text 'yyyy-mm-dd').
-MinGent adds: sqrt, power/pow, exp, ln, log (base 10; log(b, x)), log2, floor, ceil, trunc, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2, degrees, radians, and the aggregates median, percentile(x, p 0-100), stdev, stdev_pop, variance, var_pop, mode, corr(x, y), covar(x, y), slope(y, x), intercept(y, x), r2(y, x).
+Mingent adds: sqrt, power/pow, exp, ln, log (base 10; log(b, x)), log2, floor, ceil, trunc, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2, degrees, radians, and the aggregates median, percentile(x, p 0-100), stdev, stdev_pop, variance, var_pop, mode, corr(x, y), covar(x, y), slope(y, x), intercept(y, x), r2(y, x).
 Example:
 using (Db db = Db.Open())
 {
@@ -417,12 +417,13 @@ Console.WriteLine(f);
 Console.WriteLine(""at 25 degrees: "" + f.Predict(25).ToString(""0.0""));
 Stats.Describe(t).Print();";
 
-        const string Charts = @"Chart -> PNG (same palette as MinGent's chat charts)
+        const string Charts = @"Chart -> PNG (the first series gets Mingent's accent colour, like the chat charts, and the others colours that stand apart from it)
 var c = new Chart(""bar"", ""Title"");  types: bar, hbar, stacked, line, area, scatter, histogram, pie, donut, box
 c.Labels = string[] (categories for bar, hbar, stacked, line, area, pie, donut)
 c.Add(""Series name"", double[] values)   one series per call; bar charts group them, stacked stacks them
 c.Add(""Series name"", double[] x, double[] y)   numeric x for scatter, or line/area over numbers or dates turned into numbers
 c.Trend(1) adds a fitted line (degree 1 straight, 2 curve) to x-y series
+c.Series[i].Color = ""#D93025"" only when a colour means something (losses in red); the other series still get colours that stand apart
 c.Subtitle, c.XLabel, c.YLabel, c.Format (""0.0"", ""#,0"", ""%"" for 0-1 fractions), c.ShowValues, c.StartAtZero, c.Dark, c.Bins (histogram)
 c.Save(""chart.png"") (1200x700) or c.Save(""chart.png"", width, height); .jpg also works. Saved charts are shown to you.
 Chart.From(table, ""bar"", ""labelColumn"", ""valueColumn1"", ""valueColumn2"") builds one from a Table (number columns if you name none).

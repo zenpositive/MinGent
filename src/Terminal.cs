@@ -136,7 +136,7 @@ namespace MinGent
             if (place.Sure && !place.Linux) return there;
             PermissionAsk here = One(line, known, why, key, null, ps, workspace, window, description);
             PermissionAsk a = Stricter(there, here);
-            if (a != null && !place.Sure) a.Reason = ((a.Reason ?? "") + " MinGent isn't sure this terminal is still connected to " + place.Name + ", so it checked the command both ways.").Trim();
+            if (a != null && !place.Sure) a.Reason = ((a.Reason ?? "") + " Mingent isn't sure this terminal is still connected to " + place.Name + ", so it checked the command both ways.").Trim();
             return a;
         }
 
@@ -165,15 +165,15 @@ namespace MinGent
             bool guard = ps.WebGuard && ps.Tainted;
             string web = guard ? ps.HasRead + " (" + ps.TaintSource + "), so commands need your OK in case " + ps.Planter + " tried to slip in instructions." : "";
             string act = key == null ? null : char.ToUpperInvariant(key[0]) + key.Substring(1);
-            string then = key == null ? "" : "Keys and clicks other than plain typing can run or change what is on the command line, so MinGent checks it first. ";
+            string then = key == null ? "" : "Keys and clicks other than plain typing can run or change what is on the command line, so Mingent checks it first. ";
             PermissionAsk a = new PermissionAsk();
             a.Kind = "command";
             a.Where = "In the terminal \"" + window + "\"" + (place != null ? ", connected to " + place : " on this PC");
             if (!known)
             {
                 a.Title = (act ?? "Press Enter") + " in the terminal";
-                a.Detail = cmd.Length > 0 ? "\u2026 " + cmd : "(MinGent can't see what is on the command line)";
-                a.Reason = then + "The agent pressed " + why + " after its last command, so MinGent can't tell exactly what will run.";
+                a.Detail = cmd.Length > 0 ? "\u2026 " + cmd : "(Mingent can't see what is on the command line)";
+                a.Reason = then + "The agent pressed " + why + " after its last command, so Mingent can't tell exactly what will run.";
                 a.High = true;
                 a.AllowRemember = false;
                 a.Category = "";
@@ -188,7 +188,7 @@ namespace MinGent
                 a.High = true;
                 a.AllowRemember = false;
                 a.Category = "";
-                a.Reason = then + "It uses ! or ^, which a Linux shell can turn into a different command from its history, so MinGent can't check what will run.";
+                a.Reason = then + "It uses ! or ^, which a Linux shell can turn into a different command from its history, so Mingent can't check what will run.";
                 return a;
             }
             if (place != null)
@@ -438,7 +438,7 @@ namespace MinGent
                 if (p == "ssh") { at.Name = named ? h : "a server over ssh"; at.Sure = named; return at; }
                 if (p == "wsl") { at.Name = named ? h : TerminalPlace.Wsl; at.Linux = !named; return at; }
                 if (h == null) return at;
-                at.Name = h == "?" ? "a place MinGent can't tell (it may be connected to a server)" : h == "WSL" ? TerminalPlace.Wsl : h;
+                at.Name = h == "?" ? "a place Mingent can't tell (it may be connected to a server)" : h == "WSL" ? TerminalPlace.Wsl : h;
                 at.Linux = h == "WSL";
                 at.Sure = p == null && h != "?";
                 return at;

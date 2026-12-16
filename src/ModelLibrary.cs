@@ -676,7 +676,7 @@ namespace MinGent
             if (shell != null) return "Pick a folder of its own for models, for example a new folder inside " + shell + ", not " + shell + " itself.";
             foreach (KeyValuePair<string, string> other in OtherAppRoots())
                 if (SameOrUnder(full, other.Key) || SameOrUnder(other.Key, full))
-                    return "That folder holds " + other.Value + "'s models. MinGent finds them by itself; pick another folder for the models it downloads.";
+                    return "That folder holds " + other.Value + "'s models. Mingent finds them by itself; pick another folder for the models it downloads.";
             try
             {
                 Directory.CreateDirectory(full);
@@ -684,7 +684,7 @@ namespace MinGent
                 File.WriteAllText(probe, "");
                 File.Delete(probe);
             }
-            catch (Exception ex) { return "MinGent can't write to that folder (" + ex.Message + ")."; }
+            catch (Exception ex) { return "Mingent can't write to that folder (" + ex.Message + ")."; }
             return null;
         }
 
@@ -781,7 +781,7 @@ namespace MinGent
         public static List<KeyValuePair<string, string>> Roots()
         {
             List<KeyValuePair<string, string>> roots = new List<KeyValuePair<string, string>>();
-            foreach (string own in OwnRoots()) roots.Add(new KeyValuePair<string, string>(own, "MinGent"));
+            foreach (string own in OwnRoots()) roots.Add(new KeyValuePair<string, string>(own, "Mingent"));
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string lmDefault = System.IO.Path.Combine(System.IO.Path.Combine(home, ".lmstudio"), "models");
             try
@@ -913,7 +913,7 @@ namespace MinGent
             m.Bytes = m.TotalBytes = fi.Length;
             m.Modified = fi.LastWriteTimeUtc;
             m.SourceLabel = source;
-            m.OwnDownload = source == "MinGent";
+            m.OwnDownload = source == "Mingent";
             string rel = path.Length > root.Length ? path.Substring(root.Length).TrimStart('\\', '/') : fi.Name;
             string[] segs = rel.Split('\\', '/');
             if (source == "Hugging Face cache" && segs.Length > 0 && segs[0].StartsWith("models--"))
@@ -982,7 +982,7 @@ namespace MinGent
         public static bool DeleteOwn(LocalModel m, out string error)
         {
             error = null;
-            if (!m.OwnDownload) { error = "Only models downloaded by MinGent can be deleted here."; return false; }
+            if (!m.OwnDownload) { error = "Only models downloaded by Mingent can be deleted here."; return false; }
             try
             {
                 string full = System.IO.Path.GetFullPath(m.Path);
@@ -992,7 +992,7 @@ namespace MinGent
                     string r = System.IO.Path.GetFullPath(own).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
                     if (full.StartsWith(r, StringComparison.OrdinalIgnoreCase)) { root = r; break; }
                 }
-                if (root == null) { error = "That file is outside MinGent's model folders."; return false; }
+                if (root == null) { error = "That file is outside Mingent's model folders."; return false; }
                 List<string> victims = new List<string>();
                 if (m.PartCount > 1)
                 {
@@ -2090,7 +2090,7 @@ namespace MinGent
 
         public string Download(string repo, HubVariant v, Action<Downloader> progress)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so MinGent can't download models.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download models.";
             List<HubFile> files = new List<HubFile>(v.Files);
             if (v.Projector != null) files.Add(v.Projector);
             Total = 0;
@@ -2296,7 +2296,7 @@ namespace MinGent
 
         static string Changed(string name)
         {
-            return "The size of " + name + " on Hugging Face doesn't match the list MinGent loaded, so the download was stopped. The file may have been updated: open the model again to load a fresh list.";
+            return "The size of " + name + " on Hugging Face doesn't match the list Mingent loaded, so the download was stopped. The file may have been updated: open the model again to load a fresh list.";
         }
 
         static long RangeTotal(string contentRange)

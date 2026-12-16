@@ -371,7 +371,7 @@ namespace MinGent
             get
             {
                 if (!string.IsNullOrEmpty(AiWorkspace)) return AiWorkspace;
-                return Program.FilesDir ?? Path.Combine(Path.GetTempPath(), "MinGent Files");
+                return Program.FilesDir ?? Path.Combine(Path.GetTempPath(), "Mingent Files");
             }
         }
 
@@ -503,7 +503,7 @@ namespace MinGent
                 try { BeginInvoke(new Action(delegate { appUpdate = version; RefreshUpdateRow(); })); } catch { }
             });
             t.IsBackground = true;
-            t.Name = "MinGent update check";
+            t.Name = "Mingent update check";
             t.Start();
         }
 
@@ -515,7 +515,7 @@ namespace MinGent
         void RefreshUpdateRow()
         {
             if (sidebar == null || sidebar.IsDisposed) return;
-            if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update available", "MinGent " + ReleaseVersion.Display(appUpdate)); return; }
+            if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update available", "Mingent " + ReleaseVersion.Display(appUpdate)); return; }
             Engine e = Engine.Instance;
             EngineRelease newer = EngineUpdates.Available;
             if (e.Installed && newer != null && Engine.TagNumber(newer.Tag) > Engine.TagNumber(Engine.BuildTag)) { sidebar.SetUpdate("Update the engine", "llama.cpp " + newer.Version); return; }
@@ -536,7 +536,7 @@ namespace MinGent
             if (!closedForGood)
             {
                 updateTo = null;
-                Alert.Show(this, theme, "MinGent stayed open, so MinGent " + version + " was not installed. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Alert.Show(this, theme, "Mingent stayed open, so Mingent " + version + " was not installed. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -1051,6 +1051,9 @@ namespace MinGent
         {
             Theme t = PickTheme();
             theme = t;
+            bool windows = settings.AccentName == "windows";
+            Environment.SetEnvironmentVariable("MINGENT_ACCENT", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(false) : Theme.Brand(false)));
+            Environment.SetEnvironmentVariable("MINGENT_ACCENT_DARK", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(true) : Theme.Brand(true)));
             SuspendLayout();
             BackColor = t.Chrome;
             ForeColor = t.ChromeFore;
@@ -1523,7 +1526,7 @@ namespace MinGent
         {
             if (browser == null || browser.Wiping) return false;
             bool busy = AnyRunning();
-            string text = "Wipe the built-in browser's data?\n\nYou'll be signed out of every site in MinGent's browser, and its history, cache, cookies and site data are erased from this PC. Your other browsers are not affected." +
+            string text = "Wipe the built-in browser's data?\n\nYou'll be signed out of every site in Mingent's browser, and its history, cache, cookies and site data are erased from this PC. Your other browsers are not affected." +
                           (busy ? "\n\nThe agent is working right now; it will be stopped first." : "");
             if (!Alert.Confirm(owner, theme, text, Program.AppName, busy ? "Stop and wipe" : "Wipe", true)) return false;
             Action go = delegate { RetireBackground(); if (!browser.IsDisposed) browser.WipeAll(done); };
@@ -1574,7 +1577,7 @@ namespace MinGent
             wait.MaximizeBox = false;
             bool done = false;
             wait.FormClosing += delegate (object o, FormClosingEventArgs e) { if (!done) e.Cancel = true; };
-            Label l = Dialogs.MakeLabel("Erasing MinGent's data. This takes a few seconds...", theme, false);
+            Label l = Dialogs.MakeLabel("Erasing Mingent's data. This takes a few seconds...", theme, false);
             l.ForeColor = theme.Fore;
             l.SetBounds(UI.S(24), UI.S(24), wait.ClientSize.Width - UI.S(48), wait.ClientSize.Height - UI.S(48));
             wait.Controls.Add(l);
@@ -1616,7 +1619,7 @@ namespace MinGent
                     catch { Eraser.AfterExit(result); Environment.Exit(0); }
                 });
                 t.IsBackground = true;
-                t.Name = "MinGent erase";
+                t.Name = "Mingent erase";
                 t.Start();
             });
         }
@@ -1645,13 +1648,13 @@ namespace MinGent
             string links = "";
             for (int i = 0; i < result.Links.Count && i < 3; i++) links += "\n" + result.Links[i];
             if (result.Links.Count > 3) links += "\n(and " + (result.Links.Count - 3) + " more)";
-            string text = (result.Left.Count == 0 ? "Everything MinGent stored on this PC is erased." : "Almost everything is erased. A few files were still in use; they are overwritten and deleted right after MinGent closes.") +
+            string text = (result.Left.Count == 0 ? "Everything Mingent stored on this PC is erased." : "Almost everything is erased. A few files were still in use; they are overwritten and deleted right after Mingent closes.") +
                           (kept.Count > 0 ? "\n\nThe engine and models you kept are in " + EraseDialog.Places(kept) + "." : "") +
-                          (links.Length > 0 ? "\n\nThese were links to other folders. MinGent removed the links and left what they point to alone:" + links : "") +
-                          (Eraser.KeepsProgram(Program.AppDir) ? "\n\nMinGent runs from a git checkout, so its program files stay in " + Program.AppDir + "." :
-                           "\n\nWhen MinGent closes, it removes itself from " + Program.AppDir + "." + (kept.Count > 0 || Directory.Exists(Program.FilesDir ?? "") ? " The folder stays with what you kept." : "")) +
+                          (links.Length > 0 ? "\n\nThese were links to other folders. Mingent removed the links and left what they point to alone:" + links : "") +
+                          (Eraser.KeepsProgram(Program.AppDir) ? "\n\nMingent runs from a git checkout, so its program files stay in " + Program.AppDir + "." :
+                           "\n\nWhen Mingent closes, it removes itself from " + Program.AppDir + "." + (kept.Count > 0 || Directory.Exists(Program.FilesDir ?? "") ? " The folder stays with what you kept." : "")) +
                           (helperIn != null ? "\n\nThe Gemini helper is still on the Extensions page of " + helperIn + ", now without its files. Remove it there." : "") +
-                          "\n\nWindows keeps a few traces of any program you run, such as recent files in its Open and Save dialogs. MinGent can't remove those.";
+                          "\n\nWindows keeps a few traces of any program you run, such as recent files in its Open and Save dialogs. Mingent can't remove those.";
             Alert.Show(this, theme, text, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Eraser.AfterExit(result);
             Environment.Exit(0);
@@ -1704,7 +1707,7 @@ namespace MinGent
         T OnUi<T>(Func<T> f)
         {
             if (System.Threading.Thread.CurrentThread.ManagedThreadId == uiThread) return f();
-            if (IsDisposed || closing || !IsHandleCreated) throw new InvalidOperationException("MinGent is closing");
+            if (IsDisposed || closing || !IsHandleCreated) throw new InvalidOperationException("Mingent is closing");
             return (T)Invoke(f);
         }
 
@@ -2222,7 +2225,7 @@ namespace MinGent
                 settings.QuickKey = oldQuick;
                 settings.Save();
                 ApplyQuickEntry();
-                Alert.Show(this, theme, "Windows did not give MinGent the shortcut " + refused + ", most likely because another program uses it. Choose another one.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, theme, "Windows did not give Mingent the shortcut " + refused + ", most likely because another program uses it. Choose another one.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ShowSettings("Keyboard shortcuts");
             }
         }
@@ -3592,9 +3595,9 @@ namespace MinGent
                     BeginInvoke(new Action(delegate
                     {
                         if (update[0] == "updated")
-                            Alert.Show(this, theme, "MinGent is updated to " + ReleaseVersion.Display(Updater.Current) + ". CHANGES.txt in " + Updater.AppDir + " lists what changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            Alert.Show(this, theme, "Mingent is updated to " + ReleaseVersion.Display(Updater.Current) + ". CHANGES.txt in " + Updater.AppDir + " lists what changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                         else
-                            Alert.Show(this, theme, "MinGent " + ReleaseVersion.Display(update[1]) + " was not installed: " + update[2] + ".", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            Alert.Show(this, theme, "Mingent " + ReleaseVersion.Display(update[1]) + " was not installed: " + update[2] + ".", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }));
             }
             List<string> locked = primary ? settings.DropLockedKeys() : new List<string>();
@@ -3612,13 +3615,13 @@ namespace MinGent
                 settings.Save();
                 BeginInvoke(new Action(delegate
                 {
-                    Alert.Show(this, theme, "MinGent's folder is in OneDrive:\n" + Program.AppDir + "\n\nMinGent keeps its chats, browser data and downloaded models in this folder, so OneDrive will sync them all the time, and models are several gigabytes each. To avoid that, close MinGent and move its folder somewhere OneDrive doesn't sync, such as " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "MinGent") + ". Keeping it here works too.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Alert.Show(this, theme, "Mingent's folder is in OneDrive:\n" + Program.AppDir + "\n\nMingent keeps its chats, browser data and downloaded models in this folder, so OneDrive will sync them all the time, and models are several gigabytes each. To avoid that, close Mingent and move its folder somewhere OneDrive doesn't sync, such as " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Mingent") + ". Keeping it here works too.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }));
             }
             if (Program.Elevated && primary)
                 BeginInvoke(new Action(delegate
                 {
-                    Alert.Show(this, theme, "MinGent is running as administrator, so the commands the agent runs have administrator rights too.\n\nUnless you need that, close MinGent and start it normally.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Alert.Show(this, theme, "Mingent is running as administrator, so the commands the agent runs have administrator rights too.\n\nUnless you need that, close Mingent and start it normally.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }));
         }
 
@@ -3811,7 +3814,7 @@ namespace MinGent
             if (Program.Erased) return;
             int downloading = ModelDownloads.Active().Count;
             if (downloading > 0 && e.CloseReason == CloseReason.UserClosing &&
-                !Alert.Confirm(this, theme, (downloading == 1 ? "A model is still downloading." : downloading + " models are still downloading.") + " Close MinGent anyway?\n\nA download that stops picks up where it left off when you start it again.", Program.AppName, "Close anyway", false)) { e.Cancel = true; return; }
+                !Alert.Confirm(this, theme, (downloading == 1 ? "A model is still downloading." : downloading + " models are still downloading.") + " Close Mingent anyway?\n\nA download that stops picks up where it left off when you start it again.", Program.AppName, "Close anyway", false)) { e.Cancel = true; return; }
             if (primary && notesStarted && notesKey.StartsWith("~temp:"))
             {
                 editor.SyncDocState();
@@ -3828,7 +3831,7 @@ namespace MinGent
             {
                 if (!SaveSession(true) && e.CloseReason == CloseReason.UserClosing)
                 {
-                    if (!Alert.Confirm(this, theme, "MinGent could not store your open tabs:\n" + lastSessionError + "\n\nClose anyway? Unsaved changes may be lost.", Program.AppName, "Close anyway", true)) { e.Cancel = true; return; }
+                    if (!Alert.Confirm(this, theme, "Mingent could not store your open tabs:\n" + lastSessionError + "\n\nClose anyway? Unsaved changes may be lost.", Program.AppName, "Close anyway", true)) { e.Cancel = true; return; }
                 }
             }
             else
@@ -3886,7 +3889,7 @@ namespace MinGent
             if (updateTo != null && !Program.Erased)
             {
                 string err = Updater.StartFinish(updateTo);
-                if (err != null) MessageBox.Show("MinGent could not start the update: " + err + "\n\nNothing was changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (err != null) MessageBox.Show("Mingent could not start the update: " + err + "\n\nNothing was changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }
@@ -3900,7 +3903,7 @@ namespace MinGent
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-32000, -32000);
             ClientSize = new Size(UI.S(1100), UI.S(820));
-            Text = "MinGent";
+            Text = "Mingent";
         }
 
         protected override CreateParams CreateParams
@@ -3921,7 +3924,7 @@ namespace MinGent
         readonly MainForm main;
         public AiPanel Panel;
         public BrowserPane Pane;
-        const string Away = "Notes show another chat right now, so MinGent did not change them. Work with the file on disk instead (read_file, edit_file, write_file).";
+        const string Away = "Notes show another chat right now, so Mingent did not change them. Work with the file on disk instead (read_file, edit_file, write_file).";
 
         public PanelHost(MainForm m) { main = m; }
 

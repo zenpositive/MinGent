@@ -33,7 +33,7 @@ namespace MinGent
 
         static void TooMany(string sheet, int rows, List<string> problems)
         {
-            if (problems != null) problems.Add("the sheet " + sheet + " was cut after " + rows.ToString(CultureInfo.InvariantCulture) + " rows, because a workbook made by MinGent holds at most 4 million cells");
+            if (problems != null) problems.Add("the sheet " + sheet + " was cut after " + rows.ToString(CultureInfo.InvariantCulture) + " rows, because a workbook made by Mingent holds at most 4 million cells");
         }
 
         static readonly HashSet<string> SafeFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -165,7 +165,7 @@ namespace MinGent
                     c.Value = Stored(sound);
                     return c;
                 }
-                string note = (where != null ? where + ": " : "") + (bad != null ? "the formula uses " + bad + ", which MinGent does not put in spreadsheets, so it was saved as text" : "the formula " + flaw + ", so it was saved as text");
+                string note = (where != null ? where + ": " : "") + (bad != null ? "the formula uses " + bad + ", which Mingent does not put in spreadsheets, so it was saved as text" : "the formula " + flaw + ", so it was saved as text");
                 if (problems != null && problems.Count < 20 && !problems.Contains(note)) problems.Add(note);
                 c.Kind = XlsxCell.Text;
                 c.Value = t;

@@ -74,7 +74,7 @@ namespace MinGent
             string err = Fetch(Practice != null ? "releases.json" : ReleasesApi, 2 * 1024 * 1024, ct, out json);
             if (err != null) return err;
             List<object> list = Json.TryParse(json ?? "") as List<object>;
-            if (list == null) return "GitHub sent a list of releases MinGent can't read.";
+            if (list == null) return "GitHub sent a list of releases Mingent can't read.";
             List<Dictionary<string, object>> newer = new List<Dictionary<string, object>>();
             foreach (object o in list)
             {
@@ -114,9 +114,9 @@ namespace MinGent
                 foreach (object o in assets)
                     if (f.ZipName.Length > 0 && (Json.Str(o, "name") ?? "") == f.ZipName + NoteSuffix) f.NoteUrl = Json.Str(o, "browser_download_url") ?? "";
             }
-            if (f.ZipUrl.Length == 0) { f.Problem = "it has no MinGent zip file"; return null; }
+            if (f.ZipUrl.Length == 0) { f.Problem = "it has no Mingent zip file"; return null; }
             if (f.NoteUrl.Length == 0) { f.Problem = "it has no signature file"; return null; }
-            if (!AssetUrl(f.ZipUrl) || !AssetUrl(f.NoteUrl)) { f.Problem = "its files are not on MinGent's own GitHub release page"; return null; }
+            if (!AssetUrl(f.ZipUrl) || !AssetUrl(f.NoteUrl)) { f.Problem = "its files are not on Mingent's own GitHub release page"; return null; }
             string text;
             string err = Fetch(f.NoteUrl, 64 * 1024, ct, out text);
             if (err != null) return "Could not download the release's signature: " + err;
@@ -125,11 +125,11 @@ namespace MinGent
             if (note == null) { f.Problem = "its signature file can't be read: " + why; return null; }
             List<string> keys = new List<string>();
             foreach (string k in trusted) if (!string.IsNullOrEmpty(k) && !keys.Contains(k)) keys.Add(k);
-            if (keys.Count < ReleaseKey.Needed) { f.Problem = "this copy of MinGent has no release keys to check it with"; return null; }
+            if (keys.Count < ReleaseKey.Needed) { f.Problem = "this copy of Mingent has no release keys to check it with"; return null; }
             int signers = note.SignedBy(keys).Count;
             if (signers < ReleaseKey.Needed)
             {
-                f.Problem = signers == 0 ? "it isn't signed with the keys this version of MinGent trusts" : "it is signed with only one of the keys this version of MinGent trusts, and it needs two";
+                f.Problem = signers == 0 ? "it isn't signed with the keys this version of Mingent trusts" : "it is signed with only one of the keys this version of Mingent trusts, and it needs two";
                 return null;
             }
             if (!ReleaseVersion.Exact(note.Version) || !string.Equals(note.File, "MinGent-" + note.Version + ".zip", StringComparison.Ordinal) || !string.Equals(note.File, f.ZipName, StringComparison.Ordinal))
@@ -140,7 +140,7 @@ namespace MinGent
             string tagged = f.Tag.Trim();
             if (tagged.StartsWith("v", StringComparison.OrdinalIgnoreCase)) tagged = tagged.Substring(1);
             if (!string.Equals(tagged, note.Version, StringComparison.Ordinal)) { f.Problem = "its signature is for another version"; return null; }
-            if (note.Bytes > MaxZip) { f.Problem = "it is larger than MinGent accepts"; return null; }
+            if (note.Bytes > MaxZip) { f.Problem = "it is larger than Mingent accepts"; return null; }
             if (note.Bytes != f.ZipBytes || note.Bytes <= 0) { f.Problem = "the size of its zip file doesn't match its signature"; return null; }
             f.Note = note;
             f.Version = ReleaseVersion.Display(note.Version);
@@ -156,14 +156,14 @@ namespace MinGent
 
         public static string Blocked(string appDir)
         {
-            if (Program.Elevated && Native.ElevatedByChoice()) return "MinGent is running as administrator. Start it normally, then check for updates again";
-            if (!Program.Primary) return "more than one MinGent window is open. Close them all, start MinGent again, then check for updates";
+            if (Program.Elevated && Native.ElevatedByChoice()) return "Mingent is running as administrator. Start it normally, then check for updates again";
+            if (!Program.Primary) return "more than one Mingent window is open. Close them all, start Mingent again, then check for updates";
             if (!File.Exists(Path.Combine(appDir, ExeName))) return ExeName + " isn't in " + appDir + ", the folder this copy runs from";
-            if (Directory.Exists(Path.Combine(appDir, ".git")) || File.Exists(Path.Combine(appDir, ".git"))) return "this copy runs from a git checkout (" + appDir + "), and MinGent doesn't overwrite one. Update it with git";
+            if (Directory.Exists(Path.Combine(appDir, ".git")) || File.Exists(Path.Combine(appDir, ".git"))) return "this copy runs from a git checkout (" + appDir + "), and Mingent doesn't overwrite one. Update it with git";
             string personal = null;
             try { personal = Sandbox.Personal(appDir); } catch { }
-            if (personal != null) return "this copy runs straight from " + appDir + " (" + personal + "), so the new files would land among your own. Put MinGent in a folder of its own, then check again";
-            if (!Writable(appDir)) return "MinGent can't write to the folder it runs from (" + appDir + ")";
+            if (personal != null) return "this copy runs straight from " + appDir + " (" + personal + "), so the new files would land among your own. Put Mingent in a folder of its own, then check again";
+            if (!Writable(appDir)) return "Mingent can't write to the folder it runs from (" + appDir + ")";
             return null;
         }
 
@@ -267,7 +267,7 @@ namespace MinGent
                         DateTime last = DateTime.MinValue;
                         while ((n = s.Read(buf, 0, buf.Length)) > 0)
                         {
-                            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so MinGent stopped the download.";
+                            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent stopped the download.";
                             got += n;
                             if (got > expected) return "The download is larger than its signature says, so it was stopped.";
                             fs.Write(buf, 0, n);
@@ -298,7 +298,7 @@ namespace MinGent
             if (Program.Erased) return "Cancelled.";
             if (say == null) say = delegate { };
             string blocked = Blocked(appDir);
-            if (blocked != null) return "MinGent won't install it: " + blocked + ".";
+            if (blocked != null) return "Mingent won't install it: " + blocked + ".";
             string zip = null, staging = Path.Combine(work, "new"), helper = Path.Combine(work, "helper");
             bool ready = false;
             try
@@ -323,7 +323,7 @@ namespace MinGent
                 if (!File.Exists(Path.Combine(staging, "Build-MinGent.bat"))) return "The new version has no Build-MinGent.bat, so it can't be built.";
                 if (File.Exists(Path.Combine(staging, ExeName))) File.Delete(Path.Combine(staging, ExeName));
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
-                say("Building MinGent " + offer.Version + " with the C# compiler in Windows\u2026", -1);
+                say("Building Mingent " + offer.Version + " with the C# compiler in Windows\u2026", -1);
                 err = build(staging, ct);
                 if (err != null) return err;
                 if (!File.Exists(Path.Combine(staging, ExeName))) return "The build finished without making MinGent.exe.";
@@ -371,7 +371,7 @@ namespace MinGent
             string work = Work, helper = Path.Combine(Path.Combine(work, "helper"), ExeName);
             try
             {
-                if (!File.Exists(helper) || !File.Exists(Path.Combine(Path.Combine(work, "new"), ExeName))) return "the new version is no longer where MinGent built it";
+                if (!File.Exists(helper) || !File.Exists(Path.Combine(Path.Combine(work, "new"), ExeName))) return "the new version is no longer where Mingent built it";
                 string args = FinishArg + " " + Quote(work) + " " + Quote(AppDir) + " " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + " " + Quote(Current) + " " + Quote(toVersion);
                 ProcessStartInfo psi = new ProcessStartInfo(helper, args);
                 psi.UseShellExecute = false;
@@ -560,13 +560,13 @@ namespace MinGent
             catch { mutex = null; }
             if (!Take(mutex, 120000))
             {
-                WriteResult(work, "failed", to, "MinGent didn't close within two minutes, so nothing was changed");
+                WriteResult(work, "failed", to, "Mingent didn't close within two minutes, so nothing was changed");
                 return null;
             }
             WaitForOld(args[3]);
             if (!Free(exe, 30000))
             {
-                WriteResult(work, "failed", to, ExeName + " was still in use, perhaps by another MinGent window, so nothing was changed. Close every MinGent window, then check for updates again");
+                WriteResult(work, "failed", to, ExeName + " was still in use, perhaps by another Mingent window, so nothing was changed. Close every Mingent window, then check for updates again");
                 Let(mutex);
                 return null;
             }
@@ -594,13 +594,13 @@ namespace MinGent
                 else
                 {
                     plan.Broken = true;
-                    error = "it did not start, and putting the version you had back failed (" + undo + "). Its files are in " + plan.Backup + "; copy them into " + appDir + " to repair MinGent";
+                    error = "it did not start, and putting the version you had back failed (" + undo + "). Its files are in " + plan.Backup + "; copy them into " + appDir + " to repair Mingent";
                 }
             }
             WriteResult(work, plan != null && plan.Broken ? "broken" : "failed", to, error);
             Let(mutex);
             if (start(exe, out startError) != null) return null;
-            return "MinGent " + to + " was not installed: " + error + ".\n\nMinGent could not start again (" + startError + "). Start " + exe + " yourself.";
+            return "Mingent " + to + " was not installed: " + error + ".\n\nMingent could not start again (" + startError + "). Start " + exe + " yourself.";
         }
 
         public static string Apply(string staging, string appDir, string backup)
@@ -653,7 +653,7 @@ namespace MinGent
                 string undo = Undo(plan);
                 if (undo == null) return "the new files could not be copied in (" + ex.Message + "). The old ones were put back, so this version is unchanged";
                 plan.Broken = true;
-                return "the new files could not be copied in (" + ex.Message + "), and putting the old ones back failed too (" + undo + "). The old files are in " + backup + "; copy them into " + appDir + " to repair MinGent";
+                return "the new files could not be copied in (" + ex.Message + "), and putting the old ones back failed too (" + undo + "). The old files are in " + backup + "; copy them into " + appDir + " to repair Mingent";
             }
             return null;
         }
@@ -778,7 +778,7 @@ namespace MinGent
                 }
             });
             t.IsBackground = true;
-            t.Name = "MinGent update clean-up";
+            t.Name = "Mingent update clean-up";
             t.Start();
         }
 
@@ -849,30 +849,30 @@ namespace MinGent
             string caption = "Check for updates";
             UpdateOffer offer = null;
             string err = null;
-            if (!BusyDialog.Run(owner, th, caption, "Asking GitHub for the newest MinGent release\u2026", delegate (CancelToken ct, Action<string, double> say)
+            if (!BusyDialog.Run(owner, th, caption, "Asking GitHub for the newest Mingent release\u2026", delegate (CancelToken ct, Action<string, double> say)
                 {
                     try { err = Updater.Check(ct, out offer); }
                     catch (Exception ex) { err = ex.Message; offer = null; }
                 }))
                 return;
             string current = ReleaseVersion.Display(Updater.Current);
-            if (err != null) { Alert.Show(owner, th, "MinGent could not check for updates.\n\n" + err, caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (offer == null) { Alert.Show(owner, th, "MinGent " + current + " is the newest release.", caption, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (err != null) { Alert.Show(owner, th, "Mingent could not check for updates.\n\n" + err, caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (offer == null) { Alert.Show(owner, th, "Mingent " + current + " is the newest release.", caption, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             if (offer.Problem != null)
             {
-                Alert.Show(owner, th, "There is a newer release on GitHub, but MinGent could not verify that it comes from the developer: " + offer.Problem + ".\n\nDon't install it. If the developer made a mistake, a fixed release will show up here.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(owner, th, "There is a newer release on GitHub, but Mingent could not verify that it comes from the developer: " + offer.Problem + ".\n\nDon't install it. If the developer made a mistake, a fixed release will show up here.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (offer.Blocked != null)
             {
-                if (Alert.Choose(owner, th, "MinGent " + offer.Version + " is out and signed by the developer, but it can't be installed here: " + offer.Blocked + ".\n\nYou can also download it from the release page and build it yourself.",
+                if (Alert.Choose(owner, th, "Mingent " + offer.Version + " is out and signed by the developer, but it can't be installed here: " + offer.Blocked + ".\n\nYou can also download it from the release page and build it yourself.",
                         caption, MessageBoxIcon.Information, new string[] { "Open the release page", "Close" }, new DialogResult[] { DialogResult.Yes, DialogResult.Cancel }, 1, 1) == DialogResult.Yes)
                     OpenPage(offer.Page);
                 return;
             }
-            string text = "Install MinGent " + offer.Version + "?\n\n" +
-                          "Both of the developer's keys signed it. MinGent downloads it from GitHub (" + SizeText(offer.ZipBytes) + "), checks the signatures again and builds it with the compiler in Windows. " +
-                          "Then MinGent closes, puts the new version in place of this one and opens again.\n\n" +
+            string text = "Install Mingent " + offer.Version + "?\n\n" +
+                          "Both of the developer's keys signed it. Mingent downloads it from GitHub (" + SizeText(offer.ZipBytes) + "), checks the signatures again and builds it with the compiler in Windows. " +
+                          "Then Mingent closes, puts the new version in place of this one and opens again.\n\n" +
                           "Your chats, notes and settings stay as they are.";
             string page = offer.Page;
             DialogResult d = Alert.Choose(owner, th, text, caption, MessageBoxIcon.Information, new string[] { "Install", "What's new", "Not now" },
@@ -885,7 +885,7 @@ namespace MinGent
                 catch (Exception ex) { err = ex.Message; }
             });
             if (!finished || err == "Cancelled.") { Alert.Show(owner, th, "The update was cancelled. Nothing changed.", caption, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (err != null) { Alert.Show(owner, th, "MinGent " + offer.Version + " was not installed.\n\n" + err + "\n\nThis version is unchanged.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (err != null) { Alert.Show(owner, th, "Mingent " + offer.Version + " was not installed.\n\n" + err + "\n\nThis version is unchanged.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             if (ready != null) ready(offer.Version);
         }
 
@@ -981,7 +981,7 @@ namespace MinGent
                         try { d.BeginInvoke(new Action(delegate { d.done = true; d.timer.Stop(); d.DialogResult = DialogResult.OK; d.Close(); })); } catch { }
                     });
                     th.IsBackground = true;
-                    th.Name = "MinGent update";
+                    th.Name = "Mingent update";
                     th.Start();
                 };
                 d.ShowDialog(owner);

@@ -314,7 +314,7 @@ namespace MinGent
                 Finish(o ?? ToolOutcome.Fail("the helper finished without a report. Do this part yourself."));
             });
             t.IsBackground = true;
-            t.Name = "MinGent helper";
+            t.Name = "Mingent helper";
             t.Start();
         }
 
@@ -346,7 +346,7 @@ namespace MinGent
 
         public ToolOutcome Started()
         {
-            ToolOutcome o = ToolOutcome.Ok("The " + Who + " is working on this in the background. Carry on with other steps; its report is added to the conversation when it is done, and MinGent waits for it before your final answer. Don't start the same task again.", "Working in the background");
+            ToolOutcome o = ToolOutcome.Ok("The " + Who + " is working on this in the background. Carry on with other steps; its report is added to the conversation when it is done, and Mingent waits for it before your final answer. Don't start the same task again.", "Working in the background");
             o.Background = true;
             return o;
         }
@@ -354,7 +354,7 @@ namespace MinGent
         public ToolOutcome Waiting()
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append("The ").Append(Who).Append(" is still working on this in the background. When it is done, MinGent adds its report to the conversation, so don't start the same task again.");
+            sb.Append("The ").Append(Who).Append(" is still working on this in the background. When it is done, Mingent adds its report to the conversation, so don't start the same task again.");
             if (Kind == "general") sb.Append(" It may still be changing files: leave the files it works on alone until its report is in.");
             if (Browser) sb.Append(" It is using the built-in browser, so the browser tools are off for you until then.");
             sb.Append(" If the user asks you to stop it, call delegate with stop=\"").Append(Kind == "review" ? "review" : "all").Append("\".");
@@ -747,7 +747,7 @@ namespace MinGent
             ui.ToolStart(rc, AgentSession.ReviewLabel);
             ToolOutcome o = Run(own, rc, "review", task, delegate (ToolOutcome x) { return ReviewNote(x, main.StopAsked); });
             ui.ToolEnd(rc, o);
-            if (o.Background) return "[MinGent] An independent reviewer (a helper that did not see your reasoning) is checking your changes in the background. When it is done, MinGent adds its report to the conversation: then check its points and give the user your final answer. Until then, nothing you tell the user is your final answer: say that the review is still running. If the user asks you to stop the review, call delegate with stop=\"review\".";
+            if (o.Background) return "[MinGent] An independent reviewer (a helper that did not see your reasoning) is checking your changes in the background. When it is done, Mingent adds its report to the conversation: then check its points and give the user your final answer. Until then, nothing you tell the user is your final answer: say that the review is still running. If the user asks you to stop the review, call delegate with stop=\"review\".";
             if (tc.Ct.IsCancelled) return null;
             if (Clean(o)) { clean = true; return null; }
             return ReviewNote(o, main.StopAsked) ?? AgentSession.ReviewUnfinished(o);
@@ -776,7 +776,7 @@ namespace MinGent
         {
             bool browser = cfg.BrowserAllowed && kind != "explore";
             StringBuilder sb = new StringBuilder();
-            sb.Append("You are a helper agent inside MinGent, an AI agent app for Windows. Another assistant gave you one focused task. Work on it on your own with your tools: you can't ask anyone questions, and nobody reads your messages except your final report, which goes back to that assistant.\n\n");
+            sb.Append("You are a helper agent inside Mingent, an AI agent app for Windows. Another assistant gave you one focused task. Work on it on your own with your tools: you can't ask anyone questions, and nobody reads your messages except your final report, which goes back to that assistant.\n\n");
             sb.Append("# Your job\n");
             if (kind == "review")
             {
@@ -804,24 +804,24 @@ namespace MinGent
                 sb.Append("- run_command uses ").Append(Shell.PowerShellName).Append(Shell.PowerShellName == "PowerShell 7" ? "" : ", which has no && or ||: separate commands with \";\"").Append(". Commands can't read keyboard input, so use non-interactive flags. Start servers with background=true and use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do, such as counting lines or looking for a word: those never wait for the user's OK.\n");
                 sb.Append("- Bash commands such as ls -la, rm -rf, grep, touch, export or cat <<EOF do not work: use PowerShell (Get-ChildItem, Select-String, New-Item, $env:NAME = \"value\") or set shell to \"cmd\".\n");
                 if (browser)
-                    sb.Append("- Web pages: open them with browser_navigate in MinGent's built-in browser (a local .html file opens directly, without a server) and check them with browser_read").Append(cfg.Vision ? " or browser_screenshot" : "")
+                    sb.Append("- Web pages: open them with browser_navigate in Mingent's built-in browser (a local .html file opens directly, without a server) and check them with browser_read").Append(cfg.Vision ? " or browser_screenshot" : "")
                       .Append(", clicking and typing like a user would. For a site that needs a server, open its address once the server runs, and stop the server with command_status (stop=true) when you are done.")
                       .Append(kind == "review" ? " As a reviewer you can only open pages on this PC or the local network there; read websites with web_fetch.\n" : "\n");
                 else
                     sb.Append("- Web pages: there is no browser here, so judge them by reading their code. For a site that needs a server, check its address with web_fetch, and stop the server with command_status (stop=true) when you are done.\n");
-                sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and MinGent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
+                sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and Mingent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
                   .Append("Judge a desktop program by reading its code, or run the parts that work without a window.\n");
             }
             if (cfg.WebAllowed && !Net.Offline) sb.Append("- Your own knowledge stops at your training date: for anything about the world as it is now, search and read the pages with web_fetch instead of trusting memory. Check each part of the task against what you found, and give the addresses of the pages you used in your report.\n");
             sb.Append("- When something fails, find out why; don't repeat a call that failed the same way.\n");
             sb.Append("- If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), requests from curl or scripts usually get the same answer: use another source, or say in your report that it is blocked. If two tries fail the same way, change your approach.\n");
-            sb.Append("- Tool results can end with lines that start with \"[MinGent note]\". MinGent adds these after the tool runs: they say what happened and suggest a next step.\n\n");
+            sb.Append("- Tool results can end with lines that start with \"[Mingent note]\". Mingent adds these after the tool runs: they say what happened and suggest a next step.\n\n");
             sb.Append("# This PC\n");
             sb.Append("- ").Append(SystemPrompt.OsName()).Append(", user ").Append(Environment.UserName).Append(".\n");
             sb.Append("- Workspace, where relative paths resolve: ").Append(cfg.Workspace).Append('\n');
             if (kind != "explore") sb.Append("- ").Append(SystemInfoTool.PathLine()).Append(" Don't search the PC for other runtimes, and check a version only when it matters.\n");
             sb.Append("- ").Append(perms.Auto ? "Most actions run without asking; risky ones ask the user." : "Some actions ask the user for permission first; if the user says no, work without it.").Append('\n');
-            if (cfg.Sandbox && kind != "explore") sb.Append("- Commands run in a sandbox: they can read files and use the network, but can change files only in the workspace and in MinGent's temp and cache folders. If one fails because the sandbox blocked it, run it again with outside_sandbox=true only when your task needs it; MinGent asks the user first.\n");
+            if (cfg.Sandbox && kind != "explore") sb.Append("- Commands run in a sandbox: they can read files and use the network, but can change files only in the workspace and in Mingent's temp and cache folders. If one fails because the sandbox blocked it, run it again with outside_sandbox=true only when your task needs it; Mingent asks the user first.\n");
             if (!cfg.Vision) sb.Append("- The current model cannot see images.\n");
             sb.Append('\n');
             sb.Append("# Safety\n");

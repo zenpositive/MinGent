@@ -63,7 +63,7 @@ namespace MinGent
         {
             string name = Path.GetFileName(path);
             if (d.Kind == "PDF")
-                return name + " has " + d.Pages + (d.Pages == 1 ? " page" : " pages") + " but no text MinGent can read. It is probably scanned images (MinGent does not read text out of pictures), or it uses fonts that hide their characters.";
+                return name + " has " + d.Pages + (d.Pages == 1 ? " page" : " pages") + " but no text Mingent can read. It is probably scanned images (Mingent does not read text out of pictures), or it uses fonts that hide their characters.";
             return name + " has no text.";
         }
 
@@ -75,7 +75,7 @@ namespace MinGent
                 return Path.GetFileName(path) + " is " + Article(kind) + kind + ": change it with the office tool, which keeps its formatting (replace text, insert or delete paragraphs, set cells, add rows, charts, slides). Use write_file only to make a whole new file.";
             if (DocExport.CanWrite(path))
                 return Path.GetFileName(path) + " is " + Article(kind) + kind + ", so it can't be edited in place. Write the complete new version with write_file (Markdown for .docx, .pdf and .pptx; CSV, Markdown tables or JSON rows for .xlsx).";
-            return Path.GetFileName(path) + " is " + Article(kind) + kind + ". MinGent can read its text with read_file but can't create or change this kind of file. Write the result as a .docx, .pdf, .pptx or .xlsx file, or as a text file such as .md, .csv or .html.";
+            return Path.GetFileName(path) + " is " + Article(kind) + kind + ". Mingent can read its text with read_file but can't create or change this kind of file. Write the result as a .docx, .pdf, .pptx or .xlsx file, or as a text file such as .md, .csv or .html.";
         }
 
         static readonly object cacheGate = new object();
@@ -171,7 +171,7 @@ namespace MinGent
             }
             catch (LimitException ex) { error = ex.Message; return null; }
             catch (InvalidDataException) { error = "the file is damaged or is not really " + Article(d.Kind) + d.Kind; return null; }
-            catch (XmlException) { error = "the " + d.Kind + " contains XML MinGent can't read safely"; return null; }
+            catch (XmlException) { error = "the " + d.Kind + " contains XML Mingent can't read safely"; return null; }
             catch (Exception ex) { error = "the " + d.Kind + " could not be read (" + ex.Message + ")"; return null; }
             return d;
         }
@@ -212,7 +212,7 @@ namespace MinGent
                 {
                     ms.Write(buf, 0, n);
                     b.Used += n;
-                    if (ms.Length > MaxPart || b.Used > MaxTotal) throw new LimitException("the file unpacks to more data than MinGent reads");
+                    if (ms.Length > MaxPart || b.Used > MaxTotal) throw new LimitException("the file unpacks to more data than Mingent reads");
                 }
                 return ms.ToArray();
             }

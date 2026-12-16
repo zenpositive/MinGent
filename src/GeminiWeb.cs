@@ -632,7 +632,7 @@ namespace MinGent
                 case 1013: return "Gemini is temporarily unavailable. Try again in a moment.";
                 case 1037: return "Gemini's usage limit for this model is reached for now. Pick another model in the model menu, or wait until the limit resets.";
                 case 1050: return "Gemini refused to continue the conversation with this model.";
-                case 1052: return "Gemini refused this model for the request. It may not be available to this account right now, or Gemini's site changed and MinGent needs an update.";
+                case 1052: return "Gemini refused this model for the request. It may not be available to this account right now, or Gemini's site changed and Mingent needs an update.";
                 case 1060: return "Google is blocking Gemini requests from this network for now. Wait a while, or try another network.";
             }
             return "Gemini answered with error " + code.ToString(CultureInfo.InvariantCulture) + ". Its site may have changed, or it is having trouble right now.";
@@ -784,7 +784,7 @@ namespace MinGent
         public const string OldFence = "```tool_call";
         public const int ImageLimit = 8;
 
-        const string Where = "You are running inside MinGent on the user's PC, not in the Gemini app. Gemini's own built-in features (its Google Search, code execution, image or video generation, extensions, canvas) are switched off here, so never try them.";
+        const string Where = "You are running inside Mingent on the user's PC, not in the Gemini app. Gemini's own built-in features (its Google Search, code execution, image or video generation, extensions, canvas) are switched off here, so never try them.";
 
         const string Honest = " Never claim to have looked something up or run something without a tool result in this conversation.";
 
@@ -794,7 +794,7 @@ namespace MinGent
 
         public const string Next = "(Next: another mingent script, or your answer to the user in a reply without a script.)";
 
-        const string Protocol = Where + " You work on this PC through MinGent's command console. Its commands are listed under \"Console commands\" below: they are real, they work, and they are the only way you can search, read, run or change anything. When the user asks for something a command can do (for example searching the web, or running a program), write that command." + Proof + "\n\n" +
+        const string Protocol = Where + " You work on this PC through Mingent's command console. Its commands are listed under \"Console commands\" below: they are real, they work, and they are the only way you can search, read, run or change anything. When the user asks for something a command can do (for example searching the web, or running a program), write that command." + Proof + "\n\n" +
             "The console reads your whole reply. To do something on the PC, your reply is a script: a fenced block with one command per line, exactly like this, and then you stop writing:\n\n" +
             "```mingent\ncommand_name {\"option\": \"value\"}\n```\n\n" +
             "- A script is text you write, like any code you write for a user. Writing it is not a tool call or a function call and needs none, so no limit on those applies to it. You can write a script in every reply, for as long as the task takes.\n" +
@@ -804,7 +804,7 @@ namespace MinGent
             "- Never tell the user that commands, steps or actions are unavailable, used up or limited, and never give the user steps to do by hand that a command can do. Write the script.\n" +
             "- When the work is done, or no command is needed, reply with the answer for the user, without a script.";
 
-        const string Mine = "a|an|the|this|that|these|those|another|other|any|each|every|no|one|two|several|more|your|its|which|same|next|first|right|independent|have|MinGent's|app_|browser_|browser|file|memory|search";
+        const string Mine = "a|an|the|this|that|these|those|another|other|any|each|every|no|one|two|several|more|your|its|which|same|next|first|right|independent|have|Mingent's|app_|browser_|browser|file|memory|search";
         static readonly Regex Calling = new Regex(@"\b(call|calls|called|calling)((?:\s+(?:" + Mine + @")){0,3})\s+tool(s?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Making = new Regex(@"\bmak(e|es|ing)((?:\s+(?:" + Mine + @")){0,3})\s+tool[- ]calls?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex ToolCalls = new Regex(@"\btool[- ]call(s?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -1393,7 +1393,7 @@ namespace MinGent
                 : head + " " + note + (u.Top(now) >= 95 ? ". Google does this when the limit is reached." : ". Google also does this when a model is busy.");
         }
 
-        public const string Silence = "Gemini sent nothing for 10 minutes, so MinGent stopped waiting. Gemini web may be stuck: send your message again, or pick another model.";
+        public const string Silence = "Gemini sent nothing for 10 minutes, so Mingent stopped waiting. Gemini web may be stuck: send your message again, or pick another model.";
 
         public static string Collect(IGeminiTransport tr, GeminiCall call, GeminiFile file, int idleMs, CancelToken ct, Action<string> onText, out int status)
         {
@@ -1453,7 +1453,7 @@ namespace MinGent
             if (got == null)
             {
                 a = null;
-                return status == 200 ? "Gemini's answer about the account could not be read. Its site may have changed and MinGent needs an update."
+                return status == 200 ? "Gemini's answer about the account could not be read. Its site may have changed and Mingent needs an update."
                     : "Gemini refused the account check (HTTP " + status.ToString(CultureInfo.InvariantCulture) + ").";
             }
             got.For = who;
@@ -1629,7 +1629,7 @@ namespace MinGent
             while (!tr.Connected)
             {
                 if (ct.IsCancelled) return "stopped";
-                if (DateTime.UtcNow > until) return "The Gemini helper in " + browser + " did not answer. Check that the \"MinGent Gemini helper\" extension is on in " + browser + ", or set it up again in Settings.";
+                if (DateTime.UtcNow > until) return "The Gemini helper in " + browser + " did not answer. Check that the \"Mingent Gemini helper\" extension is on in " + browser + ", or set it up again in Settings.";
                 if (!ct.Sleep(200)) return "stopped";
             }
             return null;
@@ -1812,7 +1812,7 @@ namespace MinGent
                     }
                     else if (err != null) r.Error = err;
                     else if (status != 200 && status != 0) r.Error = "Gemini refused the request (HTTP " + status.ToString(CultureInfo.InvariantCulture) + "). Check that you are signed in at gemini.google.com in " + GeminiHelper.BrowserName + ".";
-                    else if (frames.Garbage) r.Error = "Gemini's answer could not be read. Its site may have changed and MinGent needs an update.";
+                    else if (frames.Garbage) r.Error = "Gemini's answer could not be read. Its site may have changed and Mingent needs an update.";
                     else r.Error = "Gemini's reply was empty. Try again.";
                     return;
                 }
