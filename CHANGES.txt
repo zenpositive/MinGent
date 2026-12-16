@@ -1,6 +1,19 @@
 MinGent - what changed
 ======================
 
+Version 1.15.0
+- Read replies aloud sounds like a person reading the answer out. Every
+  word the agent wrote is read, and what is written for the eye is said in
+  words: "about 15 percent", "295 euros 60", "16 December 2026", "version
+  1 point 14", "github dot com", "prices dot xlsx", "Control Shift P",
+  "x squared". Lists keep their numbers, emoji and emoticons are left out,
+  and dashes and brackets become short pauses.
+- Tables, code, charts, diagrams, pictures and long formulas are not read
+  out. A short line says they are in the chat, unless the sentence before
+  already points at them.
+- These word swaps are made for answers in English. Answers in other
+  languages are read as written, without the Markdown and emoji.
+
 Version 1.14.0
 - 3D models: a new model_3d tool designs parts in an OpenSCAD-style
   language built into MinGent (modules, loops, booleans, extrusions, hulls,

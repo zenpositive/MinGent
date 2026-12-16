@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.14.0. Report problems at
+This is version 1.15.0. Report problems at
 https://github.com/zenpositive/MinGent/issues.
 
 MinGent is free software under the MIT license and comes with no warranty.
@@ -98,7 +98,7 @@ sign-ins. MinGent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.14.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.15.0.zip
 
 
 THE WINDOW
@@ -462,9 +462,11 @@ Dictation
 
 Read replies aloud
 - The speaker button next to the microphone switches it on: the agent's
-  answers are read aloud, only the readable text, without links, code, file
-  paths or source lists. With dictation you can talk with the agent without
-  looking at the screen.
+  answers are read aloud the way a person would read them out. Prices,
+  units, dates, version numbers, links, file names, keyboard shortcuts and
+  simple formulas are said in words, emoji are left out, and tables, code,
+  charts and pictures get a short line saying they are in the chat. With
+  dictation you can talk with the agent without looking at the screen.
 - Settings > Models > Read replies aloud picks the voice. Kokoro on
   OpenRouter is recommended: about $1 per million characters, a tenth of a
   cent for a typical reply. Gemini, Voxtral and ElevenLabs voices are there
