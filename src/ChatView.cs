@@ -1170,7 +1170,7 @@ namespace MinGent
             string title = EmptyTitle;
             Size ts = TextRenderer.MeasureText(g, title.Length > 0 ? title : " ", titleFont, new Size(a.Width, 400), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             int ty = a.Top - UI.S(26) - ts.Height;
-            int fs = UI.S(56);
+            int fs = UI.S(64);
             faceRect = new Rectangle(center - fs / 2, ty - UI.S(14) - fs, fs, fs);
             if (faceRect.Top > UI.S(4)) Glyphs.Face(g, faceRect, th, Glyphs.FaceIdle, 0, emptyBlink);
             if (title.Length > 0)

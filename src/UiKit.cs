@@ -411,87 +411,142 @@ namespace MinGent
 
         public const int FaceIdle = 0, FaceThinking = 1, FaceWorking = 2, FaceWaiting = 3;
 
+        static readonly string[] FaceBig = {
+            "................................",
+            ".......................GGGG.....",
+            "......................GLLGGG....",
+            "......................GLGGGG....",
+            "......................GGGGGG....",
+            ".....................KGGGGGD....",
+            "....................KKKGGGD.....",
+            "...................KKK..........",
+            "..................KKK...........",
+            ".................KKK............",
+            "..........KKKKKKKKKKKK..........",
+            "........KKKKKKKKKKKKKKKK........",
+            ".......KKKWWWWWWWWWWWWKKK.......",
+            "......KKKWWWWWWWWWWWWWWKKK......",
+            "......KKWWWWWWWWWWWWWWWWKK......",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
+            ".....KKCCCWWWMWWWWMWWWCCCKK.....",
+            "......KCCCWWWWMMMMWWWWCCCK......",
+            "......KKKWWWWWWWWWWWWWWKKK......",
+            ".......KKKWWWWWWWWWWWWKKK.......",
+            "........KKKKKKKKKKKKKKKK........",
+            "..........KKKKKKKKKKKK..........",
+            "................................",
+            "................................"
+        };
+
+        static readonly string[] FaceSmall = {
+            "................",
+            "..........LGG...",
+            "..........GGG...",
+            ".........KGGG...",
+            "........K.......",
+            "...KKKKKKKKKK...",
+            "..KWWWWWWWWWWK..",
+            ".KWWWWWWWWWWWWK.",
+            ".KWWWWWWWWWWWWK.",
+            ".KWWWWWWWWWWWWK.",
+            ".KWWWWWWWWWWWWK.",
+            ".KWWWWWWWWWWWWK.",
+            ".KCCWWMWWMWWCCK.",
+            ".KWWWWWMMWWWWWK.",
+            "..KWWWWWWWWWWK..",
+            "...KKKKKKKKKK..."
+        };
+
+        static readonly string[] EyeBig = { ".GG.", "GLGG", "GLGG", "GGGG", "GGGG", "GGGG", ".GG." };
+        static readonly string[] EyeSmall = { "GG", "GG", "GG" };
+
+        static Color FaceColor(char c, Theme th)
+        {
+            if (th.HighContrast) return c == 'W' || c == 'C' ? th.Back : th.Fore;
+            switch (c)
+            {
+                case 'K': return th.Dark ? Color.FromArgb(0xF0, 0xF3, 0xF0) : Color.FromArgb(0x14, 0x17, 0x1A);
+                case 'W': return th.Dark ? Color.FromArgb(0xDC, 0xE1, 0xDC) : Color.White;
+                case 'G': return Color.FromArgb(0x16, 0xA3, 0x4A);
+                case 'L': return Color.FromArgb(0x4A, 0xDE, 0x80);
+                case 'D': return Color.FromArgb(0x0E, 0x7A, 0x36);
+                case 'C': return th.Dark ? Color.FromArgb(0xF4, 0x8F, 0xA2) : Color.FromArgb(0xFF, 0x9F, 0xB0);
+                default: return Color.FromArgb(0x14, 0x17, 0x1A);
+            }
+        }
+
+        static void PaintPixels(Graphics g, string[] rows, int col, int row, float x0, float y0, float u, Theme th, Dictionary<char, SolidBrush> brushes)
+        {
+            for (int y = 0; y < rows.Length; y++)
+            {
+                string line = rows[y];
+                int x = 0;
+                while (x < line.Length)
+                {
+                    char c = line[x];
+                    if (c == '.') { x++; continue; }
+                    int run = x;
+                    while (x < line.Length && line[x] == c) x++;
+                    SolidBrush b;
+                    if (!brushes.TryGetValue(c, out b)) { b = new SolidBrush(FaceColor(c, th)); brushes[c] = b; }
+                    g.FillRectangle(b, x0 + (col + run) * u, y0 + (row + y) * u, (x - run) * u, u);
+                }
+            }
+        }
+
         public static void Face(Graphics g, RectangleF r, Theme th, int mood, int phase, bool blink)
         {
             float s = Math.Min(r.Width, r.Height);
-            float ox = r.X + (r.Width - s) / 2f, oy = r.Y + (r.Height - s) / 2f;
-            SmoothingMode old = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            bool hc = th.HighContrast;
-            Color fill = hc ? th.Back : Color.White;
-            Color line = hc ? th.Fore : Color.FromArgb(0x2B, 0x2F, 0x36);
-            Color eye = hc ? th.Fore : Color.FromArgb(0x16, 0xA3, 0x4A);
-            float pw = Math.Max(1.1f, s * 0.0625f);
-            float x0 = ox + s * 0.1406f, y0 = oy + s * 0.297f, x1 = ox + s * 0.859f, y1 = oy + s * 0.922f;
-            float rad = s * 0.18f;
-            float pivotX = ox + s * 0.5f, pivotY = oy + s * 0.3125f;
-            GraphicsState gs = g.Save();
-            g.TranslateTransform(pivotX, pivotY);
-            g.RotateTransform(10f);
-            g.TranslateTransform(-pivotX, -pivotY);
-            using (Pen pen = StrokePen(hc ? th.Fore : th.Dark ? Color.FromArgb(0xC9, 0xCE, 0xD6) : line, Math.Max(1.1f, s * 0.0586f)))
-                g.DrawLine(pen, ox + s * 0.5f, oy + s * 0.297f, ox + s * 0.5f, oy + s * 0.164f);
-            float br = s * 0.0645f;
-            using (SolidBrush b = new SolidBrush(hc ? th.Fore : eye))
-                g.FillEllipse(b, ox + s * 0.5f - br, oy + s * 0.117f - br, br * 2, br * 2);
-            g.Restore(gs);
-            using (GraphicsPath p = new GraphicsPath())
-            {
-                p.AddArc(x0, y0, 2 * rad, 2 * rad, 180, 90);
-                p.AddArc(x1 - 2 * rad, y0, 2 * rad, 2 * rad, 270, 90);
-                p.AddArc(x1 - 2 * rad, y1 - 2 * rad, 2 * rad, 2 * rad, 0, 90);
-                p.AddArc(x0, y1 - 2 * rad, 2 * rad, 2 * rad, 90, 90);
-                p.CloseFigure();
-                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
-                using (Pen pen = StrokePen(line, pw)) g.DrawPath(pen, p);
-            }
-            float cx = ox + s * 0.5f, ey = oy + s * 0.516f;
-            float dx = 0, dy = 0;
+            int ub = (int)(s / 32f), us = (int)(s / 16f);
+            bool big = ub >= 1 && 32 * ub >= 16 * us;
+            string[] grid = big ? FaceBig : FaceSmall;
+            float u = big ? ub : us >= 1 ? us : s / 16f;
+            float size = grid.Length * u;
+            float x0 = (float)Math.Round(r.X + (r.Width - size) / 2f), y0 = (float)Math.Round(r.Y + (r.Height - size) / 2f);
+            int dx = 0, dy = 0;
             if (mood == FaceThinking)
             {
                 int c = phase % 36;
-                if (c < 11) { dx = -s * 0.045f; dy = -s * 0.03f; }
-                else if (c >= 18 && c < 29) { dx = s * 0.045f; dy = -s * 0.03f; }
+                if (c < 11) { dx = -1; dy = -1; }
+                else if (c >= 18 && c < 29) { dx = 1; dy = -1; }
             }
-            else if (mood == FaceWorking) { dx = s * 0.02f; dy = s * 0.025f; }
-            else if (mood == FaceWaiting) { dx = s * 0.04f; dy = -s * 0.035f; }
-            float ew = Math.Max(1.4f, s * 0.0703f), eh = blink ? Math.Max(pw * 0.9f, s * 0.035f) : s * 0.1875f;
-            float gap = s * 0.129f;
-            using (SolidBrush b = new SolidBrush(eye))
+            else if (mood == FaceWorking) { dx = 1; dy = 1; }
+            else if (mood == FaceWaiting) { dx = 1; dy = -1; }
+            SmoothingMode oldSmooth = g.SmoothingMode;
+            PixelOffsetMode oldOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            Dictionary<char, SolidBrush> brushes = new Dictionary<char, SolidBrush>();
+            try
             {
-                foreach (float ex in new float[] { cx - gap + dx, cx + gap + dx })
+                PaintPixels(g, grid, 0, 0, x0, y0, u, th, brushes);
+                string[] eye = big ? EyeBig : EyeSmall;
+                if (blink)
                 {
-                    RectangleF er = new RectangleF(ex - ew / 2f, ey + dy - eh / 2f, ew, eh);
-                    using (GraphicsPath ep = new GraphicsPath())
-                    {
-                        float d = Math.Min(ew, eh);
-                        ep.AddArc(er.X, er.Y, d, d, 180, 180);
-                        ep.AddArc(er.X, er.Bottom - d, d, d, 0, 180);
-                        ep.CloseFigure();
-                        g.FillPath(b, ep);
-                    }
+                    int keep = big ? 4 : 1, rowsKept = big ? 2 : 1;
+                    string[] shut = new string[rowsKept];
+                    for (int i = 0; i < rowsKept; i++) shut[i] = new string('G', eye[0].Length);
+                    eye = shut;
+                    dy += keep;
                 }
+                int top = big ? 15 : 8;
+                foreach (int left in big ? new[] { 10, 18 } : new[] { 4, 10 })
+                    PaintPixels(g, eye, left + dx, top + dy, x0, y0, u, th, brushes);
             }
-            if (s >= UI.S(26) && !hc)
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(0xFF, 0xD5, 0xDD)))
-                {
-                    float bw = s * 0.082f, bh = s * 0.043f, by = oy + s * 0.67f;
-                    g.FillEllipse(b, ox + s * 0.256f - bw / 2f + dx * 0.4f, by - bh / 2f, bw, bh);
-                    g.FillEllipse(b, ox + s * 0.744f - bw / 2f + dx * 0.4f, by - bh / 2f, bw, bh);
-                }
-            using (Pen pen = StrokePen(line, Math.Max(1.1f, s * 0.035f)))
-            using (SolidBrush b = new SolidBrush(line))
-            using (GraphicsPath mp = new GraphicsPath())
+            finally
             {
-                float mx = dx * 0.5f, my = dy * 0.3f;
-                PointF a = new PointF(ox + s * 0.42f + mx, oy + s * 0.68f + my), c2 = new PointF(ox + s * 0.58f + mx, oy + s * 0.68f + my);
-                PointF ctl = new PointF(ox + s * 0.5f + mx, oy + s * 0.742f + my);
-                mp.AddBezier(a, new PointF(a.X + (ctl.X - a.X) * 2f / 3f, a.Y + (ctl.Y - a.Y) * 2f / 3f), new PointF(c2.X + (ctl.X - c2.X) * 2f / 3f, c2.Y + (ctl.Y - c2.Y) * 2f / 3f), c2);
-                mp.CloseFigure();
-                g.FillPath(b, mp);
-                g.DrawPath(pen, mp);
+                foreach (SolidBrush b in brushes.Values) b.Dispose();
+                g.SmoothingMode = oldSmooth;
+                g.PixelOffsetMode = oldOffset;
             }
-            g.SmoothingMode = old;
         }
 
         public static void Spinner(Graphics g, Rectangle r, Color c, int phase)

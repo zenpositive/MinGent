@@ -93,7 +93,6 @@ namespace MinGent
         readonly Timer spinTimer = new Timer();
         readonly List<ChatInfo> chats = new List<ChatInfo>();
         readonly List<Row> rows = new List<Row>();
-        Image logo;
         bool collapsed, running, listHover, archiveView, actionFocus;
         int archivedCount;
         string activePath, filter = "", hitsFor;
@@ -147,18 +146,12 @@ namespace MinGent
             tip.SetToolTip(bRailSettings, "Settings");
             spinTimer.Interval = 90;
             spinTimer.Tick += delegate { phase++; InvalidateActive(); };
-            try
-            {
-                using (Stream st = typeof(Sidebar).Assembly.GetManifestResourceStream("MinGent.ico"))
-                    if (st != null) using (Icon ic = new Icon(st, UI.S(20), UI.S(20))) logo = ic.ToBitmap();
-            }
-            catch { logo = null; }
             Collapsed = false;
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { spinTimer.Dispose(); searchTimer.Dispose(); searchGen++; tip.Dispose(); if (logo != null) logo.Dispose(); }
+            if (disposing) { spinTimer.Dispose(); searchTimer.Dispose(); searchGen++; tip.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -454,15 +447,6 @@ namespace MinGent
             g.Clear(th.Side);
             using (Pen p = new Pen(th.Border)) g.DrawLine(p, Width - 1, 0, Width - 1, Height);
             if (collapsed) return;
-            int lx = UI.S(16);
-            if (logo != null)
-            {
-                g.DrawImage(logo, new Rectangle(lx, (UI.S(42) - UI.S(20)) / 2, UI.S(20), UI.S(20)));
-                lx += UI.S(28);
-            }
-            using (Font brand = new Font(UI.Font.FontFamily, UI.Font.Size * 1.08f, FontStyle.Bold))
-                TextRenderer.DrawText(g, Program.AppName, brand, new Rectangle(lx, 0, Math.Max(10, bCollapse.Left - lx - UI.S(4)), UI.S(42)), th.Fore,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             PaintAction(g, NewRect, "newchat", "New chat", hoverZone == ZNew ? "Ctrl+Shift+N" : null, hoverZone == ZNew);
             Rectangle sr = SearchRect;
             Color sf = SearchFill;
