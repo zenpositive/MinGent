@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.20.0.0")]
-[assembly: AssemblyFileVersion("1.20.0.0")]
-[assembly: AssemblyInformationalVersion("1.20.0")]
+[assembly: AssemblyVersion("1.21.0.0")]
+[assembly: AssemblyFileVersion("1.21.0.0")]
+[assembly: AssemblyInformationalVersion("1.21.0")]
 
 namespace MinGent
 {
@@ -115,6 +115,7 @@ namespace MinGent
                 try { BrowserData.FinishPendingWipe(); } catch { }
                 try { BrowserData.FinishTemporary(); } catch { }
                 try { Shell.SweepScripts(); } catch { }
+                FixNameCase(AppDir);
             }
             UI.Init();
             Primary = primary;
@@ -128,6 +129,24 @@ namespace MinGent
             });
             guard.IsBackground = true;
             guard.Start();
+        }
+
+        static void FixNameCase(string dir)
+        {
+            foreach (string want in new[] { "Mingent.exe", "Build-Mingent.bat", @"src\Mingent.ico", @"src\Mingent.manifest" })
+            {
+                try
+                {
+                    string path = Path.Combine(dir, want), folder = Path.GetDirectoryName(path), name = Path.GetFileName(path);
+                    if (!Directory.Exists(folder)) continue;
+                    foreach (string f in Directory.GetFiles(folder, name))
+                    {
+                        string have = Path.GetFileName(f);
+                        if (have != name && string.Equals(have, name, StringComparison.OrdinalIgnoreCase)) File.Move(f, path);
+                    }
+                }
+                catch { }
+            }
         }
 
         public static bool RunsElevated()
@@ -177,9 +196,9 @@ namespace MinGent
                 return null;
             }
             catch (Exception ex) { why = ex.Message; }
-            string text = "Mingent can't write to its folder:\n" + appDir + "\n\nIt keeps your chats, settings and work files in this folder, next to MinGent.exe, so it needs a folder it is allowed to change. Move the Mingent folder into your own user folder, for example Documents, and start it from there.";
+            string text = "Mingent can't write to its folder:\n" + appDir + "\n\nIt keeps your chats, settings and work files in this folder, next to Mingent.exe, so it needs a folder it is allowed to change. Move the Mingent folder into your own user folder, for example Documents, and start it from there.";
             if (ControlledFolderAccess())
-                text += "\n\nControlled folder access in Windows Security is on and may be blocking it. Allow MinGent.exe there (Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access), or move the folder outside your protected folders.";
+                text += "\n\nControlled folder access in Windows Security is on and may be blocking it. Allow Mingent.exe there (Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access), or move the folder outside your protected folders.";
             return text + "\n\n(" + why + ")";
         }
 
@@ -443,11 +462,34 @@ namespace MinGent
             catch { }
         }
 
-        public static void SetBigIcon(Form f, Icon ic)
+        [DllImport("uxtheme.dll")]
+        static extern int SetWindowThemeAttribute(IntPtr hwnd, int attribute, ref ThemeOptions options, int size);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ThemeOptions
+        {
+            public int Flags, Mask;
+        }
+
+        public static void HideCaption(Form f)
         {
             try
             {
-                if (f.IsHandleCreated && ic != null) SendMessage(f.Handle, 0x80, (IntPtr)1, ic.Handle);
+                if (!f.IsHandleCreated) return;
+                ThemeOptions o = new ThemeOptions();
+                o.Flags = o.Mask = 3;
+                SetWindowThemeAttribute(f.Handle, 1, ref o, Marshal.SizeOf(typeof(ThemeOptions)));
+            }
+            catch { }
+        }
+
+        public static void SetIcons(Form f, Icon small, Icon big)
+        {
+            try
+            {
+                if (!f.IsHandleCreated) return;
+                SendMessage(f.Handle, 0x80, IntPtr.Zero, small.Handle);
+                SendMessage(f.Handle, 0x80, (IntPtr)1, big.Handle);
             }
             catch { }
         }

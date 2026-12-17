@@ -549,7 +549,7 @@ namespace MinGent
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(UI.S(420), UI.S(260));
             AllowDrop = true;
-            try { Icon = LoadIcon(); } catch { }
+            ShowIcon = false;
             HandleCreated += delegate { if (theme != null) BeginInvoke((MethodInvoker)ApplyIcons); };
 
             settings = Settings.Load();
@@ -693,15 +693,6 @@ namespace MinGent
             sessionTimer.Start();
             findTimer.Interval = 150;
             findTimer.Tick += delegate { findTimer.Stop(); UpdateFindCount(); };
-        }
-
-        static Icon LoadIcon()
-        {
-            using (Stream s = typeof(MainForm).Assembly.GetManifestResourceStream("MinGent.ico"))
-            {
-                if (s != null) return new Icon(s);
-            }
-            return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         }
 
         void PlaceWindow()
@@ -1087,9 +1078,8 @@ namespace MinGent
         {
             try
             {
-                Icon = Glyphs.AppIcon(theme);
-                Theme bar = theme.HighContrast ? theme : Theme.TaskbarDark() ? Theme.DarkTheme(Theme.Brand(true)) : Theme.Light(Theme.Brand(false));
-                Native.SetBigIcon(this, Glyphs.AppIcon(bar, SystemInformation.IconSize));
+                Native.SetIcons(this, Glyphs.BlankIcon(), Glyphs.AppIcon(UI.S(24)));
+                Native.HideCaption(this);
             }
             catch { }
         }

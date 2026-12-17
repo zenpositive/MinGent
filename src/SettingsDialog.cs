@@ -23,7 +23,7 @@ namespace MinGent
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             MinimizeBox = false;
-            try { Icon = Glyphs.AppIcon(Th); } catch { }
+            try { Icon = Glyphs.AppIcon(); } catch { }
         }
 
         bool cloaked, revealed;

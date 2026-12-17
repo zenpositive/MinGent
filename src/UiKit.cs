@@ -446,6 +446,33 @@ namespace MinGent
             "................................"
         };
 
+        static readonly string[] FaceMid = {
+            "........................",
+            "..................GGG...",
+            ".................GLLGG..",
+            ".................GLGGG..",
+            ".................GGGGD..",
+            "................KKGGD...",
+            "...............KK.......",
+            ".......KKKKKKKKKK.......",
+            ".....KKKKKKKKKKKKKK.....",
+            "....KKWWWWWWWWWWWWKK....",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKWWWWWWWWWWWWWWKK...",
+            "...KKCCWWWMWWMWWWCCKK...",
+            "....KCCWWWWMMWWWWCCK....",
+            "....KKKWWWWWWWWWWKKK....",
+            ".....KKKKKKKKKKKKKK.....",
+            ".......KKKKKKKKKK.......",
+            "........................"
+        };
+
         static readonly string[] FaceSmall = {
             "................",
             "..........LGG...",
@@ -466,6 +493,7 @@ namespace MinGent
         };
 
         static readonly string[] EyeBig = { ".GG.", "GLGG", "GLGG", "GGGG", "GGGG", "GGGG", ".GG." };
+        static readonly string[] EyeMid = { "GGG", "LGG", "LGG", "GGG", "GGG" };
         static readonly string[] EyeSmall = { "GG", "GG", "GG" };
 
         static Color FaceColor(char c, Theme th)
@@ -505,10 +533,14 @@ namespace MinGent
         public static void Face(Graphics g, RectangleF r, Theme th, int mood, int phase, bool blink)
         {
             float s = Math.Min(r.Width, r.Height);
-            int ub = (int)(s / 32f), us = (int)(s / 16f);
-            bool big = ub >= 1 && 32 * ub >= 16 * us;
-            string[] grid = big ? FaceBig : FaceSmall;
-            float u = big ? ub : us >= 1 ? us : s / 16f;
+            int ub = (int)(s / 32f), um = (int)(s / 24f), us = (int)(s / 16f);
+            string[] grid, eye;
+            int top, blinkAt;
+            int[] lefts;
+            float u;
+            if (um < 1) { grid = FaceSmall; eye = EyeSmall; top = 8; lefts = new[] { 4, 10 }; blinkAt = 1; u = us >= 1 ? us : s / 16f; }
+            else if (32 * ub >= 24 * um) { grid = FaceBig; eye = EyeBig; top = 15; lefts = new[] { 10, 18 }; blinkAt = 4; u = ub; }
+            else { grid = FaceMid; eye = EyeMid; top = 11; lefts = new[] { 7, 14 }; blinkAt = 3; u = um; }
             float size = grid.Length * u;
             float x0 = (float)Math.Round(r.X + (r.Width - size) / 2f), y0 = (float)Math.Round(r.Y + (r.Height - size) / 2f);
             int dx = 0, dy = 0;
@@ -528,17 +560,14 @@ namespace MinGent
             try
             {
                 PaintPixels(g, grid, 0, 0, x0, y0, u, th, brushes);
-                string[] eye = big ? EyeBig : EyeSmall;
                 if (blink)
                 {
-                    int keep = big ? 4 : 1, rowsKept = big ? 2 : 1;
-                    string[] shut = new string[rowsKept];
-                    for (int i = 0; i < rowsKept; i++) shut[i] = new string('G', eye[0].Length);
+                    string[] shut = new string[grid == FaceBig ? 2 : 1];
+                    for (int i = 0; i < shut.Length; i++) shut[i] = new string('G', eye[0].Length);
                     eye = shut;
-                    dy += keep;
+                    dy += blinkAt;
                 }
-                int top = big ? 15 : 8;
-                foreach (int left in big ? new[] { 10, 18 } : new[] { 4, 10 })
+                foreach (int left in lefts)
                     PaintPixels(g, eye, left + dx, top + dy, x0, y0, u, th, brushes);
             }
             finally
@@ -549,54 +578,90 @@ namespace MinGent
             }
         }
 
-        static readonly Dictionary<string, Icon> appIcons = new Dictionary<string, Icon>();
+        static readonly Dictionary<int, Icon> appIcons = new Dictionary<int, Icon>();
+        static readonly int[] IconSizes = { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96 };
 
-        public static Icon AppIcon(Theme th)
+        public static Icon AppIcon()
         {
-            return AppIcon(th, Size.Empty);
+            return AppIcon(0);
         }
 
-        public static Icon AppIcon(Theme th, Size size)
+        public static Icon AppIcon(int size)
         {
-            string key = (th.HighContrast ? "hc" + th.Fore.ToArgb() + "/" + th.Back.ToArgb() : th.Dark ? "dark" : "light") + "@" + size.Width + "x" + size.Height;
             lock (appIcons)
             {
                 Icon ic;
-                if (appIcons.TryGetValue(key, out ic)) return ic;
-                if (!size.IsEmpty) ic = new Icon(AppIcon(th, Size.Empty), size);
-                else
+                if (appIcons.TryGetValue(size, out ic)) return ic;
+                Theme th = Theme.DarkTheme(Theme.Brand(true));
+                int[] sizes = size > 0 ? new[] { size } : IconSizes;
+                byte[][] images = new byte[sizes.Length][];
+                for (int i = 0; i < sizes.Length; i++) images[i] = IconImage(sizes[i], th);
+                using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {
-                    int[] sizes = { 16, 20, 24, 32, 40, 48, 64 };
-                    byte[][] images = new byte[sizes.Length][];
-                    for (int i = 0; i < sizes.Length; i++) images[i] = IconImage(sizes[i], th);
-                    using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+                    System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
+                    w.Write((short)0);
+                    w.Write((short)1);
+                    w.Write((short)sizes.Length);
+                    int offset = 6 + 16 * sizes.Length;
+                    for (int i = 0; i < sizes.Length; i++)
                     {
-                        System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
-                        w.Write((short)0);
+                        w.Write((byte)sizes[i]);
+                        w.Write((byte)sizes[i]);
+                        w.Write((byte)0);
+                        w.Write((byte)0);
                         w.Write((short)1);
-                        w.Write((short)sizes.Length);
-                        int offset = 6 + 16 * sizes.Length;
-                        for (int i = 0; i < sizes.Length; i++)
-                        {
-                            w.Write((byte)sizes[i]);
-                            w.Write((byte)sizes[i]);
-                            w.Write((byte)0);
-                            w.Write((byte)0);
-                            w.Write((short)1);
-                            w.Write((short)32);
-                            w.Write(images[i].Length);
-                            w.Write(offset);
-                            offset += images[i].Length;
-                        }
-                        foreach (byte[] b in images) w.Write(b);
-                        w.Flush();
-                        ms.Position = 0;
-                        ic = new Icon(ms);
+                        w.Write((short)32);
+                        w.Write(images[i].Length);
+                        w.Write(offset);
+                        offset += images[i].Length;
                     }
+                    foreach (byte[] b in images) w.Write(b);
+                    w.Flush();
+                    ms.Position = 0;
+                    ic = new Icon(ms);
                 }
-                appIcons[key] = ic;
+                appIcons[size] = ic;
                 return ic;
             }
+        }
+
+        static Icon blankIcon;
+
+        public static Icon BlankIcon()
+        {
+            if (blankIcon != null) return blankIcon;
+            using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+            {
+                System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
+                w.Write((short)0);
+                w.Write((short)1);
+                w.Write((short)1);
+                w.Write((byte)16);
+                w.Write((byte)16);
+                w.Write((byte)0);
+                w.Write((byte)0);
+                w.Write((short)1);
+                w.Write((short)32);
+                w.Write(40 + 16 * 16 * 4 + 16 * 4);
+                w.Write(22);
+                w.Write(40);
+                w.Write(16);
+                w.Write(32);
+                w.Write((short)1);
+                w.Write((short)32);
+                w.Write(0);
+                w.Write(16 * 16 * 4 + 16 * 4);
+                w.Write(0);
+                w.Write(0);
+                w.Write(0);
+                w.Write(0);
+                w.Write(new byte[16 * 16 * 4]);
+                for (int i = 0; i < 16 * 4; i++) w.Write((byte)0xFF);
+                w.Flush();
+                ms.Position = 0;
+                blankIcon = new Icon(ms);
+            }
+            return blankIcon;
         }
 
         static byte[] IconImage(int s, Theme th)

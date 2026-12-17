@@ -273,7 +273,7 @@ namespace MinGent
 
         public const string FinishArg = "--finish-erase";
 
-        public static readonly string[] ProgramFiles = { "Build-MinGent.bat", "README.txt", "CHANGES.txt", "LICENSE", "AGENTS.md", "README.md", "src", "build-temp" };
+        public static readonly string[] ProgramFiles = { "Build-Mingent.bat", "README.txt", "CHANGES.txt", "LICENSE", "AGENTS.md", "README.md", "src", "build-temp" };
 
         public static bool KeepsProgram(string appDir)
         {
@@ -389,7 +389,7 @@ namespace MinGent
             }
             try
             {
-                string exe = Path.Combine(appDir, "MinGent.exe");
+                string exe = Path.Combine(appDir, "Mingent.exe");
                 string script = "try { Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 60 -ErrorAction SilentlyContinue } catch {}\n" +
                                 "Start-Sleep -Milliseconds 500\n" +
                                 "Remove-Item -LiteralPath " + Quoted(exe) + " -Force -ErrorAction SilentlyContinue\n" +

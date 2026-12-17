@@ -500,8 +500,13 @@ namespace MinGent
 
     static class ReleaseVersion
     {
-        public static readonly Regex ZipName = new Regex(@"^MinGent-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[A-Za-z][A-Za-z0-9]{0,19})?)\.zip\z", RegexOptions.CultureInvariant);
+        public static readonly Regex ZipName = new Regex(@"^(?:MinGent|Mingent)-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[A-Za-z][A-Za-z0-9]{0,19})?)\.zip\z", RegexOptions.CultureInvariant);
         static readonly Regex Parts = new Regex(@"^[vV]?([0-9]{1,6})\.([0-9]{1,6})(?:\.([0-9]{1,6}))?(?:[- ]([A-Za-z][A-Za-z0-9]{0,19}))?$", RegexOptions.CultureInvariant);
+
+        public static bool IsZipName(string file, string v)
+        {
+            return file == "MinGent-" + v + ".zip" || file == "Mingent-" + v + ".zip";
+        }
 
         public static bool Exact(string v)
         {

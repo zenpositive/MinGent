@@ -27,7 +27,7 @@ namespace MinGent
         public const string Repo = "zenpositive/MinGent", FinishArg = "--finish-update", CheckArg = "--check-release", NoteSuffix = ".sig.txt";
         public const string ReleasesApi = "https://api.github.com/repos/" + Repo + "/releases?per_page=20", ReleasesPage = "https://github.com/" + Repo + "/releases";
         public const long MaxZip = 64L * 1024 * 1024;
-        const string ExeName = "MinGent.exe", ResultFile = "result.txt", HealthyFile = "healthy.txt";
+        const string ExeName = "Mingent.exe", ResultFile = "result.txt", HealthyFile = "healthy.txt";
         const int MaxTried = 5;
         static readonly Regex DownloadUrl = new Regex("^https://github\\.com/" + Regex.Escape(Repo) + "/releases/download/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}\\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -132,7 +132,7 @@ namespace MinGent
                 f.Problem = signers == 0 ? "it isn't signed with the keys this version of Mingent trusts" : "it is signed with only one of the keys this version of Mingent trusts, and it needs two";
                 return null;
             }
-            if (!ReleaseVersion.Exact(note.Version) || !string.Equals(note.File, "MinGent-" + note.Version + ".zip", StringComparison.Ordinal) || !string.Equals(note.File, f.ZipName, StringComparison.Ordinal))
+            if (!ReleaseVersion.Exact(note.Version) || !ReleaseVersion.IsZipName(note.File, note.Version) || !string.Equals(note.File, f.ZipName, StringComparison.Ordinal))
             {
                 f.Problem = "its signature is for another file";
                 return null;
@@ -320,13 +320,13 @@ namespace MinGent
                 err = offer.Note.KeysMatch(keysText);
                 if (err != null) return "The release is signed, but " + err + ". It was not installed.";
                 if (offer.Note.SignedBy(ReleaseKey.InText(keysText)).Count < ReleaseKey.Needed) return "The release is signed, but not by two of the keys the new version pins, so updates after it might not work. It was not installed.";
-                if (!File.Exists(Path.Combine(staging, "Build-MinGent.bat"))) return "The new version has no Build-MinGent.bat, so it can't be built.";
+                if (!File.Exists(Path.Combine(staging, "Build-Mingent.bat"))) return "The new version has no Build-Mingent.bat, so it can't be built.";
                 if (File.Exists(Path.Combine(staging, ExeName))) File.Delete(Path.Combine(staging, ExeName));
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
                 say("Building Mingent " + offer.Version + " with the C# compiler in Windows\u2026", -1);
                 err = build(staging, ct);
                 if (err != null) return err;
-                if (!File.Exists(Path.Combine(staging, ExeName))) return "The build finished without making MinGent.exe.";
+                if (!File.Exists(Path.Combine(staging, ExeName))) return "The build finished without making Mingent.exe.";
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
                 say("Checking the new version\u2026", -1);
                 string own = Path.Combine(work, "check" + NoteSuffix);
@@ -647,7 +647,7 @@ namespace MinGent
                 if (rel.Equals(ExeName, StringComparison.OrdinalIgnoreCase)) files.Insert(0, rel);
                 else files.Add(rel);
             }
-            if (files.Count == 0 || !files[0].Equals(ExeName, StringComparison.OrdinalIgnoreCase)) return "the new version has no MinGent.exe. This version is unchanged";
+            if (files.Count == 0 || !files[0].Equals(ExeName, StringComparison.OrdinalIgnoreCase)) return "the new version has no Mingent.exe. This version is unchanged";
             if (!Remove(backup)) return "the old update folder " + backup + " could not be cleared. This version is unchanged";
             try
             {
@@ -806,7 +806,7 @@ namespace MinGent
         public static string Build(string folder, CancelToken ct)
         {
             string cmd = Native.WindowsExe("cmd.exe");
-            ProcessStartInfo psi = new ProcessStartInfo(cmd, "/d /c \"\"" + Path.Combine(folder, "Build-MinGent.bat") + "\" /quiet\"");
+            ProcessStartInfo psi = new ProcessStartInfo(cmd, "/d /c \"\"" + Path.Combine(folder, "Build-Mingent.bat") + "\" /quiet\"");
             psi.WorkingDirectory = folder;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;

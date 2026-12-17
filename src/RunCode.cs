@@ -71,7 +71,7 @@ static class MinGentRun
         try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
         System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         string home = Environment.GetEnvironmentVariable(""MINGENT_EXE"") ?? @""" + Exe.Replace("\"", "\"\"") + @""";
-        AppDomain.CurrentDomain.AssemblyResolve += delegate(object s, ResolveEventArgs e) { return new AssemblyName(e.Name).Name == ""MinGent"" ? Assembly.LoadFrom(home) : null; };
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object s, ResolveEventArgs e) { return string.Equals(new AssemblyName(e.Name).Name, ""Mingent"", StringComparison.OrdinalIgnoreCase) ? Assembly.LoadFrom(home) : null; };
         return Go(args);
     }
 

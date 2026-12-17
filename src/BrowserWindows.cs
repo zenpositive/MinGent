@@ -117,7 +117,7 @@ namespace MinGent
             ShowInTaskbar = true;
             MinimizeBox = true;
             StartPosition = FormStartPosition.Manual;
-            try { Icon = Glyphs.AppIcon(th); } catch { }
+            try { Icon = Glyphs.AppIcon(); } catch { }
             strip.Dock = DockStyle.Top;
             strip.Height = UI.S(30);
             strip.Paint += PaintStrip;
