@@ -11,11 +11,11 @@ An AI agent for Windows that works with models on your own PC. It has no depende
 
 ## Get it
 
-1. Download the zip from the [latest release](https://github.com/zenpositive/MinGent/releases/latest) and compare its SHA-256 with the one listed there.
-2. Extract it and double-click `Build-MinGent.bat`.
-3. Start `MinGent.exe`.
+1. Download the zip from the [latest release](https://github.com/zenpositive/Mingent/releases/latest) and compare its SHA-256 with the one listed there.
+2. Extract it and double-click `Build-Mingent.bat`.
+3. Start `Mingent.exe`.
 
-Needs Windows 10 or 11. `README.txt` explains the rest. Report problems in [Issues](https://github.com/zenpositive/MinGent/issues).
+Needs Windows 10 or 11. `README.txt` explains the rest. Report problems in [Issues](https://github.com/zenpositive/Mingent/issues).
 
 ## License
 

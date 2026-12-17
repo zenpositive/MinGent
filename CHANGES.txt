@@ -1,6 +1,22 @@
 Mingent - what changed
 ======================
 
+Version 1.21.0
+- The title bar shows no name and no icon.
+- The steps for code, charts, PDFs, pictures, 3D models, Office files,
+  scheduled tasks and other tools have two-colour pixel icons like the rest.
+- Every icon of the app (the program file, the Start menu, the taskbar,
+  Alt+Tab and its dialogs) is the robot from the chat in its dark-mode
+  colours. At 24, 48 and 72 pixels the robot is drawn from its own
+  24-pixel design instead of the 16-pixel one enlarged, so it keeps its
+  round head and antenna stem, in the chat too.
+- The program is Mingent.exe and the build script Build-Mingent.bat. A copy
+  that still has the old spelling renames its files the first time it
+  starts. Pinned in Start or on the taskbar, unpin Mingent and pin it again
+  to show the new name and icon.
+- Updates also accept release files named Mingent-<version>.zip, so later
+  releases can use that name.
+
 Version 1.20.0
 - The sidebar has no top row of its own: the button that hides it sits next
   to New chat.

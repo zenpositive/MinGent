@@ -25,8 +25,8 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.20.0. Report problems at
-https://github.com/zenpositive/MinGent/issues.
+This is version 1.21.0. Report problems at
+https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free software under the MIT license and comes with no warranty.
 Read USE AT YOUR OWN RISK at the end of this file before you let it work on
@@ -38,8 +38,8 @@ BUILD IT (one time, takes a few seconds)
 1. Extract the whole Mingent folder into your own user folder, for example
    Documents\Mingent. Mingent keeps everything in this folder, so it needs a
    folder it can write to (not Program Files).
-2. Double-click  Build-MinGent.bat
-3. MinGent.exe appears next to the .bat file. That one file is the whole app.
+2. Double-click  Build-Mingent.bat
+3. Mingent.exe appears next to the .bat file. That one file is the whole app.
 
 The exe is compiled on your own PC from the readable source code in the "src"
 folder, using the C# compiler that is already part of Windows 10/11
@@ -50,14 +50,14 @@ that for files that came from the internet): click "More info" > "Run anyway",
 or right-click the .bat > Properties > tick "Unblock" > OK.
 
 Smart App Control (Windows 11) or a company's application control policy can
-block new, unsigned programs - a freshly built MinGent.exe or the built-in
+block new, unsigned programs - a freshly built Mingent.exe or the built-in
 engine (llama-server.exe). Windows then says the app was blocked (sometimes as
 "your organization's Device Guard policy"). There is no exception for single
 programs, and Mingent does not try to get around it. If only the engine is
 blocked, cloud models still work.
 
 To rebuild after changing the code, close Mingent and run the .bat again.
-"Build-MinGent.bat /quiet" builds without any questions (for scripts).
+"Build-Mingent.bat /quiet" builds without any questions (for scripts).
 
 
 SUPPLY CHAIN
@@ -69,7 +69,7 @@ sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
   of it is in "src": about 93,000 lines of C# you can read, and the
   optional Gemini helper for your browser, about 300 lines of JavaScript.
-- No prebuilt programs. A release is the source code and Build-MinGent.bat,
+- No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
 - No automatic updates, plugins, extensions or telemetry. A new version
   arrives only when you download and build it, or when you click Install:
@@ -98,7 +98,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.20.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.21.0.zip
 
 
 THE WINDOW
@@ -907,7 +907,7 @@ ASK, AUTO OR FULL AUTO
 - In every mode, also Full auto, the agent's own file tools never write into
   Windows, Program Files, the Startup folder, shell profiles or Mingent's own
   Data folder, also not through a link or junction that points there.
-  Changing Mingent's program files (MinGent.exe, the src folder) asks first,
+  Changing Mingent's program files (Mingent.exe, the src folder) asks first,
   also in Auto.
   Commands are checked by the rows above instead: in Full auto they run
   without asking, and only Windows' own permissions protect Windows and
@@ -1204,7 +1204,7 @@ To open them with a double-click, press "Open Windows Settings" next to it and
 pick Mingent for the file types you want: Windows lets only you, not apps,
 change default apps. (Without Add you can still do it by hand: right-click a
 file > Open with > Choose another app > More apps > "Look for another app on
-this PC" > MinGent.exe > Always.)
+this PC" > Mingent.exe > Always.)
 
 Add writes a few per-user entries under HKEY_CURRENT_USER (Software\Classes,
 Software\RegisteredApplications and Software\Mingent); Remove takes them out
@@ -1214,7 +1214,7 @@ With two copies of Mingent, they open the copy you added them from.
 
 WHERE YOUR DATA IS
 ------------------
-Everything Mingent keeps is in the folder it runs from, next to MinGent.exe:
+Everything Mingent keeps is in the folder it runs from, next to Mingent.exe:
 
   Files\                    what the agent saves when no other folder is
                             chosen (your files), with your skills in its
