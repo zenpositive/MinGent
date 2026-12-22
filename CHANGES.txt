@@ -1,6 +1,47 @@
 Mingent - what changed
 ======================
 
+Version 1.22.0
+- New message box: one line with +, the microphone and voice mode, and Send
+  once there is something to send. The model, its thinking level and Ask or
+  Auto are small text buttons under it. Plan first moved to the + menu
+  (Shift+Tab still works) and the thinking level to the model menu.
+- Voice mode has its own button. While you dictate or talk, a sound wave
+  moves with your voice, and with the agent's voice while it speaks.
+- Two natural voices that run on this PC's processor, free and offline:
+  Kokoro (English) and LFM3-Audio (19 languages, for a fast processor).
+  Settings > Models > Read replies aloud.
+- Read aloud also reads what the agent writes while it works, its questions
+  and its permission requests, no longer pauses after a very short first
+  sentence, and stops when the chat is deleted. The agent knows when it is
+  read aloud or in voice mode.
+- You can type and paste while you dictate.
+- Every chat keeps its own model, and a new chat starts with the one you
+  chose last. The three OpenRouter models used last are at the top of their
+  list.
+- Files the agent makes or names show up as cards under its answer, with a
+  preview, Open, Show in folder and Save a copy.
+- 3D models get a preview in the chat in the colours of the theme, and a
+  click opens a viewer to turn, zoom and move them. The drawings with
+  views, sizes and cuts are dark in the dark theme.
+- Pictures an earlier message shows stay as they were when the agent changes
+  the file later, and pictures in an answer always show as pictures.
+- Links to files find them when the agent gave only the name or the file
+  moved to another folder of the chat.
+- 3D design: smoother rounded shapes, joined parts without tiny gaps in the
+  mesh, single edges that can be rounded, a cutaway close-up, a filament
+  estimate, and overhangs and thin walls marked where they are. Rounding a
+  hollow shape with minkowski takes seconds, and a model that would take
+  over 2.5 minutes is stopped with the line that was slow.
+- Long messages you send are kept and shown whole, and every message you
+  sent has a copy button.
+- Selected text in the chat stays selected while the agent writes, and
+  copying it no longer fails when another program holds the clipboard.
+- Any message can be edited and sent again, also the first one and ones from
+  before the chat was summarized.
+- Labels next to answers (Copy, Undo, the steps taken, files changed) and
+  the lines read aloud follow the language of the chat, in 19 languages.
+
 Version 1.21.0
 - The title bar shows no name and no icon.
 - The steps for code, charts, PDFs, pictures, 3D models, Office files,

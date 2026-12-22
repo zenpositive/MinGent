@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.21.0. Report problems at
+This is version 1.22.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free software under the MIT license and comes with no warranty.
@@ -98,7 +98,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.21.0.zip
+In PowerShell: Get-FileHash .\Mingent-1.22.0.zip
 
 
 THE WINDOW
@@ -188,7 +188,7 @@ CHATS
 - Bigger jobs get a plan, shown as a checklist above the message box. While
   the agent works, the step it is on shows next to its status; click the
   checklist to fold it away or open it again.
-- Plan first: turn on the Plan chip under the message box (or press
+- Plan first: choose it in the + menu of the message box (or press
   Shift+Tab) and the agent only reads and researches, then shows you its plan
   as a card. "Start" goes ahead, "Start in Auto" goes ahead without asking
   about ordinary steps, and "Keep planning" lets you change the plan. Nothing
@@ -434,8 +434,11 @@ models..." for the full list.
   tab), and then shows up in the model menu: Mingent asks LM Studio to load
   the model you pick, and "Use the model loaded in LM Studio" follows whatever
   you load there.
-- Thinking: models that can think show a "Thinking" chip under the message box
-  to pick how much (off is fastest). A new level counts from your next
+- Every chat keeps its own model. Click the model's name under the message
+  box to change it; a new chat starts with the model you chose last. The
+  three OpenRouter models you used last are at the top of their list.
+- Thinking: models that can think have a Thinking row at the bottom of the
+  model menu to pick how much (off is fastest). A new level counts from your next
   message, also in the middle of a chat. Local models that always think, such
   as DeepSeek R1 and QwQ, have no off: low is their fastest. The model's
   thinking can be shown in the chat.
@@ -445,6 +448,8 @@ Dictation
   message box and talk: the words show up as you speak, and each sentence is
   written down again in full when you pause. Click it again or press Esc to
   stop, or send right away and Mingent sends once the last words are in.
+  A moving sound wave shows that the microphone hears you. You can type and
+  paste while you dictate.
 - On this PC: Qwen3-ASR (1.7B, or 0.6B for older processors) runs in its own
   llama.cpp engine on the processor only. It never uses the graphics card, so
   the chat model keeps all of its memory. It downloads once: llama.cpp's CPU
@@ -461,24 +466,34 @@ Dictation
   billed length is a few times what you say.
 
 Read replies aloud
-- The speaker button next to the microphone switches it on: the agent's
-  answers are read aloud the way a person would read them out. Prices,
+- The speaker button under the message box switches it on: what the agent
+  writes to you while it works, its answers and its questions are read aloud
+  the way a person would read them out, but not its thinking. Prices,
   units, dates, version numbers, links, file names, keyboard shortcuts and
   simple formulas are said in words, emoji are left out, and tables, code,
-  charts and pictures get a short line saying they are in the chat. With
-  dictation you can talk with the agent without looking at the screen.
-- Settings > Models > Read replies aloud picks the voice. Kokoro on
-  OpenRouter is recommended: about $1 per million characters, a tenth of a
-  cent for a typical reply. Gemini, Voxtral and ElevenLabs voices are there
-  too. Without an OpenRouter key or a connection the Windows voice reads.
+  charts and pictures get a short line saying they are in the chat, in the
+  language of the answer.
+- Settings > Models > Read replies aloud picks the voice.
+  On this PC, free and offline, on the processor only: Kokoro has natural
+  English voices (a 270 MB download), and LFM3-Audio speaks 19 languages,
+  Finnish, Swedish, German, French and Spanish among them (1.4 GB, for a
+  fast processor). They run in the same llama.cpp engine as dictation and
+  are checked against checksums built into Mingent.
+  With your OpenRouter key: Kokoro costs about $1 per million characters, a
+  tenth of a cent for a typical reply, and Gemini, Voxtral and ElevenLabs
+  voices are there too. Without a key or a connection the Windows voice
+  reads, in the language of the answer when Windows has a voice for it.
 - Clicking the speaker while it reads, dictating or sending a message stops
   the reading.
-- Hands-free: click the speaker a second time. Talk, and the message goes
+
+Voice mode
+- The wave button in the message box starts it. Talk, and the message goes
   when you stop speaking; the answer is read aloud and the microphone stays
-  open. Questions and permission prompts are read out and answered by voice
-  (high-risk ones need a click). Say "stop" to stop the agent or the
-  reading and "stop listening" to end hands-free; it also ends after five
-  quiet minutes. A third click on the speaker turns it all off.
+  open. Questions and permission prompts are read out and answered by voice,
+  in the language of the chat (high-risk ones need a click). Say "stop" to
+  stop the agent or the reading and "stop listening" to end voice mode. The
+  x next to the moving wave or Esc ends it too, and so do five quiet
+  minutes. It needs dictation switched on in Settings > Models.
 
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
@@ -488,7 +503,7 @@ Tips for local models
 - Models trained for tool use work best (Qwen 3, Gemma 3, Llama 3.x, Mistral,
   GLM...). The model menu marks models LM Studio says are not trained for tools.
 - If a thinking model keeps running out of room before it answers, pick a
-  lower level on the Thinking chip, or load the model with a bigger context
+  lower Thinking level in the model menu, or load the model with a bigger context
   (the room for its answer grows with the context).
 
 
@@ -815,9 +830,9 @@ Programs on your PC
 
 ASK, AUTO OR FULL AUTO
 ----------------------
-- The "Auto" switch under the message box decides how much it asks; the
-  arrow next to it has Ask and Auto. Full auto is in Settings > Safety.
-  Ask (switch off): it asks before running a command, before using the
+- The Ask or Auto button under the message box decides how much it asks.
+  Full auto is in Settings > Safety.
+  Ask: it asks before running a command, before using the
   internet, and before changing files outside the workspace. Each request is
   a card in the chat with Allow / Allow for this chat / Deny. Allow on a
   site in the browser covers the rest of that task, and so does Allow on
@@ -827,12 +842,12 @@ ASK, AUTO OR FULL AUTO
   changed in that task, need no question to delete, to give to a page on
   this PC, to run console code in or to click a button there whose label
   sounds like paying.
-  Auto (switch on): it works on its own and asks only before risky things
+  Auto: it works on its own and asks only before risky things
   (see below).
   Full auto (red): it asks nothing at all. Turn it on in Settings > Safety
   with "Auto asks before: Nothing". It warns you the first time and goes
-  back to your Auto choice when you close Mingent; click the red switch to
-  turn it off sooner. With a local model it also
+  back to your Auto choice when you close Mingent; click the red Full
+  auto under the message box to turn it off sooner. With a local model it also
   points out that smaller models are easier for a web page to trick, so a
   frontier model such as Claude, GPT or Gemini is the safer choice.
 - "Auto asks before" in Settings > Safety picks how careful Auto is: Risky

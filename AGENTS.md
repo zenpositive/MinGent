@@ -36,7 +36,9 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | --- | --- |
 | `Program.cs` | Start-up, Mingent's folder and its Data and Files folders, single instance, Open with registration |
 | `MainForm.cs` | Main window, settings file, Notes tabs and session saving, erase flow |
-| `AiPanel.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
+| `AiPanel.cs`, `MessageBar.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
+| `Phrases.cs` | Labels next to answers and the lines read aloud, in 19 languages |
+| `ChatFiles.cs`, `ModelViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer |
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
 | `AgentCore.cs` | Agent loop, system prompt, permission levels, protected paths |
 | `AgentTools.cs` | The tools: files, commands, web search and fetch, browser tools |
@@ -68,7 +70,7 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, and native charts in the files Mingent writes |
 | `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs`, `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
 | `MathLib.cs`, `Units.cs`, `Symbolic.cs`, `Codes.cs` | Math for programs (matrices, solving, optimisation, calculus, FFT), units, equations, QR codes and barcodes |
-| `Geometry.cs`, `Geometry2D.cs`, `Scad.cs`, `ScadShapes.cs`, `Smooth3D.cs`, `Render3D.cs` | 3D models: solids and booleans, 2D shapes, the OpenSCAD-style language, the built-in rounded shapes (BOSL2 names), rounding every edge of a finished part, pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
+| `Geometry.cs`, `Geometry2D.cs`, `Scad.cs`, `ScadShapes.cs`, `Smooth3D.cs`, `Render3D.cs`, `ModelShot.cs` | 3D models: solids and booleans, 2D shapes, the OpenSCAD-style language, the built-in rounded shapes (BOSL2 names), rounding every edge of a finished part, pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
 | `MediaFoundation.cs`, `MediaEdit.cs`, `MediaTool.cs` | The `edit_media` tool: decoding, composing and encoding video and sound with Windows Media Foundation |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
