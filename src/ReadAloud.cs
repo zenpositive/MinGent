@@ -13,32 +13,53 @@ namespace MinGent
     static class VoiceModels
     {
         public const string Windows = "windows";
-        public static readonly string[] Ids = { "local/kokoro-82m", "local/lfm3-audio-2b", "hexgrad/kokoro-82m", "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", "elevenlabs/eleven-flash-v2.5", Windows };
-        public static readonly string[] Names = { "Kokoro on this PC", "LFM3-Audio on this PC", "Kokoro 82M", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5", "Windows voice" };
-        public static readonly string[] Notes = { "free and offline, natural English voices, 270 MB", "free and offline, 19 languages, 1.4 GB, needs a fast processor", "OpenRouter, the cheapest, natural English voices", "OpenRouter, many languages, steerable tone", "OpenRouter, expressive", "OpenRouter, the most natural, costs the most", "free and offline, sounds robotic" };
         public const string Default = "hexgrad/kokoro-82m";
+        public static readonly string[] LocalIds = { "local/kokoro-82m", "local/lfm3-audio-2b", Windows };
+        public static readonly string[] LocalNames = { "Kokoro", "LFM3-Audio", "Windows voice" };
+        public static readonly string[] LocalNotes = { "natural English voices", "19 languages, for a fast processor", "sounds robotic" };
+        public static readonly string[] CloudIds = { Default, "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", "elevenlabs/eleven-flash-v2.5" };
+        public static readonly string[] CloudNames = { "Kokoro", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5" };
+        public static readonly string[] CloudNotes = { "the cheapest, natural English voices", "many languages, steerable tone", "expressive", "the most natural, costs the most" };
         static readonly string[] KokoroVoices = { "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_alloy", "af_aoede", "af_jessica", "af_kore", "af_river", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis" };
-        static readonly string[][] voices = {
-            KokoroVoices,
-            new[] { "female", "male" },
+        static readonly string[] LfmVoices = { "female", "male" };
+        static readonly string[][] cloudVoices = {
             KokoroVoices,
             new[] { "Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus" },
             new[] { "en_paul_neutral", "en_paul_cheerful", "en_paul_confident", "en_paul_happy", "en_paul_excited" },
-            new[] { "george", "sarah", "adam", "alice", "bella", "bill", "brian", "callum", "charlie", "chris", "daniel", "eric" },
-            new string[0]
+            new[] { "george", "sarah", "adam", "alice", "bella", "bill", "brian", "callum", "charlie", "chris", "daniel", "eric" }
         };
 
-        public static int IndexOf(string id)
+        public static string Known(string id) { return OnPc(id) || Array.IndexOf(CloudIds, id ?? "") >= 0 ? id : Default; }
+
+        public static bool OnPc(string id) { return Array.IndexOf(LocalIds, id ?? "") >= 0; }
+
+        public static string Name(string id)
         {
-            int i = Array.IndexOf(Ids, id ?? "");
-            return i < 0 ? Array.IndexOf(Ids, Default) : i;
+            id = Known(id);
+            return OnPc(id) ? LocalNames[Array.IndexOf(LocalIds, id)] : CloudNames[Array.IndexOf(CloudIds, id)];
         }
 
         public static string[] VoicesOf(string id)
         {
-            int i = IndexOf(id);
-            return i == Ids.Length - 1 ? WindowsVoice.Names() : voices[i];
+            id = Known(id);
+            if (id == Windows) return WindowsVoice.Names();
+            return OnPc(id) ? id == LocalIds[0] ? KokoroVoices : LfmVoices : cloudVoices[Array.IndexOf(CloudIds, id)];
         }
+
+        static readonly HashSet<string> Women = new HashSet<string>("female Kore Zephyr Leda Aoede Callirrhoe Autonoe sarah alice bella".Split(' '));
+
+        public static string Label(string id, string voice)
+        {
+            if (string.IsNullOrEmpty(voice)) return voice;
+            if (id == Windows) return WindowsVoice.Label(voice);
+            if (voice == "female" || voice == "male") return Big(voice);
+            string[] p = voice.Split('_');
+            if (Array.IndexOf(KokoroVoices, voice) >= 0) return Big(p[1]) + " (" + (p[0][1] == 'm' ? "male" : "female") + ", " + (p[0][0] == 'b' ? "British" : "American") + ")";
+            if (p.Length == 3) return Big(p[1]) + " (male, " + p[2] + ")";
+            return Big(voice) + (Women.Contains(voice) ? " (female)" : " (male)");
+        }
+
+        static string Big(string s) { return s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1); }
 
         public static string Voice(string id, string voice)
         {
@@ -1571,6 +1592,17 @@ namespace MinGent
     static class WindowsVoice
     {
         static string[] names;
+        static readonly Dictionary<string, string> kinds = new Dictionary<string, string>();
+
+        public static string Label(string d)
+        {
+            string kind, name = d, more = "";
+            int cut = d.IndexOf(" - ", StringComparison.Ordinal);
+            if (cut > 0) { name = d.Substring(0, cut); more = ", " + d.Substring(cut + 3); }
+            if (name.StartsWith("Microsoft ", StringComparison.Ordinal)) name = name.Substring(10);
+            if (name.EndsWith(" Desktop", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 8);
+            return name + (kinds.TryGetValue(d, out kind) ? " (" + kind + ")" : "") + more;
+        }
 
         static object Create()
         {
@@ -1598,7 +1630,11 @@ namespace MinGent
                     {
                         object token = Call(list, "Item", i);
                         string d = Call(token, "GetDescription", 0) as string;
-                        if (!string.IsNullOrEmpty(d)) l.Add(d);
+                        if (string.IsNullOrEmpty(d)) continue;
+                        l.Add(d);
+                        string kind = "";
+                        try { kind = (Call(token, "GetAttribute", "Gender") as string ?? "").Trim().ToLowerInvariant(); } catch { }
+                        if (kind == "female" || kind == "male") kinds[d] = kind;
                     }
                 }
             }
@@ -1760,14 +1796,14 @@ namespace MinGent
                 bool local = LocalVoice.Is(model), cloud = !local && model != VoiceModels.Windows && !Net.Offline && !string.IsNullOrEmpty(plain);
                 if (local)
                 {
-                    string why = !LocalVoice.Speaks(model, lang) ? VoiceModels.Names[VoiceModels.IndexOf(model)] + " doesn't speak this language, so the Windows voice reads it. LFM3-Audio in Settings > Models speaks 19 languages." : LocalVoice.Waiting(model);
+                    string why = !LocalVoice.Speaks(model, lang) ? VoiceModels.Name(model) + " doesn't speak this language, so the Windows voice reads it. LFM3-Audio in Settings > Voice speaks 19 languages." : LocalVoice.Waiting(model);
                     cloud = why == null;
                     if (why != null && !told) { told = true; note = why; }
                 }
                 else if (!cloud && model != VoiceModels.Windows && !told)
                 {
                     told = true;
-                    note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Names[VoiceModels.IndexOf(model)] + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
+                    note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Name(model) + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
                 }
                 string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "";
                 for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1 });

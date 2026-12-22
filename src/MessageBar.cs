@@ -61,13 +61,14 @@ namespace MinGent
         readonly List<Attachment> attachments = new List<Attachment>();
         readonly List<Rectangle> tiles = new List<Rectangle>();
         readonly Dictionary<Attachment, Bitmap> thumbs = new Dictionary<Attachment, Bitmap>();
-        readonly float[] wave = new float[96];
+        readonly float[] wave = new float[96], told = new float[96];
         int waveAt;
 
         Rectangle attachAt, micAt, waveAtRect, voiceAt, sendAt, endAt, speakAt, meterAt, usageAt, planAt;
         bool meterText, usageText;
 
         public Func<double> MicLevel, MicProgress;
+        public Func<bool> MicOpen;
         public Func<string> MicTip;
         public Func<Keys, bool> KeyFilter;
         public bool Dictating;
@@ -142,7 +143,7 @@ namespace MinGent
         public bool Speaking
         {
             get { return speaking; }
-            set { if (speaking == value) return; speaking = value; RefreshTip(); UpdateCue(); UpdateMicTimer(); Invalidate(); }
+            set { if (speaking == value) return; speaking = value; if (value) Array.Clear(told, 0, told.Length); RefreshTip(); UpdateCue(); UpdateMicTimer(); Invalidate(); }
         }
 
         public bool HandsFree
@@ -186,15 +187,21 @@ namespace MinGent
             bool on = handsFree || speaking || (micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0)));
             if (on && !beat.Enabled) beat.Start();
             else if (!on && beat.Enabled) beat.Stop();
-            double v = speaking ? ReadAloud.Level : handsFree && running ? 0.22 + 0.16 * Math.Sin(Environment.TickCount / 170.0) : MicLevel != null && micState == 1 ? MicLevel() : 0;
+            double v = MicLevel != null && (handsFree || micState == 1) && Hears ? MicLevel() : 0;
             waveAt = (waveAt + 1) % wave.Length;
             wave[waveAt] = (float)Math.Max(0, Math.Min(1, v));
+            told[waveAt] = speaking ? (float)Math.Max(0, Math.Min(1, ReadAloud.Level)) : 0f;
+            if (handsFree && hears != Hears) { hears = !hears; UpdateCue(); Invalidate(Rectangle.Inflate(voiceAt, UI.S(2), UI.S(2))); }
             if (!on) return;
             Invalidate(Rectangle.Inflate(waveAtRect, UI.S(2), UI.S(2)));
             Invalidate(Rectangle.Inflate(micAt, UI.S(2), UI.S(2)));
             if (handsFree) Invalidate(Rectangle.Inflate(voiceAt, UI.S(2), UI.S(2)));
             if (speaking) Invalidate(speakAt);
         }
+
+        bool hears = true;
+
+        bool Hears { get { return MicOpen == null || MicOpen(); } }
 
         public bool Running
         {
@@ -212,7 +219,7 @@ namespace MinGent
 
         void UpdateCue()
         {
-            string cue = handsFree ? (speaking ? "Speaking. Talk to interrupt" : running ? "Working on it" : "Listening. It sends when you pause")
+            string cue = handsFree ? (speaking ? (hears ? "Speaking. Talk to interrupt" : "Speaking. Click the speaker to stop it") : running ? "Working on it" : "Listening. It sends when you pause")
                 : micState == 1 ? "Listening" : prompt ?? (running ? BusyCue : plan ? PlanCue : IdleCue);
             if (Box.Cue != cue) { Box.Cue = cue; Box.Invalidate(); }
         }
@@ -320,6 +327,12 @@ namespace MinGent
         protected override void OnParentBackColorChanged(EventArgs e) { base.OnParentBackColorChanged(e); Surfaces(); Invalidate(true); }
 
         public void FocusInput() { Box.Focus(); }
+
+        public void Paste()
+        {
+            FocusInput();
+            if (CanPasteAttachment()) PasteAttachment(); else Box.Paste();
+        }
         public void MoveCaretToEnd() { Box.SelectionStart = Box.TextLength; Box.ScrollToCaret(); }
 
         public void SetUsage(int used, int ctx)
@@ -415,6 +428,14 @@ namespace MinGent
             thumbs.Clear();
             hoverTile = -1;
             hoverRemove = false;
+        }
+
+        public void Relook(Attachment a)
+        {
+            if (!attachments.Contains(a)) return;
+            Bitmap b;
+            if (thumbs.TryGetValue(a, out b)) { if (b != null) b.Dispose(); thumbs.Remove(a); }
+            Relayout();
         }
 
         Bitmap Thumb(Attachment a, Size size)
@@ -672,16 +693,16 @@ namespace MinGent
             g.SmoothingMode = sm;
         }
 
-        void Bars(Graphics g, Rectangle r, Color strong, Color faint, bool fade)
+        void Bars(Graphics g, float[] level, Rectangle r, Color strong, Color faint, bool fade)
         {
             SmoothingMode sm = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float bw = Math.Max(2f, 2.5f * UI.Scale), step = bw + Math.Max(2f, 2.5f * UI.Scale);
-            int n = Math.Min(wave.Length, (int)((r.Width + step - bw) / step));
+            int n = Math.Min(level.Length, (int)((r.Width + step - bw) / step));
             float x0 = r.X + (r.Width - (n * step - (step - bw))) / 2f;
             for (int i = 0; i < n; i++)
             {
-                float v = wave[((waveAt - (n - 1 - i)) % wave.Length + wave.Length) % wave.Length];
+                float v = level[((waveAt - (n - 1 - i)) % level.Length + level.Length) % level.Length];
                 float h = Math.Max(bw, (float)Math.Pow(v, 0.8) * r.Height), y = r.Y + (r.Height - h) / 2f;
                 Color c = fade ? Theme.Blend(strong, faint, Math.Max(0, 0.75 - 1.1 * i / Math.Max(1.0, n - 1))) : strong;
                 if (v < 0.04f && fade) c = Theme.Blend(c, faint, 0.5);
@@ -696,7 +717,7 @@ namespace MinGent
             if (micAt.IsEmpty) return;
             if (micState == 1)
             {
-                Bars(g, waveAtRect, th.Accent, th.InputBack, true);
+                Bars(g, wave, waveAtRect, th.Accent, th.InputBack, true);
                 Disc(g, micAt, Lift(th.Accent, hover == OnMic));
                 Glyphs.Draw("stop", g, micAt, OnAccent);
                 return;
@@ -717,8 +738,9 @@ namespace MinGent
         {
             if (voiceAt.IsEmpty) return;
             if (!handsFree) { Icon(g, "voice", voiceAt, OnVoice, th.ChromeFore); return; }
-            Glyphs.FillRound(g, Lift(th.Accent, hover == OnVoice), voiceAt, voiceAt.Height / 2);
-            Bars(g, Rectangle.Inflate(voiceAt, -UI.S(14), -UI.S(8)), OnAccent, th.Accent, false);
+            Color pill = hears ? th.Accent : th.ButtonHover;
+            Glyphs.FillRound(g, Lift(pill, hover == OnVoice), voiceAt, voiceAt.Height / 2);
+            Bars(g, wave, Rectangle.Inflate(voiceAt, -UI.S(14), -UI.S(8)), hears ? OnAccent : th.ChromeDim, pill, false);
             Disc(g, endAt, hover == OnEnd ? Theme.Blend(th.ButtonHover, th.Fore, 0.12) : th.ButtonHover);
             Glyphs.Draw("cross", g, endAt, th.Fore);
         }
@@ -737,12 +759,12 @@ namespace MinGent
         {
             Color track = th.HighContrast ? th.ChromeDim : Theme.Blend(th.ChromeDim, Around, th.Dark ? 0.62 : 0.7);
             if (hover == OnSpeak) Glyphs.Hover(g, th, th.ButtonHover, speakAt, UI.S(7));
-            if (speaking && !handsFree)
+            if (speaking)
             {
                 int h = UI.S(14);
-                Bars(g, new Rectangle(speakAt.X + UI.S(5), speakAt.Y + (speakAt.Height - h) / 2, speakAt.Width - UI.S(10), h), th.Accent, Around, false);
+                Bars(g, told, new Rectangle(speakAt.X + UI.S(5), speakAt.Y + (speakAt.Height - h) / 2, speakAt.Width - UI.S(10), h), th.Accent, Around, false);
             }
-            else Glyphs.Draw(speakOn ? "speaker" : "speakeroff", g, speakAt, speakOn ? th.Accent : hover == OnSpeak ? th.Fore : th.ChromeDim);
+            else Glyphs.Draw(speakOn || handsFree ? "speaker" : "speakeroff", g, speakAt, speakOn || handsFree ? th.Accent : hover == OnSpeak ? th.Fore : th.ChromeDim);
             const TextFormatFlags side = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
             if (!planAt.IsEmpty)
             {
@@ -818,7 +840,7 @@ namespace MinGent
                     if (micState == 2) return Dictating ? "Writing down the last words..." : "Getting ready...";
                     return MicTip != null ? MicTip() : "Dictate";
                 case OnAttach: return "Attach files, plan first and more";
-                case OnSpeak: return speaking ? "Stop reading aloud" : speakOn ? "Replies are read aloud. Click to turn it off" : "Read replies aloud";
+                case OnSpeak: return speaking ? "Stop reading aloud" : handsFree ? "Replies are read aloud in voice mode" : speakOn ? "Replies are read aloud. Click to turn it off" : "Read replies aloud";
                 case OnPlan: return "The agent shows you a plan before it changes anything. Click to turn it off (Shift+Tab)";
                 case OnMeter: return MeterTip;
                 case OnUsage: return geminiUsage == null ? null : geminiUsage.Tip(DateTime.UtcNow);
@@ -873,7 +895,7 @@ namespace MinGent
                 case OnVoice: if (handsFree && speaking) ReadAloud.Stop(); else Raise(VoiceClicked); return;
                 case OnMic: Raise(MicClicked); return;
                 case OnAttach: Raise(AttachClicked); return;
-                case OnSpeak: if (speaking) ReadAloud.Stop(); else Raise(SpeakClicked); return;
+                case OnSpeak: if (speaking) ReadAloud.Stop(); else if (!handsFree) Raise(SpeakClicked); return;
                 case OnPlan: FlipPlan(); return;
                 case OnMeter: Raise(MeterClicked); return;
                 case OnUsage: Raise(UsageClicked); return;

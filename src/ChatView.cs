@@ -43,7 +43,7 @@ namespace MinGent
         public Dictionary<string, string> Shots;
         public int TrayH;
         public string ContextLabel;
-        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken;
+        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front;
         public double Speed, FirstToken;
         public int Cached = -1;
         public string Phase = "", CurrentTask = "", Note, LastDoing;
@@ -144,6 +144,7 @@ namespace MinGent
         public event Action<string> LinkClicked;
         public event Action<string> SuggestionClicked;
         public event Action<char> TypeAhead;
+        public event Action PasteAhead;
         public event Action<float> FontsChanged;
         public event EventHandler EmptyChanged;
         bool wasEmpty = true;
@@ -439,6 +440,7 @@ namespace MinGent
         void PositionEditor()
         {
             PositionAnswer();
+            PlaceVideo();
             if (editing == null || dropHint) { if (editBox.Visible) editBox.Visible = false; return; }
             if (!Items.Contains(editing) || editing.Hidden) { CancelEdit(); return; }
             int x = ItemX(editing) + UI.S(14);
@@ -460,6 +462,7 @@ namespace MinGent
         {
             if (disposing)
             {
+                StopVideo();
                 anim.Dispose(); blinkTimer.Dispose(); dragScroll.Dispose(); tip.Dispose();
                 if (fonts != null) fonts.Dispose();
                 if (titleFont != null) titleFont.Dispose();
@@ -598,6 +601,7 @@ namespace MinGent
         public void Clear()
         {
             if (editing != null) { editing = null; editBox.Visible = false; }
+            StopVideo();
             Items.Clear();
             foreach (Image img in thumbs.Values) if (img != null) img.Dispose();
             thumbs.Clear();
@@ -616,7 +620,7 @@ namespace MinGent
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (Visible) StartBlink(); else blinkTimer.Stop();
+            if (Visible) StartBlink(); else { blinkTimer.Stop(); if (clip != null) clip.Pause(); }
         }
 
         public ChatItem FindTool(string callId)
@@ -1220,6 +1224,7 @@ namespace MinGent
                 finally { g.Restore(gs); }
             }
             PaintScrollbar(g);
+            if (clip != null && clip.Bounds != VideoAt()) BeginInvoke(new Action(PlaceVideo));
             PaintJump(g);
             if (Focused && ShowFocusCues && !dropHint) Glyphs.Ring(g, th.Accent, new Rectangle(UI.S(2), UI.S(2), ClientSize.Width - UI.S(4), ClientSize.Height - UI.S(4)), UI.S(8), Glyphs.FocusWidth);
             PaintDrop(g);
@@ -2350,6 +2355,16 @@ namespace MinGent
             foreach (OutFile f in it.Files) { tiles.Add(Rectangle.Empty); if (Card(f)) cards++; }
             int cw = Math.Min(w, cards == 1 ? UI.S(340) : Math.Max(UI.S(200), Math.Min(UI.S(250), (w - 2 * TileGap) / 3)));
             int ch = cw * 3 / 4 + FileTileH;
+            OutFile film = cards == 1 ? it.Files.Find(Card) : null;
+            if (film != null && film.Video)
+            {
+                Size s = film.Shot != null ? ChatPictures.Measure(film.Shot) : Size.Empty;
+                if (s.IsEmpty) s = new Size(16, 9);
+                cw = Math.Min(w, UI.S(500));
+                int ph = Math.Min(UI.S(380), (int)Math.Round((cw - UI.S(16)) * (double)s.Height / s.Width));
+                if (s.Height > s.Width) cw = Math.Min(cw, Math.Max(UI.S(300), (int)Math.Round(ph * (double)s.Width / s.Height) + UI.S(16)));
+                ch = ph + UI.S(16) + FileTileH;
+            }
             int y = UI.S(4);
             foreach (bool card in new bool[] { true, false })
             {
@@ -2391,6 +2406,7 @@ namespace MinGent
                     Glyphs.FillRound(g, th.HighContrast ? th.Back : inside ? over : back, r, UI.S(12));
                     Rectangle pr = new Rectangle(r.X, r.Y, r.Width, r.Height - FileTileH);
                     PaintShot(g, f, Rectangle.Inflate(pr, -UI.S(8), -UI.S(8)));
+                    f.At = new Rectangle(shotAt.X, shotAt.Y - (it.Top - scrollY), shotAt.Width, shotAt.Height);
                     low = new Rectangle(r.X, pr.Bottom, r.Width, FileTileH);
                     Attachments.DrawNames(g, th, new Rectangle(low.X + UI.S(14), low.Y, low.Width - UI.S(20) - 2 * CardIcon, low.Height), f.Tile, fonts.Body, fonts.Small);
                     if (th.HighContrast || inside) Glyphs.DrawRound(g, th.Border, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(12));
@@ -2417,8 +2433,64 @@ namespace MinGent
             }
         }
 
+        Rectangle shotAt;
+        VideoPane clip;
+        ChatItem clipItem;
+        OutFile clipFile;
+
+        public void PlayHere(ChatItem it, OutFile f, string path, Action<double> expand, Action failed)
+        {
+            StopVideo();
+            if (f.At.Width < 8) { failed(); return; }
+            VideoPane v = new VideoPane(th, path);
+            clip = v;
+            clipItem = it;
+            clipFile = f;
+            v.AddIcon("expand", "Open it bigger (double-click)", delegate { double at = v.Position; StopVideo(); expand(at); });
+            v.Expand += delegate { double at = v.Position; BeginInvoke(new Action(delegate { if (clip == v) { StopVideo(); expand(at); } })); };
+            v.Typed += delegate(char c) { if (TypeAhead != null) TypeAhead(c); };
+            v.Failed += delegate { if (clip == v) { StopVideo(); failed(); } };
+            v.Ended += delegate { if (clip == v) StopVideo(); };
+            v.Visible = false;
+            Controls.Add(v);
+            v.BringToFront();
+            PlaceVideo();
+            if (clip == v) v.Start(0);
+            Invalidate();
+        }
+
+        public void StopVideo()
+        {
+            if (clip == null) return;
+            VideoPane v = clip;
+            clip = null;
+            clipItem = null;
+            clipFile = null;
+            Controls.Remove(v);
+            v.Dispose();
+            Invalidate();
+        }
+
+        Rectangle VideoAt()
+        {
+            Rectangle r = clipFile.At;
+            r.Y += clipItem.Top - scrollY;
+            return r;
+        }
+
+        void PlaceVideo()
+        {
+            if (clip == null) return;
+            if (!Items.Contains(clipItem) || clipItem.Hidden || clipItem.Undone || clipItem.Files == null || !clipItem.Files.Contains(clipFile)) { StopVideo(); return; }
+            Rectangle r = VideoAt();
+            bool seen = r.Bottom > 0 && r.Y < ClientSize.Height;
+            if (clip.Bounds != r) clip.Bounds = r;
+            if (clip.Visible != seen) clip.Visible = seen;
+        }
+
         void PaintShot(Graphics g, OutFile f, Rectangle r)
         {
+            shotAt = r;
             Size s = f.Shot != null ? ChatPictures.Measure(f.Shot) : Size.Empty;
             if (s.IsEmpty)
             {
@@ -2436,6 +2508,7 @@ namespace MinGent
             Image pic = ChatPictures.Get(f.Shot, want, th.Accent);
             if (pic == null) return;
             Rectangle at = new Rectangle(r.X + (r.Width - want.Width) / 2, r.Y + (r.Height - want.Height) / 2, want.Width, want.Height);
+            shotAt = at;
             SmoothingMode was = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (GraphicsPath p = Glyphs.RoundF(new RectangleF(at.X, at.Y, at.Width, at.Height), UI.S(6)))
@@ -2445,6 +2518,14 @@ namespace MinGent
                 g.FillPath(tb, p);
             }
             g.SmoothingMode = was;
+            if (!f.Video || f == clipFile) return;
+            VideoShots.Badge(g, at, Math.Min(UI.S(54), at.Height * 0.5f));
+            if (f.Seconds <= 0) return;
+            string time = VideoShots.Clock(f.Seconds);
+            Size ts = TextRenderer.MeasureText(g, time, fonts.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            Rectangle tr = new Rectangle(at.Right - ts.Width - UI.S(18), at.Bottom - ts.Height - UI.S(10), ts.Width + UI.S(12), ts.Height + UI.S(4));
+            Glyphs.FillRound(g, Color.FromArgb(24, 24, 24), tr, UI.S(5));
+            TextRenderer.DrawText(g, time, fonts.Small, tr, Color.FromArgb(240, 240, 240), Color.FromArgb(24, 24, 24), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         OutFile FileAt(Hit h, out int act)
@@ -2566,6 +2647,12 @@ namespace MinGent
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (PasteAhead != null && (editing == null || !editBox.Visible) && (e.KeyData == (Keys.Control | Keys.V) || e.KeyData == (Keys.Shift | Keys.Insert)))
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                PasteAhead();
+                return;
+            }
             int page = Math.Max(fonts.LineH, ClientSize.Height - fonts.LineH * 2);
             switch (e.KeyCode)
             {

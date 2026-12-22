@@ -39,7 +39,7 @@ namespace MinGent
                 if (warned || made < 3 || speed >= 0.95) return null;
                 warned = true;
             }
-            return SpeechModels.Voice(id).Title + " is slower than speech on this processor, so there are pauses between sentences. " + (Kokoro(id) ? "" : "Kokoro is faster, for English. ") + "The OpenRouter voices in Settings > Models read without them.";
+            return SpeechModels.Voice(id).Title + " is slower than speech on this processor, so there are pauses between sentences. " + (Kokoro(id) ? "" : "Kokoro is faster, for English. ") + "The OpenRouter voices in Settings > Voice read without them.";
         }
 
         public static bool Is(string id) { return id != null && id.StartsWith("local/", StringComparison.Ordinal); }

@@ -166,7 +166,8 @@ namespace MinGent
         SwitchRow geminiWeb;
         string geminiBrowser;
         string memoryOriginal = "";
-        ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechModel, speechVoice;
+        ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechMode, speechLocal, speechCloud, speechVoice;
+        readonly Dictionary<string, string> voiceOf = new Dictionary<string, string>();
         FieldRow dictRow, speechRow;
         Segmented themeBox, accentBox;
         public Action DeleteAllChats;
@@ -243,6 +244,7 @@ namespace MinGent
             Controls.Add(cancel);
             BuildGeneral();
             BuildModels();
+            BuildVoice();
             BuildAgent();
             BuildMemory();
             BuildScheduled();
@@ -519,70 +521,6 @@ namespace MinGent
             engineUpdates = Switch(c, "Offer newer llama.cpp releases", "Mingent installs the llama.cpp release it was tested with. On: Models also offers newer releases from GitHub, checked only against GitHub's own checksums.", s.OfferEngineUpdates);
             Place(p, c);
 
-            Section(p, "Dictation", "Click the microphone in the message box and talk. Your words show up as you speak. On this PC, the speech model runs on the processor, so your graphics card stays free. It stays loaded while Mingent is open, so the microphone starts right away, and it uses the processor only while you dictate.");
-            c = NewCard(p);
-            dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
-            dictMode.SetNote(1, "free, works offline");
-            dictMode.SetNote(2, "your voice goes to the provider");
-            dictRow = Row(c, "Dictation", "", dictMode, UI.S(200));
-            string[] localNames = new string[SpeechModels.All.Length];
-            int li = 0;
-            for (int i = 0; i < localNames.Length; i++) { localNames[i] = SpeechModels.All[i].Title; if (SpeechModels.All[i].Id == s.DictationModel) li = i; }
-            dictModel = MakeCombo(localNames, li);
-            dictModel.NotesBelow = true;
-            for (int i = 0; i < localNames.Length; i++)
-            {
-                long miss = SpeechEngine.MissingBytes(SpeechModels.All[i]);
-                dictModel.SetNote(i, SpeechModels.All[i].Note + (miss > 0 ? ", " + ModelCatalog.Size(miss) + " download" : ", on this PC"));
-            }
-            dictModel.SetBadge(0, "Recommended");
-            Row(c, "Model on this PC", "Used with On this PC. Qwen3-ASR is one of the most accurate open speech models.", dictModel, UI.S(200));
-            int ci2 = Math.Max(0, Array.IndexOf(SpeechModels.CloudIds, s.DictationCloud));
-            dictCloud = MakeCombo(SpeechModels.CloudNames, ci2);
-            dictCloud.NotesBelow = true;
-            for (int i = 0; i < SpeechModels.CloudNotes.Length; i++) dictCloud.SetNote(i, SpeechModels.CloudNotes[i]);
-            dictCloud.SetBadge(0, "Recommended");
-            Row(c, "Model on OpenRouter", "Used with OpenRouter, with your OpenRouter key. OpenRouter bills by the length of the audio.", dictCloud, UI.S(200));
-            Place(p, c);
-            dictRow.SetNote(DictNote());
-            dictMode.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
-            dictModel.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
-            dictCloud.SelectedIndexChanged += delegate { dictRow.SetNote(DictNote()); };
-            Action dictChanged = delegate
-            {
-                if (IsDisposed || !IsHandleCreated) return;
-                try { BeginInvoke(new Action(delegate { if (!IsDisposed) dictRow.SetNote(DictNote()); })); } catch { }
-            };
-            Dictation.Changed += dictChanged;
-            FormClosed += delegate { Dictation.Changed -= dictChanged; };
-
-            Section(p, "Read replies aloud", "Turn it on with the speaker button under the message box. Mingent reads what the agent writes to you and the questions it asks, and skips its thinking, code, tables, links and file paths. Starting to dictate or sending a message stops it.");
-            c = NewCard(p);
-            int smi = VoiceModels.IndexOf(s.Speech);
-            speechModel = MakeCombo(VoiceModels.Names, smi);
-            speechModel.NotesBelow = true;
-            for (int i = 0; i < VoiceModels.Notes.Length; i++) speechModel.SetNote(i, VoiceModels.Notes[i]);
-            speechModel.SetBadge(0, "Recommended");
-            speechRow = Row(c, "Voice model", "", speechModel, UI.S(220));
-            speechRow.SetNote(SpeechNote());
-            string[] vs = VoiceModels.VoicesOf(VoiceModels.Ids[smi]);
-            speechVoice = MakeCombo(vs.Length > 0 ? vs : new string[] { "Default" }, Math.Max(0, Array.IndexOf(vs, VoiceModels.Voice(VoiceModels.Ids[smi], s.SpeechVoice))));
-            Row(c, "Voice", "", speechVoice, UI.S(220));
-            speechModel.SelectedIndexChanged += delegate
-            {
-                string[] nv = VoiceModels.VoicesOf(VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)]);
-                speechVoice.SetItems(nv.Length > 0 ? nv : new string[] { "Default" }, 0);
-                speechRow.SetNote(SpeechNote());
-            };
-            Action voiceChanged = delegate
-            {
-                if (IsDisposed || !IsHandleCreated) return;
-                try { BeginInvoke(new Action(delegate { if (!IsDisposed) speechRow.SetNote(SpeechNote()); })); } catch { }
-            };
-            LocalVoice.Changed += voiceChanged;
-            FormClosed += delegate { LocalVoice.Changed -= voiceChanged; };
-            Place(p, c);
-
             cloudHeading = Section(p, "Cloud models", "With a cloud model, your messages and the files the agent reads go to that provider. Keys are encrypted with your Windows account and only sent to their own provider.");
             c = NewCard(p);
             anthropicKey = KeyRow(c, "Claude API key", "From platform.claude.com", "anthropic", "https://platform.claude.com/settings/keys", s.KeyAnthropic);
@@ -631,10 +569,109 @@ namespace MinGent
             Finish(p);
         }
 
+        void BuildVoice()
+        {
+            ScrollHost p = AddPage("Voice", "bars");
+            Section(p, "Dictation", "Click the microphone in the message box and talk. Your words show up as you speak. On this PC, the speech model runs on the processor, so your graphics card stays free. It stays loaded while Mingent is open, so the microphone starts right away.");
+            Card c = NewCard(p);
+            dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
+            dictMode.SetNote(1, "free, works offline");
+            dictMode.SetNote(2, "your voice goes to the provider");
+            dictRow = Row(c, "Dictation", "", dictMode, UI.S(220));
+            string[] ids = Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Id; });
+            dictModel = VoiceCombo(ids, Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Title; }), Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return OnPcNote(m, m.Note); }), s.DictationModel);
+            Row(c, "Model on this PC", "Used with On this PC. Qwen3-ASR is one of the most accurate open speech models.", dictModel, UI.S(220));
+            dictCloud = VoiceCombo(SpeechModels.CloudIds, SpeechModels.CloudNames, SpeechModels.CloudNotes, s.DictationCloud);
+            Row(c, "Model on OpenRouter", "Used with OpenRouter, with your OpenRouter key. OpenRouter bills by the length of the audio.", dictCloud, UI.S(220));
+            Place(p, c);
+            EventHandler dictPicked = delegate { dictRow.SetNote(DictNote()); };
+            dictPicked(null, null);
+            dictMode.SelectedIndexChanged += dictPicked;
+            dictModel.SelectedIndexChanged += dictPicked;
+            dictCloud.SelectedIndexChanged += dictPicked;
+            Action dictChanged = delegate { Later(delegate { dictRow.SetNote(DictNote()); }); };
+            Dictation.Changed += dictChanged;
+            FormClosed += delegate { Dictation.Changed -= dictChanged; };
+
+            Section(p, "Read replies aloud", "Turn it on with the speaker button under the message box. Mingent reads the agent's answers and questions, not its steps. Starting to dictate or sending a message stops it. Voice mode, the wave button, uses both this and dictation.");
+            c = NewCard(p);
+            string active = VoiceModels.Known(s.Speech);
+            foreach (string pair in s.SpeechVoices.Split(';'))
+            {
+                int eq = pair.IndexOf('=');
+                if (eq > 0) voiceOf[pair.Substring(0, eq)] = pair.Substring(eq + 1);
+            }
+            voiceOf[active] = s.SpeechVoice;
+            speechMode = MakeCombo(new string[] { "On this PC", "OpenRouter" }, VoiceModels.OnPc(active) ? 0 : 1);
+            speechMode.SetNote(0, "free, works offline");
+            speechMode.SetNote(1, "the text goes to the provider");
+            speechRow = Row(c, "Read aloud", "", speechMode, UI.S(220));
+            string[] notes = (string[])VoiceModels.LocalNotes.Clone();
+            for (int i = 0; i < notes.Length; i++) if (LocalVoice.Is(VoiceModels.LocalIds[i])) notes[i] = OnPcNote(SpeechModels.Voice(VoiceModels.LocalIds[i]), notes[i]);
+            speechLocal = VoiceCombo(VoiceModels.LocalIds, VoiceModels.LocalNames, notes, VoiceModels.OnPc(active) ? active : s.SpeechLocal);
+            Row(c, "Model on this PC", "Used with On this PC. Kokoro speaks English. LFM3-Audio speaks 19 languages, Finnish among them.", speechLocal, UI.S(220));
+            speechCloud = VoiceCombo(VoiceModels.CloudIds, VoiceModels.CloudNames, VoiceModels.CloudNotes, VoiceModels.OnPc(active) ? s.SpeechCloud : active);
+            Row(c, "Model on OpenRouter", "Used with OpenRouter, with your OpenRouter key. OpenRouter bills by the amount of text.", speechCloud, UI.S(220));
+            speechVoice = MakeCombo(new string[] { "Default" }, 0);
+            Row(c, "Voice", "", speechVoice, UI.S(220));
+            Place(p, c);
+            bool filling = false;
+            EventHandler picked = delegate
+            {
+                string id = SpeechId();
+                string[] vs = VoiceModels.VoicesOf(id);
+                string had;
+                filling = true;
+                speechVoice.SetItems(vs.Length > 0 ? Array.ConvertAll(vs, delegate(string v) { return VoiceModels.Label(id, v); }) : new string[] { "Default" }, vs.Length > 0 ? Math.Max(0, Array.IndexOf(vs, VoiceModels.Voice(id, voiceOf.TryGetValue(id, out had) ? had : ""))) : 0);
+                filling = false;
+                speechRow.SetNote(SpeechNote());
+            };
+            picked(null, null);
+            speechMode.SelectedIndexChanged += picked;
+            speechLocal.SelectedIndexChanged += picked;
+            speechCloud.SelectedIndexChanged += picked;
+            speechVoice.SelectedIndexChanged += delegate { if (!filling) voiceOf[SpeechId()] = PickedVoice(); };
+            Action voiceChanged = delegate { Later(delegate { speechRow.SetNote(SpeechNote()); }); };
+            LocalVoice.Changed += voiceChanged;
+            FormClosed += delegate { LocalVoice.Changed -= voiceChanged; };
+            Finish(p);
+        }
+
+        void Later(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(delegate { if (!IsDisposed) a(); })); } catch (Exception) { }
+        }
+
+        static string OnPcNote(SpeechModel m, string note)
+        {
+            long miss = SpeechEngine.MissingBytes(m);
+            return note + (miss > 0 ? ", " + ModelCatalog.Size(miss) + " download" : ", on this PC");
+        }
+
+        ThemedCombo VoiceCombo(string[] ids, string[] names, string[] notes, string id)
+        {
+            ThemedCombo b = MakeCombo(names, Math.Max(0, Array.IndexOf(ids, id)));
+            b.NotesBelow = true;
+            for (int i = 0; i < notes.Length; i++) b.SetNote(i, notes[i]);
+            b.SetBadge(0, "Recommended");
+            return b;
+        }
+
+        string SpeechId() { return speechMode.SelectedIndex == 1 ? VoiceModels.CloudIds[Math.Max(0, speechCloud.SelectedIndex)] : VoiceModels.LocalIds[Math.Max(0, speechLocal.SelectedIndex)]; }
+
+        string PickedVoice()
+        {
+            string[] vs = VoiceModels.VoicesOf(SpeechId());
+            return vs.Length > 0 ? vs[Math.Max(0, Math.Min(vs.Length - 1, speechVoice.SelectedIndex))] : "";
+        }
+
         string SpeechNote()
         {
-            string id = VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)];
-            return LocalVoice.Is(id) ? LocalVoice.Status(id) : id == VoiceModels.Windows ? "Uses the voices installed in Windows, and the one for the reply's language when there is one." : "Uses your OpenRouter key. OpenRouter bills by the amount of text.";
+            string id = SpeechId();
+            if (LocalVoice.Is(id)) return LocalVoice.Status(id);
+            if (id == VoiceModels.Windows) return "Uses the voices installed in Windows, and the one for the reply's language when there is one.";
+            return openrouterKey == null || !string.IsNullOrEmpty(openrouterKey.Value) || s.KeyOpenRouter.Length > 0 ? "Ready" : "Needs your OpenRouter key. Add it in Models.";
         }
 
         string DictNote()
@@ -1182,9 +1219,13 @@ namespace MinGent
             s.Dictation = dictMode.SelectedIndex == 1 ? "local" : dictMode.SelectedIndex == 2 ? "cloud" : "off";
             s.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
             s.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
-            s.Speech = VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)];
-            string[] voiceList = VoiceModels.VoicesOf(s.Speech);
-            s.SpeechVoice = voiceList.Length > 0 ? voiceList[Math.Max(0, Math.Min(voiceList.Length - 1, speechVoice.SelectedIndex))] : "";
+            s.Speech = SpeechId();
+            s.SpeechVoice = voiceOf[s.Speech] = PickedVoice();
+            s.SpeechLocal = VoiceModels.LocalIds[Math.Max(0, speechLocal.SelectedIndex)];
+            s.SpeechCloud = VoiceModels.CloudIds[Math.Max(0, speechCloud.SelectedIndex)];
+            List<string> kept = new List<string>();
+            foreach (KeyValuePair<string, string> v in voiceOf) if (v.Value.Length > 0) kept.Add(v.Key + "=" + v.Value);
+            s.SpeechVoices = string.Join(";", kept.ToArray());
             s.KeyAnthropic = pAnthropic;
             s.KeyOpenAi = pOpenAi;
             s.KeyGemini = pGemini;

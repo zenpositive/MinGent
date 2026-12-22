@@ -48,6 +48,22 @@ namespace MinGent
                     case "stop":
                         FillRound(g, c, new Rectangle((int)(cx - 4.5f * u), (int)(cy - 4.5f * u), (int)(9 * u), (int)(9 * u)), Math.Max(1, (int)(2 * u)));
                         break;
+                    case "play":
+                        {
+                            PointF[] tri = { new PointF(cx - 3.2f * u, cy - 5f * u), new PointF(cx + 5f * u, cy), new PointF(cx - 3.2f * u, cy + 5f * u) };
+                            g.FillPolygon(b, tri);
+                            g.DrawPolygon(p, tri);
+                            break;
+                        }
+                    case "pause":
+                        FillRound(g, c, new Rectangle((int)Math.Round(cx - 4.6f * u), (int)Math.Round(cy - 5.5f * u), Math.Max(2, (int)Math.Round(3.2f * u)), (int)Math.Round(11f * u)), 1);
+                        FillRound(g, c, new Rectangle((int)Math.Round(cx + 1.4f * u), (int)Math.Round(cy - 5.5f * u), Math.Max(2, (int)Math.Round(3.2f * u)), (int)Math.Round(11f * u)), 1);
+                        break;
+                    case "expand":
+                        foreach (int sx in new[] { -1, 1 })
+                            foreach (int sy in new[] { -1, 1 })
+                                g.DrawLines(p, new PointF[] { new PointF(cx + sx * 1.8f * u, cy + sy * 5.6f * u), new PointF(cx + sx * 5.6f * u, cy + sy * 5.6f * u), new PointF(cx + sx * 5.6f * u, cy + sy * 1.8f * u) });
+                        break;
                     case "newchat":
                         g.DrawLines(p, new PointF[] { new PointF(cx + 1 * u, cy - 6f * u), new PointF(cx - 6f * u, cy - 6f * u), new PointF(cx - 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy - 1 * u) });
                         g.DrawLine(p, cx - 1.5f * u, cy + 1.5f * u, cx + 5.5f * u, cy - 5.5f * u);

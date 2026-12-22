@@ -185,20 +185,20 @@ namespace MinGent.Workspace
             l.S = Math.Min(W * 0.76 / Math.Max(1e-6, r1 - r0), H * 0.82 / Math.Max(1e-6, u1 - u0));
             l.Ox = W * 0.48 - (r0 + r1) / 2 * l.S;
             l.Oy = H * 0.49 + (u0 + u1) / 2 * l.S;
-            return Render(l, pw, ph, ss, true, Color.Empty, Color.Empty);
+            return Render(l, pw, ph, ss, Color.Empty, Color.Empty);
         }
 
-        public Bitmap Live(ModelView v, int pw, int ph, bool fine, Color tone, Color back)
+        public Bitmap Live(ModelView v, int pw, int ph, bool smooth, Color tone, Color back)
         {
-            int ss = fine && (long)pw * ph < 3000000 ? 2 : 1;
+            int ss = smooth ? 2 : 1;
             Lens l = new Lens(v.Yaw, v.Pitch);
             l.S = FitScale(pw, ph) * v.Zoom * ss;
             l.Ox = (pw / 2.0 + v.X) * ss;
             l.Oy = (ph / 2.0 + v.Y) * ss;
-            return Render(l, pw, ph, ss, fine, tone, back);
+            return Render(l, pw, ph, ss, tone, back);
         }
 
-        Bitmap Render(Lens l, int pw, int ph, int ss, bool fine, Color tone, Color back)
+        Bitmap Render(Lens l, int pw, int ph, int ss, Color tone, Color back)
         {
             int W = pw * ss, H = ph * ss;
             float[] X = new float[nv], Y = new float[nv], D = new float[nv];
@@ -254,9 +254,8 @@ namespace MinGent.Workspace
                     Fill(W, y0, y1, depth, lit, col, X[a], ya, D[a], light[i * 3], X[b], yb, D[b], light[i * 3 + 1], X[c], yc, D[c], light[i * 3 + 2], paint[i]);
                 }
             });
-            if (fine) Hollows(W, H, depth, lit, l.S);
-            float[] shadow = l.F.Z < -0.02 ? Shadow(l, W, H, ss) : null;
-            return Compose(W, H, pw, ph, ss, depth, lit, col, shadow, tone, back);
+            float[] dim = Hollows(W, pw, ph, ss, depth, l.S / ss);
+            return Compose(W, pw, ph, ss, depth, lit, dim, col, Shade(l, pw, ph, ss, back), tone, back);
         }
 
         static void Split(int count, Action<int, int> work)
@@ -297,123 +296,278 @@ namespace MinGent.Workspace
             }
         }
 
-        void Hollows(int W, int H, float[] z, float[] lit, double scale)
+        float[] Hollows(int W, int w, int h, int ss, float[] fine, double scale)
         {
-            const int Dirs = 8;
-            double[] rad = { W * 0.006, W * 0.016, W * 0.034 };
-            int n = Dirs * rad.Length;
-            int[] ox = new int[n], oy = new int[n];
-            for (int r = 0; r < rad.Length; r++)
-                for (int d = 0; d < Dirs; d++)
-                {
-                    double a = Math.PI * (d + r * 0.33) / Dirs;
-                    ox[r * Dirs + d] = (int)Math.Round(rad[r] * Math.Cos(a));
-                    oy[r * Dirs + d] = (int)Math.Round(rad[r] * Math.Sin(a));
-                }
-            float[] dim = new float[z.Length];
-            float reach = (float)Math.Min(unit * 0.22, W * 0.16 / scale);
-            Parallel.For(0, H, delegate(int y)
+            float[] z = fine;
+            if (ss > 1)
             {
-                for (int x = 0; x < W; x++)
+                z = new float[w * h];
+                float[] full = z;
+                Parallel.For(0, h, delegate(int y)
                 {
-                    int i = y * W + x;
+                    for (int x = 0; x < w; x++)
+                    {
+                        float d = float.PositiveInfinity;
+                        for (int k = ss * ss - 1; k >= 0 && float.IsPositiveInfinity(d); k--) d = fine[(y * ss + k / ss) * W + x * ss + k % ss];
+                        full[y * w + x] = d;
+                    }
+                });
+            }
+            const int Pairs = 12;
+            double wide = Math.Max(3, Math.Min(Math.Min(w, h) * 0.07, unit * 0.075 * scale));
+            float room = (float)(wide / scale);
+            int[] ox = new int[16 * Pairs], oy = new int[16 * Pairs];
+            float[] near = new float[16 * Pairs];
+            for (int p = 0; p < 16; p++)
+            {
+                int turn = (p * 7 + (p >> 2) * 3) & 15;
+                for (int k = 0; k < Pairs; k++)
+                {
+                    double a = Math.PI * (k + turn / 16.0) / Pairs, part = (k * 0.618034 + ((p * 11) & 15) / 16.0) % 1, r = Math.Max(1.5, wide * (0.12 + 0.88 * part));
+                    ox[p * Pairs + k] = (int)Math.Round(r * Math.Cos(a));
+                    oy[p * Pairs + k] = (int)Math.Round(r * Math.Sin(a));
+                    near[p * Pairs + k] = (float)(scale / (r * 0.75));
+                }
+            }
+            float[] raw = new float[w * h], dim = new float[w * h];
+            Parallel.For(0, h, delegate(int y)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
                     float d0 = z[i];
                     if (float.IsPositiveInfinity(d0)) continue;
                     float occ = 0;
-                    for (int k = 0; k < n; k++)
+                    int from = ((x & 3) + (y & 3) * 4) * Pairs;
+                    for (int k = from; k < from + Pairs; k++)
                     {
                         int xa = x + ox[k], ya = y + oy[k], xb = x - ox[k], yb = y - oy[k];
-                        if (xa < 0 || ya < 0 || xb < 0 || yb < 0 || xa >= W || ya >= H || xb >= W || yb >= H) continue;
-                        float da = z[ya * W + xa], db = z[yb * W + xb];
-                        if (float.IsPositiveInfinity(da) || float.IsPositiveInfinity(db)) continue;
+                        if (xa < 0 || ya < 0 || xb < 0 || yb < 0 || xa >= w || ya >= h || xb >= w || yb >= h) continue;
+                        float da = z[ya * w + xa], db = z[yb * w + xb];
+                        if (da > 1e30f || db > 1e30f) continue;
                         float cave = d0 - (da + db) / 2;
-                        if (cave <= 0 || cave > reach) continue;
-                        float c = cave / (reach * 0.12f);
-                        occ += (c > 1 ? 1 : c) * (1 - cave / reach);
+                        if (cave <= 0) continue;
+                        float gone = cave / (room * 2.4f), c = cave * near[k];
+                        if (gone < 1) occ += (c > 1 ? 1 : c) * (1 - gone);
                     }
-                    dim[i] = Math.Min(0.42f, occ / n * 0.95f);
+                    raw[i] = occ / Pairs;
                 }
             });
-            for (int i = 0; i < z.Length; i++) lit[i] *= 1 - dim[i];
-        }
-
-        float[] Shadow(Lens l, int W, int H, int ss)
-        {
-            int q = 2 * ss;
-            int w = W / q, h = H / q;
-            if (w < 4 || h < 4) return null;
-            float[] s = new float[w * h];
-            Vec3 light = new Vec3(0.30, 0.28, -1).Normalized;
-            double floor = Box.Min.Z - center.Z;
-            float[] X = new float[nv], Y = new float[nv];
-            Split(nv, delegate(int a, int b)
+            float step = room * 0.9f;
+            Parallel.For(0, h, delegate(int y)
             {
-                for (int i = a; i < b; i++)
-                {
-                    double k = (pz[i] - floor) / -light.Z, x = px[i] + light.X * k, y = py[i] + light.Y * k;
-                    X[i] = (float)((l.Ox + (x * l.R.X + y * l.R.Y + floor * l.R.Z) * l.S) / q);
-                    Y[i] = (float)((l.Oy - (x * l.U.X + y * l.U.Y + floor * l.U.Z) * l.S) / q);
-                }
-            });
-            float[] none = new float[w * h];
-            for (int i = 0; i < none.Length; i++) none[i] = float.PositiveInfinity;
-            for (int i = 0; i < nt; i++)
-            {
-                int a = tri[i * 3], b = tri[i * 3 + 1], c = tri[i * 3 + 2];
-                Fill(w, 0, h, none, s, null, X[a], Y[a], 0, 1, X[b], Y[b], 0, 1, X[c], Y[c], 0, 1, 0);
-            }
-            int r = Math.Max(2, Math.Min(w, h) / 45);
-            float[] tight = Blur(Blur(s, w, h, Math.Max(1, r / 3)), w, h, Math.Max(1, r / 3)), soft = Blur(Blur(Blur(s, w, h, r), w, h, r), w, h, r);
-            for (int i = 0; i < s.Length; i++) s[i] = 0.13f * tight[i] + 0.21f * soft[i];
-            float[] full = new float[W * H];
-            Parallel.For(0, H, delegate(int y)
-            {
-                double v = Math.Max(0, Math.Min(h - 1.001, (y + 0.5) / q - 0.5));
-                int y0 = (int)v, y1 = Math.Min(h - 1, y0 + 1);
-                float fy = (float)(v - y0);
-                for (int x = 0; x < W; x++)
-                {
-                    double u = Math.Max(0, Math.Min(w - 1.001, (x + 0.5) / q - 0.5));
-                    int x0 = (int)u, x1 = Math.Min(w - 1, x0 + 1);
-                    float fx = (float)(u - x0);
-                    full[y * W + x] = (s[y0 * w + x0] * (1 - fx) + s[y0 * w + x1] * fx) * (1 - fy) + (s[y1 * w + x0] * (1 - fx) + s[y1 * w + x1] * fx) * fy;
-                }
-            });
-            return full;
-        }
-
-        static float[] Blur(float[] s, int w, int h, int r)
-        {
-            float[] t = new float[s.Length], o = new float[s.Length];
-            float inv = 1f / (2 * r + 1);
-            for (int y = 0; y < h; y++)
-            {
-                float sum = 0;
-                for (int x = -r; x <= r; x++) sum += x >= 0 && x < w ? s[y * w + x] : 0;
                 for (int x = 0; x < w; x++)
                 {
-                    t[y * w + x] = sum * inv;
-                    int add = x + r + 1, cut = x - r;
-                    if (add < w) sum += s[y * w + add];
-                    if (cut >= 0) sum -= s[y * w + cut];
+                    int i = y * w + x;
+                    float d0 = z[i];
+                    if (float.IsPositiveInfinity(d0)) continue;
+                    float sum = 0;
+                    int n = 0;
+                    for (int v = Math.Max(0, y - 2); v < Math.Min(h, y + 2); v++)
+                        for (int u = Math.Max(0, x - 2); u < Math.Min(w, x + 2); u++)
+                        {
+                            float d = z[v * w + u] - d0;
+                            if (d > step || d < -step) continue;
+                            sum += raw[v * w + u];
+                            n++;
+                        }
+                    float o = sum / n;
+                    dim[i] = 0.62f * o / (0.35f + o);
                 }
-            }
-            for (int x = 0; x < w; x++)
+            });
+            return dim;
+        }
+
+        const int Cells = 200;
+        const double Lean = 0.44, Soft = 0.14;
+        readonly object ground = new object();
+        float[][] slabs;
+        float[] sky, cast;
+        double half, cell, slab, castYaw = double.NaN;
+
+        void Ground()
+        {
+            Vec3 size = Box.Size;
+            double floor = Box.Min.Z - center.Z, h = Math.Max(1e-6, size.Z), foot = Math.Max(size.X, size.Y);
+            double open = Math.Min(1.3, 0.9 * Math.Max(foot, 0.3 * h) / h);
+            half = Math.Sqrt(size.X * size.X + size.Y * size.Y) / 2 + Math.Max(open, Lean + Soft) * h + foot * 0.04;
+            cell = 2 * half / Cells;
+            int layers = Math.Max(4, Math.Min(56, (int)Math.Ceiling(h * Lean / cell / 1.4)));
+            slab = h / layers;
+            const double off = 0.4137;
+            int[] count = new int[Cells * Cells + 1];
+            int[] at = null;
+            float[] hits = null;
+            for (int pass = 0; pass < 2; pass++)
             {
-                float sum = 0;
-                for (int y = -r; y <= r; y++) sum += y >= 0 && y < h ? t[y * w + x] : 0;
-                for (int y = 0; y < h; y++)
+                for (int i = 0; i < nt; i++)
                 {
-                    o[y * w + x] = sum * inv;
-                    int add = y + r + 1, cut = y - r;
-                    if (add < h) sum += t[add * w + x];
-                    if (cut >= 0) sum -= t[cut * w + x];
+                    int a = tri[i * 3], b = tri[i * 3 + 1], c = tri[i * 3 + 2];
+                    double x0 = (px[a] + half) / cell - off, y0 = (py[a] + half) / cell - off, x1 = (px[b] + half) / cell - off, y1 = (py[b] + half) / cell - off, x2 = (px[c] + half) / cell - off, y2 = (py[c] + half) / cell - off;
+                    double area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+                    if (area < 1e-12 && area > -1e-12) continue;
+                    int minX = Math.Max(0, (int)Math.Ceiling(Math.Min(x0, Math.Min(x1, x2)))), maxX = Math.Min(Cells - 1, (int)Math.Floor(Math.Max(x0, Math.Max(x1, x2))));
+                    int minY = Math.Max(0, (int)Math.Ceiling(Math.Min(y0, Math.Min(y1, y2)))), maxY = Math.Min(Cells - 1, (int)Math.Floor(Math.Max(y0, Math.Max(y1, y2))));
+                    for (int y = minY; y <= maxY; y++)
+                        for (int x = minX; x <= maxX; x++)
+                        {
+                            double wa = ((x1 - x) * (y2 - y) - (x2 - x) * (y1 - y)) / area, wb = ((x2 - x) * (y0 - y) - (x0 - x) * (y2 - y)) / area, wc = 1 - wa - wb;
+                            if (wa < 0 || wb < 0 || wc < 0) continue;
+                            int at1 = y * Cells + x;
+                            if (pass == 0) { count[at1 + 1]++; continue; }
+                            float z = (float)Math.Max(1e-4 * h, wa * pz[a] + wb * pz[b] + wc * pz[c] - floor);
+                            hits[count[at1] + at[at1]++] = area > 0 ? -z : z;
+                        }
+                }
+                if (pass == 1) break;
+                for (int i = 0; i < Cells * Cells; i++) count[i + 1] += count[i];
+                hits = new float[count[Cells * Cells]];
+                at = new int[Cells * Cells];
+            }
+            float[][] all = new float[layers][];
+            for (int k = 0; k < layers; k++) all[k] = new float[Cells * Cells];
+            for (int i = 0; i < Cells * Cells; i++)
+            {
+                int n = count[i + 1] - count[i];
+                if (n == 0) continue;
+                float[] zs = new float[n];
+                Array.Copy(hits, count[i], zs, 0, n);
+                Array.Sort(zs, delegate(float p, float q) { return Math.Abs(p).CompareTo(Math.Abs(q)); });
+                int inside = 0;
+                foreach (float z in zs) inside += z > 0 ? 1 : -1;
+                bool sound = inside == 0;
+                double low = 0;
+                inside = 0;
+                foreach (float z in zs)
+                {
+                    int was = inside;
+                    inside += z > 0 ? 1 : -1;
+                    if (was == 0) low = Math.Abs(z);
+                    else if (inside == 0 && sound) Mark(all, i, low, Math.Abs(z));
+                }
+                if (!sound) Mark(all, i, Math.Abs(zs[0]), Math.Abs(zs[n - 1]));
+            }
+            Parallel.For(0, layers, delegate(int k) { all[k] = Blur(all[k], Cells, Math.Max(0.7, Soft * (k + 0.5) * slab / cell)); });
+            slabs = all;
+            const int Rays = 48;
+            float[][] seen = new float[Rays][];
+            double most = open * open / (1 + open * open);
+            Parallel.For(0, Rays, delegate(int r)
+            {
+                double u = (r + 0.5) / Rays * most, lean = Math.Sqrt(u / (1 - u)), a = r * 2.39996323;
+                seen[r] = Cast(lean * Math.Cos(a), lean * Math.Sin(a), 0);
+            });
+            float[] sum = new float[Cells * Cells];
+            foreach (float[] one in seen) for (int i = 0; i < sum.Length; i++) sum[i] += one[i];
+            for (int i = 0; i < sum.Length; i++) sum[i] *= (float)(most / Rays);
+            sky = Blur(sum, Cells, 1.6);
+        }
+
+        void Mark(float[][] all, int i, double low, double high)
+        {
+            int a = Math.Max(0, Math.Min(all.Length - 1, (int)(low / slab + 1e-3))), b = Math.Max(a, Math.Min(all.Length - 1, (int)(high / slab - 1e-3)));
+            for (int k = a; k <= b; k++) all[k][i] = 1;
+        }
+
+        float[] Cast(double sx, double sy, double fade)
+        {
+            float[] o = new float[Cells * Cells];
+            for (int k = 0; k < slabs.Length; k++)
+            {
+                float[] s = slabs[k];
+                double up = (k + 0.5) * slab, dx = -sx * up / cell, dy = -sy * up / cell;
+                int ix = (int)Math.Floor(dx), iy = (int)Math.Floor(dy);
+                float fx = (float)(dx - ix), fy = (float)(dy - iy), much = (float)(1 - fade * (k + 0.5) / slabs.Length);
+                float w00 = (1 - fx) * (1 - fy) * much, w10 = fx * (1 - fy) * much, w01 = (1 - fx) * fy * much, w11 = fx * fy * much;
+                int x0 = Math.Max(0, -ix), x1 = Math.Min(Cells - 1, Cells - 2 - ix);
+                for (int y = Math.Max(0, -iy); y <= Math.Min(Cells - 1, Cells - 2 - iy); y++)
+                {
+                    int to = y * Cells, a = (y + iy) * Cells + ix, b = a + Cells;
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float v = s[a + x] * w00 + s[a + x + 1] * w10 + s[b + x] * w01 + s[b + x + 1] * w11;
+                        if (v > o[to + x]) o[to + x] = v;
+                    }
                 }
             }
             return o;
         }
 
-        static Bitmap Compose(int W, int H, int pw, int ph, int ss, float[] z, float[] lit, int[] col, float[] shadow, Color tone, Color back)
+        static float[] Blur(float[] s, int n, double r)
+        {
+            for (int k = 0; k < 4; k++) s = Smear(s, n, r / 1.4);
+            return s;
+        }
+
+        static float[] Smear(float[] s, int n, double r)
+        {
+            float[] o = new float[s.Length];
+            int w = (int)r;
+            float part = (float)(r - w), inv = 1 / (2 * w + 1 + 2 * part);
+            float[] line = new float[n + 2 * w + 3];
+            for (int y = 0; y < n; y++)
+            {
+                Array.Copy(s, y * n, line, w + 1, n);
+                float sum = 0;
+                for (int k = 1; k <= 2 * w + 1; k++) sum += line[k];
+                for (int x = 0; x < n; x++)
+                {
+                    o[x * n + y] = Math.Max(0, (sum + part * (line[x] + line[x + 2 * w + 2])) * inv);
+                    sum += line[x + 2 * w + 2] - line[x + 1];
+                }
+            }
+            return o;
+        }
+
+        sealed class Floor
+        {
+            public float[] Map;
+            public double X, Y, Xx, Xy, Yx, Yy;
+        }
+
+        Floor Shade(Lens l, int pw, int ph, int ss, Color back)
+        {
+            double show = Math.Max(0, Math.Min(1, (-l.F.Z - 0.02) / 0.22));
+            if (show <= 0) return null;
+            show = show * show * (3 - 2 * show);
+            float[] key;
+            lock (ground)
+            {
+                if (slabs == null) Ground();
+                double yaw = Math.Atan2(l.R.Y, l.R.X);
+                if (cast == null || Math.Abs(yaw - castYaw) > 1e-6)
+                {
+                    double a = yaw + 0.72;
+                    cast = Cast(Lean * Math.Cos(a), Lean * Math.Sin(a), 0.4);
+                    castYaw = yaw;
+                }
+                key = cast;
+            }
+            double dark = back == Color.Empty ? 0.5 : 1 - (0.299 * back.R + 0.587 * back.G + 0.114 * back.B) / 255;
+            float k = (float)(show * (0.26 + 0.30 * dark)), m = (float)(show * (0.42 + 0.40 * dark));
+            float[] map = new float[Cells * Cells];
+            for (int y = 0; y < Cells; y++)
+                for (int x = 0; x < Cells; x++)
+                {
+                    int i = y * Cells + x, rim = Math.Min(Math.Min(x, y), Math.Min(Cells - 1 - x, Cells - 1 - y));
+                    float v = 1 - (1 - k * key[i]) * (1 - m * sky[i]);
+                    map[i] = rim < 14 ? v * rim / 14f : v;
+                }
+            double s = l.S / ss, ox = l.Ox / ss, oy = l.Oy / ss, floor = Box.Min.Z - center.Z;
+            double t0 = floor / l.F.Z, tu = -l.U.Z / l.F.Z;
+            double ux = l.U.X + tu * l.F.X, uy = l.U.Y + tu * l.F.Y;
+            Floor f = new Floor { Map = map };
+            f.Xx = l.R.X / s / cell;
+            f.Yx = l.R.Y / s / cell;
+            f.Xy = -ux / s / cell;
+            f.Yy = -uy / s / cell;
+            double shift = half / cell - 0.4137;
+            f.X = (t0 * l.F.X + (0.5 - ox) / s * l.R.X + (oy - 0.5) / s * ux) / cell + shift;
+            f.Y = (t0 * l.F.Y + (0.5 - ox) / s * l.R.Y + (oy - 0.5) / s * uy) / cell + shift;
+            return f;
+        }
+
+        static Bitmap Compose(int W, int pw, int ph, int ss, float[] z, float[] lit, float[] dim, int[] col, Floor floor, Color tone, Color back)
         {
             bool solid = back != Color.Empty;
             const int Steps = 1024;
@@ -438,20 +592,20 @@ namespace MinGent.Workspace
                 int[] row = new int[pw];
                 for (int x = 0; x < pw; x++)
                 {
-                    float r = 0, g = 0, b = 0, a = 0;
+                    float r = 0, g = 0, b = 0, a = 0, keep = 1 - dim[y * pw + x], sh = -1;
                     for (int dy = 0; dy < ss; dy++)
                         for (int dx = 0; dx < ss; dx++)
                         {
                             int i = (y * ss + dy) * W + x * ss + dx;
                             if (float.IsPositiveInfinity(z[i]))
                             {
-                                float sh = shadow == null ? 0 : shadow[i];
+                                if (sh < 0) sh = floor == null ? 0 : Under(floor, x, y);
                                 a += sh;
                                 if (solid) { r += br * (1 - sh); g += bg * (1 - sh); b += bb * (1 - sh); }
                                 continue;
                             }
                             a += 1;
-                            float k = lit[i];
+                            float k = lit[i] * keep;
                             if (map != null)
                             {
                                 int m = (int)(k / (float)ModelShot.Top * Steps);
@@ -472,14 +626,26 @@ namespace MinGent.Workspace
                                 r += Math.Min(255, ((c >> 16) & 255) * k + up); g += Math.Min(255, ((c >> 8) & 255) * k + up); b += Math.Min(255, (c & 255) * k + up);
                             }
                         }
-                    if (solid) { row[x] = unchecked((int)0xFF000000) | (ModelShot.Part(r / n) << 16) | (ModelShot.Part(g / n) << 8) | ModelShot.Part(b / n); continue; }
+                    float even = sh > 0 ? Even[(y & 3) * 4 + (x & 3)] : 0;
+                    if (solid) { r += even * n; g += even * n; b += even * n; row[x] = unchecked((int)0xFF000000) | (ModelShot.Part(r / n) << 16) | (ModelShot.Part(g / n) << 8) | ModelShot.Part(b / n); continue; }
                     if (a <= 0) continue;
-                    row[x] = (ModelShot.Part(a / n * 255) << 24) | (ModelShot.Part(r / a) << 16) | (ModelShot.Part(g / a) << 8) | ModelShot.Part(b / a);
+                    row[x] = (ModelShot.Part(a / n * 255 + even) << 24) | (ModelShot.Part(r / a) << 16) | (ModelShot.Part(g / a) << 8) | ModelShot.Part(b / a);
                 }
                 Marshal.Copy(row, 0, new IntPtr(scan.ToInt64() + (long)y * stride), pw);
             });
             bmp.UnlockBits(bd);
             return bmp;
+        }
+
+        static readonly float[] Even = { -0.47f, 0.03f, -0.34f, 0.16f, 0.28f, -0.22f, 0.41f, -0.09f, -0.28f, 0.22f, -0.41f, 0.09f, 0.47f, -0.03f, 0.34f, -0.16f };
+
+        static float Under(Floor f, int x, int y)
+        {
+            double u = f.X + x * f.Xx + y * f.Xy, v = f.Y + x * f.Yx + y * f.Yy;
+            if (u < 0 || v < 0 || u >= Cells - 1 || v >= Cells - 1) return 0;
+            int ix = (int)u, iy = (int)v, i = iy * Cells + ix;
+            float fx = (float)(u - ix), fy = (float)(v - iy);
+            return (f.Map[i] * (1 - fx) + f.Map[i + 1] * fx) * (1 - fy) + (f.Map[i + Cells] * (1 - fx) + f.Map[i + Cells + 1] * fx) * fy;
         }
     }
 }

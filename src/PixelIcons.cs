@@ -319,6 +319,24 @@ namespace MinGent
                 "................",
                 "................"
             };
+            Art["bars"] = new string[] {
+                "................",
+                "................",
+                ".......gg.......",
+                ".......gg.......",
+                "....ww.gg.......",
+                "....ww.gg.ww....",
+                "....ww.gg.ww....",
+                ".ww.ww.gg.ww.gg.",
+                ".ww.ww.gg.ww.gg.",
+                "....ww.gg.ww....",
+                "....ww.gg.ww....",
+                "....ww.gg.......",
+                ".......gg.......",
+                ".......gg.......",
+                "................",
+                "................"
+            };
             Art["terminal"] = new string[] {
                 "................",
                 "................",
@@ -566,6 +584,7 @@ namespace MinGent
             Names["terminal"] = "terminal";
             Names["trash"] = "trash";
             Names["wave"] = "wave";
+            Names["bars"] = "bars";
         }
 
         public static bool Has(string name) { return name != null && Names.ContainsKey(name); }

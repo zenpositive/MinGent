@@ -14,10 +14,13 @@ namespace MinGent
     {
         public string Path, Name = "", Shot;
         public long Size = -1;
+        public double Seconds;
         public bool Busy;
+        public Rectangle At;
         Attachment tile;
 
         public bool Model { get { return OutFiles.IsModel(Path); } }
+        public bool Video { get { return VideoShots.IsVideo(Path); } }
 
         public Attachment Tile
         {
@@ -35,6 +38,7 @@ namespace MinGent
             {
                 Dictionary<string, object> o = Json.O("p", Program.ToStored(f.Path) ?? f.Path, "n", f.Name, "s", (double)f.Size);
                 if (f.Shot != null) o["x"] = System.IO.Path.GetFileName(f.Shot);
+                if (f.Seconds > 0) o["d"] = f.Seconds;
                 l.Add(o);
             }
             return l;
@@ -50,7 +54,7 @@ namespace MinGent
                 Dictionary<string, object> o = x as Dictionary<string, object>;
                 string p = Program.FromStored(Json.Str(o, "p"));
                 if (o == null || string.IsNullOrEmpty(p)) continue;
-                OutFile f = new OutFile { Path = p, Name = Json.Str(o, "n") ?? System.IO.Path.GetFileName(p), Size = (long)Json.Num(o, "s") };
+                OutFile f = new OutFile { Path = p, Name = Json.Str(o, "n") ?? System.IO.Path.GetFileName(p), Size = (long)Json.Num(o, "s"), Seconds = Json.Num(o, "d") };
                 f.Shot = OutFiles.Kept(pictures, Json.Str(o, "x"));
                 r.Add(f);
             }

@@ -588,7 +588,7 @@ namespace MinGent
             partialGapMs = cloud ? 1500 : 250;
         }
 
-        public double Level { get { return level; } }
+        public double Level { get { return Strict && speechFrames < 4 ? 0 : level; } }
         public bool Stopping { get { return stopping; } }
         public volatile bool Waiting;
         public bool WantEchoFree;
@@ -992,11 +992,11 @@ namespace MinGent
             err = null;
             string m, cm, ck;
             lock (gate) { m = mode; cm = cloudModel; ck = cloudKey; }
-            if (m == "off") { err = "Dictation is off. Switch it on in Settings > Models."; return null; }
+            if (m == "off") { err = "Dictation is off. Switch it on in Settings > Voice."; return null; }
             DictationSession s;
             if (m == "cloud")
             {
-                if (Net.Offline) { err = "Offline mode is on (Settings > Privacy), so dictation through OpenRouter is off. Choose On this PC in Settings > Models to dictate offline."; return null; }
+                if (Net.Offline) { err = "Offline mode is on (Settings > Privacy), so dictation through OpenRouter is off. Choose On this PC in Settings > Voice to dictate offline."; return null; }
                 string key = Secret.Unprotect(ck);
                 if (string.IsNullOrEmpty(key)) { err = "Dictation through OpenRouter needs your OpenRouter key. Add it in Settings > Models."; return null; }
                 string model = cm;
@@ -1015,14 +1015,14 @@ namespace MinGent
                 if (preparing && progress >= 0) { err = "The speech model is still downloading (" + (int)Math.Round(progress * 100) + "%). Dictation works as soon as it's done."; return null; }
                 if (!preparing && !SpeechEngine.Instance.Ready)
                 {
-                    if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Models."; return null; }
+                    if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Voice."; return null; }
                     Revive();
                 }
                 s = new DictationSession(SpeechEngine.Instance.Transcribe, delegate
                 {
                     if (SpeechEngine.Instance.Ready) return null;
                     if (preparing) return "";
-                    return problem ?? "The speech engine is not running. Check Settings > Models.";
+                    return problem ?? "The speech engine is not running. Check Settings > Voice.";
                 }, false);
             }
             return s;

@@ -69,7 +69,7 @@ namespace MinGent
         public string GeminiBrowser = "";
         public string Dictation = "off", DictationModel = "", DictationCloud = "";
         public bool ReadAloud;
-        public string Speech = "", SpeechVoice = "";
+        public string Speech = "", SpeechVoice = "", SpeechLocal = "", SpeechCloud = "", SpeechVoices = "";
         public string RouterRecent = "";
 
         public List<string> RecentRefs() { return new List<string>(RouterRecent.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)); }
@@ -211,6 +211,9 @@ namespace MinGent
                         case "readAloud": s.ReadAloud = v == "1"; break;
                         case "speech": s.Speech = v; break;
                         case "speechVoice": s.SpeechVoice = v; break;
+                        case "speechLocal": s.SpeechLocal = v; break;
+                        case "speechCloud": s.SpeechCloud = v; break;
+                        case "speechVoices": s.SpeechVoices = v; break;
                         case "routerRecent": s.RouterRecent = v; break;
                         case "customUrl": s.CustomUrl = v; break;
                         case "customModel": s.CustomModel = v; break;
@@ -334,6 +337,9 @@ namespace MinGent
                 if (ReadAloud) w("readAloud", "1");
                 if (Speech.Length > 0) w("speech", Speech);
                 if (SpeechVoice.Length > 0) w("speechVoice", SpeechVoice);
+                if (SpeechLocal.Length > 0) w("speechLocal", SpeechLocal);
+                if (SpeechCloud.Length > 0) w("speechCloud", SpeechCloud);
+                if (SpeechVoices.Length > 0) w("speechVoices", SpeechVoices);
                 if (RouterRecent.Length > 0) w("routerRecent", RouterRecent);
                 w("customUrl", CustomUrl);
                 w("customModel", CustomModel);

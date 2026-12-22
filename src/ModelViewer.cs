@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Threading;
 using System.Windows.Forms;
 using MinGent.Workspace;
@@ -22,7 +23,10 @@ namespace MinGent
         ModelScene scene;
         string problem, size = "";
         ModelView view = ModelView.Start;
-        Bitmap shown, next;
+        Bitmap shown, next, before;
+        bool nextBlends;
+        DateTime blendFrom;
+        readonly System.Windows.Forms.Timer fade = new System.Windows.Forms.Timer();
         int want = 1, hover = -1;
         bool closed, moved;
         Point last;
@@ -45,6 +49,8 @@ namespace MinGent
             KeyPreview = true;
             MinimumSize = new Size(UI.S(360), UI.S(300));
             tip.Th = th;
+            fade.Interval = 15;
+            fade.Tick += delegate { Invalidate(); };
         }
 
         public static void Show(Form owner, Theme th, string path, string name, Action folder, Action save, Action other)
@@ -82,6 +88,8 @@ namespace MinGent
             {
                 lock (gate) { closed = true; Monitor.PulseAll(gate); if (next != null) { next.Dispose(); next = null; } }
                 if (shown != null) { shown.Dispose(); shown = null; }
+                Forget();
+                fade.Dispose();
                 tip.Dispose();
             }
             base.Dispose(disposing);
@@ -102,52 +110,88 @@ namespace MinGent
                 }
             }
             catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; }
-            if (scene == null) { Post(null); return; }
+            if (scene == null) { Post(null, false); return; }
             Color tone = ModelShot.Tone(th.Accent);
-            int seen = 0;
-            bool refined = false, first = true;
-            double cost = 0;
+            int seen = 0, level = Smooth, late = 0;
+            bool still = false, warm = false, drawn = false;
+            double plain = 0;
             while (true)
             {
                 ModelView v;
                 Size area;
-                bool fine;
+                bool rest;
                 lock (gate)
                 {
-                    while (!closed && want == seen && refined) Monitor.Wait(gate);
+                    while (!closed && want == seen && still) Monitor.Wait(gate);
                     if (!closed && want == seen) Monitor.Wait(gate, 170);
                     if (closed) return;
-                    fine = first || want == seen;
-                    refined = fine;
-                    first = false;
+                    rest = !drawn || want == seen;
+                    if (!rest && still) { late = 0; level = plain * 3 <= 34 ? Smooth : plain <= 45 ? Plain : Half; }
+                    still = rest;
                     seen = want;
                     v = view;
                     area = canvas;
                 }
-                if (area.Width < 8 || area.Height < 8) { refined = true; continue; }
-                int shrink = !fine && cost > 45 ? 2 : 1;
+                if (area.Width < 8 || area.Height < 8) { still = true; continue; }
+                int most = (long)area.Width * area.Height < 3000000 ? Smooth : Plain, was = level, now = Math.Min(most, rest ? Smooth : level);
+                if (rest && drawn && was >= most) continue;
+                int shrink = now == Half ? 2 : 1;
                 v.X /= shrink;
                 v.Y /= shrink;
                 DateTime t = DateTime.UtcNow;
                 Bitmap b = null;
-                try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, fine, tone, th.Back); }
-                catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; Post(null); return; }
-                if (!fine) cost = cost * 0.6 + (DateTime.UtcNow - t).TotalMilliseconds * shrink * shrink * 0.4;
-                Post(b);
+                try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, now == Smooth, tone, th.Back); }
+                catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; Post(null, false); return; }
+                double ms = (DateTime.UtcNow - t).TotalMilliseconds, one = now == Smooth ? ms / 3 : now == Half ? ms * 3.2 : ms;
+                plain = plain == 0 || rest ? one : plain * 0.7 + one * 0.3;
+                if (!rest && level > Half && ms > 65 && ++late >= 3) { level--; late = 0; }
+                Post(b, rest && was < now);
+                drawn = true;
+                if (warm) continue;
+                warm = true;
+                t = DateTime.UtcNow;
+                scene.Live(v, area.Width, area.Height, now == Smooth, tone, th.Back).Dispose();
+                plain = (DateTime.UtcNow - t).TotalMilliseconds / (now == Smooth ? 3 : 1);
             }
         }
 
+        const int Half = 0, Plain = 1, Smooth = 2;
+
         Size canvas;
 
-        void Post(Bitmap b)
+        void Post(Bitmap b, bool blend)
         {
             lock (gate)
             {
                 if (closed) { if (b != null) b.Dispose(); return; }
                 if (next != null) next.Dispose();
                 next = b;
+                nextBlends = blend;
             }
-            try { BeginInvoke(new Action(Invalidate)); } catch (Exception) { }
+            try { BeginInvoke(new Action(delegate { Invalidate(); Update(); })); } catch (Exception) { }
+        }
+
+        void Forget() { if (before != null) { before.Dispose(); before = null; } fade.Stop(); }
+
+        void DrawFrame(Graphics g, Bitmap b, float much)
+        {
+            Rectangle to = ClientRectangle;
+            if (much >= 1 && b.Size == to.Size) { g.DrawImageUnscaled(b, 0, 0); return; }
+            if (Math.Abs(b.Width * 2 - to.Width) > 1 || Math.Abs(b.Height * 2 - to.Height) > 1)
+            {
+                double k = Math.Min(to.Width / (double)b.Width, to.Height / (double)b.Height);
+                int w = (int)Math.Round(b.Width * k), h = (int)Math.Round(b.Height * k);
+                to = new Rectangle((to.Width - w) / 2, (to.Height - h) / 2, w, h);
+            }
+            g.InterpolationMode = InterpolationMode.Bilinear;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (ImageAttributes a = new ImageAttributes())
+            {
+                a.SetWrapMode(WrapMode.TileFlipXY);
+                if (much < 1) { ColorMatrix m = new ColorMatrix(); m.Matrix33 = much; a.SetColorMatrix(m); }
+                g.DrawImage(b, to, 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, a);
+            }
+            g.PixelOffsetMode = PixelOffsetMode.Default;
         }
 
         void Ask()
@@ -184,23 +228,19 @@ namespace MinGent
             {
                 if (next != null)
                 {
-                    if (shown != null) shown.Dispose();
+                    Forget();
+                    if (nextBlends && shown != null) { before = shown; blendFrom = DateTime.UtcNow; fade.Start(); }
+                    else if (shown != null) shown.Dispose();
                     shown = next;
                     next = null;
                 }
             }
             if (shown == null || shown.Size != ClientSize) g.Clear(th.Back);
-            if (shown != null)
+            if (shown != null) DrawFrame(g, shown, 1);
+            if (before != null)
             {
-                if (shown.Size == ClientSize) g.DrawImageUnscaled(shown, 0, 0);
-                else
-                {
-                    g.InterpolationMode = InterpolationMode.Bilinear;
-                    double k = Math.Min(ClientSize.Width / (double)shown.Width, ClientSize.Height / (double)shown.Height);
-                    if (Math.Abs(k - Math.Round(k)) < 0.02) k = Math.Max(1, Math.Round(k));
-                    int w = (int)(shown.Width * k), h = (int)(shown.Height * k);
-                    g.DrawImage(shown, new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h));
-                }
+                double gone = (DateTime.UtcNow - blendFrom).TotalMilliseconds / 150;
+                if (gone >= 1) Forget(); else DrawFrame(g, before, (float)(1 - gone));
             }
             const TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
             if (shown == null || problem != null) TextRenderer.DrawText(g, problem ?? "Opening the model", Font, new Rectangle(UI.S(30), 0, Math.Max(1, ClientSize.Width - UI.S(60)), ClientSize.Height), th.ChromeDim, middle);

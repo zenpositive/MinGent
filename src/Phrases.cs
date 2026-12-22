@@ -98,39 +98,77 @@ namespace MinGent
             return -1;
         }
 
-        static readonly Dictionary<string, HashSet<string>> Common = Sets(
-            "en the and is are was to of in that it for you with this have not be on can your from what will how there but or my me do",
-            "fi ja on ei ett\u00E4 se en oli olen t\u00E4m\u00E4 mutta niin kun my\u00F6s sek\u00E4 tai jos nyt voi ovat kuin mit\u00E4 vain hyvin sin\u00E4 min\u00E4 voit mik\u00E4 t\u00E4ss\u00E4 siit\u00E4 kyll\u00E4 noin olet t\u00E4t\u00E4 kaikki ole joka jotka sen",
-            "sv och att det som en \u00E4r inte f\u00F6r p\u00E5 med den av till har jag du kan ett om men s\u00E5 eller vad nu ocks\u00E5 fr\u00E5n var",
-            "nb og er ikke det som en til p\u00E5 med av har jeg du kan et om men s\u00E5 eller hva n\u00E5 ogs\u00E5 fra var for \u00E5 deg vil etter",
-            "da og er ikke det som en til p\u00E5 med af har jeg du kan et om men s\u00E5 eller hvad nu ogs\u00E5 fra var for at dig vil efter kun",
-            "de und die der das ist nicht ein eine zu mit auf f\u00FCr ich du sie den von es auch im dem sich wie oder aber kann wird sind hier",
-            "nl en het een van is niet dat de op te met voor ik je zijn er aan ook maar kan als wat dit of naar bij wordt nog",
-            "fr et le la les des est une un pas que pour dans qui avec sur vous je ce il elle sont plus au du ou mais cette votre peut",
-            "es y el la los las que es un una no por para con se del en su est\u00E1 como m\u00E1s pero lo al esto puedes hay son este tu",
-            "pt e o a os as que \u00E9 um uma n\u00E3o por para com se do da em seu est\u00E1 como mais mas ao isso voc\u00EA h\u00E1 s\u00E3o este no na",
-            "it e il la i le che \u00E8 un una non per con si del di in sono come pi\u00F9 ma lo al questo puoi hai gli della anche nel",
-            "pl i w nie na jest si\u0119 z do to \u017Ce jak ale o co tak ju\u017C dla czy po mo\u017Cna mo\u017Cesz tego jest lub od tylko",
-            "cs a je v ne na se \u017Ee to s z do jak ale o co tak u\u017E pro nebo po m\u016F\u017Eete tak\u00E9 jsou byl kter\u00E9 od jen",
-            "tr ve bir bu i\u00E7in de da ile ne \u00E7ok daha gibi ama var olarak o en kadar veya her sonra senin de\u011Fil",
-            "ru \u0438 \u0432 \u043D\u0435 \u043D\u0430 \u0447\u0442\u043E \u044D\u0442\u043E \u0441 \u043A\u0430\u043A \u0434\u043B\u044F \u043F\u043E \u0438\u0437 \u043D\u043E \u0438\u043B\u0438 \u043A \u0432\u044B \u043E\u0442 \u043C\u043E\u0436\u043D\u043E \u0435\u0441\u0442\u044C \u0442\u0430\u043A",
-            "uk \u0456 \u0432 \u043D\u0435 \u043D\u0430 \u0449\u043E \u0446\u0435 \u0437 \u044F\u043A \u0434\u043B\u044F \u043F\u043E \u0456\u0437 \u0430\u043B\u0435 \u0430\u0431\u043E \u0434\u043E \u0432\u0438 \u0432\u0456\u0434 \u043C\u043E\u0436\u043D\u0430 \u0454 \u0442\u0430 \u0439 \u0442\u0430\u043A");
+        static readonly string[] Common =
+        {
+            "en the of and a to in for is i on that it be are with as at from you your this an by i'll i've will was or have has if not can but after which our they some all he out we there me had how my other may one their any before do been its his more these were order both such about them into him also up what when now just so no here it's don't let than then only where who made saved done want file folder should could would time using",
+            "fi ja on ett\u00E4 ei ovat my\u00F6s tai oli sek\u00E4 ole voi se joka kun ollut niin t\u00E4m\u00E4 sit\u00E4 noin sen mukaan kaikki h\u00E4n kuin varten koko mutta jotka jossa hyvin siten kuitenkin siihen en olen jos vain sin\u00E4 min\u00E4 mik\u00E4 t\u00E4ss\u00E4 kyll\u00E4 t\u00E4t\u00E4 eli nyt niiden vaan niit\u00E4 eri jo eiv\u00E4t miten t\u00E4m\u00E4n voidaan j\u00E4lkeen viel\u00E4 siit\u00E4 eik\u00E4 yli mit\u00E4 he voit uudet samoin sill\u00E4 saa olet esimerkiksi h\u00E4nen n\u00E4m\u00E4 tein tallensin valmis tiedosto tiedoston kansio kansioon ota k\u00E4yt\u00E4 sinun minun kuva kuvan",
+            "sv och att en i f\u00F6r av p\u00E5 som \u00E4r med det har om ett den de fr\u00E5n kan inte vi s\u00E5 man du han var eller sig n\u00E4r olika finns detta m\u00E5nga ska f\u00E5 d\u00E4r efter jag ut vara vad mellan mot \u00E4ven nu del men andra h\u00E4r mycket mer ocks\u00E5 hela hur kommer under oss denna f\u00E5r ny nya g\u00F6r bli dig ger alla skulle v\u00E5r g\u00E5r hade \u00F6ver stora filen mappen klar klart sparade vill till",
+            "nb og er i for det av til som p\u00E5 med en har \u00E5 at et om den ikke de skal kan fra vi dette eller etter jeg men var du vil ogs\u00E5 andre ved s\u00E5 ble han ut seg n\u00E5r blir mot denne opp f\u00E5 bli n\u00E5 mer m\u00E5 alle v\u00E6re hadde b\u00E5de kunne v\u00E6rt hva se to bare v\u00E5r noen ha sine nye deg f\u00E5r del hele disse man mange litt oss filen mappen ferdig lagret gj\u00F8r hvordan",
+            "da og at i er det en til af p\u00E5 for der med de den har som et ikke om kan du var fra v\u00E6re vi jeg skal s\u00E5 eller han hvor men man ved blev her ogs\u00E5 vil meget efter alle kun op sig mange havde dette n\u00E5r f\u00E5 kunne selv derfor bliver end hvis vores hvad over mere nye dem godt noget ud nogle to andre os f\u00E5r dog dig mod se din have denne samme nu filen mappen f\u00E6rdig gemt g\u00F8r hvordan",
+            "de die der und in das den mit von sie ist auf zu f\u00FCr ein sich eine im es auch dem des an nicht ich als wir sind werden aus einer wird nach bei einen hat er oder kann noch man du nur war zum uns am wie um aber wenn dann k\u00F6nnen vor dass mehr diese durch einem haben wurde so ihre hier da alle \u00FCber etwas bis sehr ihr gibt zwei habe zur sein keine mal doch wieder immer mir dir mich dich datei ordner gespeichert fertig klar jetzt",
+            "nl de van het in een en is op door voor zijn met te uit die deze dat als aan bij was er ook hij niet om dit worden wordt of maar dan ik je wat tot heeft kan zich meer werden nog ze onder zou twee al eerste na weer echter geen wel andere had waren aantal toen komt hebben tussen gaan haar over alleen alle naar jij jouw mijn hier nu heb bestand map klaar opgeslagen hoe",
+            "fr de la et le a les des en du un une est pour dans que par qui sur il au sont ce plus pas ne se avec ou cette mais nous on je vous peut \u00EAtre ses elle c'est leur aussi votre tout deux d'un ils sa fait entre ces aux faire comme son bien tr\u00E8s ont \u00E9t\u00E9 non ainsi m\u00EAme d'une donc notre sans vers doit n'est dont autre chaque j'ai voici fichier dossier enregistr\u00E9 tu ton moi mon toutes tous si quand ici",
+            "es de la el en a que y los un con las se una por su del o para no como al lo este ha sus esta est\u00E1 m\u00E1s puedes entre tiene sobre muy todo si cuando ya cada qu\u00E9 c\u00F3mo ser hasta todos nos me son puede pero desde donde tu mejor hay sin era te esto dos tambi\u00E9n adem\u00E1s aqu\u00ED as\u00ED s\u00ED eso uno he yo mi archivo carpeta guardado listo ahora hacer quieres vez porque",
+            "pt de a e que o do da com em para os na um \u00E9 por uma no se n\u00E3o as ao dos mais como das foi mas ou est\u00E1 nos tamb\u00E9m aos tem pelo ainda seu este s\u00E3o voc\u00EA ser muito sua h\u00E1 pela todos fazer outros vai ele tudo est\u00E3o bem entre pode num essa isso nas menos numa ter quando j\u00E1 meu minha aqui agora arquivo ficheiro pasta pronto salvei guardei quer eu s\u00F3 at\u00E9 sem",
+            "it di il e la a in che per del un \u00E8 i le con da o non al ha si una sono alla dei anche stato ma pi\u00F9 gli della nel ai due dal delle ad ci sul puoi hai all alle nella hanno su dell essere ed dopo questo se cui sempre ancora sulla tra sia fatto lo come degli cos\u00EC tutti gi\u00E0 dalle ho mi ti tu io qui ora file cartella salvato pronto vuoi questa perch\u00E9 dove",
+            "pl w na z i si\u0119 do nie \u017Ce to jest o od po jak ale tylko za tym przez ju\u017C co dla jednak s\u0105 b\u0119dzie oraz te\u017C ma ich czy kt\u00F3re tego bo jeszcze tak\u017Ce by\u0142 pod tak mo\u017Cna mo\u017Cesz lub ze tej b\u0119d\u0105 ni\u017C dobrze gdy ten jego kt\u00F3rych by\u0107 przy mo\u017Ce go temu kt\u00F3ry kiedy by je wi\u0119cej zosta\u0142 by\u0142o potem maj\u0105 mia\u0142 je\u015Bli trzeba teraz mam masz plik pliku folder folderze zapisane gotowe tutaj chcesz tw\u00F3j",
+            "cs a v se na je s o do \u017Ee z pro to ve jsou jsem si nebo jako po byl od ale p\u0159i za jak tak kter\u00E9 jen jsme bude tak\u00E9 jeho co kter\u00E1 bylo kdy\u017E pak by zde byla ne m\u016F\u017Eete asi tedy p\u0159ed u\u017E ze velmi t\u00E9to tento b\u00FDt ne\u017E kter\u00FD dal\u0161\u00ED m\u016F\u017Ee v\u00E1m nen\u00ED pokud proto ke v\u0161ak kde bez mezi dat aby byly a\u017E jejich tak\u017Ee ho m\u016F\u017Ee\u0161 m\u00E1\u0161 m\u00E1m tady soubor slo\u017Eka slo\u017Eky hotovo ulo\u017Eeno chce\u0161 ti mi",
+            "tr ve bir bu i\u00E7in ile olarak da de en \u00E7ok olan daha sonra b\u00FCy\u00FCk her gibi olmak yeni veya taraf\u0131ndan kadar ilgili \u00FCzere ne \u00F6nemli \u00F6nce o oldu\u011Fu i\u00E7inde ayr\u0131ca ise ama var senin de\u011Fil son g\u00F6re fakat \u015Fekilde t\u00FCm ilk b\u00FCt\u00FCn ancak birlikte ayn\u0131 farkl\u0131 bulunan yer iki ya bug\u00FCn ki kez bir\u00E7ok zaman \u00FC\u00E7 ben sen bana sana benim burada \u015Fimdi dosya dosyay\u0131 klas\u00F6r klas\u00F6r\u00FCne kaydettim haz\u0131r tamam istersen mi m\u0131 nas\u0131l",
+            "ru \u0438 \u0432 \u043D\u0435 \u043D\u0430 \u0447\u0442\u043E \u0441 \u043F\u043E \u043A\u0430\u043A \u043A \u043D\u043E \u043E\u043D \u044D\u0442\u043E \u0432\u0441\u0435 \u0438\u0437 \u043C\u044B \u0442\u043E \u0435\u0433\u043E \u0431\u044B\u043B\u043E \u0437\u0430 \u0442\u043E\u043B\u044C\u043A\u043E \u0434\u043B\u044F \u0435\u0441\u043B\u0438 \u043C\u0435\u043D\u044F \u0442\u0430\u043A \u043E\u043D\u0438 \u043E\u0442 \u0434\u043E \u0438\u043B\u0438 \u0442\u044B \u0436\u0435 \u0441\u0435\u0431\u044F \u043C\u043D\u0435 \u0432\u044B \u043A\u043E\u0433\u0434\u0430 \u0435\u0435 \u0431\u044B\u043B\u0438 \u0435\u0441\u0442\u044C \u0437\u0434\u0435\u0441\u044C \u0435\u043C\u0443 \u0431\u044B \u0432\u0440\u0435\u043C\u044F \u0442\u043E\u0436\u0435 \u0435\u0449\u0435 \u0442\u0430\u043C \u043D\u0438 \u0432\u043E\u0442 \u043D\u0435\u0442 \u044D\u0442\u043E\u0442 \u043C\u043E\u0436\u043D\u043E \u0434\u0430\u0436\u0435 \u043E\u043D\u0430 \u043D\u0430\u0434\u043E \u043D\u0430\u0441 \u044D\u0442\u0438 \u043C\u043E\u0433 \u0442\u0435\u0431\u0435 \u0441\u0435\u0439\u0447\u0430\u0441 \u0431\u044B\u043B\u0430 \u0438\u0445 \u043D\u0438\u0447\u0435\u0433\u043E \u044D\u0442\u043E\u0433\u043E \u043D\u0430\u043C \u043E\u0434\u0438\u043D \u043D\u0435\u0433\u043E \u043F\u0440\u0438 \u043F\u043E\u0434 \u0441\u0432\u043E\u0435\u0439 \u043F\u043E\u0441\u043B\u0435 \u0432\u0441\u0435\u0433\u043E \u0433\u0434\u0435 \u043E\u0447\u0435\u043D\u044C \u0432\u043E \u0447\u0442\u043E\u0431\u044B \u044F \u0444\u0430\u0439\u043B \u043F\u0430\u043F\u043A\u0443 \u043F\u0430\u043F\u043A\u0435 \u0433\u043E\u0442\u043E\u0432\u043E \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u043B \u0432\u0430\u043C",
+            "uk \u0456 \u043D\u0430 \u0432 \u0437 \u043D\u0435 \u0449\u043E \u0434\u043E \u0442\u0430 \u0437\u0430 \u0434\u043B\u044F \u043F\u0440\u043E \u044F\u043A \u0446\u0435 \u0439 \u0430\u043B\u0435 \u0432\u0456\u0434 \u0454 \u0439\u043E\u0433\u043E \u0457\u0457 \u0432\u0456\u043D \u0442\u043E \u0442\u043E\u043C\u0443 \u0456\u0437 \u0446\u044C\u043E\u0433\u043E \u044F\u043A\u0456 \u0449\u043E\u0431 \u0447\u0438 \u043C\u043E\u0436\u0435 \u0432\u043E\u043D\u0438 \u043F\u043E \u0430\u0431\u043E \u043B\u0438\u0448\u0435 \u043F\u0456\u0441\u043B\u044F \u043A\u043E\u043B\u0438 \u0442\u043E\u0433\u043E \u0447\u0430\u0441 \u043C\u0438 \u0449\u0435 \u0442\u0430\u043A\u043E\u0436 \u0432\u043E\u043D\u0430 \u0432\u0438 \u043C\u043E\u0436\u043D\u0430 \u044F\u043A\u0449\u043E \u0442\u0430\u043A \u0431\u043E \u0457\u0445 \u0431\u0443\u0432 \u0445\u0442\u043E \u0442\u043E\u0431\u0442\u043E \u0434\u0443\u0436\u0435 \u0432\u0441\u0456 \u0431\u0443\u043B\u043E \u044F\u043A\u0438\u0439 \u0432\u0441\u0435 \u043D\u0438\u0445 \u044F\u043A\u0430 \u0441\u0430\u043C\u0435 \u0431\u0435\u0437 \u0437\u0456 \u0431\u0443\u043B\u0438 \u0442\u043E\u0439 \u0456\u043D\u0448\u0456 \u0442\u0456\u043B\u044C\u043A\u0438 \u043C\u0430\u0454 \u0431\u0443\u0442\u0438 \u0441\u0432\u043E\u044E \u0456\u043D\u0448\u0438\u0445 \u043C\u043E\u0436\u0443\u0442\u044C \u0434\u0435 \u043F\u0440\u0438 \u0431\u0456\u043B\u044C\u0448\u0435 \u0441\u0432\u043E\u0457 \u043D\u0430\u0432\u0456\u0442\u044C \u043D\u044C\u043E\u0433\u043E \u0442\u0440\u0435\u0431\u0430 \u044F \u0444\u0430\u0439\u043B \u043F\u0430\u043F\u043A\u0443 \u043F\u0430\u043F\u0446\u0456 \u0433\u043E\u0442\u043E\u0432\u043E \u0437\u0431\u0435\u0440\u0456\u0433 \u0432\u0430\u043C \u0442\u043E\u0431\u0456"
+        };
+
+        static readonly string[] Letters =
+        {
+            "",
+            "\u00E4\u00F6\u00E5",
+            "\u00E5\u00E4\u00F6\u00E9",
+            "\u00E5\u00F8\u00E6\u00E9\u00F2\u00F3\u00F4",
+            "\u00E5\u00F8\u00E6\u00E9",
+            "\u00E4\u00F6\u00FC\u00DF",
+            "\u00E9\u00EB\u00EF\u00F3\u00E8\u00EA\u00F6\u00FC",
+            "\u00E0\u00E2\u00E6\u00E7\u00E9\u00E8\u00EA\u00EB\u00EE\u00EF\u00F4\u0153\u00F9\u00FB\u00FC\u00FF",
+            "\u00E1\u00E9\u00ED\u00F1\u00F3\u00FA\u00FC",
+            "\u00E3\u00E1\u00E2\u00E0\u00E7\u00E9\u00EA\u00ED\u00F5\u00F3\u00F4\u00FA\u00FC",
+            "\u00E0\u00E8\u00E9\u00EC\u00ED\u00EE\u00F2\u00F3\u00F9",
+            "\u0105\u0107\u0119\u0142\u0144\u00F3\u015B\u017A\u017C",
+            "\u00E1\u010D\u010F\u00E9\u011B\u00ED\u0148\u00F3\u0159\u0161\u0165\u00FA\u016F\u00FD\u017E",
+            "\u00E7\u011F\u0131i\u00F6\u015F\u00FC\u00E2\u00EE\u00FB",
+            "\u0430\u0431\u0432\u0433\u0434\u0435\u0451\u0436\u0437\u0438\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044A\u044B\u044C\u044D\u044E\u044F",
+            "\u0430\u0431\u0432\u0433\u0491\u0434\u0435\u0454\u0436\u0437\u0438\u0456\u0457\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044C\u044E\u044F"
+        };
 
         static readonly Regex Skip = new Regex(@"```[\s\S]*?(?:```|$)|`[^`\n]*`|https?://\S+|\]\([^)\n]*\)|[\w.-]*[\\/][\w.\\/-]+", RegexOptions.CultureInvariant);
         static readonly Regex Word = new Regex(@"\p{L}[\p{L}\p{M}']*", RegexOptions.CultureInvariant);
         public const string SourceWords = "sources|references|citations|l\u00E4hteet|k\u00E4llor|kilder|quellen|bronnen|sources consult\u00E9es|r\u00E9f\u00E9rences|fuentes|fontes|fonti|\u017Ar\u00F3d\u0142a|zdroje|kaynaklar|\u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438|\u0434\u0436\u0435\u0440\u0435\u043B\u0430|\u51FA\u5178|\u6765\u6E90|\u4F86\u6E90|\u51FA\u5904|\uCD9C\uCC98|\u03C0\u03B7\u03B3\u03AD\u03C2|sumber|ngu\u1ED3n";
 
-        static Dictionary<string, HashSet<string>> Sets(params string[] rows)
+        static readonly Regex Danish = new Regex(@"\b(?:af|hvad|efter|blev|blive|bliver|nogle|noget|mig|dig|sig|nu|ud|op|meget|uge\w*)\b|tion|hed(?:en|er)?\b|ej(?:e|en|er|et)?\b|ede\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Norwegian = new Regex(@"\b(?:av|hva|etter|ble|bli|blir|noen|noe|meg|deg|seg|n\u00E5|ut|opp|mye|uke\w*)\b|sjon|het(?:en|er)?\b|ei(?:e|en|er|et)?\b|\u00F8y|(?:kk|tt|pp|ll|nn|ss|mm|gg)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Lazy<Dictionary<string, float[]>> Weights = new Lazy<Dictionary<string, float[]>>(Weigh);
+        const double Rare = 0.0006;
+
+        static Dictionary<string, float[]> Weigh()
         {
-            Dictionary<string, HashSet<string>> d = new Dictionary<string, HashSet<string>>();
-            foreach (string r in rows)
+            Dictionary<string, float[]> d = new Dictionary<string, float[]>(2048);
+            for (int l = 0; l < Common.Length; l++)
             {
-                string[] w = r.Split(' ');
-                HashSet<string> s = new HashSet<string>();
-                for (int i = 1; i < w.Length; i++) s.Add(w[i]);
-                d[w[0]] = s;
+                string[] w = Common[l].Split(' ');
+                for (int i = 1; i < w.Length; i++)
+                {
+                    float[] f;
+                    if (!d.TryGetValue(w[i], out f)) d[w[i]] = f = new float[Common.Length];
+                    f[l] = (float)Math.Log(Math.Max(1.3, 0.06 / Math.Pow(i, 0.85) / Rare));
+                }
             }
             return d;
+        }
+
+        static bool Fits(int lang, string word)
+        {
+            bool cyrillic = Letters[lang].Length > 0 && Letters[lang][0] >= 0x400;
+            foreach (char c in word)
+                if (c != '\'' && (cyrillic || c < 'a' || c > 'z') && Letters[lang].IndexOf(c) < 0) return false;
+            return true;
         }
 
         public static string Of(string text)
@@ -150,21 +188,35 @@ namespace MinGent
             if (kana * 10 > letters) return "ja";
             if (hangul * 4 > letters) return "ko";
             if (han * 4 > letters) return "zh";
-            Dictionary<string, int> hits = new Dictionary<string, int>();
-            int n = 0;
+            double[] score = new double[Common.Length];
             foreach (Match m in Word.Matches(t))
             {
-                string w = m.Value.ToLowerInvariant();
-                n++;
-                foreach (KeyValuePair<string, HashSet<string>> kv in Common) if (kv.Value.Contains(w)) { int h; hits.TryGetValue(kv.Key, out h); hits[kv.Key] = h + 1; }
+                string w = m.Value.Replace('\u0130', 'i').ToLowerInvariant();
+                float[] f;
+                Weights.Value.TryGetValue(w, out f);
+                for (int l = 0; l < score.Length; l++)
+                {
+                    if (f != null) score[l] += f[l];
+                    if (!Fits(l, w)) score[l] -= 3;
+                }
             }
-            string best = "";
-            int top = 0;
-            foreach (KeyValuePair<string, int> kv in hits) if (kv.Value > top) { top = kv.Value; best = kv.Key; }
-            if (top < 1 || (n >= 6 && top * 100 < n * 7)) return "";
-            if (best == "nb" || best == "da") best = t.IndexOf("\u00E6", StringComparison.OrdinalIgnoreCase) >= 0 && Regex.IsMatch(t, @"\b(?:af|kun|efter|ogs\u00E5 er|hvad|blive)\b") ? "da" : Regex.IsMatch(t, @"\b(?:af|hvad|efter|blive|n\u00E5r der)\b") ? "da" : "nb";
+            int[] order = new int[score.Length];
+            for (int l = 0; l < order.Length; l++) order[l] = l;
+            Array.Sort(order, delegate(int a, int b) { return score[a] != score[b] ? score[b].CompareTo(score[a]) : a.CompareTo(b); });
+            string best = Name(order[0]), next = Name(order[1]);
+            bool north = best == "nb" || best == "da";
+            double top = score[order[0]], second = score[order[north && (next == "nb" || next == "da") ? 2 : 1]];
+            bool clear = top - second >= 2 && (top >= 2 || top - second >= 6), alone = second <= 0 && top >= 0.7;
+            if (!clear && !alone) return "";
+            if (north)
+            {
+                int d = Danish.Matches(t).Count - Norwegian.Matches(t).Count;
+                if (d != 0) best = d > 0 ? "da" : "nb";
+            }
             return best;
         }
+
+        static string Name(int lang) { return Common[lang].Substring(0, 2); }
 
         public static bool Knows(string lang) { return Said.ContainsKey(lang ?? ""); }
 

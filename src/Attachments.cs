@@ -19,6 +19,7 @@ namespace MinGent
         public ImageData Image, Preview;
 
         public bool Picture { get { return Image != null || Preview != null; } }
+        public bool Video { get { return Path != null && !Folder && Image == null && VideoShots.IsVideo(Path); } }
         public ImageData Shown { get { return Image ?? Preview; } }
     }
 
@@ -170,7 +171,7 @@ namespace MinGent
         public static int Pictures(List<Attachment> list)
         {
             int n = 0;
-            if (list != null) foreach (Attachment a in list) if (a.Picture) n++;
+            if (list != null) foreach (Attachment a in list) if (a.Picture && !a.Video) n++;
             return n;
         }
 
