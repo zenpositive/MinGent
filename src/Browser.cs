@@ -4445,12 +4445,8 @@ namespace MinGent
         void PutOnClipboard(string text)
         {
             if (text == null) return;
-            try
-            {
-                Clipboard.SetText(text.Length == 0 ? " " : text);
-                consoleLog.Add("note", "Copied to the clipboard.", false);
-            }
-            catch (Exception ex) { consoleLog.Add("fault", "Could not copy to the clipboard: " + ex.Message, false); }
+            if (CopyBoard.SetText(text.Length == 0 ? " " : text)) consoleLog.Add("note", "Copied to the clipboard.", false);
+            else consoleLog.Add("fault", "Could not copy to the clipboard: another program is holding it.", false);
         }
 
         void UserRun(string code)

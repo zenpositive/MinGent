@@ -167,7 +167,7 @@ namespace MinGent
         string geminiBrowser;
         string memoryOriginal = "";
         ThemedCombo lmCtx, engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechModel, speechVoice;
-        FieldRow dictRow;
+        FieldRow dictRow, speechRow;
         Segmented themeBox, accentBox;
         public Action DeleteAllChats;
         public Func<IWin32Window, Action<bool>, bool> WipeBrowser;
@@ -556,14 +556,15 @@ namespace MinGent
             Dictation.Changed += dictChanged;
             FormClosed += delegate { Dictation.Changed -= dictChanged; };
 
-            Section(p, "Read replies aloud", "Turn it on with the speaker button in the message box. Mingent reads the agent's final answer aloud and skips code, tables, links and file paths. Starting to dictate or sending a message stops it.");
+            Section(p, "Read replies aloud", "Turn it on with the speaker button under the message box. Mingent reads what the agent writes to you and the questions it asks, and skips its thinking, code, tables, links and file paths. Starting to dictate or sending a message stops it.");
             c = NewCard(p);
             int smi = VoiceModels.IndexOf(s.Speech);
             speechModel = MakeCombo(VoiceModels.Names, smi);
             speechModel.NotesBelow = true;
             for (int i = 0; i < VoiceModels.Notes.Length; i++) speechModel.SetNote(i, VoiceModels.Notes[i]);
             speechModel.SetBadge(0, "Recommended");
-            Row(c, "Voice model", "The OpenRouter models use your OpenRouter key and bill by the amount of text. The Windows voice needs nothing.", speechModel, UI.S(220));
+            speechRow = Row(c, "Voice model", "", speechModel, UI.S(220));
+            speechRow.SetNote(SpeechNote());
             string[] vs = VoiceModels.VoicesOf(VoiceModels.Ids[smi]);
             speechVoice = MakeCombo(vs.Length > 0 ? vs : new string[] { "Default" }, Math.Max(0, Array.IndexOf(vs, VoiceModels.Voice(VoiceModels.Ids[smi], s.SpeechVoice))));
             Row(c, "Voice", "", speechVoice, UI.S(220));
@@ -571,7 +572,15 @@ namespace MinGent
             {
                 string[] nv = VoiceModels.VoicesOf(VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)]);
                 speechVoice.SetItems(nv.Length > 0 ? nv : new string[] { "Default" }, 0);
+                speechRow.SetNote(SpeechNote());
             };
+            Action voiceChanged = delegate
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                try { BeginInvoke(new Action(delegate { if (!IsDisposed) speechRow.SetNote(SpeechNote()); })); } catch { }
+            };
+            LocalVoice.Changed += voiceChanged;
+            FormClosed += delegate { LocalVoice.Changed -= voiceChanged; };
             Place(p, c);
 
             cloudHeading = Section(p, "Cloud models", "With a cloud model, your messages and the files the agent reads go to that provider. Keys are encrypted with your Windows account and only sent to their own provider.");
@@ -620,6 +629,12 @@ namespace MinGent
             lmUnload = Switch(c, "Unload other LM Studio models first", "Frees graphics memory when Mingent loads a model there.", s.LmUnloadOthers);
             Place(p, c);
             Finish(p);
+        }
+
+        string SpeechNote()
+        {
+            string id = VoiceModels.Ids[Math.Max(0, speechModel.SelectedIndex)];
+            return LocalVoice.Is(id) ? LocalVoice.Status(id) : id == VoiceModels.Windows ? "Uses the voices installed in Windows, and the one for the reply's language when there is one." : "Uses your OpenRouter key. OpenRouter bills by the amount of text.";
         }
 
         string DictNote()
@@ -892,7 +907,7 @@ namespace MinGent
         {
             ScrollHost p = AddPage("Safety", "shield");
             Card c;
-            Section(p, "Auto mode", "Auto, the switch under the message box, lets the agent edit files, run commands and browse without asking, except before the steps chosen here. With the switch off, it asks before commands, web access and changes outside the work folder.");
+            Section(p, "Auto mode", "Auto, in the menu under the message box, lets the agent edit files, run commands and browse without asking, except before the steps chosen here. Ask makes it ask before commands, web access and changes outside the work folder.");
             c = NewCard(p);
             ownAllow = s.AutoOwnList;
             autoChoice = s.AutoLevel == "balanced" ? LevelBalanced : s.AutoLevel == "careful" ? LevelCareful : LevelCustom;
@@ -1481,7 +1496,7 @@ namespace MinGent
             string text = status.Length > 0 ? status : source;
             if (text.Length == 0) return;
             ContextMenuStrip m = Menus.Create(th);
-            m.Items.Add(Menus.Item("Copy this message", false, delegate { try { Clipboard.SetText(Text + ": " + text); } catch { } }));
+            m.Items.Add(Menus.Item("Copy this message", false, delegate { try { CopyBoard.SetText(Text + ": " + text); } catch { } }));
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
             m.Show(this, at);
         }

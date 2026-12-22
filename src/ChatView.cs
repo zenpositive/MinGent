@@ -17,6 +17,7 @@ namespace MinGent
         public string Text = "";
         public bool Streaming;
         public bool Expanded, Clipped;
+        public int Cut;
         public int Version;
         public string CallId = "", Label = "", Summary = "", Detail = "", Live = "", Icon = "dot", Report = "";
         public int Status;
@@ -37,9 +38,12 @@ namespace MinGent
         public Action Action;
         public List<Attachment> Attachments;
         public List<Rectangle> Tiles;
+        public List<OutFile> Files;
+        public int MoreFiles;
+        public Dictionary<string, string> Shots;
         public int TrayH;
         public string ContextLabel;
-        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole;
+        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken;
         public double Speed, FirstToken;
         public int Cached = -1;
         public string Phase = "", CurrentTask = "", Note, LastDoing;
@@ -72,7 +76,7 @@ namespace MinGent
         struct Hit
         {
             public int Item, Button, Copy, Sug, Act;
-            public string Link, LinkText;
+            public string Link, LinkText, Pic;
             public bool Jump, Bar;
         }
 
@@ -106,8 +110,35 @@ namespace MinGent
         bool jumpHover;
         Hit pressHit;
         bool pressed;
-        SelPos selA, selB, anchor;
+        SelPos posA, posB, posAnchor;
+        ChatItem pinA, pinB, pinAnchor;
+        SelPos selA { get { return posA; } set { posA = value; pinA = Pin(value); } }
+        SelPos selB { get { return posB; } set { posB = value; pinB = Pin(value); } }
+        SelPos anchor { get { return posAnchor; } set { posAnchor = value; pinAnchor = Pin(value); } }
+        bool byWord;
+        SelPos wordA, wordB;
+        DateTime wordAt;
         bool hasSel, selecting, maySelect;
+
+        ChatItem Pin(SelPos p) { return p.Item >= 0 && p.Item < Items.Count ? Items[p.Item] : null; }
+
+        bool Repin()
+        {
+            bool ok = Repin(ref posA, ref pinA) & Repin(ref posB, ref pinB);
+            if (maySelect && !Repin(ref posAnchor, ref pinAnchor)) maySelect = false;
+            return ok;
+        }
+
+        bool Repin(ref SelPos p, ref ChatItem pin)
+        {
+            if (pin == null) return false;
+            if (p.Item < Items.Count && p.Item >= 0 && Items[p.Item] == pin) return true;
+            int at = Items.IndexOf(pin);
+            if (at < 0) { pin = null; return false; }
+            p = new SelPos(at, p.Op, p.Ch);
+            return true;
+        }
+
         Point downPt;
 
         public event Action<string> LinkClicked;
@@ -118,7 +149,7 @@ namespace MinGent
         bool wasEmpty = true;
 
         const int BtnAllow = 1, BtnAlways = 2, BtnDeny = 3, BtnExpand = 10, BtnAction = 11, BtnCopyMsg = 12, BtnUndo = 13, BtnOption = 100;
-        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600;
+        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600, BtnFile = 700, BtnFileFolder = 740, BtnFileSave = 780, BtnFilesMore = 820;
 
         ChatItem editing;
         readonly CueTextBox editBox = new CueTextBox();
@@ -130,6 +161,10 @@ namespace MinGent
         public Func<bool> CanChange;
         public event Action<ChatItem> DeleteRequested, RetryRequested, QueueEditRequested, QueueRemoveRequested, QueueSendNowRequested, EditCancelled;
         public event Action<ChatItem, Attachment> AttachmentClicked;
+        public event Action<ChatItem, OutFile, int> FileClicked;
+        public event Action<string, string> PictureClicked;
+        public Func<ChatItem, string, string> PictureOf;
+        public const int FileOpen = 0, FileFolder = 1, FileSave = 2, FileAll = 3;
         public event EventHandler EditEnded;
         public const string QueueRunning = "Queued: the agent reads this at its next step", QueueHeld = "Queued: sends when you finish editing",
             QueueBehind = "Queued: waits for your edit above", QueueCompacting = "Queued: sends when compacting finishes", QueueSending = "Sending now";
@@ -277,7 +312,7 @@ namespace MinGent
                 answering = pq;
                 answerBox.Text = "";
                 answerLines = 1;
-                if (pq != null) answerBox.Cue = pq.Question.PlanApproval ? "Or type what to change in the plan" : pq.Question.Options.Count > 0 ? "Type a different answer" : "Type your answer";
+                if (pq != null) answerBox.Cue = pq.Question.PlanApproval ? "Or type what to change in the plan" : pq.Question.Options.Count > 0 ? Phrases.Get(Lang, Phrases.OwnAnswer) : "Type your answer";
                 if (pq == null && had && EditEnded != null) EditEnded(this, EventArgs.Empty);
             }
             if (answering == null || answering.LayoutVersion < 0 || dropHint) { if (answerBox.Visible) answerBox.Visible = false; return; }
@@ -290,7 +325,7 @@ namespace MinGent
 
         int UserRowH { get { return UI.S(28); } }
 
-        static bool UserActions(ChatItem it) { return it.Kind == ChatKind.User && !it.MidRun && !it.Queued; }
+        static bool UserActions(ChatItem it) { return it.Kind == ChatKind.User && !it.Queued; }
 
         bool Changeable { get { return CanChange == null || CanChange(); } }
 
@@ -298,6 +333,7 @@ namespace MinGent
         {
             string t = editBox.Text;
             if (t.Length == 0 || width <= 0) return 1;
+            if (t.Length > 6000) t = t.Substring(0, 6000);
             Size sz = TextRenderer.MeasureText(t.EndsWith("\n") ? t + " " : t, editBox.Font, new Size(Math.Max(10, width - UI.S(4)), 100000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
             return Math.Max(1, (int)Math.Ceiling(sz.Height / (double)Math.Max(1, editBox.Font.Height)));
         }
@@ -456,6 +492,7 @@ namespace MinGent
             monoName = mono;
             ChatFonts old = fonts;
             fonts = new ChatFonts(fontSize, monoName);
+            NameCopy();
             editBox.Font = fonts.Body;
             answerBox.Font = fonts.Body;
             if (old != null) old.Dispose();
@@ -726,6 +763,7 @@ namespace MinGent
             }
             if (!IsHandleCreated || ClientSize.Width <= 0) { Invalidate(); return; }
             ComputeGroups();
+            if (hasSel && !Repin()) ClearSelection();
             using (Graphics g = CreateGraphics())
             {
                 int y = UI.S(16);
@@ -747,7 +785,17 @@ namespace MinGent
                         else
                         {
                             DateTime t0 = DateTime.UtcNow;
+                            bool kept = it.Md != null && ((hasSel && (it == pinA || it == pinB)) || (maySelect && it == pinAnchor));
+                            int fa = kept && hasSel && it == pinA ? FlatAt(it.Md, posA) : -1, fb = kept && hasSel && it == pinB ? FlatAt(it.Md, posB) : -1, fc = kept && maySelect && it == pinAnchor ? FlatAt(it.Md, posAnchor) : -1;
                             Measure(g, it, iw);
+                            if (kept)
+                            {
+                                bool lost = false;
+                                if (fa >= 0) lost |= !FromFlat(it, ref posA, fa);
+                                if (fb >= 0) lost |= !FromFlat(it, ref posB, fb);
+                                if (fc >= 0 && !FromFlat(it, ref posAnchor, fc)) maySelect = false;
+                                if (lost) ClearSelection();
+                            }
                             it.LastLayout = DateTime.UtcNow;
                             it.LayoutCostMs = (it.LastLayout - t0).TotalMilliseconds;
                         }
@@ -762,7 +810,7 @@ namespace MinGent
             int max = Math.Max(0, contentH - ClientSize.Height);
             if (stick) scrollY = max;
             scrollY = Math.Max(0, Math.Min(scrollY, max));
-            if (hasSel && (selA.Item >= Items.Count || selB.Item >= Items.Count)) ClearSelection();
+            if (hasSel && (pinA.Hidden || pinB.Hidden)) ClearSelection();
             PositionEditor();
             Invalidate();
         }
@@ -815,6 +863,7 @@ namespace MinGent
             it.LayoutVersion = it.Version;
             it.Buttons.Clear();
             it.Clipped = false;
+            MdRenderer.ResolvePicture = PictureOf == null ? null : (Func<string, string>)delegate(string u) { return PictureOf(it, u); };
             ChatFonts f = fonts;
             switch (it.Kind)
             {
@@ -831,7 +880,13 @@ namespace MinGent
                             it.H = tray + UI.S(12) + lines * editBox.Font.Height + UI.S(6) + UI.S(12) + UI.S(32) + UI.S(12) + UI.S(2);
                             break;
                         }
-                        string text = it.Text.Length > 20000 ? it.Text.Substring(0, 20000) + "\n..." : it.Text;
+                        string text = it.Text;
+                        it.Cut = 0;
+                        if (!it.Expanded && text.Length > 9000)
+                        {
+                            it.Cut = char.IsHighSurrogate(text[8999]) ? 8999 : 9000;
+                            text = text.Substring(0, it.Cut);
+                        }
                         int h;
                         if (tray > 0 && text.Trim().Length == 0 && string.IsNullOrEmpty(it.ContextLabel))
                         {
@@ -843,7 +898,7 @@ namespace MinGent
                         else
                         {
                             int maxInner = Math.Max(UI.S(60), (int)(w * 0.82) - UI.S(28));
-                            Size nat = TextRenderer.MeasureText(g, text.Length > 0 ? text : " ", f.Body, new Size(maxInner, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+                            Size nat = TextRenderer.MeasureText(g, text.Length == 0 ? " " : text.Length > 4000 ? text.Substring(0, 4000) : text, f.Body, new Size(maxInner, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
                             int inner = Math.Min(maxInner, nat.Width + UI.S(4));
                             if (!string.IsNullOrEmpty(it.ContextLabel)) inner = Math.Max(inner, Math.Min(maxInner, TextRenderer.MeasureText(g, it.ContextLabel, f.Small).Width + UI.S(22)));
                             inner = Math.Max(inner, UI.S(24));
@@ -858,10 +913,20 @@ namespace MinGent
                             h = it.Md.Height + UI.S(22);
                             if (!string.IsNullOrEmpty(it.ContextLabel)) h += f.SmallLineH + UI.S(4);
                             int maxH = f.LineH * 14 + UI.S(22);
-                            if (!it.Expanded && h > maxH + f.LineH * 3) { h = maxH + f.SmallLineH + UI.S(8); it.Clipped = true; }
+                            if (h > maxH + f.LineH * 3 || it.Cut > 0)
+                            {
+                                if (!it.Expanded)
+                                {
+                                    int fit = 0;
+                                    foreach (DrawOp op in it.Md.Ops) if (op.R.Bottom <= f.LineH * 14 && op.R.Bottom > fit) fit = op.R.Bottom;
+                                    h += fit - it.Md.Height;
+                                }
+                                h += f.SmallLineH + UI.S(8);
+                                it.Clipped = true;
+                            }
                             h += tray;
                         }
-                        if (it.Queued || UserActions(it)) h += UserRowH;
+                        h += UserRowH;
                         it.H = h;
                         break;
                     }
@@ -1068,7 +1133,7 @@ namespace MinGent
                         break;
                     }
                 case ChatKind.Footer:
-                    it.H = f.SmallLineH + UI.S(8);
+                    it.H = MeasureFiles(g, it, w) + (it.Text.Length > 0 ? f.SmallLineH + UI.S(8) : 0);
                     break;
             }
         }
@@ -1279,7 +1344,7 @@ namespace MinGent
                 case ChatKind.User:
                     {
                         if (editing == it) { PaintEditor(g, it, idx, x, y, w); break; }
-                        int bh = it.H - (it.Queued || UserActions(it) ? UserRowH : 0);
+                        int bh = it.H - UserRowH;
                         PaintTray(g, it, idx, x, y);
                         if (it.BubbleW > 0)
                         {
@@ -1296,8 +1361,8 @@ namespace MinGent
                                 ty += f.SmallLineH + UI.S(4);
                             }
                             Region old = g.Clip;
-                            bool clipped = !it.Expanded && it.Clipped;
-                            int textBottom = y + bh - UI.S(11) - (clipped ? f.SmallLineH + UI.S(4) : 0);
+                            bool clipped = it.Clipped;
+                            int textBottom = y + bh - UI.S(11) - (clipped ? f.SmallLineH + UI.S(8) : 0);
                             g.SetClip(new Rectangle(box.X, ty, box.Width, Math.Max(0, textBottom - ty)), CombineMode.Intersect);
                             PaintMd(g, it, idx, x, y, bx, ty, clip, false, -1, -1);
                             g.Clip = old;
@@ -1306,15 +1371,15 @@ namespace MinGent
                             {
                                 Rectangle more = new Rectangle(bx, y + bh - UI.S(8) - f.SmallLineH, UI.S(120), f.SmallLineH);
                                 SetButton(it, more, BtnExpand, y);
-                                TextRenderer.DrawText(g, "Show all", f.Small, more, RoleLink(), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                                TextRenderer.DrawText(g, Phrases.Get(Lang, it.Expanded ? Phrases.ShowLess : Phrases.ShowAll), f.Small, more, RoleLink(), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                             }
                         }
                         if (it.Queued)
                         {
                             int aw = UI.S(28), ah = UI.S(24);
-                            int ax = x + w - 2 * aw;
+                            int ax = x + w - 3 * aw;
                             int ay = y + bh + (UserRowH - ah) / 2;
-                            int taken = 2 * aw;
+                            int taken = 3 * aw;
                             if (CanSendNow(it))
                             {
                                 string sl = "Send now";
@@ -1328,23 +1393,24 @@ namespace MinGent
                                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                                 taken += sw + UI.S(2);
                             }
-                            foreach (int id in new int[] { BtnQueueEdit, BtnQueueRemove })
+                            foreach (int id in new int[] { BtnUserCopy, BtnQueueEdit, BtnQueueRemove })
                             {
+                                if (id == BtnUserCopy && it.Text.Trim().Length == 0) { ax += aw; continue; }
                                 Rectangle r = new Rectangle(ax, ay, aw - UI.S(2), ah);
                                 bool hot = hoverItem == idx && hoverButton == id;
                                 if (hot) Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6));
-                                Glyphs.Draw(id == BtnQueueEdit ? "pencil" : "trash", g, r, hot ? th.Fore : th.ChromeDim);
+                                Glyphs.Draw(id == BtnUserCopy ? (copiedMsg == idx ? "check" : "copy") : id == BtnQueueEdit ? "pencil" : "trash", g, r, hot ? th.Fore : th.ChromeDim);
                                 SetButton(it, r, id, y);
                                 ax += aw;
                             }
                             TextRenderer.DrawText(g, string.IsNullOrEmpty(it.Summary) ? QueueRunning : it.Summary, f.Small, new Rectangle(x, y + bh, Math.Max(0, w - taken - UI.S(6)), UserRowH), th.ChromeDim,
                                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                         }
-                        else if (UserActions(it) && hoverItem == idx && editing == null)
+                        else if (hoverItem == idx || copiedMsg == idx)
                         {
                             List<int> ids = new List<int>();
-                            ids.Add(BtnUserCopy);
-                            if (Changeable) { ids.Add(BtnUserEdit); ids.Add(BtnUserDelete); }
+                            if (it.Text.Trim().Length > 0) ids.Add(BtnUserCopy);
+                            if (Changeable && editing == null && !it.MidRun) { ids.Add(BtnUserEdit); ids.Add(BtnUserDelete); }
                             int aw = UI.S(28), ah = UI.S(24);
                             int ax = x + w - ids.Count * aw;
                             int ay = y + bh + (UserRowH - ah) / 2;
@@ -1379,8 +1445,8 @@ namespace MinGent
                         else if (it.Group == null && (hoverItem == idx || LastAnswer(it)))
                         {
                             bool copied = copiedMsg == idx;
-                            string lbl = copied ? "Copied" : "Copy";
-                            int bw = Math.Max(TextRenderer.MeasureText(g, "Copy", f.Small).Width, TextRenderer.MeasureText(g, "Copied", f.Small).Width) + UI.S(30);
+                            string lbl = Phrases.Get(Lang, copied ? Phrases.Copied : Phrases.Copy);
+                            int bw = Math.Max(TextRenderer.MeasureText(g, Phrases.Get(Lang, Phrases.Copy), f.Small).Width, TextRenderer.MeasureText(g, Phrases.Get(Lang, Phrases.Copied), f.Small).Width) + UI.S(30);
                             Rectangle br = new Rectangle(x - UI.S(6), y + it.H - ActionRowH + UI.S(4), bw, UI.S(26));
                             SetButton(it, br, BtnCopyMsg, y);
                             bool hot = hoverItem == idx && hoverButton == BtnCopyMsg;
@@ -1390,7 +1456,7 @@ namespace MinGent
                                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                             if (RetryRequested != null && LastAnswer(it) && Changeable && editing == null)
                             {
-                                string rl = "Retry";
+                                string rl = Phrases.Get(Lang, Phrases.Retry);
                                 Rectangle rr = new Rectangle(br.Right + UI.S(2), br.Y, TextRenderer.MeasureText(g, rl, f.Small).Width + UI.S(30), br.Height);
                                 SetButton(it, rr, BtnRetry, y);
                                 bool rh = hoverItem == idx && hoverButton == BtnRetry;
@@ -1423,8 +1489,8 @@ namespace MinGent
                         double live = (DateTime.UtcNow - it.Started).TotalSeconds;
                         string about = ThoughtTitle(it.Text);
                         string took = it.Streaming ? (live >= 2 ? Secs(live) : "") : Secs(it.Seconds);
-                        string label = about != null ? about + (took.Length > 0 ? "  \u00B7  " + took : "") : it.Streaming ? "Working" + (took.Length > 0 ? "  \u00B7  " + took : "") : "Thought for " + took;
-                        if (it.Text.Trim().Length == 0 && !it.Streaming) label = "Thought briefly";
+                        string label = about != null ? about + (took.Length > 0 ? "  \u00B7  " + took : "") : it.Streaming ? "Working" + (took.Length > 0 ? "  \u00B7  " + took : "") : Phrases.Get(Lang, Phrases.ThoughtFor, took);
+                        if (it.Text.Trim().Length == 0 && !it.Streaming) label = Phrases.Get(Lang, Phrases.Briefly);
                         TextRenderer.DrawText(g, label, f.Body, new Rectangle(x + UI.S(22), y, w - UI.S(22), row.Height), c, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
                         if (it.Md != null) PaintMd(g, it, idx, x, y, x + UI.S(22), y + row.Height + UI.S(4), clip, true, -1, -1);
                         break;
@@ -1470,15 +1536,18 @@ namespace MinGent
                     }
                 case ChatKind.Footer:
                     {
-                        string text = it.Undone ? (string.IsNullOrEmpty(it.UndoneText) ? "Changes undone" : it.UndoneText) : it.Text;
+                        PaintFiles(g, it, idx, x, y);
+                        if (it.Text.Length == 0) break;
+                        y += it.TrayH;
+                        string text = it.Undone ? (string.IsNullOrEmpty(it.UndoneText) ? Phrases.Get(Lang, Phrases.Undone) : it.UndoneText) : it.Text;
                         int tw = TextRenderer.MeasureText(g, text, f.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
                         TextRenderer.DrawText(g, text, f.Small, new Point(x, y + UI.S(4)), th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                         if (!it.Undone && it.Action != null)
                         {
-                            string ul = it.ActionLabel ?? "Undo";
+                            string ul = it.ActionLabel ?? Phrases.Get(Lang, Phrases.Undo);
                             int uw = TextRenderer.MeasureText(g, ul, f.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
                             Rectangle ur = new Rectangle(x + tw + UI.S(10), y + UI.S(4), uw, f.SmallLineH);
-                            SetButton(it, ur, BtnUndo, y);
+                            SetButton(it, ur, BtnUndo, y - it.TrayH);
                             bool hot = hoverItem == idx && hoverButton == BtnUndo;
                             using (Font u = hot ? new Font(f.Small, FontStyle.Underline) : null)
                                 TextRenderer.DrawText(g, ul, u ?? f.Small, new Point(ur.X, ur.Y), RoleLink(), TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -1512,12 +1581,12 @@ namespace MinGent
         int FaceMood(ChatItem a, out string step, out string dim)
         {
             dim = null;
-            if (PendingPermission() != null) { step = "Waiting for your OK"; return Glyphs.FaceWaiting; }
+            if (PendingPermission() != null) { step = Phrases.Get(Lang, Phrases.WaitOk); return Glyphs.FaceWaiting; }
             ChatItem pq = PendingQuestion();
             if (pq != null)
             {
                 UserQuestion uq = pq.Question;
-                step = uq != null && uq.Wait ? "Waiting for you in the browser" : uq != null && uq.Of > 1 ? "Waiting for your answer (" + uq.Number + " of " + uq.Of + ")" : "Waiting for your answer";
+                step = uq != null && uq.Wait ? "Waiting for you in the browser" : uq != null && uq.Of > 1 ? "Waiting for your answer (" + uq.Number + " of " + uq.Of + ")" : Phrases.Get(Lang, Phrases.WaitAnswer);
                 return Glyphs.FaceWaiting;
             }
             ChatItem running = null;
@@ -1543,7 +1612,7 @@ namespace MinGent
                 for (int i = Items.Count - 1; i >= 0; i--)
                 {
                     ChatItem x = Items[i];
-                    if (x.Kind == ChatKind.Assistant && x.Streaming && (x.Surfaced || (x.Draft && Substantial(x.Text)))) { step = "Writing the answer"; return Glyphs.FaceWorking; }
+                    if (x.Kind == ChatKind.Assistant && x.Streaming && (x.Surfaced || (x.Draft && Substantial(x.Text)))) { step = Phrases.Get(Lang, Phrases.Writing); return Glyphs.FaceWorking; }
                     if (x == a) break;
                 }
                 if (phase != null)
@@ -1585,14 +1654,32 @@ namespace MinGent
             return icon;
         }
 
-        static string Summary(ChatItem a)
+        string lang = "en";
+
+        void NameCopy() { fonts.CopyWord = Phrases.Get(lang, Phrases.Copy); fonts.CopiedWord = Phrases.Get(lang, Phrases.Copied); }
+
+        public string Lang
+        {
+            get { return lang; }
+            set
+            {
+                string v = Phrases.Knows(value) ? value : "en";
+                if (v == lang) return;
+                lang = v;
+                NameCopy();
+                foreach (ChatItem it in Items) it.LayoutVersion = -1;
+                Relayout();
+            }
+        }
+
+        string Summary(ChatItem a)
         {
             string tail;
             string head = SummaryHead(a, out tail);
             return tail.Length > 0 ? head + "  \u00B7  " + tail : head;
         }
 
-        static string SummaryHead(ChatItem a, out string tail)
+        string SummaryHead(ChatItem a, out string tail)
         {
             tail = "";
             HashSet<string> read = new HashSet<string>(), edit = new HashSet<string>(), made = new HashSet<string>(), gone = new HashSet<string>(), sound = new HashSet<string>(), models = new HashSet<string>(), checks = new HashSet<string>(), programs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1641,6 +1728,23 @@ namespace MinGent
             edit.ExceptWith(made);
             List<string> parts = new List<string>();
             if (!string.IsNullOrEmpty(a.Label) && read.Count + edit.Count + made.Count + gone.Count + sound.Count + models.Count + checks.Count + cmd + code + query + search + web + browse + list + help + video + app + memory + scheduled + rescheduled + other == 0) { tail = Secs(a.Seconds); return a.Label; }
+            if (lang != "en")
+            {
+                int[] counts = { Phrases.Read, read.Count, Phrases.Made, made.Count, Phrases.Edited, edit.Count, Phrases.Gone, gone.Count, Phrases.Commands, cmd, Phrases.Models, models.Count, Phrases.Programs, code + query, Phrases.Searches, search, Phrases.Pages, web, Phrases.Folders, list, Phrases.Helpers, help };
+                for (int i = 0; i < counts.Length; i += 2) if (counts[i + 1] > 0) parts.Add(Phrases.Count(lang, counts[i], counts[i + 1]));
+                if (browse > 0) parts.Add(Phrases.Get(lang, Phrases.Browser));
+                if (programs.Count > 0) parts.Add(Phrases.Get(lang, Phrases.Used, string.Join(", ", new List<string>(programs).ToArray())));
+                if (memory > 0) parts.Add(Phrases.Get(lang, Phrases.Memory));
+                if (scheduled + rescheduled > 0) parts.Add(Phrases.Get(lang, Phrases.Planned));
+                int rest = other + sound.Count + video + checks.Count + (programs.Count == 0 ? app : 0);
+                if (rest > 0 && parts.Count < 3) parts.Add(Phrases.Count(lang, Phrases.Others, rest));
+                string stop = a.Stopped ? Phrases.Get(lang, Phrases.Stopped) : reviewed ? Phrases.Get(lang, Phrases.Reviewed) : "";
+                if (parts.Count == 0) { tail = stop; return Phrases.Get(lang, thought ? Phrases.ThoughtFor : Phrases.WorkedFor, Secs(a.Seconds)); }
+                if (parts.Count > 3) parts.RemoveRange(3, parts.Count - 3);
+                string all = string.Join(", ", parts.ToArray());
+                tail = Secs(a.Seconds) + (stop.Length > 0 ? "  \u00B7  " + stop : "");
+                return char.ToUpperInvariant(all[0]) + all.Substring(1);
+            }
             if (read.Count > 0) parts.Add("read " + Plural(read.Count, "file", "files"));
             if (made.Count > 0) parts.Add("created " + Plural(made.Count, "file", "files"));
             if (edit.Count > 0) parts.Add("edited " + Plural(edit.Count, "file", "files"));
@@ -2234,6 +2338,134 @@ namespace MinGent
             return y;
         }
 
+        int CardIcon { get { return UI.S(28); } }
+
+        int MeasureFiles(Graphics g, ChatItem it, int w)
+        {
+            it.Tiles = null;
+            it.TrayH = 0;
+            if (it.Undone || it.Files == null || it.Files.Count == 0) return 0;
+            List<Rectangle> tiles = new List<Rectangle>();
+            int cards = 0;
+            foreach (OutFile f in it.Files) { tiles.Add(Rectangle.Empty); if (Card(f)) cards++; }
+            int cw = Math.Min(w, cards == 1 ? UI.S(340) : Math.Max(UI.S(200), Math.Min(UI.S(250), (w - 2 * TileGap) / 3)));
+            int ch = cw * 3 / 4 + FileTileH;
+            int y = UI.S(4);
+            foreach (bool card in new bool[] { true, false })
+            {
+                int x = 0, rowH = card ? ch : FileTileH;
+                bool any = false;
+                for (int i = 0; i < it.Files.Count; i++)
+                {
+                    if (Card(it.Files[i]) != card) continue;
+                    int tw = card ? cw : Attachments.FileWidth(g, it.Files[i].Tile, fonts.Body, fonts.Small, 2 * CardIcon, Math.Min(w, UI.S(360)));
+                    if (x > 0 && x + tw > w) { x = 0; y += rowH + TileGap; }
+                    tiles[i] = new Rectangle(x, y, tw, rowH);
+                    x += tw + TileGap;
+                    any = true;
+                }
+                if (any) y += rowH + TileGap;
+            }
+            if (it.MoreFiles > 0) y += fonts.SmallLineH + UI.S(4);
+            it.Tiles = tiles;
+            it.TrayH = y;
+            return y;
+        }
+
+        static bool Card(OutFile f) { return f.Shot != null || f.Busy; }
+
+        void PaintFiles(Graphics g, ChatItem it, int idx, int x, int y)
+        {
+            if (it.Tiles == null || it.Files == null) return;
+            Color back = UserBack, over = Theme.Blend(UserBack, th.Fore, th.Dark ? 0.06 : 0.04);
+            for (int i = 0; i < it.Tiles.Count && i < it.Files.Count; i++)
+            {
+                OutFile f = it.Files[i];
+                Rectangle r = new Rectangle(x + it.Tiles[i].X, y + it.Tiles[i].Y, it.Tiles[i].Width, it.Tiles[i].Height);
+                if (r.IsEmpty) continue;
+                bool inside = hoverItem == idx && (hoverButton == BtnFile + i || hoverButton == BtnFileFolder + i || hoverButton == BtnFileSave + i);
+                Rectangle low = r;
+                SetButton(it, r, BtnFile + i, y);
+                if (Card(f))
+                {
+                    Glyphs.FillRound(g, th.HighContrast ? th.Back : inside ? over : back, r, UI.S(12));
+                    Rectangle pr = new Rectangle(r.X, r.Y, r.Width, r.Height - FileTileH);
+                    PaintShot(g, f, Rectangle.Inflate(pr, -UI.S(8), -UI.S(8)));
+                    low = new Rectangle(r.X, pr.Bottom, r.Width, FileTileH);
+                    Attachments.DrawNames(g, th, new Rectangle(low.X + UI.S(14), low.Y, low.Width - UI.S(20) - 2 * CardIcon, low.Height), f.Tile, fonts.Body, fonts.Small);
+                    if (th.HighContrast || inside) Glyphs.DrawRound(g, th.Border, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(12));
+                }
+                else Attachments.DrawFile(g, th, r, f.Tile, fonts.Body, fonts.Small, inside ? over : back, 2 * CardIcon - UI.S(4));
+                int bx = low.Right - UI.S(6) - 2 * CardIcon;
+                for (int k = 0; k < 2; k++)
+                {
+                    int id = (k == 0 ? BtnFileFolder : BtnFileSave) + i;
+                    Rectangle b = new Rectangle(bx + k * CardIcon, low.Y + (low.Height - CardIcon) / 2, CardIcon, CardIcon);
+                    bool on = hoverItem == idx && hoverButton == id;
+                    if (on) Glyphs.Hover(g, th, th.ButtonHover, b, UI.S(7));
+                    Glyphs.Draw(k == 0 ? "folder" : "download", g, b, on ? th.Fore : th.ChromeDim);
+                    SetButton(it, b, id, y);
+                }
+            }
+            if (it.MoreFiles > 0)
+            {
+                string more = "+" + it.MoreFiles.ToString(CultureInfo.InvariantCulture);
+                Size ms = TextRenderer.MeasureText(g, more, fonts.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Rectangle mr = new Rectangle(x, y + it.TrayH - fonts.SmallLineH - UI.S(4), ms.Width, fonts.SmallLineH);
+                SetButton(it, mr, BtnFilesMore, y);
+                TextRenderer.DrawText(g, more, fonts.Small, new Point(mr.X, mr.Y), RoleLink(), TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+        }
+
+        void PaintShot(Graphics g, OutFile f, Rectangle r)
+        {
+            Size s = f.Shot != null ? ChatPictures.Measure(f.Shot) : Size.Empty;
+            if (s.IsEmpty)
+            {
+                if (f.Busy)
+                {
+                    Glyphs.Spinner(g, new Rectangle(r.X + (r.Width - UI.S(24)) / 2, r.Y + (r.Height - UI.S(24)) / 2, UI.S(24), UI.S(24)), th.ChromeDim, phase);
+                    return;
+                }
+                int ic = UI.S(40);
+                Glyphs.Draw(Attachments.Glyph(f.Tile), g, new Rectangle(r.X + (r.Width - ic) / 2, r.Y + (r.Height - ic) / 2, ic, ic), th.ChromeDim);
+                return;
+            }
+            double k = Math.Min(f.Model ? 10 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
+            Size want = new Size(Math.Max(1, (int)Math.Round(s.Width * k)), Math.Max(1, (int)Math.Round(s.Height * k)));
+            Image pic = ChatPictures.Get(f.Shot, want, th.Accent);
+            if (pic == null) return;
+            Rectangle at = new Rectangle(r.X + (r.Width - want.Width) / 2, r.Y + (r.Height - want.Height) / 2, want.Width, want.Height);
+            SmoothingMode was = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath p = Glyphs.RoundF(new RectangleF(at.X, at.Y, at.Width, at.Height), UI.S(6)))
+            using (TextureBrush tb = new TextureBrush(pic, WrapMode.Clamp))
+            {
+                tb.TranslateTransform(at.X, at.Y);
+                g.FillPath(tb, p);
+            }
+            g.SmoothingMode = was;
+        }
+
+        OutFile FileAt(Hit h, out int act)
+        {
+            act = FileOpen;
+            if (h.Button < BtnFile || h.Button >= BtnFilesMore || h.Item < 0 || h.Item >= Items.Count) return null;
+            List<OutFile> l = Items[h.Item].Files;
+            int i = h.Button - BtnFile;
+            if (h.Button >= BtnFileSave) { i = h.Button - BtnFileSave; act = FileSave; }
+            else if (h.Button >= BtnFileFolder) { i = h.Button - BtnFileFolder; act = FileFolder; }
+            return l != null && i < l.Count ? l[i] : null;
+        }
+
+        public void ShowTip(string text)
+        {
+            Point p = PointToClient(Cursor.Position);
+            if (!ClientRectangle.Contains(p)) p = new Point(UI.S(24), Math.Max(UI.S(10), ClientSize.Height - UI.S(60)));
+            tip.Hide(this);
+            tip.Show(text, this, p.X, p.Y + UI.S(20), 3500);
+        }
+
         void PaintTray(Graphics g, ChatItem it, int idx, int x, int y)
         {
             if (it.Tiles == null || it.Attachments == null) return;
@@ -2345,7 +2577,7 @@ namespace MinGent
                 case Keys.End: ScrollToEnd(); e.Handled = true; break;
                 case Keys.C:
                 case Keys.Insert:
-                    if (e.Modifiers == Keys.Control && hasSel) { SetClipboard(SelectedText()); e.Handled = e.SuppressKeyPress = true; }
+                    if (e.Modifiers == Keys.Control && hasSel) { CopySelection(); e.Handled = e.SuppressKeyPress = true; }
                     break;
                 case Keys.A:
                     if (e.Modifiers == Keys.Control) { SelectAll(); e.Handled = e.SuppressKeyPress = true; }
@@ -2378,9 +2610,24 @@ namespace MinGent
                 if (Items[i].Kind == ChatKind.Assistant && Items[i].Text.Trim().Length > 0) { SetClipboard(Items[i].Text.Trim()); return; }
         }
 
-        static void SetClipboard(string s)
+        bool SetClipboard(string s)
         {
-            try { if (!string.IsNullOrEmpty(s)) Clipboard.SetText(s); } catch { }
+            if (string.IsNullOrEmpty(s)) return false;
+            if (CopyBoard.SetText(s)) return true;
+            Point p = PointToClient(Cursor.Position);
+            if (!ClientRectangle.Contains(p)) p = new Point(ClientSize.Width / 2, ClientSize.Height / 2);
+            tip.Hide(this);
+            tip.Show("Couldn't copy: another program is holding the clipboard. Try again.", this, p.X, p.Y + UI.S(20), 3000);
+            return false;
+        }
+
+        public bool CopySelection()
+        {
+            if (!hasSel) return false;
+            string s = SelectedText();
+            if (s.Length == 0) return false;
+            SetClipboard(s);
+            return true;
         }
 
         static List<string> CodeOnly(MdLayout md)
@@ -2550,7 +2797,7 @@ namespace MinGent
                 if (op != null)
                 {
                     if (op.Kind == DrawOp.KCopy) h.Copy = op.Tag;
-                    else { h.Link = op.Link; h.LinkText = op.Text; }
+                    else { h.Link = op.Link; h.LinkText = op.Text; if (op.Kind == DrawOp.KPicture) h.Pic = op.Text; }
                 }
             }
             return h;
@@ -2580,7 +2827,7 @@ namespace MinGent
 
         Attachment AttachmentAt(Hit h)
         {
-            if (h.Button < BtnAttach || h.Item < 0 || h.Item >= Items.Count) return null;
+            if (h.Button < BtnAttach || h.Button >= BtnFile || h.Item < 0 || h.Item >= Items.Count) return null;
             List<Attachment> l = Items[h.Item].Attachments;
             int i = h.Button - BtnAttach;
             return l != null && i < l.Count ? l[i] : null;
@@ -2588,6 +2835,9 @@ namespace MinGent
 
         static string ButtonTip(int button)
         {
+            if (button >= BtnFileSave && button < BtnFilesMore) return "Save a copy...";
+            if (button == BtnFilesMore) return "More files in the work folder";
+            if (button >= BtnFileFolder && button < BtnFileSave) return "Show in its folder";
             switch (button)
             {
                 case BtnUserCopy: return "Copy";
@@ -2636,9 +2886,8 @@ namespace MinGent
                 if (!selecting && (Math.Abs(e.X - downPt.X) > UI.S(3) || Math.Abs(e.Y - downPt.Y) > UI.S(3)))
                 {
                     selecting = true;
+                    if (!byWord) { selA = anchor; selB = anchor; }
                     hasSel = true;
-                    selA = anchor;
-                    selB = anchor;
                     Capture = true;
                     dragScroll.Start();
                 }
@@ -2650,7 +2899,16 @@ namespace MinGent
         void ExtendSelection(Point p)
         {
             SelPos pos;
-            if (PosAt(p, out pos)) { selB = pos; Invalidate(); }
+            if (!PosAt(p, out pos)) return;
+            if (byWord)
+            {
+                SelPos from, to;
+                WordAt(pos, out from, out to);
+                if (Earlier(pos, wordA)) { selA = wordB; selB = from; }
+                else { selA = wordA; selB = Earlier(to, wordB) ? wordB : to; }
+            }
+            else selB = pos;
+            Invalidate();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -2693,7 +2951,20 @@ namespace MinGent
                 bool interactive = h.Button >= 0 || h.Copy >= 0 || h.Sug >= 0 || h.Act >= 0 || h.Jump;
                 if (!interactive && PosAt(e.Location, out pos))
                 {
-                    if (e.Clicks == 2) { SelectWord(pos); return; }
+                    byWord = false;
+                    if (e.Clicks == 2)
+                    {
+                        SelectWord(pos);
+                        wordA = selA;
+                        wordB = selB;
+                        wordAt = DateTime.UtcNow;
+                        anchor = pos;
+                        byWord = maySelect = true;
+                        downPt = e.Location;
+                        return;
+                    }
+                    if (hasSel && (ModifierKeys & Keys.Shift) == 0 && (DateTime.UtcNow - wordAt).TotalMilliseconds < SystemInformation.DoubleClickTime &&
+                        Math.Abs(e.X - downPt.X) <= UI.S(4) && Math.Abs(e.Y - downPt.Y) <= UI.S(4)) { SelectParagraph(pos); return; }
                     anchor = pos;
                     maySelect = true;
                     downPt = e.Location;
@@ -2752,7 +3023,12 @@ namespace MinGent
                 Flash(delegate { copiedBlock = -1; copiedItem = -1; });
                 return;
             }
+            if (h.Pic != null && PictureClicked != null) { PictureClicked(h.Pic, h.Link); return; }
             if (h.Link != null) { OpenLink(h.Link, h.LinkText); return; }
+            int act;
+            OutFile file = FileAt(h, out act);
+            if (file != null) { if (FileClicked != null) FileClicked(it, file, act); return; }
+            if (h.Button == BtnFilesMore) { if (FileClicked != null) FileClicked(it, null, FileAll); return; }
             Attachment att = AttachmentAt(h);
             if (att != null) { if (AttachmentClicked != null) AttachmentClicked(it, att); return; }
             switch (h.Button)
@@ -2772,7 +3048,7 @@ namespace MinGent
                 case BtnUndo: if (it.Action != null && !it.Undone) it.Action(); break;
                 case BtnCopyMsg:
                 case BtnUserCopy:
-                    SetClipboard(it.Text.Trim());
+                    if (!SetClipboard(it.Text.Trim())) break;
                     copiedMsg = h.Item;
                     Invalidate();
                     Flash(delegate { copiedMsg = -1; });
@@ -2852,7 +3128,7 @@ namespace MinGent
             {
                 ChatItem it = Items[i];
                 if (it.Hidden || it.Md == null || it.MdOy < 0 || !HasText(it.Md)) continue;
-                int top = it.Top + it.MdOy, bottom = top + it.Md.Height;
+                int top = it.Top + it.MdOy, bottom = Math.Max(top, Math.Min(top + it.Md.Height, it.Top + it.H));
                 int d = yAbs < top ? top - yAbs : yAbs > bottom ? yAbs - bottom : 0;
                 if (d < bestDist) { bestDist = d; best = i; }
                 if (d == 0) break;
@@ -2860,13 +3136,14 @@ namespace MinGent
             if (best < 0) return false;
             ChatItem bi = Items[best];
             int lx = p.X - (ItemX(bi) + bi.MdOx), ly = yAbs - (bi.Top + bi.MdOy);
-            int bestOp = -1;
+            int bestOp = -1, seen = ShownMd(bi);
             long bestScore = long.MaxValue;
             for (int k = 0; k < bi.Md.Ops.Count; k++)
             {
                 DrawOp op = bi.Md.Ops[k];
                 if (!MdRenderer.Selectable(op)) continue;
                 Rectangle r = op.R;
+                if (r.Top >= seen && bestOp >= 0) continue;
                 int dy = ly < r.Top ? r.Top - ly : ly >= r.Bottom ? ly - r.Bottom + 1 : 0;
                 int dx = lx < r.Left ? r.Left - lx : lx > r.Right ? lx - r.Right : 0;
                 long score = (long)dy * 100000 + dx;
@@ -2897,6 +3174,12 @@ namespace MinGent
             return true;
         }
 
+        int ShownMd(ChatItem it)
+        {
+            if (it.Kind != ChatKind.User || !it.Clipped) return int.MaxValue;
+            return it.H - UserRowH - it.MdOy - UI.S(19) - fonts.SmallLineH;
+        }
+
         static bool HasText(MdLayout L)
         {
             foreach (DrawOp op in L.Ops) if (MdRenderer.Selectable(op)) return true;
@@ -2905,6 +3188,7 @@ namespace MinGent
 
         void Ordered(out SelPos s, out SelPos e)
         {
+            Repin();
             bool before = selA.Item < selB.Item || (selA.Item == selB.Item && (selA.Op < selB.Op || (selA.Op == selB.Op && selA.Ch <= selB.Ch)));
             s = before ? selA : selB;
             e = before ? selB : selA;
@@ -2920,7 +3204,32 @@ namespace MinGent
 
         public bool HasSelection { get { return hasSel; } }
 
+        static bool Earlier(SelPos a, SelPos b) { return a.Item != b.Item ? a.Item < b.Item : a.Op != b.Op ? a.Op < b.Op : a.Ch < b.Ch; }
+
         void SelectWord(SelPos p)
+        {
+            SelPos a, b;
+            WordAt(p, out a, out b);
+            selA = a;
+            selB = b;
+            hasSel = true;
+            Invalidate();
+        }
+
+        void SelectParagraph(SelPos p)
+        {
+            List<DrawOp> ops = Items[p.Item].Md.Ops;
+            Func<int, bool> joined = delegate(int k) { byte b = ops[k].Brk; return b == 0 || b == 1 || b == 4; };
+            int first = p.Op, last = p.Op;
+            for (int k = p.Op; k > 0 && joined(k); k--) if (MdRenderer.Selectable(ops[k - 1])) first = k - 1;
+            for (int k = p.Op + 1; k < ops.Count && joined(k); k++) if (MdRenderer.Selectable(ops[k])) last = k;
+            selA = new SelPos(p.Item, first, 0);
+            selB = new SelPos(p.Item, last, ops[last].Text.Length);
+            hasSel = true;
+            Invalidate();
+        }
+
+        void WordAt(SelPos p, out SelPos from, out SelPos to)
         {
             ChatItem it = Items[p.Item];
             DrawOp op = it.Md.Ops[p.Op];
@@ -2931,10 +3240,8 @@ namespace MinGent
             while (b < t.Length && word(t[b])) b++;
             if (a == b && b < t.Length) b++;
             if (op.Kind == DrawOp.KMath) { a = 0; b = t.Length; }
-            selA = new SelPos(p.Item, p.Op, a);
-            selB = new SelPos(p.Item, p.Op, b);
-            hasSel = true;
-            Invalidate();
+            from = new SelPos(p.Item, p.Op, a);
+            to = new SelPos(p.Item, p.Op, b);
         }
 
         public bool Reveal(string query)
@@ -2942,9 +3249,20 @@ namespace MinGent
             string q = System.Text.RegularExpressions.Regex.Replace((query ?? "").Trim(), @"\s+", " ");
             if (q.Length < 2 || !IsHandleCreated) return false;
             int found = -1;
-            for (int i = 0; i < Items.Count && found < 0; i++)
-                if (Said(Items[i]) && !Items[i].Hidden && FindIn(i, q)) found = i;
             CompareInfo cmp = Program.Regional.CompareInfo;
+            for (int i = 0; i < Items.Count && found < 0; i++)
+            {
+                ChatItem it = Items[i];
+                if (!Said(it) || it.Hidden) continue;
+                bool here = FindIn(i, q);
+                if (it.Clipped && !it.Expanded && (here ? it.Md.Ops[selA.Op].R.Bottom > ShownMd(it) : it.Cut > 0 && cmp.IndexOf(it.Text, q, CompareOptions.IgnoreCase) >= 0))
+                {
+                    it.Expanded = true;
+                    Changed(it);
+                    here = FindIn(i, q);
+                }
+                if (here) found = i;
+            }
             for (int i = 0; i < Items.Count && found < 0; i++)
             {
                 ChatItem it = Items[i];
@@ -2972,8 +3290,40 @@ namespace MinGent
         {
             MdLayout L = Items[i].Md;
             if (L == null) return false;
+            List<int> ops, starts;
+            string flat = Flat(L, out ops, out starts);
+            int at = Program.Regional.CompareInfo.IndexOf(flat, q, CompareOptions.IgnoreCase);
+            if (at < 0) return false;
+            selA = PosAt(i, L, ops, starts, at, false);
+            selB = PosAt(i, L, ops, starts, Math.Min(flat.Length, at + q.Length), true);
+            hasSel = true;
+            selecting = false;
+            return true;
+        }
+
+        int FlatAt(MdLayout L, SelPos p)
+        {
+            List<int> ops, starts;
+            Flat(L, out ops, out starts);
+            int k = ops.IndexOf(p.Op);
+            return k < 0 ? 0 : starts[k] + p.Ch;
+        }
+
+        bool FromFlat(ChatItem it, ref SelPos p, int at)
+        {
+            if (it.Md == null) return false;
+            List<int> ops, starts;
+            string flat = Flat(it.Md, out ops, out starts);
+            if (ops.Count == 0) return false;
+            p = PosAt(p.Item, it.Md, ops, starts, Math.Min(flat.Length, at), true);
+            return true;
+        }
+
+        string Flat(MdLayout L, out List<int> ops, out List<int> starts)
+        {
             StringBuilder sb = new StringBuilder();
-            List<int> ops = new List<int>(), starts = new List<int>();
+            ops = new List<int>();
+            starts = new List<int>();
             DrawOp prev = null;
             for (int k = 0; k < L.Ops.Count; k++)
             {
@@ -2986,14 +3336,7 @@ namespace MinGent
                 prev = op;
             }
             for (int c = 0; c < sb.Length; c++) if (char.IsWhiteSpace(sb[c])) sb[c] = ' ';
-            string flat = sb.ToString();
-            int at = Program.Regional.CompareInfo.IndexOf(flat, q, CompareOptions.IgnoreCase);
-            if (at < 0) return false;
-            selA = PosAt(i, L, ops, starts, at, false);
-            selB = PosAt(i, L, ops, starts, Math.Min(flat.Length, at + q.Length), true);
-            hasSel = true;
-            selecting = false;
-            return true;
+            return sb.ToString();
         }
 
         static SelPos PosAt(int item, MdLayout L, List<int> ops, List<int> starts, int at, bool end)
@@ -3015,8 +3358,7 @@ namespace MinGent
             for (int i = 0; i < Items.Count; i++) if (!Items[i].Hidden && Items[i].Md != null && HasText(Items[i].Md)) { if (first < 0) first = i; last = i; }
             if (first < 0) return;
             MdLayout L = Items[last].Md;
-            int lastOp = L.Ops.Count - 1;
-            while (lastOp > 0 && !MdRenderer.Selectable(L.Ops[lastOp])) lastOp--;
+            int lastOp = LastOp(L);
             selA = new SelPos(first, 0, 0);
             selB = new SelPos(last, lastOp, L.Ops[lastOp].Text == null ? 0 : L.Ops[lastOp].Text.Length);
             hasSel = true;
@@ -3053,8 +3395,16 @@ namespace MinGent
                     prev = op;
                     first = false;
                 }
+                if (it.Cut > 0 && it.Cut < it.Text.Length && (i < e.Item || (LastOp(it.Md) == e.Op && e.Ch >= it.Md.Ops[e.Op].Text.Length))) sb.Append(it.Text, it.Cut, it.Text.Length - it.Cut);
             }
             return sb.ToString();
+        }
+
+        static int LastOp(MdLayout L)
+        {
+            int k = L.Ops.Count - 1;
+            while (k > 0 && !MdRenderer.Selectable(L.Ops[k])) k--;
+            return k;
         }
 
         static bool EndsWithSpace(StringBuilder sb) { return sb.Length == 0 || char.IsWhiteSpace(sb[sb.Length - 1]); }

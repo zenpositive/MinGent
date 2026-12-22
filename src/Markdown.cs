@@ -628,6 +628,7 @@ namespace MinGent
     class ChatFonts : IDisposable
     {
         public Font Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall;
+        public string CopyWord = "Copy", CopiedWord = "Copied";
         public float PointSize;
         readonly Dictionary<Font, Dictionary<string, int>> widths = new Dictionary<Font, Dictionary<string, int>>();
         int widthCount;
@@ -1282,7 +1283,7 @@ namespace MinGent
             DrawOp copy = new DrawOp();
             copy.Kind = DrawOp.KCopy;
             copy.Tag = idx;
-            int cw = f.Width(g, "Copy", f.Small) + UI.S(26);
+            int cw = Math.Max(f.Width(g, f.CopyWord, f.Small), f.Width(g, f.CopiedWord, f.Small)) + UI.S(26);
             copy.R = new Rectangle(width - cw - UI.S(4), y + UI.S(2), cw, f.SmallLineH + UI.S(4));
             L.Ops.Add(copy);
             y += head;
@@ -1696,7 +1697,7 @@ namespace MinGent
                             Rectangle ic = new Rectangle(r.X + UI.S(4), r.Y, UI.S(16), r.Height);
                             int kind = Charts.CopyKind(op.Tag);
                             Glyphs.Draw(copied ? "check" : kind == 1 ? "image" : kind == 2 ? "table" : "copy", g, ic, th.ChromeDim);
-                            TextRenderer.DrawText(g, copied ? "Copied" : op.Text ?? "Copy", f.Small, new Rectangle(r.X + UI.S(22), r.Y, r.Width - UI.S(22), r.Height), th.ChromeDim,
+                            TextRenderer.DrawText(g, copied ? f.CopiedWord : op.Text ?? f.CopyWord, f.Small, new Rectangle(r.X + UI.S(22), r.Y, r.Width - UI.S(22), r.Height), th.ChromeDim,
                                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
                             break;
                         }
@@ -1744,7 +1745,7 @@ namespace MinGent
                         }
                     case DrawOp.KPicture:
                         {
-                            Image pic = ChatPictures.Get(op.Text, r.Size);
+                            Image pic = ChatPictures.Get(op.Text, r.Size, th.Accent);
                             SmoothingMode was = g.SmoothingMode;
                             g.SmoothingMode = SmoothingMode.AntiAlias;
                             using (GraphicsPath clipPath = Glyphs.RoundF(new RectangleF(r.X, r.Y, r.Width, r.Height), UI.S(6)))
@@ -1784,6 +1785,7 @@ namespace MinGent
             public long Length;
             public Size Size;
             public Bitmap Full, Shown;
+            public Color Accent;
             public int Used;
         }
 
@@ -1837,6 +1839,13 @@ namespace MinGent
             if (e.Full != null) e.Full.Dispose();
         }
 
+        public static void Forget(string dir)
+        {
+            List<string> gone = new List<string>();
+            foreach (string k in cache.Keys) if (k.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) gone.Add(k);
+            foreach (string k in gone) Drop(k, cache[k]);
+        }
+
         static void Trim()
         {
             while (cache.Count > 24)
@@ -1857,13 +1866,14 @@ namespace MinGent
             return e.Full.Tag is Size ? (Size)e.Full.Tag : e.Size;
         }
 
-        public static Image Get(string path, Size want)
+        public static Image Get(string path, Size want, Color accent)
         {
             Entry e = string.IsNullOrEmpty(path) ? null : Find(path);
             if (e == null || want.Width < 1 || want.Height < 1) return null;
-            if (e.Shown != null && e.Shown.Size == want) return e.Shown;
+            bool tint = MinGent.Workspace.ModelShot.Tints(path);
+            if (e.Shown != null && e.Shown.Size == want && (!tint || e.Accent == accent)) return e.Shown;
             if (e.Shown != null && e.Shown != e.Full) e.Shown.Dispose();
-            if (want == e.Full.Size) { e.Shown = e.Full; return e.Shown; }
+            if (want == e.Full.Size && !tint) { e.Shown = e.Full; return e.Shown; }
             Bitmap shown = new Bitmap(want.Width, want.Height, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(shown))
             {
@@ -1876,6 +1886,8 @@ namespace MinGent
                     g.DrawImage(e.Full, new Rectangle(0, 0, want.Width, want.Height), 0, 0, e.Full.Width, e.Full.Height, GraphicsUnit.Pixel, ia);
                 }
             }
+            if (tint) MinGent.Workspace.ModelShot.Tint(shown, accent);
+            e.Accent = accent;
             e.Shown = shown;
             return shown;
         }

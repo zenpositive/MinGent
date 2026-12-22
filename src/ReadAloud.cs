@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -12,11 +13,15 @@ namespace MinGent
     static class VoiceModels
     {
         public const string Windows = "windows";
-        public static readonly string[] Ids = { "hexgrad/kokoro-82m", "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", "elevenlabs/eleven-flash-v2.5", Windows };
-        public static readonly string[] Names = { "Kokoro 82M", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5", "Windows voice" };
-        public static readonly string[] Notes = { "the cheapest, natural English voices", "many languages, steerable tone", "Mistral, expressive", "the most natural, costs the most", "free and offline, sounds robotic" };
+        public static readonly string[] Ids = { "local/kokoro-82m", "local/lfm3-audio-2b", "hexgrad/kokoro-82m", "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", "elevenlabs/eleven-flash-v2.5", Windows };
+        public static readonly string[] Names = { "Kokoro on this PC", "LFM3-Audio on this PC", "Kokoro 82M", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5", "Windows voice" };
+        public static readonly string[] Notes = { "free and offline, natural English voices, 270 MB", "free and offline, 19 languages, 1.4 GB, needs a fast processor", "OpenRouter, the cheapest, natural English voices", "OpenRouter, many languages, steerable tone", "OpenRouter, expressive", "OpenRouter, the most natural, costs the most", "free and offline, sounds robotic" };
+        public const string Default = "hexgrad/kokoro-82m";
+        static readonly string[] KokoroVoices = { "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_alloy", "af_aoede", "af_jessica", "af_kore", "af_river", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis" };
         static readonly string[][] voices = {
-            new[] { "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_alloy", "af_aoede", "af_jessica", "af_kore", "af_river", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis" },
+            KokoroVoices,
+            new[] { "female", "male" },
+            KokoroVoices,
             new[] { "Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus" },
             new[] { "en_paul_neutral", "en_paul_cheerful", "en_paul_confident", "en_paul_happy", "en_paul_excited" },
             new[] { "george", "sarah", "adam", "alice", "bella", "bill", "brian", "callum", "charlie", "chris", "daniel", "eric" },
@@ -26,7 +31,7 @@ namespace MinGent
         public static int IndexOf(string id)
         {
             int i = Array.IndexOf(Ids, id ?? "");
-            return i < 0 ? 0 : i;
+            return i < 0 ? Array.IndexOf(Ids, Default) : i;
         }
 
         public static string[] VoicesOf(string id)
@@ -58,7 +63,7 @@ namespace MinGent
         static readonly Regex Quote = new Regex(@"^\s*(?:>\s?)+", O);
         static readonly Regex Rule = new Regex(@"^\s*([-*_=]\s*){3,}$", O);
         static readonly Regex TableSep = new Regex(@"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$", O);
-        static readonly Regex Sources = new Regex(@"^\s*(?:\*\*|__|#+\s*)?(?:sources|references|citations|l\u00E4hteet)\s*(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*(?::\s*)?(?:$|\[|<?https?:)", OI);
+        static readonly Regex Sources = new Regex(@"^\s*(?:\*\*|__|#+\s*)?(?:" + Phrases.SourceWords + @")\s*(?:\*\*|__)?\s*[:\uFF1A]?\s*(?:\*\*|__)?\s*(?:[:\uFF1A]\s*)?(?:$|\[|<?https?:)", OI);
         static readonly Regex Definition = new Regex(@"^\s*\[\^?[\w .-]+\]:\s", O);
         static readonly Regex ImageLine = new Regex(@"^\s*(?:\[?!\[[^\]]*\]\([^)]*\)(?:\]\([^)]*\))?\s*|<img\b[^>]*>\s*)+$", OI);
 
@@ -194,6 +199,7 @@ namespace MinGent
         sealed class Reading
         {
             public bool English, Marks;
+            public string Lang = "en";
             public readonly List<string> Held = new List<string>();
             readonly StringBuilder sb = new StringBuilder();
             readonly StringBuilder para = new StringBuilder();
@@ -254,7 +260,7 @@ namespace MinGent
                     if (runStart < 0) return;
                     runCount++;
                     sb.Length = runStart;
-                    sb.Append(MentionText(kind, runBase > 0, runCount)).Append(' ');
+                    sb.Append(MentionText(Lang, kind, runBase > 0, runCount)).Append(' ');
                     return;
                 }
                 lastKind = kind;
@@ -263,7 +269,7 @@ namespace MinGent
                 runStart = -1;
                 if (English && Refers(kind, LastSentence(lastText))) return;
                 runStart = sb.Length;
-                sb.Append(MentionText(kind, n > 0, 1)).Append(' ');
+                sb.Append(MentionText(Lang, kind, n > 0, 1)).Append(' ');
             }
 
             public void Formula(string tex)
@@ -300,8 +306,21 @@ namespace MinGent
             return Regex.IsMatch(sentence, @"\b(?:" + words + @"|below|following)\b", OI);
         }
 
-        static string MentionText(string kind, bool again, int count)
+        static string MentionText(string lang, string kind, bool again, int count)
         {
+            if (lang != "en")
+            {
+                if (again || !Phrases.Knows(lang)) return "";
+                switch (kind)
+                {
+                    case "code": return Phrases.Get(lang, Phrases.Code);
+                    case "output": return Phrases.Get(lang, Phrases.Output);
+                    case "table": return Phrases.Get(lang, count > 1 ? Phrases.Tables : Phrases.Table);
+                    case "picture": return Phrases.Get(lang, count > 1 ? Phrases.Pictures : Phrases.Picture);
+                    case "chart": case "diagram": return Phrases.Get(lang, Phrases.Chart);
+                    default: return Phrases.Get(lang, Phrases.Formula);
+                }
+            }
             switch (kind)
             {
                 case "code": return again ? "There's more code in the chat." : "There's code in the chat.";
@@ -998,7 +1017,9 @@ namespace MinGent
             string all = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
             string[] lines = all.Split('\n');
             Reading r = new Reading();
-            r.English = IsEnglish(all);
+            string found = Phrases.Of(all);
+            r.English = found.Length > 0 ? found == "en" : IsEnglish(all);
+            r.Lang = r.English ? "en" : found;
             r.Marks = YesMark.IsMatch(all) && NoMark.IsMatch(all);
             bool inFence = false, inMath = false;
             string fence = null, mathEnd = null;
@@ -1081,7 +1102,7 @@ namespace MinGent
                     r.Flush();
                     string prefix = "";
                     if (b.Groups[1].Success) prefix = b.Groups[1].Value + ", ";
-                    if (b.Groups[2].Success && r.English) prefix += b.Groups[2].Value == " " ? "To do: " : "Done: ";
+                    if (b.Groups[2].Success && Phrases.Knows(r.Lang)) prefix += Phrases.Get(r.Lang, b.Groups[2].Value == " " ? Phrases.ToDo : Phrases.Done);
                     string body = Inline(q.Substring(b.Length), true, r);
                     if (body.Length > 0) r.Add(prefix + body);
                     r.Flush();
@@ -1092,7 +1113,17 @@ namespace MinGent
             return r.Result();
         }
 
-        public static List<string> Chunks(string markdown)
+        public static List<string> Chunks(string markdown) { return Chunks(markdown, false); }
+
+        static int Break(string s, int from, int to)
+        {
+            for (int i = Math.Min(to, s.Length - 2); i >= from; i--)
+                if (s[i + 1] == ' ' && ",;:\u2013\u2014\u3001\uFF0C".IndexOf(s[i]) >= 0) return i;
+            int sp = s.LastIndexOf(' ', Math.Min(to, s.Length - 1));
+            return sp >= from ? sp : Math.Min(to, s.Length - 1);
+        }
+
+        public static List<string> Chunks(string markdown, bool small)
         {
             string plain = Plain(markdown);
             List<string> parts = new List<string>();
@@ -1103,11 +1134,19 @@ namespace MinGent
             {
                 string s = s0.Trim();
                 if (s.Length == 0) continue;
-                int limit = parts.Count == 0 ? 160 : 420;
-                if (cur.Length > 0 && cur.Length + s.Length + 1 > limit)
+                int limit = small ? (parts.Count == 0 ? 60 : parts.Count == 1 ? 85 : 120) : parts.Count == 0 ? 160 : parts.Count == 1 ? 240 : 420, least = small ? 25 : parts.Count == 0 ? 60 : 90;
+                if (cur.Length >= least && cur.Length + s.Length + 1 > limit)
                 {
                     parts.Add(cur.ToString());
                     cur.Length = 0;
+                }
+                while (small && cur.Length + s.Length > limit + 35)
+                {
+                    if (cur.Length > 0) { s = cur + " " + s; cur.Length = 0; }
+                    int at = Break(s, 25, limit + 5);
+                    parts.Add(s.Substring(0, at + 1).Trim());
+                    s = s.Substring(at + 1).Trim();
+                    limit = parts.Count == 1 ? 85 : 120;
                 }
                 while (s.Length > 600)
                 {
@@ -1409,7 +1448,7 @@ namespace MinGent
         }
     }
 
-    sealed class PcmPlayer
+    sealed class PcmStream : IDisposable
     {
         [StructLayout(LayoutKind.Sequential)]
         struct WAVEFORMATEX { public short wFormatTag, nChannels; public int nSamplesPerSec, nAvgBytesPerSec; public short nBlockAlign, wBitsPerSample, cbSize; }
@@ -1417,55 +1456,116 @@ namespace MinGent
         [StructLayout(LayoutKind.Sequential)]
         struct WAVEHDR { public IntPtr lpData; public int dwBufferLength, dwBytesRecorded; public IntPtr dwUser; public int dwFlags, dwLoops; public IntPtr lpNext, reserved; }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct MMTIME { public int Type, Value, Pad; }
+
         [DllImport("winmm.dll")] static extern int waveOutOpen(out IntPtr h, int device, ref WAVEFORMATEX fmt, IntPtr callback, IntPtr instance, int flags);
         [DllImport("winmm.dll")] static extern int waveOutPrepareHeader(IntPtr h, IntPtr hdr, int size);
         [DllImport("winmm.dll")] static extern int waveOutUnprepareHeader(IntPtr h, IntPtr hdr, int size);
         [DllImport("winmm.dll")] static extern int waveOutWrite(IntPtr h, IntPtr hdr, int size);
         [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr h);
         [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr h);
+        [DllImport("winmm.dll")] static extern int waveOutGetPosition(IntPtr h, ref MMTIME t, int size);
 
         static readonly int HdrSize = Marshal.SizeOf(typeof(WAVEHDR));
         static readonly int FlagsAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwFlags");
+        const int Step = 40;
 
-        public static string Play(short[] pcm, int rate, int channels, Func<bool> live)
+        readonly Queue<IntPtr[]> playing = new Queue<IntPtr[]>();
+        readonly List<float> loud = new List<float>();
+        readonly object gate = new object();
+        IntPtr h;
+        int rate, channels;
+
+        public string Write(short[] pcm, int hz, int ch, Func<bool> live)
         {
             if (pcm == null || pcm.Length == 0) return null;
-            WAVEFORMATEX f = new WAVEFORMATEX();
-            f.wFormatTag = 1;
-            f.nChannels = (short)channels;
-            f.nSamplesPerSec = rate;
-            f.wBitsPerSample = 16;
-            f.nBlockAlign = (short)(channels * 2);
-            f.nAvgBytesPerSec = rate * channels * 2;
-            IntPtr h;
-            int mm = waveOutOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
-            if (mm != 0) return "Windows could not open the speakers (error " + mm + ").";
+            if (h != IntPtr.Zero && (hz != rate || ch != channels)) { Drain(live); Close(); }
+            if (h == IntPtr.Zero)
+            {
+                WAVEFORMATEX f = new WAVEFORMATEX();
+                f.wFormatTag = 1;
+                f.nChannels = (short)ch;
+                f.nSamplesPerSec = hz;
+                f.wBitsPerSample = 16;
+                f.nBlockAlign = (short)(ch * 2);
+                f.nAvgBytesPerSec = hz * ch * 2;
+                IntPtr made;
+                int mm = waveOutOpen(out made, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
+                if (mm != 0) return "Windows could not open the speakers (error " + mm + ").";
+                lock (gate) { h = made; rate = hz; channels = ch; loud.Clear(); }
+            }
+            Wait(1, live);
+            if (!live()) return null;
             IntPtr data = Marshal.AllocHGlobal(pcm.Length * 2), hdr = Marshal.AllocHGlobal(HdrSize);
-            try
+            Marshal.Copy(pcm, 0, data, pcm.Length);
+            WAVEHDR w = new WAVEHDR();
+            w.lpData = data;
+            w.dwBufferLength = pcm.Length * 2;
+            Marshal.StructureToPtr(w, hdr, false);
+            waveOutPrepareHeader(h, hdr, HdrSize);
+            lock (gate)
             {
-                Marshal.Copy(pcm, 0, data, pcm.Length);
-                WAVEHDR w = new WAVEHDR();
-                w.lpData = data;
-                w.dwBufferLength = pcm.Length * 2;
-                Marshal.StructureToPtr(w, hdr, false);
-                waveOutPrepareHeader(h, hdr, HdrSize);
-                waveOutWrite(h, hdr, HdrSize);
-                while ((Marshal.ReadInt32(hdr, FlagsAt) & 1) == 0)
+                int n = Math.Max(1, rate * Step / 1000 * channels);
+                for (int i = 0; i < pcm.Length; i += n)
                 {
-                    if (!live()) { waveOutReset(h); break; }
-                    Thread.Sleep(30);
+                    int top = 0;
+                    for (int k = i; k < i + n && k < pcm.Length; k++) { int a = Math.Abs((int)pcm[k]); if (a > top) top = a; }
+                    loud.Add(top / 32768f);
                 }
-                waveOutReset(h);
-                waveOutUnprepareHeader(h, hdr, HdrSize);
             }
-            finally
-            {
-                waveOutClose(h);
-                Marshal.FreeHGlobal(hdr);
-                Marshal.FreeHGlobal(data);
-            }
+            waveOutWrite(h, hdr, HdrSize);
+            playing.Enqueue(new[] { hdr, data });
             return null;
         }
+
+        public double Level
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (h == IntPtr.Zero || rate == 0) return 0;
+                    MMTIME t = new MMTIME { Type = 2 };
+                    if (waveOutGetPosition(h, ref t, Marshal.SizeOf(typeof(MMTIME))) != 0) return 0;
+                    long at = t.Type == 4 ? (uint)t.Value / Math.Max(1, channels * 2) : (uint)t.Value;
+                    int i = (int)(at * 1000 / rate / Step);
+                    return i >= 0 && i < loud.Count ? Math.Min(1, loud[i] * 1.6) : 0;
+                }
+            }
+        }
+
+        void Wait(int most, Func<bool> live)
+        {
+            while (true)
+            {
+                while (playing.Count > 0 && (Marshal.ReadInt32(playing.Peek()[0], FlagsAt) & 1) != 0) Free(playing.Dequeue());
+                if (playing.Count <= most || !live()) return;
+                Thread.Sleep(15);
+            }
+        }
+
+        void Free(IntPtr[] b)
+        {
+            waveOutUnprepareHeader(h, b[0], HdrSize);
+            Marshal.FreeHGlobal(b[0]);
+            Marshal.FreeHGlobal(b[1]);
+        }
+
+        public void Drain(Func<bool> live)
+        {
+            if (h != IntPtr.Zero) Wait(0, live);
+        }
+
+        void Close()
+        {
+            if (h == IntPtr.Zero) return;
+            waveOutReset(h);
+            while (playing.Count > 0) Free(playing.Dequeue());
+            lock (gate) { waveOutClose(h); h = IntPtr.Zero; loud.Clear(); }
+        }
+
+        public void Dispose() { Close(); }
     }
 
     static class WindowsVoice
@@ -1508,23 +1608,37 @@ namespace MinGent
             return names;
         }
 
-        public static string Speak(List<string> parts, string voice, Func<bool> live)
+        static bool Matches(object token, string lang)
+        {
+            try
+            {
+                foreach (string id in (Call(token, "GetAttribute", "Language") as string ?? "").Split(';'))
+                {
+                    int lcid;
+                    if (int.TryParse(id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out lcid) && new CultureInfo(lcid).TwoLetterISOLanguageName == lang) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static string Speak(List<string> parts, string voice, string lang, Func<bool> live)
         {
             object v = null;
             try
             {
                 v = Create();
                 if (v == null) return "Windows has no speech voices on this PC.";
-                if (!string.IsNullOrEmpty(voice))
+                object list = Call(v, "GetVoices", "", ""), own = null, native = null;
+                int n = (int)Get(list, "Count");
+                for (int i = 0; i < n; i++)
                 {
-                    object list = Call(v, "GetVoices", "", "");
-                    int n = (int)Get(list, "Count");
-                    for (int i = 0; i < n; i++)
-                    {
-                        object token = Call(list, "Item", i);
-                        if (string.Equals(Call(token, "GetDescription", 0) as string, voice, StringComparison.Ordinal)) { Set(v, "Voice", token); break; }
-                    }
+                    object token = Call(list, "Item", i);
+                    if (own == null && string.Equals(Call(token, "GetDescription", 0) as string, voice, StringComparison.Ordinal)) own = token;
+                    if (native == null && !string.IsNullOrEmpty(lang) && Matches(token, lang)) native = token;
                 }
+                object pick = own != null && (native == null || Matches(own, lang)) ? own : native != null && !Matches(Get(v, "Voice"), lang) ? native : own;
+                if (pick != null) Set(v, "Voice", pick);
                 foreach (string p in parts)
                 {
                     if (!live()) break;
@@ -1548,31 +1662,72 @@ namespace MinGent
             public string Error;
         }
 
+        sealed class Part
+        {
+            public string Text, Model, Voice, Key, Lang;
+            public bool Cloud, Last;
+            public int State;
+            public Clip Clip;
+        }
+
+        const int Ahead = 3;
         static readonly object gate = new object();
+        static readonly List<Part> parts = new List<Part>();
         static int generation;
-        static bool speaking;
-        static string model = VoiceModels.Ids[0], voice = "", key = "";
+        static bool speaking, told;
+        static object owner;
+        static PcmStream stream;
+        static string model = VoiceModels.Default, voice = "", key = "";
 
         public static event Action Changed;
         public static event Action<string> Problem;
 
         public static bool Speaking { get { lock (gate) return speaking; } }
 
+        public static double Level
+        {
+            get
+            {
+                PcmStream s;
+                lock (gate) { if (!speaking) return 0; s = stream; }
+                if (s != null) return s.Level;
+                return 0.35 + 0.25 * Math.Sin(Environment.TickCount / 90.0) * Math.Sin(Environment.TickCount / 210.0);
+            }
+        }
+
         public static void Configure(Settings s)
         {
             lock (gate)
             {
-                model = string.IsNullOrEmpty(s.Speech) ? VoiceModels.Ids[0] : s.Speech;
+                model = string.IsNullOrEmpty(s.Speech) ? VoiceModels.Default : s.Speech;
                 voice = s.SpeechVoice ?? "";
                 key = s.KeyOpenRouter ?? "";
+                told = false;
             }
+            LocalVoice.Choose(s.Speech);
+        }
+
+        public static void Prepare()
+        {
+            string m;
+            lock (gate) m = model;
+            if (!LocalVoice.Is(m) || !SpeechEngine.Installed(SpeechModels.Voice(m))) return;
+            ThreadPool.QueueUserWorkItem(delegate { try { LocalVoice.Warm(m, null); } catch { } });
         }
 
         public static void Stop()
         {
             bool was;
-            lock (gate) { generation++; was = speaking; speaking = false; }
+            CancelToken old;
+            lock (gate) { old = making; making = new CancelToken(); generation++; was = speaking; speaking = false; parts.Clear(); owner = null; Monitor.PulseAll(gate); }
+            old.Cancel();
             if (was) Raise();
+        }
+
+        public static void Stop(object who)
+        {
+            lock (gate) if (owner != who) return;
+            Stop();
         }
 
         static void Raise()
@@ -1589,78 +1744,213 @@ namespace MinGent
 
         static bool Live(int gen) { lock (gate) return gen == generation; }
 
-        public static void Speak(string markdown)
+        public static void Speak(string markdown, object who, bool after)
         {
-            List<string> parts = SpeechText.Chunks(markdown);
-            if (parts.Count == 0) return;
+            bool own;
+            lock (gate) own = LocalVoice.Is(model);
+            List<string> text = SpeechText.Chunks(markdown, own);
+            if (text.Count == 0) return;
+            if (!after || !Mine(who)) Stop();
+            string note = null, lang = Phrases.Of(markdown);
+            bool start = false;
             int gen;
-            string m, v, k;
-            lock (gate) { gen = ++generation; speaking = true; m = model; v = voice; k = key; }
+            lock (gate)
+            {
+                string plain = string.IsNullOrEmpty(key) ? "" : Secret.Unprotect(key);
+                bool local = LocalVoice.Is(model), cloud = !local && model != VoiceModels.Windows && !Net.Offline && !string.IsNullOrEmpty(plain);
+                if (local)
+                {
+                    string why = !LocalVoice.Speaks(model, lang) ? VoiceModels.Names[VoiceModels.IndexOf(model)] + " doesn't speak this language, so the Windows voice reads it. LFM3-Audio in Settings > Models speaks 19 languages." : LocalVoice.Waiting(model);
+                    cloud = why == null;
+                    if (why != null && !told) { told = true; note = why; }
+                }
+                else if (!cloud && model != VoiceModels.Windows && !told)
+                {
+                    told = true;
+                    note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Names[VoiceModels.IndexOf(model)] + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
+                }
+                string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "";
+                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1 });
+                owner = who;
+                start = !speaking;
+                speaking = true;
+                gen = generation;
+                Monitor.PulseAll(gate);
+            }
+            if (note != null) Fail(note);
+            if (!start) return;
             Raise();
+            Thread t = new Thread(delegate() { Run(gen); });
+            t.IsBackground = true;
+            t.Name = "Read aloud";
+            t.Start();
+        }
+
+        static bool Mine(object who) { lock (gate) return owner == who; }
+
+        static void Run(int gen)
+        {
+            string err = null;
+            Func<bool> live = delegate { return Live(gen); };
+            PcmStream s = null;
+            bool done = false;
+            try
+            {
+                while (err == null)
+                {
+                    Part p;
+                    lock (gate)
+                    {
+                        if (gen != generation) break;
+                        p = parts.Count > 0 ? parts[0] : null;
+                        if (p == null && s == null) { done = Finish(); break; }
+                    }
+                    if (p == null)
+                    {
+                        s.Drain(delegate { lock (gate) return gen == generation && parts.Count == 0; });
+                        lock (gate)
+                        {
+                            if (gen != generation) break;
+                            if (parts.Count == 0) { done = Finish(); break; }
+                        }
+                        continue;
+                    }
+                    if (!p.Cloud)
+                    {
+                        if (s != null) { s.Drain(live); lock (gate) stream = null; s.Dispose(); s = null; }
+                        err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live);
+                        Next(gen, p);
+                        continue;
+                    }
+                    bool local = LocalVoice.Is(p.Model);
+                    lock (gate)
+                    {
+                        if (local) StartMaking(gen);
+                        else for (int i = 0; i < Ahead && i < parts.Count; i++) if (parts[i].Cloud && parts[i].State == 0) Begin(parts[i], gen);
+                        while (p.State != 2 && gen == generation) Monitor.Wait(gate, 200);
+                        if (local && s == null && p.Clip != null && p.Clip.Error == null)
+                            for (DateTime from = DateTime.UtcNow; gen == generation && Lead() > 0.05 && (DateTime.UtcNow - from).TotalSeconds < 6; ) Monitor.Wait(gate, 100);
+                        if (gen != generation) break;
+                    }
+                    if (p.Clip.Error != null) { err = p.Clip.Error; break; }
+                    if (s == null) { s = new PcmStream(); lock (gate) stream = s; }
+                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live);
+                    Next(gen, p);
+                }
+            }
+            catch (Exception e) { err = e.Message; }
+            lock (gate)
+            {
+                if (!done && gen == generation) done = Finish();
+                if (stream == s) stream = null;
+            }
+            if (s != null) try { s.Dispose(); } catch { }
+            if (!done) return;
+            Raise();
+            Fail(err);
+        }
+
+        static bool Finish()
+        {
+            speaking = false;
+            parts.Clear();
+            generation++;
+            owner = null;
+            return true;
+        }
+
+        static void Next(int gen, Part p) { lock (gate) if (gen == generation) parts.Remove(p); }
+
+        static void Begin(Part p, int gen)
+        {
+            p.State = 1;
             Thread t = new Thread(delegate()
             {
-                string err = null;
-                try
-                {
-                    string plainKey = string.IsNullOrEmpty(k) ? "" : Secret.Unprotect(k);
-                    bool cloud = m != VoiceModels.Windows && !Net.Offline && !string.IsNullOrEmpty(plainKey);
-                    if (!cloud && m != VoiceModels.Windows)
-                        Fail(Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Names[VoiceModels.IndexOf(m)] + " needs your OpenRouter key (Settings > Models), so the Windows voice reads this one.");
-                    if (cloud) err = Cloud(gen, parts, m, VoiceModels.Voice(m, v), plainKey);
-                    else err = WindowsVoice.Speak(parts, m == VoiceModels.Windows ? v : "", delegate { return Live(gen); });
-                }
-                catch (Exception e) { err = e.Message; }
-                bool mine;
-                lock (gate) { mine = gen == generation; if (mine) speaking = false; }
-                if (mine)
-                {
-                    Raise();
-                    Fail(err);
-                }
+                Clip c;
+                try { c = Fetch(p.Text, p.Model, p.Voice, p.Key, gen); }
+                catch (Exception e) { c = new Clip { Error = "Reading aloud failed: " + e.Message }; }
+                lock (gate) { p.Clip = c; p.State = 2; Monitor.PulseAll(gate); }
             });
             t.IsBackground = true;
             t.Start();
         }
 
-        static string Cloud(int gen, List<string> parts, string m, string v, string k)
+        static CancelToken making = new CancelToken();
+        static int maker;
+        static DateTime madeAt;
+
+        static double Lead()
         {
-            Queue<Clip> ready = new Queue<Clip>();
-            object q = new object();
-            bool done = false;
-            Thread fetch = new Thread(delegate()
+            double speed = LocalVoice.Speed, ready = 0, busy = -(DateTime.UtcNow - madeAt).TotalSeconds, lead = 0;
+            foreach (Part p in parts)
             {
-                foreach (string p in parts)
-                {
-                    if (!Live(gen)) break;
-                    Clip c = Fetch(p, m, v, k, gen);
-                    lock (q)
-                    {
-                        while (ready.Count >= 2 && Live(gen)) Monitor.Wait(q, 200);
-                        ready.Enqueue(c);
-                        Monitor.PulseAll(q);
-                    }
-                    if (c.Error != null) break;
-                }
-                lock (q) { done = true; Monitor.PulseAll(q); }
-            });
-            fetch.IsBackground = true;
-            fetch.Start();
-            while (Live(gen))
-            {
-                Clip c = null;
-                lock (q)
-                {
-                    while (ready.Count == 0 && !done && Live(gen)) Monitor.Wait(q, 200);
-                    if (ready.Count > 0) { c = ready.Dequeue(); Monitor.PulseAll(q); }
-                    else if (done) break;
-                }
-                if (c == null) continue;
-                if (c.Error != null) return c.Error;
-                string err = PcmPlayer.Play(c.Pcm, c.Rate, c.Channels, delegate { return Live(gen); });
-                if (err != null) return err;
+                if (p.State == 2) { if (p.Clip.Pcm != null && p.Clip.Rate > 0) ready += p.Clip.Pcm.Length / (double)p.Clip.Rate; continue; }
+                double secs = p.Text.Length / 14.0;
+                busy += secs / speed;
+                lead = Math.Max(lead, busy - ready);
+                ready += secs;
             }
-            return null;
+            return lead;
         }
+
+        static void StartMaking(int gen)
+        {
+            if (maker == gen) return;
+            maker = gen;
+            madeAt = DateTime.UtcNow;
+            Thread t = new Thread(delegate()
+            {
+                while (true)
+                {
+                    Part p = null;
+                    lock (gate)
+                    {
+                        if (gen != generation) return;
+                        for (int i = 0; i < parts.Count && i < 8 && p == null; i++) if (parts[i].Cloud && parts[i].State == 0) p = parts[i];
+                        if (p == null) { Monitor.Wait(gate, 200); madeAt = DateTime.UtcNow; continue; }
+                        p.State = 1;
+                    }
+                    Clip c;
+                    try { c = Make(p, gen); }
+                    catch (Exception e) { c = new Clip { Error = "Reading aloud failed: " + e.Message }; }
+                    lock (gate) { p.Clip = c; p.State = 2; madeAt = DateTime.UtcNow; Monitor.PulseAll(gate); }
+                    string slow = LocalVoice.SlowNote(p.Model);
+                    if (slow != null) Fail(slow);
+                }
+            });
+            t.IsBackground = true;
+            t.Name = "Voice";
+            t.Start();
+        }
+
+        static Clip Make(Part p, int gen)
+        {
+            Clip c = new Clip { Pcm = new short[0], Rate = 24000, Channels = 1 };
+            CancelToken ct;
+            lock (gate) { if (gen != generation) return c; ct = making; }
+            short[] pcm;
+            int rate;
+            string err = LocalVoice.Say(p.Model, p.Voice, p.Lang, p.Text, ct, out pcm, out rate);
+            if (ct.IsCancelled) return c;
+            if (err != null) c.Error = "Reading aloud failed: " + err;
+            else { c.Pcm = pcm; c.Rate = rate; }
+            return c;
+        }
+
+        internal static short[] Trim(short[] pcm, int rate, int channels, int lead, int tail)
+        {
+            const int quiet = 260;
+            int first = 0, last = pcm.Length - 1;
+            while (first < pcm.Length && Math.Abs((int)pcm[first]) < quiet) first++;
+            if (first == pcm.Length) return new short[0];
+            while (last > first && Math.Abs((int)pcm[last]) < quiet) last--;
+            int a = Math.Max(0, first / channels * channels - rate * lead / 1000 * channels), b = Math.Min(pcm.Length, (last / channels + 1) * channels);
+            short[] r = new short[b - a + rate * tail / 1000 * channels];
+            Array.Copy(pcm, a, r, 0, b - a);
+            return r;
+        }
+
+        static short[] Neat(Clip c, bool last, int tail) { return c.Pcm == null || c.Rate <= 0 || c.Channels <= 0 ? c.Pcm : Trim(c.Pcm, c.Rate, c.Channels, 20, last ? 420 : tail); }
 
         static Clip Fetch(string text, string m, string v, string k, int gen)
         {
@@ -1682,7 +1972,7 @@ namespace MinGent
             }
             if (r.Status != 200 || r.Bytes == null || r.Bytes.Length == 0)
             {
-                c.Error = "Reading aloud failed: " + (r.Error ?? ("HTTP " + r.Status));
+                c.Error = r.Status == 401 ? "Reading aloud failed: the OpenRouter key was rejected. Check it in Settings > Models." : "Reading aloud failed: " + (r.Error ?? ("HTTP " + r.Status));
                 return c;
             }
             string dir = Program.TempDir ?? Path.GetTempPath();

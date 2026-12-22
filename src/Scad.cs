@@ -23,6 +23,8 @@ namespace MinGent.Workspace
 
     public static class Scad
     {
+        public static volatile string Doing;
+
         public static ScadResult Run(string code, string folder = null)
         {
             return Run(code, folder, null);
@@ -318,7 +320,14 @@ namespace MinGent.Workspace
             {
                 Next();
                 Next();
-                SExpr v = Expr();
+                int q = p;
+                while (q + 1 < t.Count && t[q].Kind == Tk.Op && t[q].Text == "(") q++;
+                bool shape = t[q].Kind == Tk.Id && Array.IndexOf(ScadInterp.BuiltinModules, t[q].Text) >= 0;
+                SExpr v = null;
+                try { v = Expr(); }
+                catch (ScadException) { if (!shape) throw; }
+                if (shape && (v == null || !IsOp(";")))
+                    throw new ScadException("a shape can't be stored in a variable. Write module " + name + "() { ... } and use it with " + name + "();", line);
                 Expect(";");
                 return new SAssign { Name = name, Value = v, Line = line };
             }
@@ -842,6 +851,46 @@ module rot_copies(n=2, v=[0,0,1]) for (i=[0:1:n-1]) rotate(a=i*360/n, v=v) child
 module zrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([0,0,i*360/n]) translate([r,0,0]) children();
 module arc_copies(n=2, r=1, sa=0, ea=360) for (i=[0:1:n-1]) let(a = sa + (ea - sa) * i / ((ea - sa) % 360 == 0 ? n : max(n-1,1))) translate([r*cos(a), r*sin(a), 0]) rotate([0,0,a]) children();
 module diff() difference() { children(0); children([1:$children-1]); }
+module torus(r_maj, r_min, d_maj, d_min, or, ir, od, id) {
+  a = !is_undef(r_maj) ? r_maj : !is_undef(d_maj) ? d_maj/2 : undef;
+  b = !is_undef(r_min) ? r_min : !is_undef(d_min) ? d_min/2 : undef;
+  o = !is_undef(or) ? or : !is_undef(od) ? od/2 : undef;
+  i = !is_undef(ir) ? ir : !is_undef(id) ? id/2 : undef;
+  rmaj = !is_undef(a) ? a : (!is_undef(o) && !is_undef(i)) ? (o+i)/2 : (!is_undef(o) && !is_undef(b)) ? o-b : (!is_undef(i) && !is_undef(b)) ? i+b : 1;
+  rmin = !is_undef(b) ? b : (!is_undef(o) && !is_undef(i)) ? (o-i)/2 : !is_undef(o) ? o-rmaj : !is_undef(i) ? rmaj-i : 0.5;
+  assert(rmin > 0 && rmaj > rmin, ""torus needs a major radius larger than its minor radius"");
+  rotate_extrude() translate([rmaj,0]) circle(r=rmin);
+}
+module wedge(size=[1,1,1], center, anchor) {
+  s = is_list(size) ? size : [size,size,size];
+  an = !is_undef(anchor) ? anchor : center == true ? [0,0,0] : [-1,-1,-1];
+  translate([-(an[0]+1)*s[0]/2, -(an[1]+1)*s[1]/2, -(an[2]+1)*s[2]/2])
+    polyhedron(points=[[0,0,0],[s[0],0,0],[s[0],s[1],0],[0,s[1],0],[0,0,s[2]],[s[0],0,s[2]]], faces=[[0,1,2,3],[0,4,5,1],[1,5,2],[0,3,4],[3,2,5,4]]);
+}
+module teardrop2d(r, d, ang=45, cap_h) {
+  rr = !is_undef(r) ? r : !is_undef(d) ? d/2 : 1;
+  tip = rr / sin(ang);
+  intersection() {
+    union() {
+      circle(r=rr);
+      polygon([[0,tip],[rr*cos(ang),rr*sin(ang)],[-rr*cos(ang),rr*sin(ang)]]);
+    }
+    translate([-rr-1,-rr-1]) square([2*rr+2, (is_undef(cap_h) ? tip : min(cap_h, tip)) + rr + 1]);
+  }
+}
+module teardrop(h, r, ang=45, cap_h, d, l, length, height) {
+  hh = !is_undef(h) ? h : !is_undef(l) ? l : !is_undef(length) ? length : !is_undef(height) ? height : 1;
+  rotate([90,0,0]) linear_extrude(height=hh, center=true) teardrop2d(r=r, d=d, ang=ang, cap_h=cap_h);
+}
+module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false) {
+  R = !is_undef(r) ? r : !is_undef(or) ? or : !is_undef(d) ? d/2 : !is_undef(od) ? od/2 : !is_undef(ir) ? ir/cos(180/n) : !is_undef(id) ? id/2/cos(180/n) : !is_undef(side) ? side/2/sin(180/n) : 1;
+  off = realign ? 180/n : 0;
+  if (rounding > 0) offset(r=rounding) offset(delta=-rounding) polygon([for (i=[0:1:n-1]) R*[cos(360*i/n+off), sin(360*i/n+off)]]);
+  else polygon([for (i=[0:1:n-1]) R*[cos(360*i/n+off), sin(360*i/n+off)]]);
+}
+module pentagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=5, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
+module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=6, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
+module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=8, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
 ";
 
         void Include(SInclude inc, ScadEnv env)
@@ -1015,12 +1064,51 @@ module diff() difference() { children(0); children([1:$children-1]); }
             return r;
         }
 
+        internal static readonly string[] BuiltinModules = { "assert", "chamfer_corner_mask", "chamfer_edge_mask", "children", "circle", "color", "cube", "cuboid", "cyl", "cylinder", "difference", "echo", "fillet", "group", "hull", "import", "intersection", "linear_extrude", "minkowski", "mirror", "multmatrix", "offset", "offset_sweep", "part", "polygon", "polyhedron", "prismoid", "projection", "rect", "render", "resize", "rotate", "rotate_extrude", "round2d", "rounded_extrude", "rounding_corner_mask", "rounding_cylinder_mask", "rounding_edge_mask", "rounding_hole_mask", "scale", "smooth", "sphere", "square", "surface", "text", "translate", "tube", "union", "xcyl", "ycyl", "zcyl" };
+
+        static string Suggest(string n, ScadEnv env)
+        {
+            List<string> known = new List<string>(BuiltinModules);
+            for (ScadEnv e = env; e != null; e = e.Parent)
+                if (e.Modules != null) known.AddRange(e.Modules.Keys);
+            foreach (SStmt st in Library)
+            {
+                SModuleDef md = st as SModuleDef;
+                if (md != null) known.Add(md.Name);
+            }
+            string best = null;
+            int bestD = int.MaxValue;
+            foreach (string k in known)
+            {
+                if (k == n) continue;
+                int d = EditDistance(n.ToLowerInvariant(), k.ToLowerInvariant());
+                if (d < bestD) { bestD = d; best = k; }
+            }
+            if (best != null && bestD <= Math.Max(1, Math.Min(3, n.Length / 3))) return "; did you mean " + best + "()?";
+            return "";
+        }
+
+        static int EditDistance(string a, string b)
+        {
+            int[] prev = new int[b.Length + 1], cur = new int[b.Length + 1];
+            for (int j = 0; j <= b.Length; j++) prev[j] = j;
+            for (int i = 1; i <= a.Length; i++)
+            {
+                cur[0] = i;
+                for (int j = 1; j <= b.Length; j++)
+                    cur[j] = Math.Min(Math.Min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+                int[] t = prev; prev = cur; cur = t;
+            }
+            return prev[b.Length];
+        }
+
         List<Geom> Call(SCall c, ScadEnv env)
         {
-            string n = c.Name;
+            string n = c.Name, before = Scad.Doing;
             if (++depth > 2000) throw new ScadException("modules call each other too deeply (endless recursion?)", c.Line);
             try
             {
+                Scad.Doing = n + " on line " + c.Line;
                 SModuleDef ud;
                 ScadEnv home;
                 ud = env.Module(n, out home);
@@ -1356,13 +1444,16 @@ module diff() difference() { children(0); children([1:$children-1]); }
                             return new List<Geom> { Wrap(Place(Shaped(a, size, c.Line, local), size, a, anchor, c.Line)) };
                         }
                     case "cyl":
+                    case "xcyl":
+                    case "ycyl":
+                    case "zcyl":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "h", "r", "center" }, env, local);
+                            Dictionary<string, object> a = Bind(c.Args, n == "cyl" ? new[] { "h", "r", "center" } : new[] { "h", "r" }, env, local);
                             double h = a.ContainsKey("h") ? Num(a, "h", 1) : a.ContainsKey("l") ? Num(a, "l", 1) : a.ContainsKey("length") ? Num(a, "length", 1) : Num(a, "height", 1);
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             double r1 = a.ContainsKey("d1") ? Num(a, "d1", 2) / 2 : a.ContainsKey("r1") ? Num(a, "r1", r) : r;
                             double r2 = a.ContainsKey("d2") ? Num(a, "d2", 2) / 2 : a.ContainsKey("r2") ? Num(a, "r2", r) : r;
-                            if (h <= 0 || (r1 <= 0 && r2 <= 0)) { Warn("cyl needs a height and a radius above 0", c.Line); return new List<Geom>(); }
+                            if (h <= 0 || (r1 <= 0 && r2 <= 0)) { Warn(n + " needs a height and a radius above 0", c.Line); return new List<Geom>(); }
                             double rd = Num(a, "rounding", 0), ch = Num(a, "chamfer", 0);
                             double rd1 = a.ContainsKey("rounding1") ? Num(a, "rounding1", 0) : rd, rd2 = a.ContainsKey("rounding2") ? Num(a, "rounding2", 0) : rd;
                             double ch1 = a.ContainsKey("chamfer1") ? Num(a, "chamfer1", 0) : ch, ch2 = a.ContainsKey("chamfer2") ? Num(a, "chamfer2", 0) : ch;
@@ -1373,6 +1464,31 @@ module diff() difference() { children(0); children([1:$children-1]); }
                             object center = Get(a, "center");
                             Vec3 anchor = center != null && !Truthy(center) ? new Vec3(0, 0, -1) : new Vec3(0, 0, 0);
                             double rr = Math.Max(r1, r2);
+                            Vec3 size = new Vec3(rr * 2, rr * 2, h);
+                            if (n == "xcyl") { body = body.Rotate(0, 90, 0); size = new Vec3(h, rr * 2, rr * 2); }
+                            else if (n == "ycyl") { body = body.Rotate(-90, 0, 0); size = new Vec3(rr * 2, h, rr * 2); }
+                            return new List<Geom> { Wrap(Place(body, size, a, anchor, c.Line)) };
+                        }
+                    case "tube":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "h", "or", "ir", "center", "od", "id", "wall" }, env, local);
+                            double h = a.ContainsKey("h") ? Num(a, "h", 1) : a.ContainsKey("l") ? Num(a, "l", 1) : a.ContainsKey("length") ? Num(a, "length", 1) : Num(a, "height", 1);
+                            double wall = Num(a, "wall", 0);
+                            double or1 = TubeR(a, "or", "od", "1"), or2 = TubeR(a, "or", "od", "2"), ir1 = TubeR(a, "ir", "id", "1"), ir2 = TubeR(a, "ir", "id", "2");
+                            if (or1 <= 0 && ir1 > 0 && wall > 0) or1 = ir1 + wall;
+                            if (or2 <= 0 && ir2 > 0 && wall > 0) or2 = ir2 + wall;
+                            if (ir1 <= 0 && or1 > 0 && wall > 0) ir1 = or1 - wall;
+                            if (ir2 <= 0 && or2 > 0 && wall > 0) ir2 = or2 - wall;
+                            if (or2 <= 0) or2 = or1;
+                            if (ir2 <= 0) ir2 = ir1;
+                            if (h <= 0 || or1 <= 0 || or2 <= 0) { Warn("tube needs a height and an outer size above 0", c.Line); return new List<Geom>(); }
+                            if (ir1 >= or1 || ir2 >= or2) throw new ScadException("tube's inner size must be smaller than its outer size", c.Line);
+                            int fr = Frags(local, Math.Max(or1, or2));
+                            Solid body = Solid.Cylinder(h, or1, or2, true, fr);
+                            if (ir1 > 0 || ir2 > 0) body = Solid.Difference(body, Solid.Cylinder(h + 0.02, Math.Max(ir1, 0) + (Math.Max(ir1, 0) - Math.Max(ir2, 0)) * 0.01 / h, Math.Max(ir2, 0) - (Math.Max(ir1, 0) - Math.Max(ir2, 0)) * 0.01 / h, true, fr));
+                            object center = Get(a, "center");
+                            Vec3 anchor = center != null && !Truthy(center) ? new Vec3(0, 0, -1) : new Vec3(0, 0, 0);
+                            double rr = Math.Max(or1, or2);
                             return new List<Geom> { Wrap(Place(body, new Vec3(rr * 2, rr * 2, h), a, anchor, c.Line)) };
                         }
                     case "prismoid":
@@ -1492,16 +1608,18 @@ module diff() difference() { children(0); children([1:$children-1]); }
                             if (a.ContainsKey("r") || a.ContainsKey("rounding")) { double rr = a.ContainsKey("r") ? Num(a, "r", 0) : Num(a, "rounding", 0); if (top.Kind == "") { top.Kind = "circle"; top.Size = rr; } }
                             if (a.ContainsKey("r_bottom")) { bottom.Kind = "circle"; bottom.Size = Num(a, "r_bottom", 0); }
                             Solid body;
-                            try { body = RoundShapes.OffsetSweep(shape, h, bottom, top, Frags(local, Math.Max(Math.Abs(top.Size), Math.Abs(bottom.Size)))); }
+                            bool stepped = false;
+                            try { body = RoundShapes.OffsetSweep(shape, h, bottom, top, Frags(local, Math.Max(Math.Abs(top.Size), Math.Abs(bottom.Size))), out stepped); }
                             catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                            if (stepped) Warn(n + ": the edge rounding is wider than the narrowest part of the outline, so it is only stepped there; use a smaller r", c.Line);
                             if (Truthy(Get(a, "center"))) body = body.Translate(0, 0, -h / 2);
                             return new List<Geom> { Wrap(body) };
                         }
                     default:
-                        throw new ScadException("unknown module " + n + "()", c.Line);
+                        throw new ScadException("unknown module " + n + "()" + Suggest(n, env), c.Line);
                 }
             }
-            finally { depth--; }
+            finally { depth--; Scad.Doing = before; }
         }
 
         List<Geom> UserModule(SModuleDef ud, ScadEnv home, SCall c, ScadEnv env)
@@ -1992,17 +2110,34 @@ module diff() difference() { children(0); children([1:$children-1]); }
         Solid Shaped(Dictionary<string, object> a, Vec3 size, int line, ScadEnv local)
         {
             double rounding = Num(a, "rounding", 0), chamfer = Num(a, "chamfer", 0);
-            if (rounding <= 0 && chamfer <= 0) return Solid.Cube(size.X, size.Y, size.Z, true);
-            bool top, bot, vert;
-            EdgeFlags(Get(a, "edges"), Get(a, "except") ?? Get(a, "except_edges"), out top, out bot, out vert);
-            return RoundShapes.Cuboid(size.X, size.Y, size.Z, rounding, chamfer, top, bot, vert, Frags(local, Math.Max(rounding, chamfer)));
+            if (rounding == 0 && chamfer == 0) return Solid.Cube(size.X, size.Y, size.Z, true);
+            bool[] on = EdgeSet(Get(a, "edges"), true, line), off = EdgeSet(Get(a, "except") ?? Get(a, "except_edges"), false, line);
+            for (int i = 0; i < 12; i++) on[i] = on[i] && !off[i];
+            double e = rounding != 0 ? rounding : chamfer;
+            int frags = Frags(local, Math.Abs(e));
+            if (e > 0) return RoundShapes.Cuboid(size.X, size.Y, size.Z, e, rounding > 0, on, frags);
+            RoundShapes.Edge bottom = new RoundShapes.Edge(), top = new RoundShapes.Edge();
+            if (on[0] && on[1] && on[4] && on[5]) { bottom.Kind = rounding < 0 ? "circle" : "chamfer"; bottom.Size = e; }
+            if (on[2] && on[3] && on[6] && on[7]) { top.Kind = rounding < 0 ? "circle" : "chamfer"; top.Size = e; }
+            bool stepped;
+            Shape2D foot = Shape2D.Polygon(new List<Vec2> { new Vec2(-size.X / 2, -size.Y / 2), new Vec2(size.X / 2, -size.Y / 2), new Vec2(size.X / 2, size.Y / 2), new Vec2(-size.X / 2, size.Y / 2) });
+            return RoundShapes.OffsetSweep(foot, size.Z, bottom, top, frags, out stepped).Translate(0, 0, -size.Z / 2);
         }
 
-        static bool[] EdgeSet(object v, bool all)
+        bool[] EdgeSet(object v, bool all, int line)
         {
-            bool[] f = new bool[3];
-            if (v == null) { if (all) f[0] = f[1] = f[2] = true; return f; }
+            bool[] f = new bool[12];
+            if (v == null) { if (all) for (int i = 0; i < 12; i++) f[i] = true; return f; }
             List<object> l = v as List<object>;
+            if (l != null && l.Count == 3 && l[0] is List<object> && ((List<object>)l[0]).Count == 4)
+            {
+                for (int a = 0; a < 3; a++)
+                {
+                    List<object> row = l[a] as List<object>;
+                    for (int c = 0; row != null && c < 4 && c < row.Count; c++) f[a * 4 + c] = row[c] is bool ? (bool)row[c] : row[c] is double && (double)row[c] != 0;
+                }
+                return f;
+            }
             List<object> items = l != null && l.Count > 0 && !(l[0] is double) ? l : new List<object> { v };
             foreach (object it in items)
             {
@@ -2010,27 +2145,39 @@ module diff() difference() { children(0); children([1:$children-1]); }
                 if (s != null)
                 {
                     s = s.ToUpperInvariant();
-                    if (s == "ALL") f[0] = f[1] = f[2] = true;
-                    else if (s == "Z") f[2] = true;
-                    else if (s == "X" || s == "Y") f[0] = f[1] = true;
+                    if (s == "ALL") for (int i = 0; i < 12; i++) f[i] = true;
+                    else if (s == "X" || s == "Y" || s == "Z") for (int c = 0; c < 4; c++) f["XYZ".IndexOf(s[0]) * 4 + c] = true;
+                    else if (s != "NONE") Warn("edges: \"" + s + "\" isn't an edge name; use \"X\", \"Y\", \"Z\", \"ALL\", \"NONE\" or a direction such as TOP or FRONT+LEFT", line);
                     continue;
                 }
                 List<object> vec = it as List<object>;
-                if (vec == null || vec.Count < 3 || !(vec[0] is double) || !(vec[1] is double) || !(vec[2] is double)) continue;
-                double x = (double)vec[0], y = (double)vec[1], z = (double)vec[2];
-                if (z > 0) f[0] = true;
-                else if (z < 0) f[1] = true;
-                else if (x != 0 || y != 0) { f[2] = true; f[0] = true; f[1] = true; }
+                double[] d = new double[3];
+                bool ok = vec != null && vec.Count >= 2;
+                for (int i = 0; ok && i < 3 && i < vec.Count; i++) if (vec[i] is double) d[i] = Math.Sign((double)vec[i]); else ok = false;
+                int used = (d[0] != 0 ? 1 : 0) + (d[1] != 0 ? 1 : 0) + (d[2] != 0 ? 1 : 0);
+                if (!ok || used == 0) { Warn("edges: each entry is a direction such as TOP, FRONT+LEFT or TOP+FRONT+LEFT", line); continue; }
+                for (int a = 0; a < 3; a++)
+                    for (int c = 0; c < 4; c++)
+                    {
+                        double[] at = new double[3];
+                        int b1 = a == 0 ? 1 : 0, b2 = a == 2 ? 1 : 2;
+                        at[b1] = (c & 1) * 2 - 1;
+                        at[b2] = (c >> 1) * 2 - 1;
+                        int same = 0;
+                        for (int i = 0; i < 3; i++) if (d[i] != 0 && at[i] == d[i]) same++;
+                        if (used == 1 ? same == 1 : same == 2) f[a * 4 + c] = true;
+                    }
             }
             return f;
         }
 
-        static void EdgeFlags(object edges, object except, out bool top, out bool bottom, out bool vertical)
+        double TubeR(Dictionary<string, object> a, string r, string d, string end)
         {
-            bool[] on = EdgeSet(edges, true), off = EdgeSet(except, false);
-            top = on[0] && !off[0];
-            bottom = on[1] && !off[1];
-            vertical = on[2] && !off[2];
+            if (a.ContainsKey(d + end)) return Num(a, d + end, 0) / 2;
+            if (a.ContainsKey(r + end)) return Num(a, r + end, 0);
+            if (a.ContainsKey(d)) return Num(a, d, 0) / 2;
+            if (a.ContainsKey(r)) return Num(a, r, 0);
+            return 0;
         }
 
         Solid Place(Solid s, Vec3 size, Dictionary<string, object> a, Vec3 anchor, int line)

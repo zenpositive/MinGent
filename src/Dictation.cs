@@ -40,6 +40,23 @@ namespace MinGent
                 804749536L + 214392544L)
         };
 
+        public static readonly SpeechModel[] Voices = {
+            new SpeechModel("local/kokoro-82m", "Kokoro", "", "ggml-org/Kokoro-82M-GGUF",
+                new string[] { "Kokoro-82M-F32.gguf", "mmproj-Kokoro-82M-F16.gguf" },
+                new string[] { "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e", "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d" },
+                61774240L + 208456512L),
+            new SpeechModel("local/lfm3-audio-2b", "LFM3-Audio", "", "LiquidAI/LFM3-Audio-2B-GGUF",
+                new string[] { "LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf" },
+                new string[] { "9a773289bd321ed879cd3a76545f6aca506e403851a45fb315420aee45625be2", "2b6648b1fd48af16aa0877b0592b144d15070783673e038a379fdbc51d40e365" },
+                1099626016L + 303811840L)
+        };
+
+        public static SpeechModel Voice(string id)
+        {
+            foreach (SpeechModel m in Voices) if (m.Id == id) return m;
+            return Voices[0];
+        }
+
         public static SpeechModel Find(string id)
         {
             foreach (SpeechModel m in All) if (m.Id == id) return m;
@@ -59,7 +76,8 @@ namespace MinGent
 
     class SpeechEngine
     {
-        public static readonly SpeechEngine Instance = new SpeechEngine();
+        public static readonly SpeechEngine Instance = new SpeechEngine(), Voice = new SpeechEngine();
+        static readonly object installing = new object();
         const string VersionFile = "llama.cpp-version.txt";
 
         public static string Root { get { return Path.Combine(Program.DataDir ?? Path.GetTempPath(), "speech"); } }
@@ -111,7 +129,7 @@ namespace MinGent
             try
             {
                 Directory.CreateDirectory(ModelDir);
-                if (!EngineInstalled)
+                lock (installing) if (!EngineInstalled)
                 {
                     EngineBuild b = Engine.BuildFor("cpu");
                     if (b == null) return "Unknown engine build.";
@@ -132,7 +150,8 @@ namespace MinGent
                         string server = null;
                         foreach (string f in Directory.GetFiles(stage, "llama-server.exe", SearchOption.AllDirectories)) { server = f; break; }
                         if (server == null) return "The download did not contain llama-server.exe.";
-                        Stop();
+                        Instance.Stop();
+                        Voice.Stop();
                         if (Directory.Exists(EngineDir)) Directory.Delete(EngineDir, true);
                         Directory.Move(Path.GetDirectoryName(server), EngineDir);
                         File.WriteAllText(Path.Combine(EngineDir, VersionFile), Engine.BuildTag);
@@ -151,7 +170,7 @@ namespace MinGent
                     done += new FileInfo(part).Length;
                     File.Move(part, target);
                 }
-                foreach (SpeechModel other in SpeechModels.All)
+                foreach (SpeechModel other in Array.IndexOf(SpeechModels.Voices, m) >= 0 ? SpeechModels.Voices : SpeechModels.All)
                 {
                     if (other == m) continue;
                     for (int i = 0; i < other.Files.Length; i++) { try { File.Delete(ModelFile(other, i)); File.Delete(ModelFile(other, i) + ".part"); } catch { } }
@@ -212,6 +231,7 @@ namespace MinGent
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 Engine.AttachJob(p);
+                if (this == Voice) try { p.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
                 lock (gate)
                 {
                     proc = p;
@@ -297,6 +317,17 @@ namespace MinGent
             return SpeechHttp.Post("http://127.0.0.1:" + pt + "/v1/audio/transcriptions", k, f, wav, ct, out text);
         }
 
+        public HttpResult Post(string path, Dictionary<string, object> body, CancelToken ct)
+        {
+            int pt;
+            string k;
+            lock (gate) { pt = port; k = key; }
+            Dictionary<string, string> h = new Dictionary<string, string>();
+            h["Authorization"] = "Bearer " + k;
+            h["Content-Type"] = "application/json";
+            return Http.SendBytes("http://127.0.0.1:" + pt + path, "POST", h, new UTF8Encoding(false).GetBytes(Json.Write(body)), 180000, ct, 64L * 1024 * 1024, true);
+        }
+
         static string NewKey()
         {
             byte[] b = new byte[24];
@@ -354,6 +385,7 @@ namespace MinGent
                 if (ct == null) System.Threading.Thread.Sleep(ms);
                 else if (!ct.Sleep(ms)) return "Cancelled.";
             }
+            if (r.Status == 401) return "The OpenRouter key was rejected. Check it in Settings > Models.";
             if (r.Status != 200) return r.Error ?? ("HTTP " + r.Status);
             object o = Json.TryParse(r.Text ?? "");
             string t = Json.Str(o, "text");
@@ -367,8 +399,8 @@ namespace MinGent
             t = t ?? "";
             int i = t.LastIndexOf("<asr_text>", StringComparison.Ordinal);
             if (i >= 0) t = t.Substring(i + "<asr_text>".Length);
-            t = t.Replace("</asr_text>", "");
-            return t.Trim();
+            t = t.Replace("</asr_text>", "").Trim();
+            return t.Trim('\u55EF', '\u5443', '\u5514', '\u3002', '\uFF0C', '\u3001', '\uFF1F', '\uFF01', '\u2026', '.', ',', '?', '!', ' ').Length == 0 ? "" : t;
         }
 
         public static byte[] Wav(short[] pcm, int offset, int count, int rate)
@@ -525,8 +557,14 @@ namespace MinGent
         long lastSpeech;
 
         readonly List<short> live = new List<short>();
-        readonly Queue<short[]> finals = new Queue<short[]>();
-        readonly List<string> committed = new List<string>();
+        sealed class Piece
+        {
+            public short[] Audio;
+            public string Text = "";
+            public bool Typed;
+        }
+
+        readonly List<Piece> pieces = new List<Piece>();
         short[] frameBuf = new short[Frame];
         int frameFill, speechFrames, silenceRun, firstSpeech = -1, liveId, partialLen;
         long heard, loudSamples;
@@ -560,17 +598,52 @@ namespace MinGent
 
         public int QuietMs { get { lock (gate) return (int)Math.Min(int.MaxValue, (heard - lastSpeech) * 1000 / Rate); } }
 
-        public bool Settled { get { lock (gate) return finals.Count == 0 && !busy && speechFrames < 4; } }
+        public bool Settled { get { lock (gate) return Pending() == null && !busy && speechFrames < 4; } }
 
         public string Take()
         {
             lock (gate)
             {
-                StringBuilder sb = new StringBuilder();
-                foreach (string c in committed) Join(sb, c);
-                committed.Clear();
+                string s = Joined(false);
+                pieces.Clear();
                 partial = "";
-                return sb.ToString();
+                return s;
+            }
+        }
+
+        Piece Pending()
+        {
+            foreach (Piece p in pieces) if (p.Audio != null) return p;
+            return null;
+        }
+
+        string Joined(bool all)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (Piece p in pieces) if (p.Typed) sb.Append(p.Text); else Join(sb, p.Text);
+            if (all) Join(sb, partial);
+            return sb.ToString();
+        }
+
+        public void Insert(string typed)
+        {
+            if (string.IsNullOrEmpty(typed)) return;
+            lock (gate)
+            {
+                if (speechFrames < 2 && partial.Length == 0 && pieces.Count > 0 && pieces[pieces.Count - 1].Typed) { pieces[pieces.Count - 1].Text += typed; return; }
+                if (speechFrames >= 2 || partial.Length > 0) PushLive(true);
+                pieces.Add(new Piece { Text = typed, Typed = true });
+            }
+        }
+
+        public void Rewrite(string text)
+        {
+            lock (gate)
+            {
+                live.Clear();
+                Rest();
+                pieces.Clear();
+                if (!string.IsNullOrEmpty(text)) pieces.Add(new Piece { Text = text, Typed = true });
             }
         }
 
@@ -578,13 +651,7 @@ namespace MinGent
         {
             get
             {
-                lock (gate)
-                {
-                    StringBuilder sb = new StringBuilder();
-                    foreach (string c in committed) Join(sb, c);
-                    Join(sb, partial);
-                    return sb.ToString();
-                }
+                lock (gate) return Joined(true);
             }
         }
 
@@ -724,10 +791,15 @@ namespace MinGent
             if (speechFrames >= 4 || (all && speechFrames >= 2))
             {
                 int from = Math.Max(0, firstSpeech - PreRoll);
-                short[] seg = live.GetRange(from, live.Count - from).ToArray();
-                finals.Enqueue(seg);
+                pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial });
             }
+            else if (all && partial.Length > 0) pieces.Add(new Piece { Text = partial });
             live.Clear();
+            Rest();
+        }
+
+        void Rest()
+        {
             speechFrames = 0;
             silenceRun = 0;
             firstSpeech = -1;
@@ -747,21 +819,22 @@ namespace MinGent
                     if (ready == "")
                     {
                         if (!Waiting) { Waiting = true; waitFrom = DateTime.UtcNow; Fire(Changed); }
-                        if (stopping && finals.Count == 0) break;
+                        if (stopping) lock (gate) if (Pending() == null) break;
                         if (stopping && (DateTime.UtcNow - waitFrom).TotalSeconds > 60) { error = "The speech model did not finish loading."; break; }
                         Thread.Sleep(100);
                         continue;
                     }
                     if (ready != null) { error = ready; break; }
                     if (Waiting) { Waiting = false; Fire(Changed); }
-                    short[] seg = null;
+                    Piece seg = null;
                     short[] snap = null;
                     int id = 0;
                     CancelToken pct = null;
                     lock (gate)
                     {
                         if (error != null) break;
-                        if (finals.Count > 0) { seg = finals.Dequeue(); busy = true; }
+                        seg = Pending();
+                        if (seg != null) busy = true;
                         else if (!stopping && speechFrames >= 2 && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
                         {
                             int from = Math.Max(0, firstSpeech - PreRoll);
@@ -775,9 +848,9 @@ namespace MinGent
                     if (seg != null)
                     {
                         string text;
-                        string err = stt(SpeechHttp.Wav(seg, 0, seg.Length, Rate), ct, out text);
+                        string err = stt(SpeechHttp.Wav(seg.Audio, 0, seg.Audio.Length, Rate), ct, out text);
                         if (err != null) { lock (gate) busy = false; if (!ct.IsCancelled) error = err; break; }
-                        lock (gate) { if (!string.IsNullOrEmpty(text)) committed.Add(text); busy = false; }
+                        lock (gate) { seg.Text = text ?? ""; seg.Audio = null; if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
                         Fire(TextChanged, Text);
                         continue;
                     }
@@ -966,6 +1039,7 @@ namespace MinGent
         {
             lock (gate) generation++;
             SpeechEngine.Instance.Stop();
+            SpeechEngine.Voice.Stop();
         }
     }
 }

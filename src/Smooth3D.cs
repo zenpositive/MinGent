@@ -15,38 +15,30 @@ namespace MinGent.Workspace
             if (mesh.Triangles.Count == 0) return solid;
             int color = mesh.Colors != null && mesh.Colors.Count > 0 ? mesh.Colors[0] : 0;
             Box3 box = solid.Bounds;
-            Vec3 size = box.Size;
-            double h = Math.Max(r / 6, Math.Pow((size.X + 2 * r) * (size.Y + 2 * r) * (size.Z + 2 * r) / Budget, 1.0 / 3));
-            double pad = r + 3 * h;
-            Field g = new Field();
-            g.H = h;
-            g.Ox = box.Min.X - pad;
-            g.Oy = box.Min.Y - pad;
-            g.Oz = box.Min.Z - pad;
-            g.Nx = (int)Math.Ceiling((size.X + 2 * pad) / h) + 1;
-            g.Ny = (int)Math.Ceiling((size.Y + 2 * pad) / h) + 1;
-            g.Nz = (int)Math.Ceiling((size.Z + 2 * pad) / h) + 1;
+            double floor = box.Min.Z;
+            double h = r / 6, pad = 0;
+            Mesh seeds = mesh;
+            Field g = null;
+            for (int attempt = 0; attempt < 40 && g == null; attempt++)
+            {
+                pad = (Math.Ceiling((r + 4 * h) / h) + 0.9) * h;
+                Mesh ext = bottom ? null : Extended(mesh, floor - r - 2 * h);
+                seeds = ext ?? mesh;
+                g = Field.Plan(box, pad, h, seeds, r + 2.5 * h, Budget);
+                if (g == null) h *= 1.15;
+            }
+            if (g == null)
+            {
+                warning = "smooth(" + Fmt(r) + ") can't work on a part this large; round its edges with cuboid, cyl or offset_sweep rounding instead";
+                return solid;
+            }
             g.Alloc();
 
-            bool[] inside = Occupancy(g, mesh);
-            double floor = box.Min.Z;
-            if (!bottom)
-            {
-                int k0 = Math.Max(0, (int)Math.Ceiling((floor - g.Oz) / h));
-                for (int j = 0; j < g.Ny; j++)
-                    for (int i = 0; i < g.Nx; i++)
-                    {
-                        bool v = inside[g.At(i, j, Math.Min(k0, g.Nz - 1))];
-                        for (int k = 0; k < k0; k++) inside[g.At(i, j, k)] = v;
-                    }
-                Mesh ext = Extended(mesh, floor - pad - h);
-                if (ext != null) mesh = ext;
-            }
-
+            bool[] inside = Occupancy(g, mesh, bottom ? double.NaN : floor);
             g.Reset();
-            SurfaceSeeds(g, mesh);
+            SurfaceSeeds(g, seeds);
             g.Spread();
-            int n = g.Nx * g.Ny * g.Nz;
+            int n = g.Count;
             float[] f = new float[n];
             for (int i = 0; i < n; i++)
             {
@@ -76,36 +68,116 @@ namespace MinGent.Workspace
                 f[i] = (float)r + (o[i] >= r ? d : -d);
             }
             if (!bottom)
-                for (int k = 0; k < g.Nz; k++)
+                for (int p = 0; p < n; p++)
                 {
-                    float cut = (float)(floor - 2 * h - (g.Oz + k * h));
-                    if (cut <= 0) break;
-                    for (int j = 0; j < g.Ny; j++)
-                        for (int i = 0; i < g.Nx; i++)
-                        {
-                            int at = g.At(i, j, k);
-                            if (f[at] < cut) f[at] = cut;
-                        }
+                    int ci, cj, ck;
+                    g.Cell(p, out ci, out cj, out ck);
+                    float cut = (float)(floor - (g.Oz + ck * h));
+                    if (f[p] < cut) f[p] = cut;
                 }
 
-            Mesh result = Contour(g, f);
+            int bedK = bottom ? -1 : (int)Math.Floor((floor - g.Oz) / h);
+            Mesh result = Contour(g, f, bedK, bottom ? 0 : (floor - g.Oz) / h - bedK);
             if (result.Triangles.Count == 0)
             {
                 warning = "smooth(" + Fmt(r) + ") rounded the whole part away; use a smaller radius";
                 return Solid.Empty;
             }
-            Simplify(result, 0.02 * h);
-            if (deep > Math.Max(50, solidCount / 500))
-                warning = "smooth(" + Fmt(r) + ") rounded away parts thinner than " + Fmt(2 * r) + " mm; use a smaller radius to keep them";
-            result.Colors = new List<int>(result.Triangles.Count);
-            for (int i = 0; i < result.Triangles.Count; i++) result.Colors.Add(color);
-            Solid done = Solid.FromMesh(result);
+            bool[] held = Snap(result, seeds, 0.5 * h, Math.Cos(10 * Math.PI / 180));
             if (!bottom)
             {
-                double w = size.X + 4 * pad, d = size.Y + 4 * pad;
-                done = done.Difference(Solid.Cube(w, d, 4 * pad).Translate(box.Min.X - 2 * pad, box.Min.Y - 2 * pad, floor - 4 * pad));
+                FlattenBed(result, floor, 0.25 * h);
+                for (int i = 0; i < held.Length; i++) if (result.Vertices[i].Z <= floor + 0.5 * h) held[i] = true;
             }
-            return KeepParts(solid, done, 2 * r + 2 * h);
+            Fair(result, held, 40);
+            Simplify(result, 0.02 * h);
+            if (!bottom) FlattenBed(result, floor, 0.05 * h);
+            if (deep > Math.Max(50, solidCount / 500))
+                warning = "smooth(" + Fmt(r) + ") rounded away parts thinner than " + Fmt(2 * r) + " mm; use a smaller radius to keep them";
+            else if (h > r / 3)
+                warning = "smooth(" + Fmt(r) + ") on a part this large works in " + Fmt(h) + " mm steps, so its rounding is rough; smooth smaller pieces before joining them, or use cuboid, cyl or offset_sweep rounding for crisp edges";
+            result.Colors = new List<int>(result.Triangles.Count);
+            for (int i = 0; i < result.Triangles.Count; i++) result.Colors.Add(color);
+            return KeepParts(solid, Solid.FromMesh(result), 2 * r + 2 * h);
+        }
+
+        static bool[] Snap(Mesh m, Mesh target, double maxDist, double minCos)
+        {
+            bool[] held = new bool[m.Vertices.Count];
+            if (maxDist <= 0 || target.Triangles.Count == 0) return held;
+            MeshIndex ix = new MeshIndex(target);
+            Vec3[] vn = new Vec3[m.Vertices.Count];
+            foreach (int[] t in m.Triangles)
+            {
+                Vec3 a = m.Vertices[t[0]], b = m.Vertices[t[1]], c = m.Vertices[t[2]];
+                Vec3 nrm = (b - a).Cross(c - a);
+                for (int k = 0; k < 3; k++) vn[t[k]] = vn[t[k]] + nrm;
+            }
+            Vec3[] moved = new Vec3[m.Vertices.Count];
+            for (int i = 0; i < m.Vertices.Count; i++)
+            {
+                moved[i] = m.Vertices[i];
+                double len = vn[i].Length;
+                if (len <= 0) continue;
+                Vec3 q;
+                int tri;
+                if (!ix.Nearest(m.Vertices[i], maxDist, out q, out tri)) continue;
+                if (ix.N[tri].Dot(vn[i] * (1 / len)) < minCos) continue;
+                moved[i] = q;
+                held[i] = true;
+            }
+            for (int i = 0; i < moved.Length; i++) m.Vertices[i] = moved[i];
+            return held;
+        }
+
+        static void Fair(Mesh m, bool[] held, int rounds)
+        {
+            int n = m.Vertices.Count;
+            int[] deg = new int[n + 1];
+            foreach (int[] t in m.Triangles) for (int k = 0; k < 3; k++) deg[t[k] + 1] += 2;
+            for (int i = 0; i < n; i++) deg[i + 1] += deg[i];
+            int[] adj = new int[deg[n]], fill = new int[n];
+            foreach (int[] t in m.Triangles)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = t[k];
+                    adj[deg[a] + fill[a]++] = t[(k + 1) % 3];
+                    adj[deg[a] + fill[a]++] = t[(k + 2) % 3];
+                }
+            double[] x = new double[n], y = new double[n], z = new double[n], dx = new double[n], dy = new double[n], dz = new double[n];
+            for (int i = 0; i < n; i++) { x[i] = m.Vertices[i].X; y[i] = m.Vertices[i].Y; z[i] = m.Vertices[i].Z; }
+            for (int pass = 0; pass < 2 * rounds; pass++)
+            {
+                double f = pass % 2 == 0 ? 0.5 : -0.53;
+                for (int i = 0; i < n; i++)
+                {
+                    dx[i] = dy[i] = dz[i] = 0;
+                    if (held[i] || deg[i + 1] == deg[i]) continue;
+                    double sx = 0, sy = 0, sz = 0;
+                    for (int e = deg[i]; e < deg[i + 1]; e++) { int j = adj[e]; sx += x[j]; sy += y[j]; sz += z[j]; }
+                    double c = deg[i + 1] - deg[i];
+                    dx[i] = f * (sx / c - x[i]); dy[i] = f * (sy / c - y[i]); dz[i] = f * (sz / c - z[i]);
+                }
+                for (int i = 0; i < n; i++) { x[i] += dx[i]; y[i] += dy[i]; z[i] += dz[i]; }
+            }
+            for (int i = 0; i < n; i++) if (!held[i]) m.Vertices[i] = new Vec3(x[i], y[i], z[i]);
+        }
+
+        static void FlattenBed(Mesh m, double floor, double reach)
+        {
+            Vec3[] vn = new Vec3[m.Vertices.Count];
+            foreach (int[] t in m.Triangles)
+            {
+                Vec3 a = m.Vertices[t[0]], b = m.Vertices[t[1]], c = m.Vertices[t[2]];
+                Vec3 nrm = (b - a).Cross(c - a);
+                for (int k = 0; k < 3; k++) vn[t[k]] = vn[t[k]] + nrm;
+            }
+            for (int i = 0; i < m.Vertices.Count; i++)
+            {
+                Vec3 v = m.Vertices[i];
+                double len = vn[i].Length;
+                if (Math.Abs(v.Z - floor) < reach && len > 0 && vn[i].Z <= -0.95 * len) m.Vertices[i] = new Vec3(v.X, v.Y, floor);
+            }
         }
 
         static Solid KeepParts(Solid from, Solid to, double reach)
@@ -213,19 +285,92 @@ namespace MinGent.Workspace
 
         sealed class Field
         {
-            public int Nx, Ny, Nz;
+            public const int B = 8, BB = 512;
+            public int Nx, Ny, Nz, BX, BY, BZ, Blocks;
             public double Ox, Oy, Oz, H;
+            public int[] Map, BI, BJ, BK;
             public float[] D2, Sx, Sy, Sz;
 
-            public int At(int i, int j, int k) { return (k * Ny + j) * Nx + i; }
+            public int Count { get { return Blocks * BB; } }
+
+            public static Field Plan(Box3 box, double pad, double h, Mesh seeds, double band, int budget)
+            {
+                Field g = new Field();
+                g.H = h;
+                g.Ox = box.Min.X - pad;
+                g.Oy = box.Min.Y - pad;
+                g.Oz = box.Min.Z - pad;
+                Vec3 size = box.Size;
+                g.Nx = (int)Math.Ceiling((size.X + 2 * pad) / h) + 1;
+                g.Ny = (int)Math.Ceiling((size.Y + 2 * pad) / h) + 1;
+                g.Nz = (int)Math.Ceiling((size.Z + 2 * pad) / h) + 1;
+                g.BX = (g.Nx + B - 1) / B;
+                g.BY = (g.Ny + B - 1) / B;
+                g.BZ = (g.Nz + B - 1) / B;
+                long total = (long)g.BX * g.BY * g.BZ;
+                if (total > 60000000 || (long)g.Nx * g.Ny > 20000000) return null;
+                g.Map = new int[total];
+                for (int i = 0; i < g.Map.Length; i++) g.Map[i] = -1;
+                double bs = B * h, reach = band + bs * Math.Sqrt(3) / 2;
+                int count = 0, limit = budget / BB;
+                List<Vec3> vs = seeds.Vertices;
+                foreach (int[] t in seeds.Triangles)
+                {
+                    Vec3 a = vs[t[0]], b = vs[t[1]], c = vs[t[2]];
+                    Vec3 lo = Vec3.Min(a, Vec3.Min(b, c)), hi = Vec3.Max(a, Vec3.Max(b, c));
+                    int x0 = Math.Max(0, (int)Math.Floor((lo.X - reach - g.Ox) / bs)), x1 = Math.Min(g.BX - 1, (int)Math.Floor((hi.X + reach - g.Ox) / bs));
+                    int y0 = Math.Max(0, (int)Math.Floor((lo.Y - reach - g.Oy) / bs)), y1 = Math.Min(g.BY - 1, (int)Math.Floor((hi.Y + reach - g.Oy) / bs));
+                    int z0 = Math.Max(0, (int)Math.Floor((lo.Z - reach - g.Oz) / bs)), z1 = Math.Min(g.BZ - 1, (int)Math.Floor((hi.Z + reach - g.Oz) / bs));
+                    for (int bz = z0; bz <= z1; bz++)
+                        for (int by = y0; by <= y1; by++)
+                            for (int bx = x0; bx <= x1; bx++)
+                            {
+                                int at = (bz * g.BY + by) * g.BX + bx;
+                                if (g.Map[at] >= 0) continue;
+                                Vec3 center = new Vec3(g.Ox + (bx + 0.5) * bs, g.Oy + (by + 0.5) * bs, g.Oz + (bz + 0.5) * bs);
+                                if ((Closest(center, a, b, c) - center).Length > reach) continue;
+                                if (count >= limit) return null;
+                                g.Map[at] = count++;
+                            }
+                }
+                g.Blocks = count;
+                g.BI = new int[count];
+                g.BJ = new int[count];
+                g.BK = new int[count];
+                for (int bz = 0; bz < g.BZ; bz++)
+                    for (int by = 0; by < g.BY; by++)
+                        for (int bx = 0; bx < g.BX; bx++)
+                        {
+                            int m = g.Map[(bz * g.BY + by) * g.BX + bx];
+                            if (m < 0) continue;
+                            g.BI[m] = bx; g.BJ[m] = by; g.BK[m] = bz;
+                        }
+                return g;
+            }
 
             public void Alloc()
             {
-                int n = Nx * Ny * Nz;
+                int n = Count;
                 D2 = new float[n];
                 Sx = new float[n];
                 Sy = new float[n];
                 Sz = new float[n];
+            }
+
+            public int Idx(int i, int j, int k)
+            {
+                if (i < 0 || j < 0 || k < 0 || i >= Nx || j >= Ny || k >= Nz) return -1;
+                int b = Map[((k >> 3) * BY + (j >> 3)) * BX + (i >> 3)];
+                if (b < 0) return -1;
+                return b * BB + ((((k & 7) << 3) | (j & 7)) << 3 | (i & 7));
+            }
+
+            public void Cell(int p, out int i, out int j, out int k)
+            {
+                int b = p >> 9, l = p & 511;
+                i = BI[b] * B + (l & 7);
+                j = BJ[b] * B + ((l >> 3) & 7);
+                k = BK[b] * B + (l >> 6);
             }
 
             public void Reset()
@@ -242,26 +387,29 @@ namespace MinGent.Workspace
 
             public void LevelSeeds(float[] f, float level)
             {
-                for (int k = 0; k < Nz; k++)
-                    for (int j = 0; j < Ny; j++)
-                        for (int i = 0; i < Nx; i++)
-                        {
-                            int a = At(i, j, k);
-                            bool ia = f[a] <= level;
-                            double px = Ox + i * H, py = Oy + j * H, pz = Oz + k * H;
-                            for (int axis = 0; axis < 3; axis++)
-                            {
-                                int b;
-                                if (axis == 0) { if (i + 1 >= Nx) continue; b = a + 1; }
-                                else if (axis == 1) { if (j + 1 >= Ny) continue; b = a + Nx; }
-                                else { if (k + 1 >= Nz) continue; b = a + Nx * Ny; }
-                                if ((f[b] <= level) == ia) continue;
-                                double t = (level - f[a]) / (double)(f[b] - f[a]);
-                                double qx = px + (axis == 0 ? t * H : 0), qy = py + (axis == 1 ? t * H : 0), qz = pz + (axis == 2 ? t * H : 0);
-                                Offer(a, px, py, pz, qx, qy, qz);
-                                Offer(b, px + (axis == 0 ? H : 0), py + (axis == 1 ? H : 0), pz + (axis == 2 ? H : 0), qx, qy, qz);
-                            }
-                        }
+                int n = Count;
+                for (int a = 0; a < n; a++)
+                {
+                    int i, j, k;
+                    Cell(a, out i, out j, out k);
+                    if (i >= Nx || j >= Ny || k >= Nz) continue;
+                    bool ia = f[a] <= level;
+                    double px = Ox + i * H, py = Oy + j * H, pz = Oz + k * H;
+                    int l = a & 511;
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        int b;
+                        if (axis == 0) b = (l & 7) < 7 ? a + 1 : Idx(i + 1, j, k);
+                        else if (axis == 1) b = ((l >> 3) & 7) < 7 ? a + 8 : Idx(i, j + 1, k);
+                        else b = (l >> 6) < 7 ? a + 64 : Idx(i, j, k + 1);
+                        if (b < 0) continue;
+                        if ((f[b] <= level) == ia) continue;
+                        double t = (level - f[a]) / (double)(f[b] - f[a]);
+                        double qx = px + (axis == 0 ? t * H : 0), qy = py + (axis == 1 ? t * H : 0), qz = pz + (axis == 2 ? t * H : 0);
+                        Offer(a, px, py, pz, qx, qy, qz);
+                        Offer(b, px + (axis == 0 ? H : 0), py + (axis == 1 ? H : 0), pz + (axis == 2 ? H : 0), qx, qy, qz);
+                    }
+                }
             }
 
             public void Spread()
@@ -285,27 +433,58 @@ namespace MinGent.Workspace
             void Sweep(int[] di, int[] dj, int[] dk, int dir)
             {
                 int[] off = new int[13];
-                for (int q = 0; q < 13; q++) off[q] = dir * ((dk[q] * Ny + dj[q]) * Nx + di[q]);
-                int k0 = dir > 0 ? 1 : Nz - 2, j0 = dir > 0 ? 1 : Ny - 2, i0 = dir > 0 ? 1 : Nx - 2;
-                for (int k = k0; k >= 1 && k < Nz - 1; k += dir)
+                for (int q = 0; q < 13; q++) off[q] = dir * ((dk[q] * B + dj[q]) * B + di[q]);
+                int[] nb = new int[27];
+                for (int kk = 1; kk < Nz - 1; kk++)
                 {
+                    int k = dir > 0 ? kk : Nz - 1 - kk;
                     double pz = Oz + k * H;
-                    for (int j = j0; j >= 1 && j < Ny - 1; j += dir)
+                    int bk = k >> 3, lk = k & 7;
+                    for (int jj = 1; jj < Ny - 1; jj++)
                     {
+                        int j = dir > 0 ? jj : Ny - 1 - jj;
                         double py = Oy + j * H;
-                        int row = (k * Ny + j) * Nx;
-                        for (int i = i0; i >= 1 && i < Nx - 1; i += dir)
+                        int bj = j >> 3, lj = j & 7;
+                        int rowBase = (bk * BY + bj) * BX;
+                        bool rowInner = lk >= 1 && lk <= 6 && lj >= 1 && lj <= 6;
+                        for (int bb = 0; bb < BX; bb++)
                         {
-                            int a = row + i;
-                            double px = Ox + i * H;
-                            float best = D2[a];
-                            for (int q = 0; q < 13; q++)
+                            int bx = dir > 0 ? bb : BX - 1 - bb;
+                            int blk = Map[rowBase + bx];
+                            if (blk < 0) continue;
+                            for (int z = -1; z <= 1; z++)
+                                for (int y = -1; y <= 1; y++)
+                                    for (int x = -1; x <= 1; x++)
+                                    {
+                                        int qx = bx + x, qy = bj + y, qz = bk + z;
+                                        nb[(z + 1) * 9 + (y + 1) * 3 + x + 1] = qx < 0 || qy < 0 || qz < 0 || qx >= BX || qy >= BY || qz >= BZ ? -1 : Map[(qz * BY + qy) * BX + qx];
+                                    }
+                            int iLo = Math.Max(1, bx * B), iHi = Math.Min(Nx - 2, bx * B + B - 1);
+                            int baseIdx = blk * BB + ((lk << 3) | lj) * B;
+                            for (int ii = 0; ii <= iHi - iLo; ii++)
                             {
-                                int b = a + off[q];
-                                if (D2[b] >= best) continue;
-                                double dx = px - Sx[b], dy = py - Sy[b], dz = pz - Sz[b];
-                                float d = (float)(dx * dx + dy * dy + dz * dz);
-                                if (d < best) { best = d; D2[a] = d; Sx[a] = Sx[b]; Sy[a] = Sy[b]; Sz[a] = Sz[b]; }
+                                int i = dir > 0 ? iLo + ii : iHi - ii;
+                                int li = i & 7;
+                                int a = baseIdx + li;
+                                double px = Ox + i * H;
+                                float best = D2[a];
+                                bool inner = rowInner && li >= 1 && li <= 6;
+                                for (int q = 0; q < 13; q++)
+                                {
+                                    int b;
+                                    if (inner) b = a + off[q];
+                                    else
+                                    {
+                                        int lx = li + dir * di[q], ly = lj + dir * dj[q], lz = lk + dir * dk[q];
+                                        int nbk = nb[((lz < 0 ? 0 : lz > 7 ? 2 : 1) * 3 + (ly < 0 ? 0 : ly > 7 ? 2 : 1)) * 3 + (lx < 0 ? 0 : lx > 7 ? 2 : 1)];
+                                        if (nbk < 0) continue;
+                                        b = nbk * BB + ((((lz & 7) << 3) | (ly & 7)) << 3 | (lx & 7));
+                                    }
+                                    if (D2[b] >= best) continue;
+                                    double dx = px - Sx[b], dy = py - Sy[b], dz = pz - Sz[b];
+                                    float d = (float)(dx * dx + dy * dy + dz * dz);
+                                    if (d < best) { best = d; D2[a] = d; Sx[a] = Sx[b]; Sy[a] = Sy[b]; Sz[a] = Sz[b]; }
+                                }
                             }
                         }
                     }
@@ -313,9 +492,9 @@ namespace MinGent.Workspace
             }
         }
 
-        static bool[] Occupancy(Field g, Mesh mesh)
+        static bool[] Occupancy(Field g, Mesh mesh, double floorZ)
         {
-            int n = g.Nx * g.Ny * g.Nz;
+            int n = g.Count;
             bool[] inside = new bool[n];
             List<float>[] cols = new List<float>[g.Nx * g.Ny];
             double h = g.H, ex = h * 1.234567e-4, ey = h * 3.456789e-4;
@@ -345,25 +524,27 @@ namespace MinGent.Workspace
                     }
                 }
             }
-            for (int j = 0; j < g.Ny; j++)
-                for (int i = 0; i < g.Nx; i++)
+            foreach (List<float> l in cols) if (l != null) l.Sort();
+            int k0 = double.IsNaN(floorZ) ? -1 : Math.Max(0, (int)Math.Ceiling((floorZ - g.Oz) / h));
+            for (int p = 0; p < n; p++)
+            {
+                int i, j, k;
+                g.Cell(p, out i, out j, out k);
+                if (i >= g.Nx || j >= g.Ny || k >= g.Nz) continue;
+                List<float> l = null;
+                for (int s = 0; s <= 6; s++)
                 {
-                    List<float> l = cols[j * g.Nx + i];
-                    if (l == null) continue;
-                    if (l.Count % 2 == 1)
-                    {
-                        if (i > 0) for (int k = 0; k < g.Nz; k++) inside[g.At(i, j, k)] = inside[g.At(i - 1, j, k)];
-                        continue;
-                    }
-                    l.Sort();
-                    int at = 0;
-                    for (int k = 0; k < g.Nz; k++)
-                    {
-                        double z = g.Oz + k * h;
-                        while (at < l.Count && l[at] < z) at++;
-                        inside[g.At(i, j, k)] = at % 2 == 1;
-                    }
+                    int ii = (s & 1) == 0 ? i - s / 2 : i + (s + 1) / 2;
+                    if (ii < 0 || ii >= g.Nx) continue;
+                    List<float> c = cols[j * g.Nx + ii];
+                    if (c == null || c.Count % 2 == 0) { l = c; break; }
                 }
+                if (l == null) continue;
+                double z = g.Oz + (k0 >= 0 ? Math.Max(k, k0) : k) * h;
+                int lo = 0, hi = l.Count;
+                while (lo < hi) { int mid = (lo + hi) >> 1; if (l[mid] < z) lo = mid + 1; else hi = mid; }
+                inside[p] = lo % 2 == 1;
+            }
             return inside;
         }
 
@@ -396,16 +577,18 @@ namespace MinGent.Workspace
                         {
                             double rest = nrm.Y * y + nrm.Z * z - w;
                             double xa = (-band - rest) / nrm.X, xb = (band - rest) / nrm.X;
-                            if (xa > xb) { double s = xa; xa = xb; xb = s; }
+                            if (xa > xb) { double sw = xa; xa = xb; xb = sw; }
                             lo = Math.Max(lo, (int)Math.Ceiling((xa - g.Ox) / h));
                             hi = Math.Min(hi, (int)Math.Floor((xb - g.Ox) / h));
                         }
                         else if (Math.Abs(nrm.Y * y + nrm.Z * z - w) > band) continue;
                         for (int i = lo; i <= hi; i++)
                         {
+                            int at = g.Idx(i, j, k);
+                            if (at < 0) continue;
                             Vec3 p = new Vec3(g.Ox + i * h, y, z);
                             Vec3 q = Closest(p, a, b, c);
-                            g.Offer(g.At(i, j, k), p.X, p.Y, p.Z, q.X, q.Y, q.Z);
+                            g.Offer(at, p.X, p.Y, p.Z, q.X, q.Y, q.Z);
                         }
                     }
                 }
@@ -435,93 +618,117 @@ namespace MinGent.Workspace
             return a + ab * (vb * den) + ac * (vc * den);
         }
 
-        static Mesh Contour(Field g, float[] f)
+        static Mesh Contour(Field g, float[] f, int bedK, double bedW)
         {
             Mesh m = new Mesh();
-            int nx = g.Nx, ny = g.Ny, nz = g.Nz, cx = nx - 1, cy = ny - 1, cz = nz - 1;
+            int nx = g.Nx, ny = g.Ny, nz = g.Nz, n = g.Count;
             double h = g.H;
             float tiny = (float)(h * 1e-6);
             for (int i = 0; i < f.Length; i++) if (f[i] == 0) f[i] = tiny;
-            int[] vid = new int[cx * cy * cz];
+            int[] vid = new int[n];
+            for (int i = 0; i < n; i++) vid[i] = -1;
             double[] c = new double[8];
-            for (int k = 0; k < cz; k++)
-                for (int j = 0; j < cy; j++)
-                    for (int i = 0; i < cx; i++)
+            int[] corner = new int[8];
+            for (int p = 0; p < n; p++)
+            {
+                int i, j, k;
+                g.Cell(p, out i, out j, out k);
+                if (i >= nx - 1 || j >= ny - 1 || k >= nz - 1) continue;
+                int neg = 0;
+                bool ok = true;
+                int lp = p & 511;
+                bool local = (lp & 7) < 7 && ((lp >> 3) & 7) < 7 && (lp >> 6) < 7;
+                for (int q = 0; q < 8 && ok; q++)
+                {
+                    int at = local ? p + (q & 1) + ((q >> 1) & 1) * 8 + ((q >> 2) & 1) * 64 : g.Idx(i + (q & 1), j + ((q >> 1) & 1), k + ((q >> 2) & 1));
+                    if (at < 0) { ok = false; break; }
+                    corner[q] = at;
+                    c[q] = f[at];
+                    if (c[q] < 0) neg++;
+                }
+                if (!ok || neg == 0 || neg == 8) continue;
+                double su = 0, sv = 0, sw = 0;
+                int count = 0;
+                for (int q = 0; q < 8; q++)
+                    for (int bit = 1; bit <= 4; bit <<= 1)
                     {
-                        int cell = (k * cy + j) * cx + i;
-                        vid[cell] = -1;
-                        int a = (k * ny + j) * nx + i, neg = 0;
-                        for (int q = 0; q < 8; q++)
+                        if ((q & bit) != 0) continue;
+                        int r = q | bit;
+                        if ((c[q] < 0) == (c[r] < 0)) continue;
+                        double t = c[q] / (c[q] - c[r]);
+                        double u = q & 1, v = (q >> 1) & 1, w = (q >> 2) & 1;
+                        if (bit == 1) u = t; else if (bit == 2) v = t; else w = t;
+                        su += u; sv += v; sw += w;
+                        count++;
+                    }
+                double pu = su / count, pv = sv / count, pw = sw / count;
+                if (k == bedK)
+                {
+                    double eu = 0, ev = 0;
+                    int ec = 0;
+                    for (int q = 4; q < 8; q++)
+                        for (int bit = 1; bit <= 2; bit <<= 1)
                         {
-                            c[q] = f[a + ((q & 1) != 0 ? 1 : 0) + ((q & 2) != 0 ? nx : 0) + ((q & 4) != 0 ? nx * ny : 0)];
-                            if (c[q] < 0) neg++;
+                            if ((q & bit) != 0) continue;
+                            int r = q | bit;
+                            if ((c[q] < 0) == (c[r] < 0)) continue;
+                            double t = c[q] / (c[q] - c[r]);
+                            eu += bit == 1 ? t : q & 1;
+                            ev += bit == 2 ? t : (q >> 1) & 1;
+                            ec++;
                         }
-                        if (neg == 0 || neg == 8) continue;
-                        double su = 0, sv = 0, sw = 0;
-                        int count = 0;
-                        for (int q = 0; q < 8; q++)
-                            for (int bit = 1; bit <= 4; bit <<= 1)
-                            {
-                                if ((q & bit) != 0) continue;
-                                int r = q | bit;
-                                if ((c[q] < 0) == (c[r] < 0)) continue;
-                                double t = c[q] / (c[q] - c[r]);
-                                double u = q & 1, v = (q >> 1) & 1, w = (q >> 2) & 1;
-                                if (bit == 1) u = t; else if (bit == 2) v = t; else w = t;
-                                su += u; sv += v; sw += w;
-                                count++;
-                            }
-                        double pu = su / count, pv = sv / count, pw = sw / count;
-                        for (int it = 0; it < 4; it++)
-                        {
-                            double fv = 0, gu = 0, gv = 0, gw = 0;
-                            for (int q = 0; q < 8; q++)
-                            {
-                                double xu = (q & 1) != 0 ? pu : 1 - pu, xv = (q & 2) != 0 ? pv : 1 - pv, xw = (q & 4) != 0 ? pw : 1 - pw;
-                                double du = (q & 1) != 0 ? 1 : -1, dv = (q & 2) != 0 ? 1 : -1, dw = (q & 4) != 0 ? 1 : -1;
-                                fv += c[q] * xu * xv * xw;
-                                gu += c[q] * du * xv * xw;
-                                gv += c[q] * xu * dv * xw;
-                                gw += c[q] * xu * xv * dw;
-                            }
-                            double gg = gu * gu + gv * gv + gw * gw;
-                            if (gg < 1e-24) break;
-                            double step = fv / gg;
-                            pu = Math.Max(0, Math.Min(1, pu - step * gu));
-                            pv = Math.Max(0, Math.Min(1, pv - step * gv));
-                            pw = Math.Max(0, Math.Min(1, pw - step * gw));
-                            if (Math.Abs(fv) < 1e-7 * h) break;
-                        }
-                        vid[cell] = m.Vertices.Count;
-                        m.Vertices.Add(new Vec3(g.Ox + (i + pu) * h, g.Oy + (j + pv) * h, g.Oz + (k + pw) * h));
-                    }
-            for (int k = 1; k < cz; k++)
-                for (int j = 1; j < cy; j++)
-                    for (int i = 0; i < cx; i++)
+                    if (ec > 0) { pu = eu / ec; pv = ev / ec; }
+                    pw = bedW;
+                    vid[p] = m.Vertices.Count;
+                    m.Vertices.Add(new Vec3(g.Ox + (i + pu) * h, g.Oy + (j + pv) * h, g.Oz + (k + pw) * h));
+                    continue;
+                }
+                for (int it = 0; it < 4; it++)
+                {
+                    double fv = 0, gu = 0, gv = 0, gw = 0;
+                    for (int q = 0; q < 8; q++)
                     {
-                        int a = (k * ny + j) * nx + i;
-                        float fa = f[a], fb = f[a + 1];
-                        if ((fa < 0) == (fb < 0)) continue;
-                        Quad(m, vid[((k - 1) * cy + j - 1) * cx + i], vid[((k - 1) * cy + j) * cx + i], vid[(k * cy + j) * cx + i], vid[(k * cy + j - 1) * cx + i], fa > 0);
+                        double xu = (q & 1) != 0 ? pu : 1 - pu, xv = (q & 2) != 0 ? pv : 1 - pv, xw = (q & 4) != 0 ? pw : 1 - pw;
+                        double du = (q & 1) != 0 ? 1 : -1, dv = (q & 2) != 0 ? 1 : -1, dw = (q & 4) != 0 ? 1 : -1;
+                        fv += c[q] * xu * xv * xw;
+                        gu += c[q] * du * xv * xw;
+                        gv += c[q] * xu * dv * xw;
+                        gw += c[q] * xu * xv * dw;
                     }
-            for (int k = 1; k < cz; k++)
-                for (int j = 0; j < cy; j++)
-                    for (int i = 1; i < cx; i++)
-                    {
-                        int a = (k * ny + j) * nx + i;
-                        float fa = f[a], fb = f[a + nx];
-                        if ((fa < 0) == (fb < 0)) continue;
-                        Quad(m, vid[((k - 1) * cy + j) * cx + i - 1], vid[(k * cy + j) * cx + i - 1], vid[(k * cy + j) * cx + i], vid[((k - 1) * cy + j) * cx + i], fa > 0);
-                    }
-            for (int k = 0; k < cz; k++)
-                for (int j = 1; j < cy; j++)
-                    for (int i = 1; i < cx; i++)
-                    {
-                        int a = (k * ny + j) * nx + i;
-                        float fa = f[a], fb = f[a + nx * ny];
-                        if ((fa < 0) == (fb < 0)) continue;
-                        Quad(m, vid[(k * cy + j - 1) * cx + i - 1], vid[(k * cy + j - 1) * cx + i], vid[(k * cy + j) * cx + i], vid[(k * cy + j) * cx + i - 1], fa > 0);
-                    }
+                    double gg = gu * gu + gv * gv + gw * gw;
+                    if (gg < 1e-24) break;
+                    double step = fv / gg;
+                    pu = Math.Max(0, Math.Min(1, pu - step * gu));
+                    pv = Math.Max(0, Math.Min(1, pv - step * gv));
+                    pw = Math.Max(0, Math.Min(1, pw - step * gw));
+                    if (Math.Abs(fv) < 1e-7 * h) break;
+                }
+                vid[p] = m.Vertices.Count;
+                m.Vertices.Add(new Vec3(g.Ox + (i + pu) * h, g.Oy + (j + pv) * h, g.Oz + (k + pw) * h));
+            }
+            Func<int, int, int, int> V = delegate(int i, int j, int k) { int at = g.Idx(i, j, k); return at < 0 ? -1 : vid[at]; };
+            for (int p = 0; p < n; p++)
+            {
+                int i, j, k;
+                g.Cell(p, out i, out j, out k);
+                if (i >= nx || j >= ny || k >= nz) continue;
+                float fa = f[p];
+                if (i < nx - 1 && j >= 1 && k >= 1)
+                {
+                    int b = g.Idx(i + 1, j, k);
+                    if (b >= 0 && (fa < 0) != (f[b] < 0)) Quad(m, V(i, j - 1, k - 1), V(i, j, k - 1), V(i, j, k), V(i, j - 1, k), fa > 0);
+                }
+                if (j < ny - 1 && i >= 1 && k >= 1)
+                {
+                    int b = g.Idx(i, j + 1, k);
+                    if (b >= 0 && (fa < 0) != (f[b] < 0)) Quad(m, V(i - 1, j, k - 1), V(i - 1, j, k), V(i, j, k), V(i, j, k - 1), fa > 0);
+                }
+                if (k < nz - 1 && i >= 1 && j >= 1)
+                {
+                    int b = g.Idx(i, j, k + 1);
+                    if (b >= 0 && (fa < 0) != (f[b] < 0)) Quad(m, V(i - 1, j - 1, k), V(i, j - 1, k), V(i, j, k), V(i - 1, j, k), fa > 0);
+                }
+            }
             return m;
         }
 
@@ -641,7 +848,7 @@ namespace MinGent.Workspace
                         int a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3];
                         if (a > b) continue;
                         double c = Cost(a, b);
-                        if (c <= limit) heap.Push(c, a, b, 0, 0);
+                        if (c <= limit) heap.Push(c + Tie(a, b), a, b, 0, 0);
                     }
                 while (heap.Count > 0)
                 {
@@ -657,7 +864,7 @@ namespace MinGent.Workspace
                         if (u == b || goneV[u]) continue;
                         int lo = Math.Min(a, u), hi = Math.Max(a, u);
                         double cu = Cost(lo, hi);
-                        if (cu <= limit) heap.Push(cu, lo, hi, stamp[lo], stamp[hi]);
+                        if (cu <= limit) heap.Push(cu + Tie(lo, hi), lo, hi, stamp[lo], stamp[hi]);
                     }
                 }
                 int[] map = new int[nv];
@@ -681,6 +888,12 @@ namespace MinGent.Workspace
             }
 
             int nA, nB;
+
+            double Tie(int a, int b)
+            {
+                double dx = P[a * 3] - P[b * 3], dy = P[a * 3 + 1] - P[b * 3 + 1], dz = P[a * 3 + 2] - P[b * 3 + 2];
+                return 1e-9 * (dx * dx + dy * dy + dz * dz);
+            }
 
             int Gather(int v, int[] mark, ref int[] buf)
             {
@@ -758,8 +971,18 @@ namespace MinGent.Workspace
                     double l0 = Math.Sqrt(n0x * n0x + n0y * n0y + n0z * n0z), l1 = Math.Sqrt(n1x * n1x + n1y * n1y + n1z * n1z);
                     if (l1 < 1e-12 * Math.Max(1, l0)) return true;
                     if (n0x * n1x + n0y * n1y + n0z * n1z < 0.9 * l0 * l1) return true;
+                    double e1 = Longest(ax, ay, az, bx, by, bz, cx, cy, cz);
+                    if (l1 < 0.02 * e1 && l1 * Longest(P[i0 * 3], P[i0 * 3 + 1], P[i0 * 3 + 2], P[i1 * 3], P[i1 * 3 + 1], P[i1 * 3 + 2], P[i2 * 3], P[i2 * 3 + 1], P[i2 * 3 + 2]) < l0 * e1) return true;
                 }
                 return false;
+            }
+
+            static double Longest(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz)
+            {
+                double ab = (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az);
+                double bc = (cx - bx) * (cx - bx) + (cy - by) * (cy - by) + (cz - bz) * (cz - bz);
+                double ca = (ax - cx) * (ax - cx) + (ay - cy) * (ay - cy) + (az - cz) * (az - cz);
+                return Math.Max(ab, Math.Max(bc, ca));
             }
 
             static void Normal(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz, out double nx, out double ny, out double nz)

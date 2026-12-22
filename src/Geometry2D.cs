@@ -1192,6 +1192,60 @@ namespace MinGent.Workspace
             return true;
         }
 
+        static Solid SweepRound(Solid a, List<Vec3> round)
+        {
+            double lo = double.MaxValue, hi = double.MinValue;
+            foreach (List<Vec3> f in a.Faces()) foreach (Vec3 p in f) { lo = Math.Min(lo, p.Z); hi = Math.Max(hi, p.Z); }
+            if (hi - lo < 1e-6) return null;
+            List<Shape2D> tops = new List<Shape2D>();
+            foreach (CsgPolygon p in a.Polys)
+            {
+                bool top = p.P.N.Z > 0.999999, flat = Math.Abs(p.P.N.Z) > 0.999999;
+                if (!flat && Math.Abs(p.P.N.Z) > 1e-6) return null;
+                List<Vec2> ring = new List<Vec2>();
+                foreach (Vec3 v in p.V)
+                {
+                    if (Math.Abs(v.Z - lo) > 1e-6 && Math.Abs(v.Z - hi) > 1e-6) return null;
+                    if (flat && Math.Abs(v.Z - (top ? hi : lo)) > 1e-6) return null;
+                    ring.Add(new Vec2(v.X, v.Y));
+                }
+                if (top) tops.Add(Shape2D.Polygon(ring));
+            }
+            if (tops.Count == 0) return null;
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+            foreach (Vec3 v in round) { x0 = Math.Min(x0, v.X); x1 = Math.Max(x1, v.X); y0 = Math.Min(y0, v.Y); y1 = Math.Max(y1, v.Y); }
+            double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            SortedDictionary<double, List<double>> at = new SortedDictionary<double, List<double>>();
+            foreach (Vec3 v in round)
+            {
+                double z = Math.Round(v.Z, 6);
+                List<double> l;
+                if (!at.TryGetValue(z, out l)) at[z] = l = new List<double>();
+                l.Add(Math.Sqrt((v.X - cx) * (v.X - cx) + (v.Y - cy) * (v.Y - cy)));
+            }
+            List<double[]> rings = new List<double[]>();
+            int most = 0;
+            double wide = 0;
+            foreach (KeyValuePair<double, List<double>> kv in at)
+            {
+                double least = double.MaxValue, far = 0;
+                foreach (double r in kv.Value) { least = Math.Min(least, r); far = Math.Max(far, r); }
+                if (far - least > 1e-3 * Math.Max(1, far) || (far > 1e-6 && kv.Value.Count < 8)) return null;
+                rings.Add(new[] { kv.Key, far });
+                most = Math.Max(most, kv.Value.Count);
+                wide = Math.Max(wide, far);
+            }
+            if (wide < 1e-6) return null;
+            int first = 0, last = rings.Count - 1;
+            while (rings[first][1] < wide - 1e-6) first++;
+            while (rings[last][1] < wide - 1e-6) last--;
+            List<double[]> levels = new List<double[]>();
+            for (int i = 0; i <= first; i++) levels.Add(new[] { lo + rings[i][0], -rings[i][1] });
+            for (int i = last; i < rings.Count; i++) levels.Add(new[] { hi + rings[i][0], -rings[i][1] });
+            Solid s = RoundShapes.Loft(Shape2D.UnionAll(tops), levels, most);
+            return s == null ? null : s.Translate(new Vec3(cx, cy, 0));
+        }
+
         public static Solid Minkowski(Solid a, Solid b)
         {
             if (a.IsEmpty) return b;
@@ -1211,6 +1265,8 @@ namespace MinGent.Workspace
                 foreach (Vec3 p in av) foreach (Vec3 q in bv) sums.Add(p + q);
                 return Of(sums);
             }
+            Solid swept = SweepRound(a, bv);
+            if (swept != null) return swept;
             Vec3 c = bv[0];
             List<Solid> parts = new List<Solid> { a.Translate(c) };
             foreach (List<Vec3> f in a.Faces())

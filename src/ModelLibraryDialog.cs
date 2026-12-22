@@ -174,7 +174,7 @@ namespace MinGent
             if (text.Length > 0)
             {
                 if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
-                m.Items.Add(Menus.Item("Copy details", false, delegate { try { Clipboard.SetText(text); } catch { } }));
+                m.Items.Add(Menus.Item("Copy details", false, delegate { try { CopyBoard.SetText(text); } catch { } }));
             }
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
             m.Show(this, at);

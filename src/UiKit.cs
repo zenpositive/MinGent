@@ -92,6 +92,13 @@ namespace MinGent
                             }
                             break;
                         }
+                    case "voice":
+                        for (int i = -2; i <= 2; i++)
+                        {
+                            float h = i == 0 ? 6.2f : i == -1 ? 4f : i == 1 ? 3.4f : 1.4f;
+                            g.DrawLine(p, cx + i * 3f * u, cy - h * u, cx + i * 3f * u, cy + h * u);
+                        }
+                        break;
                     case "talk":
                         {
                             RectangleF bub = new RectangleF(cx - 6.5f * u, cy - 5.8f * u, 13f * u, 9.6f * u);
@@ -131,6 +138,11 @@ namespace MinGent
                         break;
                     case "pencil":
                         g.DrawLines(p, new PointF[] { new PointF(cx - 5.5f * u, cy + 5.5f * u), new PointF(cx - 5f * u, cy + 2.5f * u), new PointF(cx + 3f * u, cy - 5.5f * u), new PointF(cx + 5.5f * u, cy - 3f * u), new PointF(cx - 2.5f * u, cy + 5f * u), new PointF(cx - 5.5f * u, cy + 5.5f * u) });
+                        break;
+                    case "download":
+                        g.DrawLine(p, cx, cy - 6f * u, cx, cy + 2f * u);
+                        g.DrawLines(p, new PointF[] { new PointF(cx - 3.5f * u, cy - 1.5f * u), new PointF(cx, cy + 2f * u), new PointF(cx + 3.5f * u, cy - 1.5f * u) });
+                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy + 3f * u), new PointF(cx - 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 3f * u) });
                         break;
                     case "folder":
                         g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy + 5f * u), new PointF(cx - 6.5f * u, cy - 5f * u), new PointF(cx - 2f * u, cy - 5f * u), new PointF(cx - 0.5f * u, cy - 3f * u), new PointF(cx + 6.5f * u, cy - 3f * u), new PointF(cx + 6.5f * u, cy + 5f * u), new PointF(cx - 6.5f * u, cy + 5f * u) });
@@ -1149,6 +1161,68 @@ namespace MinGent
             l.ForeColor = t.ChromeDim;
             l.Font = Fonts.Note;
             return l;
+        }
+    }
+
+    static class CopyBoard
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        static extern bool OpenClipboard(IntPtr owner);
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        static extern bool EmptyClipboard();
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr SetClipboardData(uint format, IntPtr data);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool CloseClipboard();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern IntPtr GlobalLock(IntPtr mem);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern bool GlobalUnlock(IntPtr mem);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern IntPtr GlobalFree(IntPtr mem);
+
+        public static bool SetText(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            s = s.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n").Replace('\0', ' ');
+            for (int i = 0; i < 40; i++)
+            {
+                if (Put(s)) return true;
+                System.Threading.Thread.Sleep(i < 10 ? 10 : 30);
+            }
+            try { Clipboard.SetText(s); return true; } catch (Exception) { return false; }
+        }
+
+        static bool Put(string s)
+        {
+            try
+            {
+                Form own = Form.ActiveForm ?? (Application.OpenForms.Count > 0 ? Application.OpenForms[0] : null);
+                if (!OpenClipboard(own != null && own.IsHandleCreated && !own.InvokeRequired ? own.Handle : IntPtr.Zero)) return false;
+                IntPtr mem = IntPtr.Zero;
+                try
+                {
+                    if (!EmptyClipboard()) return false;
+                    byte[] raw = System.Text.Encoding.Unicode.GetBytes(s + "\0");
+                    mem = GlobalAlloc(0x0002, new UIntPtr((uint)raw.Length));
+                    if (mem == IntPtr.Zero) return false;
+                    IntPtr at = GlobalLock(mem);
+                    if (at == IntPtr.Zero) return false;
+                    System.Runtime.InteropServices.Marshal.Copy(raw, 0, at, raw.Length);
+                    GlobalUnlock(mem);
+                    if (SetClipboardData(13, mem) == IntPtr.Zero) return false;
+                    mem = IntPtr.Zero;
+                    return true;
+                }
+                finally
+                {
+                    if (mem != IntPtr.Zero) GlobalFree(mem);
+                    CloseClipboard();
+                }
+            }
+            catch (Exception) { return false; }
         }
     }
 

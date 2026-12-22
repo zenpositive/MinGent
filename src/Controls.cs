@@ -2096,7 +2096,7 @@ namespace MinGent
                 copy.Location = new Point(pad + iconW, y);
                 copy.Click += delegate
                 {
-                    try { Clipboard.SetText(CopyText()); copy.Text = "Copied"; } catch { }
+                    copy.Text = CopyBoard.SetText(CopyText()) ? "Copied" : "Not copied";
                 };
                 Controls.Add(copy);
             }
@@ -2143,7 +2143,7 @@ namespace MinGent
         {
             if (keyData == (Keys.Control | Keys.C))
             {
-                try { Clipboard.SetText(CopyText()); } catch { }
+                try { CopyBoard.SetText(CopyText()); } catch { }
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);

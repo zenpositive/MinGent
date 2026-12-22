@@ -999,7 +999,7 @@ namespace MinGent
             said.Tick += delegate { said.Stop(); copy.Text = "Copy path"; };
             copy.Click += delegate
             {
-                try { Clipboard.SetText(GeminiHelper.Dir); copy.Text = "Copied"; } catch { copy.Text = "Not copied"; }
+                copy.Text = CopyBoard.SetText(GeminiHelper.Dir) ? "Copied" : "Not copied";
                 said.Stop();
                 said.Start();
             };
@@ -1045,7 +1045,7 @@ namespace MinGent
 
         public string Open()
         {
-            try { Clipboard.SetText(GeminiHelper.ExtensionsPage); } catch { }
+            try { CopyBoard.SetText(GeminiHelper.ExtensionsPage); } catch { }
             return GeminiHelper.StartBrowser(false);
         }
 

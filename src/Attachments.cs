@@ -40,6 +40,7 @@ namespace MinGent
             { ".wav", "Audio" }, { ".mp3", "Audio" }, { ".m4a", "Audio" }, { ".flac", "Audio" }, { ".ogg", "Audio" }, { ".opus", "Audio" }, { ".wma", "Audio" }, { ".aac", "Audio" }, { ".aif", "Audio" }, { ".aiff", "Audio" },
             { ".mp4", "Video" }, { ".m4v", "Video" }, { ".ogv", "Video" }, { ".mov", "Video" }, { ".mkv", "Video" }, { ".avi", "Video" }, { ".webm", "Video" }, { ".wmv", "Video" },
             { ".zip", "Archive" }, { ".7z", "Archive" }, { ".rar", "Archive" }, { ".tar", "Archive" }, { ".gz", "Archive" },
+            { ".stl", "3D model" }, { ".3mf", "3D model" }, { ".step", "CAD model" }, { ".stp", "CAD model" }, { ".obj", "3D model" }, { ".glb", "3D model" }, { ".gltf", "3D model" }, { ".scad", "OpenSCAD code" }, { ".dxf", "Drawing" },
             { ".exe", "Program" }, { ".msi", "Installer" }, { ".dll", "Library" }
         };
 
@@ -80,7 +81,7 @@ namespace MinGent
         static readonly HashSet<string> TextKinds = new HashSet<string>(StringComparer.Ordinal)
         {
             "Text", "Log", "Markdown", "JSON", "XML", "YAML", "TOML", "Settings", "HTML", "CSS", "JavaScript", "TypeScript", "Python", "C#", "Java", "Go", "Rust",
-            "C", "C header", "C++", "C++ header", "Ruby", "PHP", "PowerShell", "Batch file", "Shell script", "SQL", "CSV", "TSV"
+            "OpenSCAD code", "C", "C header", "C++", "C++ header", "Ruby", "PHP", "PowerShell", "Batch file", "Shell script", "SQL", "CSV", "TSV"
         };
 
         public static bool NotText(string path)
@@ -112,6 +113,8 @@ namespace MinGent
             string k = Kind(a);
             if (k == "Audio") return "wave";
             if (k == "Video") return "film";
+            if (k == "3D model" || k == "CAD model") return "cube";
+            if (k.EndsWith(" image", StringComparison.Ordinal)) return "image";
             if (k == "Program" || k == "Installer" || k == "Library" || k == "PowerShell" || k == "Batch file" || k == "Shell script") return "terminal";
             return "file";
         }
@@ -262,9 +265,14 @@ namespace MinGent
             Rectangle ir = new Rectangle(r.X + UI.S(8), r.Y + (r.Height - ic) / 2, ic, ic);
             if (!th.HighContrast) Glyphs.FillRound(g, Theme.Blend(back, th.Fore, th.Dark ? 0.09 : 0.07), ir, UI.S(7));
             Glyphs.Draw(Glyph(a), g, ir, th.ChromeFore);
-            const TextFormatFlags one = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
             int tx = ir.Right + UI.S(10);
-            int tw = Math.Max(UI.S(20), r.Right - UI.S(12) - reserve - tx);
+            DrawNames(g, th, new Rectangle(tx, r.Y, Math.Max(UI.S(20), r.Right - UI.S(12) - reserve - tx), r.Height), a, name, meta);
+        }
+
+        public static void DrawNames(Graphics g, Theme th, Rectangle r, Attachment a, Font name, Font meta)
+        {
+            const TextFormatFlags one = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+            int tx = r.X, tw = r.Width;
             int nh = TextRenderer.MeasureText(g, "Ag", name, Size.Empty, one).Height, mh = TextRenderer.MeasureText(g, "Ag", meta, Size.Empty, one).Height;
             int ty = r.Y + (r.Height - nh - mh - UI.S(2)) / 2;
             TextRenderer.DrawText(g, a.Name, name, new Rectangle(tx, ty, tw, nh), th.Fore, one);

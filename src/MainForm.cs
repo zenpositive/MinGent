@@ -70,10 +70,23 @@ namespace MinGent
         public string Dictation = "off", DictationModel = "", DictationCloud = "";
         public bool ReadAloud;
         public string Speech = "", SpeechVoice = "";
+        public string RouterRecent = "";
+
+        public List<string> RecentRefs() { return new List<string>(RouterRecent.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)); }
+
+        public void NoteRecent(string modelRef)
+        {
+            if (modelRef == null || !modelRef.StartsWith("openrouter:", StringComparison.Ordinal) || modelRef.IndexOf('|') >= 0) return;
+            List<string> l = RecentRefs();
+            l.RemoveAll(delegate(string x) { return string.Equals(x, modelRef, StringComparison.OrdinalIgnoreCase); });
+            l.Insert(0, modelRef);
+            if (l.Count > 3) l.RemoveRange(3, l.Count - 3);
+            RouterRecent = string.Join("|", l.ToArray());
+        }
 
         static readonly string[] KeptOnReset = {
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
-            "ModelsFolder", "ModelsOldFolders", "AiModel", "AiLastLmModel", "AiLastChat",
+            "ModelsFolder", "ModelsOldFolders", "AiModel", "RouterRecent", "AiLastLmModel", "AiLastChat",
             "Bounds", "Maximized", "NotesVisible", "AgentVisible", "SidebarCollapsed", "NotesWidth", "BrowserWidth", "BrowserVisible", "BrowserConsoleHeight",
             "AiAutoExplained", "AiPlanExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
 
@@ -198,6 +211,7 @@ namespace MinGent
                         case "readAloud": s.ReadAloud = v == "1"; break;
                         case "speech": s.Speech = v; break;
                         case "speechVoice": s.SpeechVoice = v; break;
+                        case "routerRecent": s.RouterRecent = v; break;
                         case "customUrl": s.CustomUrl = v; break;
                         case "customModel": s.CustomModel = v; break;
                         case "lmContext": if (int.TryParse(v, out iv) && iv >= 0 && iv <= 4194304) s.LmContext = iv; break;
@@ -320,6 +334,7 @@ namespace MinGent
                 if (ReadAloud) w("readAloud", "1");
                 if (Speech.Length > 0) w("speech", Speech);
                 if (SpeechVoice.Length > 0) w("speechVoice", SpeechVoice);
+                if (RouterRecent.Length > 0) w("routerRecent", RouterRecent);
                 w("customUrl", CustomUrl);
                 w("customModel", CustomModel);
                 w("lmContext", LmContext.ToString(CultureInfo.InvariantCulture));
@@ -806,7 +821,7 @@ namespace MinGent
             tmCopyPath = Item("Copy file path", Keys.None, null, delegate
             {
                 Document d = TabMenuDoc;
-                if (d != null && d.Path != null) { try { Clipboard.SetText(d.Path); } catch { } }
+                if (d != null && d.Path != null) { try { CopyBoard.SetText(d.Path); } catch { } }
             });
             tmOpenFolder = Item("Open containing folder", Keys.None, null, delegate
             {
@@ -1044,6 +1059,7 @@ namespace MinGent
             Theme t = PickTheme();
             theme = t;
             bool windows = settings.AccentName == "windows";
+            Environment.SetEnvironmentVariable("MINGENT_DARK", t.Dark ? "1" : "0");
             Environment.SetEnvironmentVariable("MINGENT_ACCENT", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(false) : Theme.Brand(false)));
             Environment.SetEnvironmentVariable("MINGENT_ACCENT_DARK", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(true) : Theme.Brand(true)));
             SuspendLayout();
@@ -1952,9 +1968,9 @@ namespace MinGent
             if (!list.Contains(g)) list.Add(g);
         }
 
-        public int RunChangeCount(int runId, RunChangeLog log)
+        public List<string> RunFiles(int runId, RunChangeLog log)
         {
-            return RunPaths(runId, log).Count;
+            return new List<string>(RunPaths(runId, log));
         }
 
         public HashSet<string> RunPaths(int runId, RunChangeLog log)
@@ -2242,8 +2258,8 @@ namespace MinGent
                 library = new ModelLibraryDialog(settings, theme);
                 library.ModelChosen += delegate (string modelRef)
                 {
-                    settings.AiModel = modelRef;
-                    settings.Save();
+                    if (aiPanel != null) aiPanel.UseModel(modelRef);
+                    else { settings.AiModel = modelRef; settings.Save(); }
                     foreach (AiPanel p in panels) p.SettingsChanged();
                 };
                 library.FormClosed += delegate { library = null; RefreshUpdateRow(); if (aiPanel != null) aiPanel.RefreshConnection(true); };
@@ -3939,7 +3955,7 @@ namespace MinGent
         public string WorkspaceFolder(out bool isDefault) { return main.WorkspaceFolder(out isDefault); }
         public void RunStarted(int runId) { main.RunStarted(runId); }
         public void RunEnded() { if (Pane != null) Pane.AgentRunEnded(); }
-        public int RunChangeCount(int runId, RunChangeLog log) { return main.RunChangeCount(runId, log); }
+        public List<string> RunFiles(int runId, RunChangeLog log) { return main.RunFiles(runId, log); }
         public string UndoRun(int runId, RunChangeLog log, out int reverted, out int kept)
         {
             HashSet<string> touched = main.RunPaths(runId, log);

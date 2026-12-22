@@ -293,7 +293,7 @@ namespace MinGent
         static readonly string[] Views = { "all", "3d", "front", "back", "left", "right", "top", "bottom", "none" };
 
         public override string Name { get { return "model_3d"; } }
-        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files. BOSL2's common parts are built in (include <BOSL2/std.scad> is fine): cuboid (rounding, chamfer, edges, except), cyl (rounding1/2, chamfer1/2), prismoid, rect, round2d, offset_sweep with os_circle/os_chamfer/os_smooth, part(\"name\") { ... } to name a part so the report lists its size, position and the gaps to other parts, masks to round or chamfer chosen edges (rounding_edge_mask, chamfer_edge_mask, rounding_corner_mask, chamfer_corner_mask, rounding_cylinder_mask, rounding_hole_mask; subtract them) and fillet for inside corners, up/down/left/right/fwd/back/move, xrot/yrot/zrot, x/y/zcopies, grid_copies, rot_copies, anchor/spin/orient. smooth(r) { ... } rounds every edge of a finished part, inside and out (r under half the thinnest wall; bottom=false keeps the face on the bed sharp). Before the code, settle a short brief yourself: what it is for, what it must fit (look up real sizes), the key sizes, the print side and the look, and make the design calls a good designer would without asking. It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, and compare puts a photo or sketch next to the model. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
+        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files. BOSL2's common parts are built in (include <BOSL2/std.scad> is fine): cuboid (rounding or chamfer on all edges or just some: edges=\"Z\", edges=TOP, edges=[FRONT+LEFT, FRONT+RIGHT], except=BOTTOM; a negative rounding on TOP or BOTTOM flares out), cyl and xcyl/ycyl/zcyl (rounding1/2, chamfer1/2), tube, torus, wedge, teardrop/teardrop2d, prismoid, rect, regular_ngon/pentagon/hexagon/octagon, round2d, offset_sweep with os_circle/os_chamfer/os_smooth (the cleanest way to a finished look: draw the side profile in 2D with rounded corners, then offset_sweep it to width with rounded edges and turn it upright), part(\"name\") { ... } to name a part so the report lists its size, position and the gaps to other parts, masks to round or chamfer chosen edges (rounding_edge_mask, chamfer_edge_mask, rounding_corner_mask, chamfer_corner_mask, rounding_cylinder_mask, rounding_hole_mask; subtract them) and fillet for inside corners, up/down/left/right/fwd/back/move, xrot/yrot/zrot, x/y/zcopies, grid_copies, rot_copies, anchor/spin/orient. smooth(r) { ... } rounds every edge of a finished part, inside and out (r under half the thinnest wall; bottom=false keeps the face on the bed sharp). Before the code, settle a short brief yourself: what it is for, what it must fit (look up real sizes), the key sizes, the print side and the look, and make the design calls a good designer would without asking. It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, and compare puts a photo or sketch next to the model. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -310,7 +310,7 @@ namespace MinGent
                            "view", view, false,
                            "sections", sections, false,
                            "look_from", Triple("A camera direction for an extra 3D view from any angle, like [-1, -1, 0.5] (from the front left, a little above)"), false,
-                           "close_up", Triple("A point [x, y, z] in mm to zoom in on; things far from it are cut away so you can see inside pockets and joints"), false,
+                           "close_up", Triple("A point [x, y, z] in mm to zoom in on; everything outside the close-up is cut away and the cut faces are yellow, so you can see inside pockets and joints"), false,
                            "close_up_size", P("number", "How wide the close-up is, in mm (default 20)"), false,
                            "compare", P("string", "A photo or sketch (.png, .jpg) of what the part should look like; it is shown next to the model seen from look_from, so pick look_from to match the photo's angle"), false,
                            "see_through", P("boolean", "Show hidden edges through the part, to check holes, pockets and parts inside"), false,
@@ -372,6 +372,7 @@ namespace MinGent
             string code = S(a, "code"), path = S(a, "path"), refPath = S(a, "reference");
             ToolOutcome fail;
             if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code (OpenSCAD) or a path to an .scad, .stl or .3mf");
+            if (!string.IsNullOrEmpty(code) && !string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code or path, not both: code models new OpenSCAD, path checks or converts an existing file");
             Vec3 lookFrom, closeAt;
             bool hasLook = Vec(a, "look_from", out lookFrom), hasClose = Vec(a, "close_up", out closeAt);
             if (a.ContainsKey("look_from") && !hasLook) return ToolOutcome.Fail("look_from should be three numbers, like [-1, -1, 0.5]");
@@ -433,6 +434,8 @@ namespace MinGent
                 return full;
             };
             Job job;
+            DateTime began = DateTime.UtcNow;
+            bool late = false;
             try
             {
                 string scadCode = code, refCode = null;
@@ -462,12 +465,16 @@ namespace MinGent
                         }
                         else j.Reference = Mesh.Load(refFull);
                     }
+                    Scad.Doing = "the check of the finished model";
                     if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin);
                     return j;
-                }, delegate() { return ctx.Ct != null && ctx.Ct.IsCancelled; });
+                }, delegate() { late = (DateTime.UtcNow - began).TotalSeconds > 150; return late || (ctx.Ct != null && ctx.Ct.IsCancelled); });
             }
             catch (ScadException e) { return ToolOutcome.Fail(ScadError(code ?? "", e)); }
-            catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
+            catch (OperationCanceledException)
+            {
+                return ToolOutcome.Fail(!late ? "stopped" : "the model took over 2.5 minutes, so it was stopped. It was working on " + (Scad.Doing ?? "the code") + ". Make that part simpler: round edges with offset_sweep, cuboid(rounding=...) or smooth(r) instead of minkowski, use a lower $fn on small details, and cut or join shapes in 2D before you extrude them.");
+            }
             catch (Exception e) { return ToolOutcome.Fail(Problem(e)); }
             if (job.Mesh == null && job.Shape == null)
             {

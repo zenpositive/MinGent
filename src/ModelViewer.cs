@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Threading;
+using System.Windows.Forms;
+using MinGent.Workspace;
+
+namespace MinGent
+{
+    sealed class ModelViewer : Form
+    {
+        static readonly List<ModelViewer> open = new List<ModelViewer>();
+
+        readonly Theme th;
+        readonly string path;
+        readonly Action[] actions;
+        static readonly string[] Icons = { "undo", "folder", "download", "external" };
+        static readonly string[] Tips = { "Back to the first view (double-click)", "Show in its folder", "Save a copy...", "Open in another program" };
+        readonly ThemedTip tip = new ThemedTip();
+        readonly object gate = new object();
+        ModelScene scene;
+        string problem, size = "";
+        ModelView view = ModelView.Start;
+        Bitmap shown, next;
+        int want = 1, hover = -1;
+        bool closed, moved;
+        Point last;
+        MouseButtons drag;
+
+        ModelViewer(Theme th, string path, string name, Action folder, Action save, Action other)
+        {
+            this.th = th;
+            this.path = path;
+            actions = new Action[] { Reset, folder, save, other };
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Text = name;
+            AccessibleName = "3D view of " + name;
+            Font = UI.Font;
+            BackColor = th.Back;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            ShowIcon = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            MinimumSize = new Size(UI.S(360), UI.S(300));
+            tip.Th = th;
+        }
+
+        public static void Show(Form owner, Theme th, string path, string name, Action folder, Action save, Action other)
+        {
+            foreach (ModelViewer o in open)
+                if (string.Equals(o.path, path, StringComparison.OrdinalIgnoreCase)) { o.Close(); break; }
+            ModelViewer v = new ModelViewer(th, path, name, folder, save, other);
+            Rectangle area = owner != null ? owner.Bounds : Screen.PrimaryScreen.WorkingArea;
+            Rectangle work = Screen.FromRectangle(area).WorkingArea;
+            int w = Math.Min(UI.S(900), work.Width * 9 / 10), h = Math.Min(UI.S(700), work.Height * 9 / 10);
+            v.Bounds = new Rectangle(Math.Max(work.Left, Math.Min(work.Right - w, area.X + (area.Width - w) / 2)), Math.Max(work.Top, Math.Min(work.Bottom - h, area.Y + (area.Height - h) / 2)), w, h);
+            open.Add(v);
+            if (owner != null) v.Show(owner); else v.Show();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Native.SetTitleBar(this, th);
+            Thread t = new Thread(Work);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            open.Remove(this);
+            lock (gate) { closed = true; Monitor.PulseAll(gate); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (gate) { closed = true; Monitor.PulseAll(gate); if (next != null) { next.Dispose(); next = null; } }
+                if (shown != null) { shown.Dispose(); shown = null; }
+                tip.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        void Work()
+        {
+            try
+            {
+                Mesh m = ModelShot.Read(path);
+                if (m == null || m.Triangles.Count == 0) problem = "There is no 3D shape in this file.";
+                else
+                {
+                    ModelScene s = new ModelScene(m);
+                    Vec3 b = s.Box.Size;
+                    size = ModelCheck.Mm(b.X) + " \u00D7 " + ModelCheck.Mm(b.Y) + " \u00D7 " + ModelCheck.Mm(b.Z) + " mm";
+                    scene = s;
+                }
+            }
+            catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; }
+            if (scene == null) { Post(null); return; }
+            Color tone = ModelShot.Tone(th.Accent);
+            int seen = 0;
+            bool refined = false, first = true;
+            double cost = 0;
+            while (true)
+            {
+                ModelView v;
+                Size area;
+                bool fine;
+                lock (gate)
+                {
+                    while (!closed && want == seen && refined) Monitor.Wait(gate);
+                    if (!closed && want == seen) Monitor.Wait(gate, 170);
+                    if (closed) return;
+                    fine = first || want == seen;
+                    refined = fine;
+                    first = false;
+                    seen = want;
+                    v = view;
+                    area = canvas;
+                }
+                if (area.Width < 8 || area.Height < 8) { refined = true; continue; }
+                int shrink = !fine && cost > 45 ? 2 : 1;
+                v.X /= shrink;
+                v.Y /= shrink;
+                DateTime t = DateTime.UtcNow;
+                Bitmap b = null;
+                try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, fine, tone, th.Back); }
+                catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; Post(null); return; }
+                if (!fine) cost = cost * 0.6 + (DateTime.UtcNow - t).TotalMilliseconds * shrink * shrink * 0.4;
+                Post(b);
+            }
+        }
+
+        Size canvas;
+
+        void Post(Bitmap b)
+        {
+            lock (gate)
+            {
+                if (closed) { if (b != null) b.Dispose(); return; }
+                if (next != null) next.Dispose();
+                next = b;
+            }
+            try { BeginInvoke(new Action(Invalidate)); } catch (Exception) { }
+        }
+
+        void Ask()
+        {
+            lock (gate) { want++; canvas = ClientSize; Monitor.PulseAll(gate); }
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Ask(); }
+
+        protected override void OnShown(EventArgs e) { base.OnShown(e); Ask(); }
+
+        void Reset()
+        {
+            view = ModelView.Start;
+            Ask();
+        }
+
+        Rectangle IconRect(int i)
+        {
+            int s = UI.S(32);
+            return new Rectangle(ClientSize.Width - UI.S(12) - (Icons.Length - i) * (s + UI.S(2)), ClientSize.Height - s - UI.S(10), s, s);
+        }
+
+        int IconAt(Point p)
+        {
+            for (int i = 0; i < Icons.Length; i++) if (IconRect(i).Contains(p)) return i;
+            return -1;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            lock (gate)
+            {
+                if (next != null)
+                {
+                    if (shown != null) shown.Dispose();
+                    shown = next;
+                    next = null;
+                }
+            }
+            if (shown == null || shown.Size != ClientSize) g.Clear(th.Back);
+            if (shown != null)
+            {
+                if (shown.Size == ClientSize) g.DrawImageUnscaled(shown, 0, 0);
+                else
+                {
+                    g.InterpolationMode = InterpolationMode.Bilinear;
+                    double k = Math.Min(ClientSize.Width / (double)shown.Width, ClientSize.Height / (double)shown.Height);
+                    if (Math.Abs(k - Math.Round(k)) < 0.02) k = Math.Max(1, Math.Round(k));
+                    int w = (int)(shown.Width * k), h = (int)(shown.Height * k);
+                    g.DrawImage(shown, new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h));
+                }
+            }
+            const TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+            if (shown == null || problem != null) TextRenderer.DrawText(g, problem ?? "Opening the model", Font, new Rectangle(UI.S(30), 0, Math.Max(1, ClientSize.Width - UI.S(60)), ClientSize.Height), th.ChromeDim, middle);
+            Rectangle row = new Rectangle(UI.S(16), IconRect(0).Y, Math.Max(1, IconRect(0).X - UI.S(24)), IconRect(0).Height);
+            string note = size.Length == 0 ? "" : moved ? size : size + "     Drag to spin, scroll to zoom, right-drag to move";
+            using (SolidBrush shade = new SolidBrush(Color.FromArgb(200, th.Back)))
+            {
+                SmoothingMode sm = g.SmoothingMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                if (note.Length > 0)
+                    using (GraphicsPath gp = Glyphs.RoundF(new RectangleF(row.X - UI.S(8), row.Y, Math.Min(row.Width, TextRenderer.MeasureText(note, Font, Size.Empty, TextFormatFlags.NoPrefix).Width) + UI.S(14), row.Height), UI.S(8))) g.FillPath(shade, gp);
+                Rectangle all = Rectangle.Union(IconRect(0), IconRect(Icons.Length - 1));
+                using (GraphicsPath gp = Glyphs.RoundF(all, UI.S(8))) g.FillPath(shade, gp);
+                g.SmoothingMode = sm;
+            }
+            TextRenderer.DrawText(g, note, Font, row, th.ChromeDim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            for (int i = 0; i < Icons.Length; i++)
+            {
+                Rectangle r = IconRect(i);
+                if (hover == i) Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8));
+                Glyphs.Draw(Icons[i], g, r, hover == i ? th.Fore : th.ChromeDim);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (IconAt(e.Location) >= 0) return;
+            drag = e.Button;
+            last = e.Location;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (drag == MouseButtons.None)
+            {
+                int h = IconAt(e.Location);
+                if (h == hover) return;
+                hover = h;
+                Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+                tip.SetToolTip(this, h >= 0 ? Tips[h] : null);
+                Invalidate();
+                return;
+            }
+            int dx = e.X - last.X, dy = e.Y - last.Y;
+            if (dx == 0 && dy == 0) return;
+            last = e.Location;
+            if (drag == MouseButtons.Left && (ModifierKeys & Keys.Shift) == 0) Turn(-dx * 0.45, dy * 0.45);
+            else { view.X += dx; view.Y += dy; moved = true; Ask(); }
+        }
+
+        void Turn(double yaw, double pitch)
+        {
+            view.Yaw += yaw;
+            view.Pitch = Math.Max(-90, Math.Min(90, view.Pitch + pitch));
+            moved = true;
+            Ask();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            bool was = drag != MouseButtons.None;
+            drag = MouseButtons.None;
+            int i = IconAt(e.Location);
+            if (!was && i >= 0 && e.Button == MouseButtons.Left && actions[i] != null) actions[i]();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover < 0) return;
+            hover = -1;
+            Invalidate();
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (IconAt(e.Location) < 0) Reset();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Zoom(Math.Pow(1.18, e.Delta / 120.0), PointToClient(Cursor.Position));
+        }
+
+        void Zoom(double by, Point at)
+        {
+            double z = Math.Max(0.2, Math.Min(60, view.Zoom * by)), k = z / view.Zoom;
+            double mx = at.X - ClientSize.Width / 2.0, my = at.Y - ClientSize.Height / 2.0;
+            view.X = (view.X - mx) * k + mx;
+            view.Y = (view.Y - my) * k + my;
+            view.Zoom = z;
+            moved = true;
+            Ask();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            Point mid = new Point(ClientSize.Width / 2, ClientSize.Height / 2);
+            switch (keyData)
+            {
+                case Keys.Escape: Close(); return true;
+                case Keys.Left: Turn(15, 0); return true;
+                case Keys.Right: Turn(-15, 0); return true;
+                case Keys.Up: Turn(0, -15); return true;
+                case Keys.Down: Turn(0, 15); return true;
+                case Keys.Add: case Keys.Oemplus: Zoom(1.2, mid); return true;
+                case Keys.Subtract: case Keys.OemMinus: Zoom(1 / 1.2, mid); return true;
+                case Keys.Home: case Keys.D0: Reset(); return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+}

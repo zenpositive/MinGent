@@ -436,7 +436,7 @@ namespace MinGent
                 sb.Append(r.E.Kind == "page" ? "Navigated to " + r.E.Text : r.E.Plain().Replace("\n", "\r\n"));
             }
             if (sb.Length == 0) return;
-            try { Clipboard.SetText(sb.ToString()); } catch { }
+            try { CopyBoard.SetText(sb.ToString()); } catch { }
         }
 
         public event EventHandler ClearRequested;

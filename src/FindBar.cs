@@ -105,6 +105,21 @@ namespace MinGent
         public Func<bool> CanPasteOther;
         public Action PasteOther;
 
+        public CueTextBox() { MaxLength = 0; }
+
+        bool setting;
+
+        public override string Text
+        {
+            get { return base.Text; }
+            set
+            {
+                setting = true;
+                try { base.Text = value; }
+                finally { setting = false; }
+            }
+        }
+
         Rectangle CaretSpot
         {
             get
@@ -223,6 +238,7 @@ namespace MinGent
             bool cue = m.Msg == 0x000F && Multiline && TextLength == 0;
             Rectangle area = cue ? Native.UpdateArea(this) : Rectangle.Empty;
             base.WndProc(ref m);
+            if (m.Msg == 0x000C && Multiline && !setting && Created) OnTextChanged(EventArgs.Empty);
             if (cue && !area.IsEmpty && Cue.Length > 0)
             {
                 bool hid = Focused && Native.HideCaretIn(this);

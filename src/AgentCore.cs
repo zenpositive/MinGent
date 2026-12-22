@@ -3457,6 +3457,19 @@ namespace MinGent
             return true;
         }
 
+        public void Rebuild(List<Msg> history)
+        {
+            History.Clear();
+            History.AddRange(history);
+            Summary = null;
+            SummaryInTask = false;
+            EarlierWords = new List<string>();
+            Archive = new List<string>();
+            TaskRequest = null;
+            beforeTask = null;
+            MarkThinkingInvalid(0);
+        }
+
         public void HistoryCut(int turn, bool onlyThat)
         {
             if (!SummaryInTask || TaskRequest == null || History.Contains(TaskRequest)) return;
@@ -3730,7 +3743,7 @@ namespace MinGent
                 sb.Append("- Match the effort to the question: one search for a single fact; 3 to 8 for a question with several parts; 8 to 20 for research, comparisons and anything the user wants covered thoroughly. Search each item of a list or comparison on its own. Use short, specific queries, and change the words or the angle when one misses.\n");
                 sb.Append("- Read the pages that matter with web_fetch: snippets are short and can be out of date. Prefer original sources (the maker's site, official documentation, papers, government pages) over aggregators and forums, and lead with the newest information on fast-moving topics.\n");
                 sb.Append("- Before you answer, check each part of the request against what you found, and look up anything you would otherwise fill in from memory. When more than one answer could fit, use the most specific detail in the request to rule the others in or out. Where sources disagree or nothing turns up, say so plainly.\n");
-                sb.Append("- When your answer draws on web pages, end it with \"Sources:\" and a short list of [title](address) links to the pages you used.\n\n");
+                sb.Append("- When your answer draws on web pages, end it with \"Sources:\" (that word in the language of your answer) and a short list of [title](address) links to the pages you used.\n\n");
             }
 
             sb.Append("# This PC\n");
@@ -3746,7 +3759,8 @@ namespace MinGent
             sb.Append("- Permissions: in Auto mode your actions run without asking, except risky ones, which the app asks the user about. In Ask mode the app asks the user before commands, web access and writes outside the workspace. In Full auto mode nothing asks, so be extra careful: don't do anything destructive or irreversible the user did not ask for.\n");
             if (browser) sb.Append("- The browser is Mingent's own Chromium browser, separate from the user's browser and logins.\n");
             if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and analyze_audio measures the sound of a video file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
-            sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Ask mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n\n");
+            sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Ask mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n");
+            sb.Append("- When that line says voice mode or read aloud is on, Mingent speaks your replies with a voice the user picked in Settings > Models, so here you do have a voice. Write the same full answers as always: Mingent works out how to say tables, code and symbols. Spoken messages come from speech recognition, so read past misheard words.\n\n");
 
             sb.Append("# Mingent itself\n");
             string guide = Guide();
@@ -3827,7 +3841,7 @@ namespace MinGent
 
             sb.Append("# Style\n");
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
-            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click; show a picture or chart you made with ![title](full path) on its own line.\n");
+            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click; show a picture or chart you made with ![title](full path) on its own line. Files you made also appear as cards under your answer, 3D models with a picture, so don't add the preview pictures of a 3D model yourself or tell the user how to open them.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
             if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and Mingent draws it in the chat. Colours are picked for you; give a series a \"color\" (like \"#D93025\") only when the colour means something, such as losses in red.\n");
             sb.Append("- Don't paste whole files you wrote; the user can open them.\n");
@@ -3882,7 +3896,7 @@ namespace MinGent
             return EnvLine(tabs, session, workspace, workspaceIsDefault, auto ? "auto" : "ask");
         }
 
-        public static string EnvLine(List<TabInfo> tabs, AgentSession session, string workspace, bool workspaceIsDefault, string level)
+        public static string EnvLine(List<TabInfo> tabs, AgentSession session, string workspace, bool workspaceIsDefault, string level, string sound = null)
         {
             StringBuilder sb = new StringBuilder("[");
             sb.Append(DateTime.Now.ToString("dddd d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture));
@@ -3894,6 +3908,7 @@ namespace MinGent
                 sb.Append(" | ").Append(t);
                 if (session != null) session.LastTabs = t;
             }
+            if (!string.IsNullOrEmpty(sound)) sb.Append(" | ").Append(sound);
             return sb.Append(']').ToString();
         }
 

@@ -240,7 +240,7 @@ namespace MinGent
                 DrawOp copy = new DrawOp();
                 copy.Kind = DrawOp.KCopy;
                 copy.Tag = idx;
-                copyWidth = f.Width(g, "Copy", f.Small) + UI.S(26);
+                copyWidth = Math.Max(f.Width(g, f.CopyWord, f.Small), f.Width(g, f.CopiedWord, f.Small)) + UI.S(26);
                 copy.R = new Rectangle(width - copyWidth - UI.S(4), y + UI.S(2), copyWidth, f.SmallLineH + UI.S(4));
                 L.Ops.Add(copy);
                 return bg;

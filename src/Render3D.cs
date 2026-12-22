@@ -111,6 +111,48 @@ namespace MinGent.Workspace
             Nodes = Left.Length;
         }
 
+        internal bool Nearest(Vec3 p, double maxDist, out Vec3 best)
+        {
+            int tri;
+            return Nearest(p, maxDist, out best, out tri);
+        }
+
+        internal bool Nearest(Vec3 p, double maxDist, out Vec3 best, out int bestTri)
+        {
+            best = p;
+            bestTri = -1;
+            double bd = maxDist * maxDist;
+            bool found = false;
+            if (Nodes == 0) return false;
+            int[] stack = new int[256];
+            int sp = 0;
+            stack[sp++] = 0;
+            while (sp > 0)
+            {
+                int node = stack[--sp];
+                int bx = node * 6;
+                double dx = Math.Max(0, Math.Max(Box[bx] - p.X, p.X - Box[bx + 3]));
+                double dy = Math.Max(0, Math.Max(Box[bx + 1] - p.Y, p.Y - Box[bx + 4]));
+                double dz = Math.Max(0, Math.Max(Box[bx + 2] - p.Z, p.Z - Box[bx + 5]));
+                if (dx * dx + dy * dy + dz * dz > bd) continue;
+                if (Left[node] < 0)
+                {
+                    for (int s = Start[node]; s < Start[node] + Count[node]; s++)
+                    {
+                        int t = Ids[s];
+                        Vec3 q = TriDist.ClosestOnTriangle(p, A[t], A[t] + E1[t], A[t] + E2[t]);
+                        double d2 = (q - p).Dot(q - p);
+                        if (d2 < bd) { bd = d2; best = q; bestTri = t; found = true; }
+                    }
+                    continue;
+                }
+                if (sp + 2 > stack.Length) Array.Resize(ref stack, stack.Length * 2);
+                stack[sp++] = Left[node];
+                stack[sp++] = Right[node];
+            }
+            return found;
+        }
+
         internal double Hit(int tri, Vec3 o, Vec3 d)
         {
             Vec3 e1 = E1[tri], e2 = E2[tri];
@@ -440,13 +482,106 @@ namespace MinGent.Workspace
             else Lines.Add("NOT watertight: " + open + " open edges, " + bad + " edges shared by more than two faces; slicers may fill or drop parts");
             Walls(ix);
             Printing(ix);
+            Material();
             if (Reference != null && Reference.Triangles.Count > 0) Against(ix, new MeshIndex(Reference));
+        }
+
+        public const double WallShell = 0.84, FlatShell = 0.8, Infill = 0.15;
+        public double ShellVolume = double.NaN, Grams = double.NaN, FilamentMetres = double.NaN;
+        double[] triMin;
+
+        sealed class Region
+        {
+            public double Area, FlatDown, Min = double.MaxValue;
+            public Vec3 NSum, Lo = new Vec3(double.MaxValue, double.MaxValue, double.MaxValue), Hi = new Vec3(-double.MaxValue, -double.MaxValue, -double.MaxValue);
+            public Box3 Box { get { return new Box3(Lo, Hi); } }
+        }
+
+        List<Region> Regions(MeshIndex ix, bool[] flag)
+        {
+            int n = Mesh.Triangles.Count;
+            int[] parent = new int[n];
+            for (int i = 0; i < n; i++) parent[i] = i;
+            Func<int, int> find = null;
+            find = delegate(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+            Dictionary<int, int> owner = new Dictionary<int, int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (!flag[i]) continue;
+                foreach (int v in Mesh.Triangles[i])
+                {
+                    int o;
+                    if (owner.TryGetValue(v, out o)) { int a = find(i), b = find(o); if (a != b) parent[a] = b; }
+                    else owner[v] = i;
+                }
+            }
+            Dictionary<int, Region> byRoot = new Dictionary<int, Region>();
+            for (int i = 0; i < n; i++)
+            {
+                if (!flag[i]) continue;
+                int r = find(i);
+                Region g;
+                if (!byRoot.TryGetValue(r, out g)) { g = new Region(); byRoot[r] = g; }
+                g.Area += ix.Area[i];
+                g.NSum = g.NSum + ix.N[i] * ix.Area[i];
+                if (ix.N[i].Z < -0.985) g.FlatDown += ix.Area[i];
+                if (triMin != null && triMin[i] < g.Min) g.Min = triMin[i];
+                foreach (int v in Mesh.Triangles[i]) { g.Lo = Vec3.Min(g.Lo, Mesh.Vertices[v]); g.Hi = Vec3.Max(g.Hi, Mesh.Vertices[v]); }
+            }
+            List<Region> list = new List<Region>(byRoot.Values);
+            if (list.Count <= 400)
+            {
+                bool merged = true;
+                while (merged)
+                {
+                    merged = false;
+                    for (int a = 0; a < list.Count && !merged; a++)
+                        for (int b = a + 1; b < list.Count && !merged; b++)
+                        {
+                            if (!list[a].Box.Overlaps(list[b].Box, 0.5)) continue;
+                            Region x = list[a], y = list[b];
+                            x.Area += y.Area;
+                            x.FlatDown += y.FlatDown;
+                            x.NSum = x.NSum + y.NSum;
+                            x.Min = Math.Min(x.Min, y.Min);
+                            x.Lo = Vec3.Min(x.Lo, y.Lo);
+                            x.Hi = Vec3.Max(x.Hi, y.Hi);
+                            list.RemoveAt(b);
+                            merged = true;
+                        }
+                }
+            }
+            list.Sort(delegate(Region p, Region q) { return q.Area.CompareTo(p.Area); });
+            return list;
+        }
+
+        static string Where(Region g)
+        {
+            Box3 b = g.Box;
+            return "x " + Mm(b.Min.X) + " to " + Mm(b.Max.X) + ", y " + Mm(b.Min.Y) + " to " + Mm(b.Max.Y) + ", z " + Mm(b.Min.Z) + " to " + Mm(b.Max.Z);
+        }
+
+        static string Places(List<Region> list, Func<Region, string> one)
+        {
+            List<string> parts = new List<string>();
+            int shown = 0;
+            foreach (Region g in list)
+            {
+                if (shown == 3) break;
+                parts.Add(one(g));
+                shown++;
+            }
+            string s = string.Join("; ", parts.ToArray());
+            if (list.Count > shown) s += "; and " + (list.Count - shown) + " smaller " + (list.Count - shown == 1 ? "place" : "places");
+            return s;
         }
 
         void Walls(MeshIndex ix)
         {
             int n = Mesh.Triangles.Count;
             Thin = new bool[n];
+            triMin = new double[n];
+            double shell = 0;
             double total = 0;
             for (int i = 0; i < n; i++) total += ix.Area[i];
             double target = total / 30000;
@@ -459,7 +594,9 @@ namespace MinGent.Workspace
                 if (ix.Area[i] <= 0) continue;
                 int k = Math.Max(1, Math.Min(25, (int)Math.Ceiling(ix.Area[i] / target)));
                 Vec3 dir = -ix.N[i];
-                double triMin = double.MaxValue;
+                double nearest = double.MaxValue;
+                double nz = Math.Abs(ix.N[i].Z);
+                double shellN = Math.Max(WallShell * Math.Sqrt(Math.Max(0, 1 - nz * nz)), FlatShell * nz);
                 for (int j = 0; j < k; j++)
                 {
                     double r1 = (j + 0.5) / k, r2 = Halton(j + 1);
@@ -467,15 +604,18 @@ namespace MinGent.Workspace
                     Vec3 p = ix.A[i] + ix.E1[i] * r1 + ix.E2[i] * r2;
                     double t;
                     int hit;
-                    if (!ix.Ray(p, dir, diag * 1.01 + 1, i, out t, out hit)) continue;
-                    if (ix.N[hit].Dot(dir) <= 0) continue;
+                    if (!ix.Ray(p, dir, diag * 1.01 + 1, i, out t, out hit) || ix.N[hit].Dot(dir) <= 0) { shell += ix.Area[i] / k * shellN; continue; }
+                    shell += ix.Area[i] / k * Math.Min(shellN, t / 2);
                     ts.Add(t);
                     ws.Add(ix.Area[i] / k);
-                    if (t < triMin) triMin = t;
+                    if (ix.N[hit].Dot(dir) < 0.17) continue;
+                    if (t < nearest) nearest = t;
                     if (t < minT) { minT = t; minAt = p + dir * (t / 2); }
                 }
-                if (triMin < ThinLimit) Thin[i] = true;
+                triMin[i] = nearest;
+                if (nearest < ThinLimit) Thin[i] = true;
             }
+            ShellVolume = shell;
             if (ts.Count == 0) return;
             double[] ta = ts.ToArray(), wa = ws.ToArray();
             Array.Sort(ta, wa);
@@ -493,8 +633,30 @@ namespace MinGent.Workspace
             MinWall = minT;
             MinWallAt = minAt;
             string line = "walls: thinnest " + Mm(minT) + " mm near " + P(minAt) + "; 95% of the surface is on walls of at least " + Mm(p5) + " mm (median " + Mm(med) + " mm)";
-            if (ThinArea > 0) line += "; " + Sq(ThinArea) + " mm2 (" + (100 * ThinArea / sum).ToString(ThinArea / sum < 0.01 ? "0.##" : "0", Inv) + "% of the surface) is on walls thinner than " + Mm(ThinLimit) + " mm, shown red in the pictures";
+            List<Region> thin = ThinArea > 0 ? Regions(ix, Thin) : new List<Region>();
+            thin.RemoveAll(delegate(Region g) { return g.Area < 0.05; });
+            if (thin.Count > 0)
+            {
+                double thinTotal = 0;
+                foreach (Region g in thin) thinTotal += g.Area;
+                line += "; walls thinner than " + Mm(ThinLimit) + " mm (red in the pictures) cover " + Sq(thinTotal) + " mm2 in " + (thin.Count == 1 ? "1 place: " : thin.Count + " places: ") + Places(thin, delegate(Region g) { return Sq(g.Area) + " mm2 at " + Where(g) + ", thinnest " + Mm(g.Min) + " mm"; });
+                bool zero = false;
+                foreach (Region g in thin) if (g.Min < 0.01) zero = true;
+                if (zero) line += ". A 0 mm wall means two faces meet inside the part: parts that only touch face to face, or a cut that leaves a paper-thin skin. Overlap touching parts a little (0.01 mm is enough) so they fuse";
+            }
             Lines.Add(line);
+        }
+
+        void Material()
+        {
+            if (double.IsNaN(ShellVolume)) return;
+            double vol = Math.Max(0, Mesh.Volume);
+            if (vol <= 0) return;
+            double sh = Math.Min(ShellVolume, vol);
+            double mat = sh + (vol - sh) * Infill;
+            Grams = mat / 1000 * 1.24;
+            FilamentMetres = mat / (Math.PI * 0.875 * 0.875) / 1000;
+            Lines.Add("filament with 2 walls, " + Mm(FlatShell) + " mm top and bottom and " + (Infill * 100).ToString("0", Inv) + "% infill: about " + (Grams < 10 ? Grams.ToString("0.#", Inv) : Grams.ToString("#,0", Inv)) + " g of PLA or PETG (" + (FilamentMetres < 10 ? FilamentMetres.ToString("0.#", Inv) : FilamentMetres.ToString("#,0", Inv)) + " m of 1.75 mm filament)");
         }
 
         static double Halton(int i)
@@ -534,7 +696,31 @@ namespace MinGent.Workspace
                 }
                 if (over[o] > 0) overAt[o] = acc / over[o];
             }
-            string line = "printed " + DownNames[0] + ": bed contact " + Sq(bed[0]) + " mm2, overhangs past 45 degrees " + (over[0] < 0.05 ? "none" : Sq(over[0]) + " mm2 (centred near " + P(overAt[0]) + ")");
+            string line = "printed " + DownNames[0] + ": bed contact " + Sq(bed[0]) + " mm2, overhangs past 45 degrees " + (over[0] < 0.05 ? "none" : Sq(over[0]) + " mm2");
+            if (over[0] >= 0.05)
+            {
+                bool[] flag = new bool[n];
+                Vec3 d0 = Downs[0];
+                double ext0 = -double.MaxValue;
+                foreach (Vec3 v in Mesh.Vertices) ext0 = Math.Max(ext0, v.Dot(d0));
+                for (int i = 0; i < n; i++)
+                {
+                    double nd = ix.N[i].Dot(d0);
+                    if (nd < cos45) continue;
+                    int[] t = Mesh.Triangles[i];
+                    bool onBed = nd > 0.9998 && Mesh.Vertices[t[0]].Dot(d0) > ext0 - 0.01 && Mesh.Vertices[t[1]].Dot(d0) > ext0 - 0.01 && Mesh.Vertices[t[2]].Dot(d0) > ext0 - 0.01;
+                    if (!onBed) flag[i] = true;
+                }
+                List<Region> rs = Regions(ix, flag);
+                double ext0Floor = -ext0;
+                line += " in " + (rs.Count == 1 ? "1 place: " : rs.Count + " places: ") + Places(rs, delegate(Region g)
+                {
+                    string s = Sq(g.Area) + " mm2 at " + Where(g);
+                    if (g.Lo.Z < ext0Floor + 0.05) s += " (a rounded or sloped edge right at the bed: chamfer it at 45 degrees or keep it sharp, for example smooth(r, bottom=false) or cuboid(..., except=BOTTOM))";
+                    else if (g.FlatDown >= 0.9 * g.Area) s += " (a flat ceiling " + Mm(Math.Min(g.Box.Size.X, g.Box.Size.Y)) + " mm across: it prints as a bridge if both ends rest on walls, fine up to about 20 mm)";
+                    return s;
+                });
+            }
             Lines.Add(line);
             int best = 0;
             for (int o = 1; o < 6; o++)
@@ -770,17 +956,31 @@ namespace MinGent.Workspace
     public static class Render3D
     {
         const int SS = 2;
-        static readonly int Bg = Argb(255, 255, 255);
-        static readonly int GridC = Argb(223, 228, 235);
-        static readonly int GridMajor = Argb(196, 204, 215);
-        static readonly int ModelC = Argb(92, 147, 209);
-        static readonly int EdgeC = Argb(29, 47, 71);
-        static readonly int ThinC = Argb(214, 72, 59);
-        static readonly int RefC = Argb(150, 158, 170);
-        static readonly int RefEdgeC = Argb(92, 100, 114);
-        static readonly int HiddenC = Argb(96, 128, 176);
-        static readonly Color Ink = Color.FromArgb(38, 46, 58);
-        static readonly Color Muted = Color.FromArgb(110, 118, 130);
+        static bool Dark { get { return Environment.GetEnvironmentVariable("MINGENT_DARK") == "1"; } }
+        static int Bg { get { return Dark ? Argb(30, 30, 30) : Argb(255, 255, 255); } }
+        static int GridC { get { return Dark ? Argb(46, 47, 50) : Argb(223, 228, 235); } }
+        static int GridMajor { get { return Dark ? Argb(66, 68, 73) : Argb(196, 204, 215); } }
+        static int RuleC { get { return Dark ? Argb(56, 57, 61) : Argb(214, 219, 226); } }
+        static int ModelC { get { return ModelShot.Tone(ThemeAccent()).ToArgb(); } }
+        static int EdgeC { get { return Mix(ModelC, Argb(12, 16, 20), 0.80); } }
+        static int ThinC { get { return Dark ? Argb(232, 88, 74) : Argb(214, 72, 59); } }
+        static int RefC { get { return Dark ? Argb(138, 146, 158) : Argb(150, 158, 170); } }
+        static int RefEdgeC { get { return Dark ? Argb(188, 195, 206) : Argb(92, 100, 114); } }
+        static int HiddenC { get { return Mix(ModelC, Dark ? Argb(200, 206, 214) : Argb(90, 98, 110), 0.35); } }
+
+        static Color ThemeAccent()
+        {
+            try
+            {
+                string s = Environment.GetEnvironmentVariable(Dark ? "MINGENT_ACCENT_DARK" : "MINGENT_ACCENT");
+                if (!string.IsNullOrEmpty(s)) return ColorTranslator.FromHtml(s);
+            }
+            catch (Exception) { }
+            return Theme.Brand(Dark);
+        }
+        static Color Ink { get { return Dark ? Color.FromArgb(222, 225, 230) : Color.FromArgb(38, 46, 58); } }
+        static Color Muted { get { return Dark ? Color.FromArgb(150, 155, 163) : Color.FromArgb(110, 118, 130); } }
+        static Color SizeC { get { return Dark ? Color.FromArgb(246, 134, 104) : Color.FromArgb(200, 70, 40); } }
 
         static int Argb(int r, int g, int b) { return unchecked((int)0xff000000) | (r << 16) | (g << 8) | b; }
 
@@ -838,7 +1038,7 @@ namespace MinGent.Workspace
         {
             Bitmap bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             bmp.SetResolution(96, 96);
-            using (Graphics g = Graphics.FromImage(bmp)) g.Clear(Color.White);
+            using (Graphics g = Graphics.FromImage(bmp)) g.Clear(Color.FromArgb(Bg));
             SceneMesh sm = new SceneMesh(model), sr = reference != null && reference.Triangles.Count > 0 ? new SceneMesh(reference) : null;
             Box3 frame = Frame(model, reference);
             int pw = width / 2, ph = height / 2;
@@ -856,7 +1056,7 @@ namespace MinGent.Workspace
                 for (int k = 0; k < 4; k++)
                     using (Bitmap panel = Panel(pw, ph, Std(order[k], xray), sm, sr, highlight, frame, k == 0 ? 0 : shared))
                         g.DrawImageUnscaled(panel, (k % 2) * pw, (k / 2) * ph);
-                using (Pen p = new Pen(Color.FromArgb(214, 219, 226), 1))
+                using (Pen p = new Pen(Color.FromArgb(RuleC), 1))
                 {
                     g.DrawLine(p, pw, 0, pw, height);
                     g.DrawLine(p, 0, ph, width, ph);
@@ -878,9 +1078,9 @@ namespace MinGent.Workspace
             {
                 double h = Math.Max(size, 0.5) * 0.75;
                 Box3 keep = new Box3(at.Value - new Vec3(h, h, h), at.Value + new Vec3(h, h, h));
-                model = Near(model, keep, ref highlight);
+                model = Cutaway(model, keep, ref highlight, true);
                 bool[] none = null;
-                if (reference != null) reference = Near(reference, keep, ref none);
+                if (reference != null) reference = Cutaway(reference, keep, ref none, false);
             }
             SceneMesh sm = new SceneMesh(model), sr = reference != null && reference.Triangles.Count > 0 ? new SceneMesh(reference) : null;
             if (from.Length < 1e-9) from = ViewFrom[0];
@@ -893,7 +1093,7 @@ namespace MinGent.Workspace
                 frame = new Box3(c - new Vec3(h, h, h), c + new Vec3(h, h, h));
                 look.Focus = true;
                 look.Title = "Close-up at " + ModelCheck.Mm(c.X) + ", " + ModelCheck.Mm(c.Y) + ", " + ModelCheck.Mm(c.Z) + " from " + Dir(from);
-                look.Note = ModelCheck.Mm(2 * h) + " mm across";
+                look.Note = ModelCheck.Mm(2 * h) + " mm across, cut faces yellow";
             }
             if (xray) look.Title += ", see-through";
             return Panel(width, height, look, sm, sr, highlight, frame, 0);
@@ -910,13 +1110,13 @@ namespace MinGent.Workspace
                 bmp.SetResolution(96, 96);
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.Clear(Color.White);
+                    g.Clear(Color.FromArgb(Bg));
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     double k = Math.Min((double)w / photo.Width, (double)(h - 40) / photo.Height);
                     int pw = (int)(photo.Width * k), ph = (int)(photo.Height * k);
                     g.DrawImage(photo, (w - pw) / 2, 40 + (h - 40 - ph) / 2, pw, ph);
                     g.DrawImageUnscaled(render, w + 24, 0);
-                    using (Pen p = new Pen(Color.FromArgb(214, 219, 226), 1)) g.DrawLine(p, w + 12, 0, w + 12, h);
+                    using (Pen p = new Pen(Color.FromArgb(RuleC), 1)) g.DrawLine(p, w + 12, 0, w + 12, h);
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     using (Font title = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel))
                     using (SolidBrush ink = new SolidBrush(Ink))
@@ -924,6 +1124,111 @@ namespace MinGent.Workspace
                 }
                 return bmp;
             }
+        }
+
+        public const int CutColor = 0xE3B04B;
+
+        static List<Vec3> ClipPoly(List<Vec3> poly, int ax, double at, bool keepBelow)
+        {
+            List<Vec3> o = new List<Vec3>(poly.Count + 2);
+            for (int i = 0; i < poly.Count; i++)
+            {
+                Vec3 a = poly[i], b = poly[(i + 1) % poly.Count];
+                double da = keepBelow ? at - a[ax] : a[ax] - at, db = keepBelow ? at - b[ax] : b[ax] - at;
+                if (da >= 0) o.Add(a);
+                if ((da >= 0) != (db >= 0))
+                {
+                    double t = da / (da - db);
+                    o.Add(a + (b - a) * t);
+                }
+            }
+            return o;
+        }
+
+        internal static Mesh Cutaway(Mesh m, Box3 keep, ref bool[] highlight, bool caps)
+        {
+            List<Vec3[]> tris = new List<Vec3[]>();
+            List<int> colors = new List<int>();
+            List<bool> hl = new List<bool>();
+            for (int i = 0; i < m.Triangles.Count; i++)
+            {
+                int[] t = m.Triangles[i];
+                Vec3 a = m.Vertices[t[0]], b = m.Vertices[t[1]], c = m.Vertices[t[2]];
+                Vec3 lo = Vec3.Min(a, Vec3.Min(b, c)), hi = Vec3.Max(a, Vec3.Max(b, c));
+                if (hi.X < keep.Min.X || lo.X > keep.Max.X || hi.Y < keep.Min.Y || lo.Y > keep.Max.Y || hi.Z < keep.Min.Z || lo.Z > keep.Max.Z) continue;
+                List<Vec3> poly = new List<Vec3> { a, b, c };
+                for (int ax = 0; ax < 3 && poly.Count >= 3; ax++)
+                {
+                    if (lo[ax] < keep.Min[ax]) poly = ClipPoly(poly, ax, keep.Min[ax], false);
+                    if (poly.Count >= 3 && hi[ax] > keep.Max[ax]) poly = ClipPoly(poly, ax, keep.Max[ax], true);
+                }
+                int col = i < m.Colors.Count ? m.Colors[i] : 0;
+                bool h = highlight != null && i < highlight.Length && highlight[i];
+                for (int k = 1; k + 1 < poly.Count; k++)
+                {
+                    tris.Add(new[] { poly[0], poly[k], poly[k + 1] });
+                    colors.Add(col);
+                    hl.Add(h);
+                }
+            }
+            if (caps)
+            {
+                Box3 mb = m.Bounds;
+                for (int ax = 0; ax < 3; ax++)
+                {
+                    int ha = ax == 0 ? 1 : 0, va = ax == 2 ? 1 : 2;
+                    double sgnCcw = ax == 1 ? -1 : 1;
+                    for (int side = 0; side < 2; side++)
+                    {
+                        double at = side == 0 ? keep.Min[ax] : keep.Max[ax];
+                        if (at <= mb.Min[ax] + 1e-6 || at >= mb.Max[ax] - 1e-6) continue;
+                        List<List<double[]>> loops = Slice(m, ax, at, ha, va);
+                        if (loops.Count == 0) continue;
+                        List<List<Vec2>> rings = new List<List<Vec2>>();
+                        foreach (List<double[]> l in loops)
+                        {
+                            List<Vec2> r = new List<Vec2>(l.Count);
+                            foreach (double[] p in l) r.Add(new Vec2(p[0], p[1]));
+                            rings.Add(r);
+                        }
+                        Shape2D cut;
+                        try
+                        {
+                            cut = Shape2D.FromRings(rings).Intersection(Shape2D.Polygon(new List<Vec2> { new Vec2(keep.Min[ha], keep.Min[va]), new Vec2(keep.Max[ha], keep.Min[va]), new Vec2(keep.Max[ha], keep.Max[va]), new Vec2(keep.Min[ha], keep.Max[va]) }));
+                        }
+                        catch (Exception) { continue; }
+                        if (cut.IsEmpty) continue;
+                        Mesh slab = cut.Slab(0, 1).ToMesh();
+                        double want = side == 0 ? -1 : 1;
+                        for (int i = 0; i < slab.Triangles.Count; i++)
+                        {
+                            if (slab.Normal(i).Z < 0.999) continue;
+                            int[] t = slab.Triangles[i];
+                            Vec3[] f = new Vec3[3];
+                            for (int k = 0; k < 3; k++)
+                            {
+                                Vec3 q = slab.Vertices[t[k]];
+                                double[] w = new double[3];
+                                w[ax] = at; w[ha] = q.X; w[va] = q.Y;
+                                f[k] = new Vec3(w[0], w[1], w[2]);
+                            }
+                            if (sgnCcw != want) { Vec3 x = f[1]; f[1] = f[2]; f[2] = x; }
+                            tris.Add(f);
+                            colors.Add(CutColor);
+                            hl.Add(false);
+                        }
+                    }
+                }
+            }
+            List<int> kept = new List<int>();
+            Mesh res = Mesh.FromTriangles(tris, colors, kept);
+            if (highlight != null)
+            {
+                bool[] h2 = new bool[kept.Count];
+                for (int i = 0; i < kept.Count; i++) h2[i] = hl[kept[i]];
+                highlight = h2;
+            }
+            return res;
         }
 
         static Mesh Near(Mesh m, Box3 keep, ref bool[] highlight)
@@ -996,7 +1301,8 @@ namespace MinGent.Workspace
             DrawMesh(ra, cam, sm, highlight, ModelC);
             if (look.XRay)
             {
-                for (int i = 0; i < ra.C.Length; i++) if (!float.IsPositiveInfinity(ra.Z[i])) ra.C[i] = Mix(ra.C[i], Bg, 0.6);
+                int bg = Bg;
+                for (int i = 0; i < ra.C.Length; i++) if (!float.IsPositiveInfinity(ra.Z[i])) ra.C[i] = Mix(ra.C[i], bg, 0.6);
                 DrawHidden(ra, cam, sm, HiddenC, 1.1 * SS);
             }
             if (iso && !look.Focus)
@@ -1158,7 +1464,7 @@ namespace MinGent.Workspace
         static void Triad(Graphics g, Cam c, float cx, float cy, Font f)
         {
             Vec3[] ax = { new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1) };
-            Color[] col = { Color.FromArgb(206, 64, 56), Color.FromArgb(52, 150, 80), Color.FromArgb(48, 104, 200) };
+            Color[] col = Dark ? new[] { Color.FromArgb(240, 104, 94), Color.FromArgb(84, 200, 120), Color.FromArgb(104, 156, 250) } : new[] { Color.FromArgb(206, 64, 56), Color.FromArgb(52, 150, 80), Color.FromArgb(48, 104, 200) };
             string[] nm = { "X", "Y", "Z" };
             for (int i = 0; i < 3; i++)
             {
@@ -1223,10 +1529,10 @@ namespace MinGent.Workspace
                 minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
             }
             double wMm = (maxX - minX) * SS / c.S, hMm = (maxY - minY) * SS / c.S;
-            Color dc = Color.FromArgb(200, 70, 40);
+            Color dc = SizeC;
             using (Pen p = new Pen(dc, 1.3f))
             using (SolidBrush br = new SolidBrush(dc))
-            using (SolidBrush halo = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(225, Color.FromArgb(Bg))))
             {
                 float yLine = (float)Math.Min(maxY + 16, y1 - 6);
                 g.DrawLine(p, (float)minX, yLine, (float)maxX, yLine);
@@ -1310,12 +1616,12 @@ namespace MinGent.Workspace
             bmp.SetResolution(96, 96);
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.Clear(Color.White);
+                g.Clear(Color.FromArgb(Bg));
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 double h0 = ch + (mL - ox) / s, h1 = ch + (width - mR - ox) / s, v0 = cv - (height - mB - oy) / s, v1 = cv - (mT - oy) / s;
-                using (Pen gp = new Pen(Color.FromArgb(228, 232, 238), 1))
-                using (Pen gm = new Pen(Color.FromArgb(206, 213, 222), 1.4f))
+                using (Pen gp = new Pen(Dark ? Color.FromArgb(GridC) : Color.FromArgb(228, 232, 238), 1))
+                using (Pen gm = new Pen(Dark ? Color.FromArgb(GridMajor) : Color.FromArgb(206, 213, 222), 1.4f))
                 {
                     int n = 0;
                     for (double h = Math.Ceiling(h0 / step) * step; h <= h1 && n < 600; h += step, n++)
@@ -1326,16 +1632,16 @@ namespace MinGent.Workspace
                 }
                 if (refLoops.Count > 0)
                     using (GraphicsPath rp = Path(refLoops, X, Y))
-                    using (SolidBrush rb = new SolidBrush(Color.FromArgb(110, 150, 158, 170)))
-                    using (Pen rpen = new Pen(Color.FromArgb(92, 100, 114), 1.2f))
+                    using (SolidBrush rb = new SolidBrush(Color.FromArgb(110, Color.FromArgb(RefC))))
+                    using (Pen rpen = new Pen(Color.FromArgb(RefEdgeC), 1.2f))
                     {
                         g.FillPath(rb, rp);
                         g.DrawPath(rpen, rp);
                     }
                 if (loops.Count > 0)
                     using (GraphicsPath mp = Path(loops, X, Y))
-                    using (HatchBrush hb = new HatchBrush(HatchStyle.WideUpwardDiagonal, Color.FromArgb(70, 120, 185), Color.FromArgb(150, 186, 226)))
-                    using (Pen mpen = new Pen(Color.FromArgb(29, 47, 71), 1.6f))
+                    using (HatchBrush hb = new HatchBrush(HatchStyle.WideUpwardDiagonal, Color.FromArgb(ModelC), Color.FromArgb(Mix(ModelC, Bg, 0.55))))
+                    using (Pen mpen = new Pen(Color.FromArgb(Dark ? Mix(ModelC, Argb(255, 255, 255), 0.45) : EdgeC), 1.6f))
                     {
                         g.FillPath(hb, mp);
                         g.DrawPath(mpen, mp);

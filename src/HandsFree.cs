@@ -356,7 +356,7 @@ namespace MinGent
         static readonly Regex Spaces = new Regex(@"\s+", RegexOptions.CultureInvariant);
         static readonly HashSet<string> Hanging = new HashSet<string>(("and but or so because then um uh erm er like the a an to of with for if that which my your our is are was were i we you it's also plus").Split(' '));
         static readonly HashSet<string> StopWords = new HashSet<string>(new[] { "stop", "stop it", "stop that", "stop now", "stop working", "cancel", "cancel that", "cancel it" });
-        static readonly HashSet<string> OffWords = new HashSet<string>(new[] { "stop listening", "stop hands free", "turn off hands free", "hands free off", "end hands free", "exit hands free" });
+        static readonly HashSet<string> OffWords = new HashSet<string>(new[] { "stop listening", "stop voice mode", "end voice mode", "exit voice mode", "turn off voice mode", "voice mode off", "stop hands free", "turn off hands free", "hands free off", "end hands free", "exit hands free" });
         static readonly HashSet<string> NoiseWords = new HashSet<string>(new[] { "", "you", "thanks for watching", "thank you for watching", "subtitles by the amara org community", "uh", "um", "hmm", "mm", "mhm" });
         static readonly string[] Yes = { "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "allow", "allow it", "go ahead", "do it", "yes please", "approve", "go for it", "yes go ahead", "yes do it" };
         static readonly string[] No = { "no", "nope", "deny", "don't", "do not", "no thanks", "no thank you", "don't do it", "don't allow" };
@@ -367,7 +367,7 @@ namespace MinGent
 
         public static string Plain(string text)
         {
-            string t = Clean.Replace((text ?? "").ToLowerInvariant().Replace('-', ' '), " ");
+            string t = Clean.Replace((text ?? "").ToLowerInvariant().Replace('-', ' ').Replace('\u2019', '\''), " ");
             return Spaces.Replace(t, " ").Trim();
         }
 
@@ -385,20 +385,23 @@ namespace MinGent
 
         public static bool Noise(string text) { return NoiseWords.Contains(Plain(text)); }
 
-        public static bool Stop(string text) { return StopWords.Contains(Plain(text)); }
+        public static bool Stop(string text, string lang) { string p = Plain(text); return StopWords.Contains(p) || Phrases.Heard(lang, 4, p); }
 
         public static bool Off(string text) { return OffWords.Contains(Plain(text)); }
 
-        public static int Decision(string text)
+        public static int Decision(string text, string lang)
         {
             string p = Plain(text);
             if (Array.IndexOf(Always, p) >= 0) return 2;
             if (Array.IndexOf(Yes, p) >= 0) return 1;
             if (Array.IndexOf(No, p) >= 0) return 0;
+            if (Phrases.Heard(lang, 3, p)) return 2;
+            if (Phrases.Heard(lang, 1, p)) return 1;
+            if (Phrases.Heard(lang, 2, p)) return 0;
             return -1;
         }
 
-        public static int Choice(string text, int count)
+        public static int Choice(string text, int count, string lang)
         {
             string p = Plain(text);
             string[] w = p.Split(' ');
@@ -409,6 +412,8 @@ namespace MinGent
                 if (Array.IndexOf(w, Ordinals[i][0]) >= 0 || Array.IndexOf(w, Ordinals[i][2]) >= 0) return i;
             for (int i = 1; i < n; i++)
                 if (Array.IndexOf(w, Ordinals[i][1]) >= 0) return i;
+            int named = Phrases.Ordinal(lang, p);
+            if (named >= 0 && named < count) return named;
             int one = Array.IndexOf(w, "one");
             if (one == 0 || (one > 0 && (w[one - 1] == "number" || w[one - 1] == "option" || w[one - 1] == "choice"))) return 0;
             return -1;
@@ -440,7 +445,7 @@ namespace MinGent
         public static void Play(bool listening)
         {
             short[] pcm = listening ? Up : Down;
-            ThreadPool.QueueUserWorkItem(delegate { try { PcmPlayer.Play(pcm, 24000, 1, delegate { return true; }); } catch { } });
+            ThreadPool.QueueUserWorkItem(delegate { try { using (PcmStream s = new PcmStream()) { s.Write(pcm, 24000, 1, delegate { return true; }); s.Drain(delegate { return true; }); } } catch { } });
         }
     }
 }

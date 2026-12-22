@@ -598,9 +598,39 @@ namespace MinGent.Workspace
             foreach (List<Vec3> f in faces)
             {
                 CsgPolygon p = CsgPolygon.Make(f, color);
-                if (p != null) r.Add(p);
+                if (p == null) continue;
+                if (p.V.Count > 3 && !Flat(p)) Split(p, r);
+                else r.Add(p);
             }
             return new Solid(r);
+        }
+
+        static bool Flat(CsgPolygon p)
+        {
+            foreach (Vec3 v in p.V) if (Math.Abs(p.P.N.Dot(v) - p.P.W) > 1e-7) return false;
+            return true;
+        }
+
+        static void Split(CsgPolygon p, List<CsgPolygon> into)
+        {
+            Vec3 n = new Vec3(0, 0, 0), o = p.V[0];
+            for (int i = 1; i + 1 < p.V.Count; i++) n = n + (p.V[i] - o).Cross(p.V[i + 1] - o);
+            double ax = Math.Abs(n.X), ay = Math.Abs(n.Y), az = Math.Abs(n.Z);
+            List<double[]> flat = new List<double[]>();
+            List<int> idx = new List<int>();
+            foreach (Vec3 v in p.V)
+            {
+                double[] q = az >= ax && az >= ay ? new[] { n.Z > 0 ? v.X : -v.X, v.Y } : ay >= ax ? new[] { n.Y > 0 ? v.Z : -v.Z, v.X } : new[] { n.X > 0 ? v.Y : -v.Y, v.Z };
+                idx.Add(flat.Count);
+                flat.Add(q);
+            }
+            int before = into.Count;
+            foreach (int[] t in Ears.Triangulate2D(flat, idx))
+            {
+                CsgPolygon c = CsgPolygon.Make(new List<Vec3> { p.V[t[0]], p.V[t[1]], p.V[t[2]] }, p.Color);
+                if (c != null) into.Add(c);
+            }
+            if (into.Count == before) into.Add(p);
         }
 
         public static Solid Cube(double x, double y, double z, bool center = false)
@@ -1120,6 +1150,21 @@ namespace MinGent.Workspace
 
         internal const double WeldTol = 5e-5;
 
+        internal static Mesh FromTriangles(List<Vec3[]> tris, List<int> colors, List<int> kept)
+        {
+            Mesh m = new Mesh();
+            Welder w = new Welder(m.Vertices, WeldTol);
+            for (int i = 0; i < tris.Count; i++)
+            {
+                int a = w.Add(tris[i][0]), b = w.Add(tris[i][1]), c = w.Add(tris[i][2]);
+                if (a == b || b == c || a == c) continue;
+                m.Triangles.Add(new[] { a, b, c });
+                m.Colors.Add(colors != null && i < colors.Count ? colors[i] : 0);
+                if (kept != null) kept.Add(i);
+            }
+            return m;
+        }
+
         internal static Mesh FromPolygons(List<CsgPolygon> polys)
         {
             Mesh m = new Mesh();
@@ -1153,7 +1198,185 @@ namespace MinGent.Workspace
                 Triangulate(m, f, colors[fi]);
             }
             RemoveFins(m);
+            Heal(m);
             return m;
+        }
+
+        static List<KeyValuePair<int, int>> Missing(List<int[]> tris)
+        {
+            HashSet<long> have = new HashSet<long>(LongKeys.Mixed);
+            foreach (int[] t in tris) for (int i = 0; i < 3; i++) have.Add(((long)t[i] << 32) | (uint)t[(i + 1) % 3]);
+            List<KeyValuePair<int, int>> l = new List<KeyValuePair<int, int>>();
+            foreach (int[] t in tris)
+                for (int i = 0; i < 3; i++)
+                {
+                    int a = t[i], b = t[(i + 1) % 3];
+                    if (!have.Contains(((long)b << 32) | (uint)a)) l.Add(new KeyValuePair<int, int>(b, a));
+                }
+            return l;
+        }
+
+        static void Heal(Mesh m)
+        {
+            int open, bad;
+            if (m.IsWatertight(out open, out bad) || open + bad > 4000) return;
+            for (int pass = 0; pass < 8; pass++)
+            {
+                double tol = new[] { 0.0, 0.002, 0.01, 0.03 }[pass % 4];
+                Mesh h = new Mesh();
+                h.Vertices = m.Vertices;
+                h.Triangles = new List<int[]>(m.Triangles);
+                h.Colors = new List<int>(m.Colors);
+                if (pass >= 4) Cut(h);
+                if (tol > 0) Pinch(h, tol);
+                Patch(h);
+                int o, b;
+                bool closed = h.IsWatertight(out o, out b);
+                if (!closed && o + b >= open + bad) continue;
+                m.Triangles = h.Triangles;
+                m.Colors = h.Colors;
+                open = o;
+                bad = b;
+                if (closed) return;
+            }
+        }
+
+        static void Cut(Mesh m)
+        {
+            Dictionary<long, int> count = new Dictionary<long, int>(LongKeys.Mixed);
+            foreach (int[] t in m.Triangles)
+                for (int i = 0; i < 3; i++)
+                {
+                    long k = ((long)t[i] << 32) | (uint)t[(i + 1) % 3];
+                    int c;
+                    count.TryGetValue(k, out c);
+                    count[k] = c + 1;
+                }
+            List<int[]> tris = new List<int[]>(m.Triangles.Count);
+            List<int> cols = new List<int>(m.Triangles.Count);
+            for (int i = 0; i < m.Triangles.Count; i++)
+            {
+                int[] t = m.Triangles[i];
+                bool drop = false;
+                double longest = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = t[k], b = t[(k + 1) % 3], c;
+                    longest = Math.Max(longest, (m.Vertices[a] - m.Vertices[b]).Length);
+                    if (count[((long)a << 32) | (uint)b] > 1 || (count.TryGetValue(((long)b << 32) | (uint)a, out c) && c > 1)) drop = true;
+                }
+                double area = (m.Vertices[t[1]] - m.Vertices[t[0]]).Cross(m.Vertices[t[2]] - m.Vertices[t[0]]).Length;
+                if (drop && (longest < 0.3 || area < 0.02 * longest)) continue;
+                tris.Add(t);
+                cols.Add(m.Colors[i]);
+            }
+            m.Triangles = tris;
+            m.Colors = cols;
+        }
+
+        static void Pinch(Mesh m, double tol)
+        {
+            HashSet<int> rim = new HashSet<int>();
+            foreach (KeyValuePair<int, int> e in Missing(m.Triangles)) { rim.Add(e.Key); rim.Add(e.Value); }
+            Dictionary<long, int> count = new Dictionary<long, int>(LongKeys.Mixed);
+            foreach (int[] t in m.Triangles)
+                for (int i = 0; i < 3; i++)
+                {
+                    long k = ((long)t[i] << 32) | (uint)t[(i + 1) % 3];
+                    int c;
+                    count.TryGetValue(k, out c);
+                    count[k] = c + 1;
+                    if (c > 0) { rim.Add(t[i]); rim.Add(t[(i + 1) % 3]); }
+                }
+            int[] ids = new int[rim.Count];
+            rim.CopyTo(ids);
+            Array.Sort(ids);
+            Dictionary<int, int> to = new Dictionary<int, int>();
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (to.ContainsKey(ids[i])) continue;
+                for (int j = i + 1; j < ids.Length; j++)
+                    if (!to.ContainsKey(ids[j]) && (m.Vertices[ids[i]] - m.Vertices[ids[j]]).Length <= tol) to[ids[j]] = ids[i];
+            }
+            if (to.Count == 0) return;
+            List<int[]> tris = new List<int[]>(m.Triangles.Count);
+            List<int> cols = new List<int>(m.Triangles.Count);
+            for (int i = 0; i < m.Triangles.Count; i++)
+            {
+                int[] t = (int[])m.Triangles[i].Clone();
+                for (int k = 0; k < 3; k++) { int n; if (to.TryGetValue(t[k], out n)) t[k] = n; }
+                if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) continue;
+                tris.Add(t);
+                cols.Add(m.Colors[i]);
+            }
+            m.Triangles = tris;
+            m.Colors = cols;
+            RemoveFins(m);
+        }
+
+        static void Patch(Mesh m)
+        {
+            Dictionary<int, List<int>> next = new Dictionary<int, List<int>>();
+            foreach (KeyValuePair<int, int> e in Missing(m.Triangles))
+            {
+                List<int> l;
+                if (!next.TryGetValue(e.Key, out l)) next[e.Key] = l = new List<int>();
+                l.Add(e.Value);
+            }
+            foreach (int start in new List<int>(next.Keys))
+                while (next[start].Count > 0)
+                {
+                    List<int> loop = new List<int> { start };
+                    int at = start;
+                    bool closed = false;
+                    while (loop.Count < 400)
+                    {
+                        List<int> l;
+                        if (!next.TryGetValue(at, out l) || l.Count == 0) break;
+                        at = l[l.Count - 1];
+                        l.RemoveAt(l.Count - 1);
+                        if (at == start) { closed = true; break; }
+                        int seen = loop.IndexOf(at);
+                        if (seen >= 0)
+                        {
+                            Fill(m, loop.GetRange(seen, loop.Count - seen));
+                            loop.RemoveRange(seen + 1, loop.Count - seen - 1);
+                            continue;
+                        }
+                        loop.Add(at);
+                    }
+                    if (closed) Fill(m, loop);
+                }
+        }
+
+        static void Fill(Mesh m, List<int> loop)
+        {
+            if (loop.Count < 3) return;
+            Vec3 lo = m.Vertices[loop[0]], hi = lo, n = new Vec3(0, 0, 0);
+            for (int i = 0; i < loop.Count; i++)
+            {
+                Vec3 v = m.Vertices[loop[i]];
+                lo = new Vec3(Math.Min(lo.X, v.X), Math.Min(lo.Y, v.Y), Math.Min(lo.Z, v.Z));
+                hi = new Vec3(Math.Max(hi.X, v.X), Math.Max(hi.Y, v.Y), Math.Max(hi.Z, v.Z));
+                n = n + (v - m.Vertices[loop[0]]).Cross(m.Vertices[loop[(i + 1) % loop.Count]] - m.Vertices[loop[0]]);
+            }
+            double size = (hi - lo).Length, width = size > 0 ? n.Length / size : 0;
+            if (size > 0.5 && width > 0.05) return;
+            while (loop.Count > 3)
+            {
+                int best = 0;
+                double least = double.MaxValue;
+                for (int i = 0; i < loop.Count; i++)
+                {
+                    double d = (m.Vertices[loop[(i + loop.Count - 1) % loop.Count]] - m.Vertices[loop[(i + 1) % loop.Count]]).Length;
+                    if (d < least) { least = d; best = i; }
+                }
+                m.Triangles.Add(new[] { loop[(best + loop.Count - 1) % loop.Count], loop[best], loop[(best + 1) % loop.Count] });
+                m.Colors.Add(0);
+                loop.RemoveAt(best);
+            }
+            m.Triangles.Add(new[] { loop[0], loop[1], loop[2] });
+            m.Colors.Add(0);
         }
 
         static int[] Cluster(List<Vec3> pts, double tol, List<Vec3> output)
@@ -1766,7 +1989,85 @@ namespace MinGent.Workspace
             return tris;
         }
 
+        static bool Same(double[] a, double[] b) { return a[0] == b[0] && a[1] == b[1]; }
+
         static double Cross(double[] a, double[] b, double[] c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+
+        internal static bool WithHoles(List<List<Vec2>> rings, out List<Vec2> pts, out List<int[]> tris)
+        {
+            pts = new List<Vec2>();
+            tris = null;
+            List<double[]> p = new List<double[]>();
+            List<List<int>> idx = new List<List<int>>();
+            double area = 0;
+            for (int g = 0; g < rings.Count; g++)
+            {
+                List<int> l = new List<int>();
+                foreach (Vec2 v in rings[g]) { l.Add(p.Count); p.Add(new[] { v.X, v.Y }); pts.Add(v); }
+                double sa = Math.Abs(Shape2D.SignedArea(rings[g]));
+                if ((Shape2D.SignedArea(rings[g]) > 0) != (g == 0)) l.Reverse();
+                area += g == 0 ? sa : -sa;
+                idx.Add(l);
+            }
+            List<int> outer = idx[0];
+            List<List<int>> holes = idx.GetRange(1, idx.Count - 1);
+            foreach (List<int> h in holes)
+            {
+                int k = 0;
+                for (int i = 1; i < h.Count; i++) if (p[h[i]][0] > p[h[k]][0]) k = i;
+                h.AddRange(h.GetRange(0, k));
+                h.RemoveRange(0, k);
+            }
+            holes.Sort(delegate(List<int> x, List<int> y) { return p[y[0]][0].CompareTo(p[x[0]][0]); });
+            foreach (List<int> h in holes)
+            {
+                double[] m = p[h[0]];
+                int at = -1;
+                double hit = double.MaxValue;
+                for (int i = 0; i < outer.Count; i++)
+                {
+                    double[] a = p[outer[i]], b = p[outer[(i + 1) % outer.Count]];
+                    if (!(a[1] <= m[1] && b[1] >= m[1]) || a[1] == b[1]) continue;
+                    double x = a[0] + (b[0] - a[0]) * (m[1] - a[1]) / (b[1] - a[1]);
+                    if (x < m[0] || x >= hit) continue;
+                    hit = x;
+                    at = a[0] > b[0] ? i : (i + 1) % outer.Count;
+                }
+                if (at < 0) return false;
+                double[] end = p[outer[at]], cut = { hit, m[1] };
+                bool below = end[1] < m[1];
+                double bestTan = double.MaxValue, bestD = double.MaxValue;
+                int bridge = at;
+                for (int i = 0; i < outer.Count; i++)
+                {
+                    double[] q = p[outer[i]];
+                    if (q[0] < m[0]) continue;
+                    double c1 = Cross(m, below ? end : cut, q), c2 = Cross(below ? end : cut, below ? cut : end, q), c3 = Cross(below ? cut : end, m, q);
+                    if (c1 < 0 || c2 < 0 || c3 < 0) continue;
+                    double[] before = p[outer[(i + outer.Count - 1) % outer.Count]], after = p[outer[(i + 1) % outer.Count]];
+                    bool convex = Cross(before, q, after) > 0;
+                    bool sees = convex ? Cross(before, q, m) >= 0 && Cross(q, after, m) >= 0 : Cross(before, q, m) >= 0 || Cross(q, after, m) >= 0;
+                    if (!sees) continue;
+                    double dx = q[0] - m[0], tan = dx < 1e-12 ? double.MaxValue : Math.Abs(q[1] - m[1]) / dx;
+                    if (tan < bestTan - 1e-12 || (tan < bestTan + 1e-12 && dx < bestD)) { bestTan = tan; bestD = dx; bridge = i; }
+                }
+                List<int> joined = outer.GetRange(0, bridge + 1);
+                joined.AddRange(h);
+                joined.Add(h[0]);
+                joined.Add(outer[bridge]);
+                joined.AddRange(outer.GetRange(bridge + 1, outer.Count - bridge - 1));
+                outer = joined;
+            }
+            tris = Triangulate2D(p, outer);
+            double got = 0;
+            foreach (int[] t in tris)
+            {
+                double c = Cross(p[t[0]], p[t[1]], p[t[2]]);
+                if (c < 0) return false;
+                got += c / 2;
+            }
+            return Math.Abs(got - area) <= 1e-6 * Math.Max(1, area);
+        }
 
         internal static List<int[]> Triangulate2D(List<double[]> p, List<int> ring)
         {
@@ -1785,6 +2086,7 @@ namespace MinGent.Workspace
                     {
                         int q = v[j];
                         if (q == a || q == b || q == c) continue;
+                        if (Same(p[q], p[a]) || Same(p[q], p[b]) || Same(p[q], p[c])) continue;
                         if (Cross(p[a], p[b], p[q]) >= 0 && Cross(p[b], p[c], p[q]) >= 0 && Cross(p[c], p[a], p[q]) >= 0) inside = true;
                     }
                     if (inside) continue;
