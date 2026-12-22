@@ -1,6 +1,27 @@
 Mingent - what changed
 ======================
 
+Version 1.23.0
+- Videos play in the chat. A video the agent makes or shows gets a card with
+  a picture from it: click it to play it there, with a seek bar and sound, or
+  open it in a bigger window and full screen. Videos you attach show a
+  picture too.
+- Read aloud reads the answer, the questions and the permission requests. It
+  no longer reads what the agent writes inside the steps while it works.
+- In voice mode the sound wave shows only your voice. The agent's voice moves
+  the speaker icon under the message box, and the wave turns grey while the
+  microphone can't hear you.
+- Settings has a Voice page with dictation and read aloud together. Both
+  work the same way: choose this PC or OpenRouter, with a model for each,
+  and Mingent remembers every pick. Voices have readable names
+  that say whether the voice is female or male.
+- 3D viewer: the picture no longer flickers while you turn a model, and the
+  shadows are soft, dark where the model touches the ground and always fall
+  away from the light. Corners and holes are shaded more smoothly.
+- The labels in a chat and the voice that reads it no longer switch to a
+  wrong language when a reply is short.
+- Paste goes to the message box when you click in the chat first.
+
 Version 1.22.0
 - New message box: one line with +, the microphone and voice mode, and Send
   once there is something to send. The model, its thinking level and Ask or

@@ -23,7 +23,7 @@ Double-click `Build-Mingent.bat`, or run `Build-Mingent.bat /quiet` in a script.
 
 ## Releasing
 
-1. Commit, then make the release zip from the committed files: everything under a top folder `Mingent/`, named `Mingent-<version>.zip` (for example `Mingent-1.22.0.zip`), with the same version in `src/Program.cs`. Releases up to 1.21.0 were named `MinGent-<version>.zip`, the only spelling copies before 1.21.0 accept, so they update through 1.21.0 first.
+1. Commit, then make the release zip from the committed files: everything under a top folder `Mingent/`, named `MinGent-<version>.zip` (for example `MinGent-1.23.0.zip`), with the same version in `src/Program.cs`. Copies before 1.21.0 only accept that spelling; 1.21.0 and later also accept `Mingent-<version>.zip`.
 2. On the developer's laptop, build the signer with `src\tools\Build-Signer.bat`. It builds into `%LOCALAPPDATA%\MinGent signer`, outside the repo, so nothing in the repo folder can load into it. Rebuild it only after reading what changed in `src/tools` and `src/Release.cs` since the last build, because it runs with the signing keys. Then run `"%LOCALAPPDATA%\MinGent signer\ReleaseSigner.exe" sign MinGent-<version>.zip tpm:MingentRelease security-key` and touch the YubiKey when Windows asks. This writes `MinGent-<version>.zip.sig.txt` next to the zip.
 3. Check it against the keys the previous release pins: `ReleaseSigner.exe verify MinGent-<version>.zip <previous release zip>`.
 4. Upload the zip and the `.sig.txt` file to the GitHub release.
@@ -64,6 +64,7 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `QuickEntry.cs` | The shortcut that brings Mingent up from any program |
 | `YouTube.cs` | Video details and transcripts |
 | `Video.cs` | Watching videos: moments, time labels and the sheet of pictures. The `watch_video` tool is in `AgentTools.cs` |
+| `VideoPlayer.cs` | Playing videos in the chat and in a window with Windows' own media player (`mfplay.dll`), and the still picture of a video |
 | `Audio.cs` | Sound files for the agent: reads WAV and AIFF, decodes other formats with Windows Media Foundation, measures loudness, spectrum, pitch and tempo, draws the waveform and spectrogram |
 | `AudioDetail.cs`, `AudioFocus.cs` | Deeper sound analysis: hits, beats and bars, notes, sections, lining up two files, and the listening report for sound the agent made |
 | `Documents.cs`, `Doc*.cs`, `Pdf*.cs`, `DocxWriter.cs`, `XlsxWriter.cs`, `PptxWriter.cs`, `Tex*.cs` | Reading and writing documents, formulas |

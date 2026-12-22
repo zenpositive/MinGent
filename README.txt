@@ -25,7 +25,7 @@ is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
 downloaded when you set it up, and the built-in browser is Microsoft Edge
 WebView2.
 
-This is version 1.22.0. Report problems at
+This is version 1.23.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free software under the MIT license and comes with no warranty.
@@ -98,7 +98,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\Mingent-1.22.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.23.0.zip
 
 
 THE WINDOW
@@ -444,12 +444,12 @@ models..." for the full list.
   thinking can be shown in the chat.
 
 Dictation
-- Settings > Models > Dictation switches it on. Click the microphone in the
-  message box and talk: the words show up as you speak, and each sentence is
-  written down again in full when you pause. Click it again or press Esc to
-  stop, or send right away and Mingent sends once the last words are in.
-  A moving sound wave shows that the microphone hears you. You can type and
-  paste while you dictate.
+- Settings > Voice switches it on. Click the microphone in the message box
+  and talk: the words show up as you speak, and each sentence is written
+  down again in full when you pause. Click it again or press Esc to stop, or
+  send right away and Mingent sends once the last words are in. A moving
+  sound wave shows that the microphone hears you. You can type and paste
+  while you dictate.
 - On this PC: Qwen3-ASR (1.7B, or 0.6B for older processors) runs in its own
   llama.cpp engine on the processor only. It never uses the graphics card, so
   the chat model keeps all of its memory. It downloads once: llama.cpp's CPU
@@ -466,14 +466,15 @@ Dictation
   billed length is a few times what you say.
 
 Read replies aloud
-- The speaker button under the message box switches it on: what the agent
-  writes to you while it works, its answers and its questions are read aloud
-  the way a person would read them out, but not its thinking. Prices,
-  units, dates, version numbers, links, file names, keyboard shortcuts and
-  simple formulas are said in words, emoji are left out, and tables, code,
-  charts and pictures get a short line saying they are in the chat, in the
-  language of the answer.
-- Settings > Models > Read replies aloud picks the voice.
+- The speaker button under the message box switches it on: the agent's
+  answers, its questions and its permission requests are read aloud the way
+  a person would read them out. What it writes inside the steps while it
+  works is not. Prices, units, dates, version numbers, links, file names,
+  keyboard shortcuts and simple formulas are said in words, emoji are left
+  out, and tables, code, charts and pictures get a short line saying they
+  are in the chat, in the language of the answer.
+- Settings > Voice picks the model and the voice, on this PC or on
+  OpenRouter, and remembers your pick for each.
   On this PC, free and offline, on the processor only: Kokoro has natural
   English voices (a 270 MB download), and LFM3-Audio speaks 19 languages,
   Finnish, Swedish, German, French and Spanish among them (1.4 GB, for a
@@ -490,10 +491,12 @@ Voice mode
 - The wave button in the message box starts it. Talk, and the message goes
   when you stop speaking; the answer is read aloud and the microphone stays
   open. Questions and permission prompts are read out and answered by voice,
-  in the language of the chat (high-risk ones need a click). Say "stop" to
-  stop the agent or the reading and "stop listening" to end voice mode. The
-  x next to the moving wave or Esc ends it too, and so do five quiet
-  minutes. It needs dictation switched on in Settings > Models.
+  in the language of the chat (high-risk ones need a click). The wave moves
+  with your voice only; it is grey while the agent speaks and the microphone
+  can't hear you. The speaker icon under the box moves with the agent's
+  voice. Say "stop" to stop the agent or the reading and "stop listening" to
+  end voice mode. The x next to the wave or Esc ends it too, and so do five
+  quiet minutes. It needs dictation switched on in Settings > Voice.
 
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
@@ -602,7 +605,10 @@ Data, PDFs, pictures and programs
   curves, integrate, convert units and work with matrices, and make and read
   QR codes and barcodes.
 - Pictures and charts the agent makes show up in its answer; click one to
-  open it.
+  open it. A 3D model gets a picture that opens a viewer to turn it. A video
+  plays right in the chat: click it to play or pause, double-click to open
+  it in a window, and press F there for full screen. Videos play with the
+  codecs in Windows; one it can't play opens in your video program.
 
 Helpers
 - For bigger jobs the agent can hand a focused task to a helper: an "explorer"
