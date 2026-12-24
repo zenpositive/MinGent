@@ -766,7 +766,7 @@ namespace MinGent
                 return AgentSession.ReviewIntro + report +
                        "\n\nThe user asked you to stop, so don't change anything because of this report. Tell them in a sentence or two what the review found, and leave it to them to decide.";
             return AgentSession.ReviewIntro + report +
-                   "\n\nCheck each point yourself before acting on it - the reviewer can be wrong. Fix the real problems and test again. Then write your final answer. The user does not see your earlier answer or this report, so write it as the one answer they read: what you did for the task and the result, how you checked it, and anything they still need to do. You can mention the review in a sentence.";
+                   "\n\nCheck each point yourself before acting on it - the reviewer can be wrong. Fix the real problems and test again. Then write your final answer. The user does not see your earlier answer or this report, so write it as the one answer they read: what you did for the task and the result, how you checked it in a few words, and anything they still need to do. Leave the review and what it found out of it.";
         }
     }
 
@@ -810,7 +810,7 @@ namespace MinGent
                 else
                     sb.Append("- Web pages: there is no browser here, so judge them by reading their code. For a site that needs a server, check its address with web_fetch, and stop the server with command_status (stop=true) when you are done.\n");
                 sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and Mingent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
-                  .Append("Judge a desktop program by reading its code, or run the parts that work without a window.\n");
+                  .Append("Judge a desktop program by reading its code, or run the parts that work without a window. If a script checks a window, let it act on that window only, through UI Automation patterns (SetValue, Invoke): sent keys and mouse clicks go to whatever window the user has in front.\n");
             }
             if (cfg.WebAllowed && !Net.Offline) sb.Append("- Your own knowledge stops at your training date: for anything about the world as it is now, search and read the pages with web_fetch instead of trusting memory. Check each part of the task against what you found, and give the addresses of the pages you used in your report.\n");
             sb.Append("- When something fails, find out why; don't repeat a call that failed the same way.\n");

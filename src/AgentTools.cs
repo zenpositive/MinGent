@@ -513,7 +513,7 @@ namespace MinGent
                 List<string> nums = l.ConvertAll(delegate(int i) { return (i + 1).ToString(CultureInfo.InvariantCulture); });
                 ToolOutcome o = ToolOutcome.Ok(note + full + ": page" + (l.Count > 1 ? "s " : " ") + string.Join(", ", nums.ToArray()) + " of " + count + " (shown below).", "Viewed PDF pages");
                 o.Images = imgs;
-                o.Untrusted = true;
+                o.Untrusted = !Own(ctx, full);
                 return o;
             }
             catch (Exception e) { return ToolOutcome.Fail("could not show the PDF pages: " + (e.InnerException ?? e).Message); }
@@ -525,10 +525,16 @@ namespace MinGent
             {
                 string text = MinGent.Workspace.Pdf.ReadScanned(full, "1-20", null);
                 ToolOutcome o = ToolOutcome.Ok(note + "This PDF has no text layer, so Windows text recognition read it (first 20 pages):\n" + text, "Read scanned " + Short(full));
-                o.Untrusted = true;
+                o.Untrusted = !Own(ctx, full);
                 return o;
             }
             catch (Exception e) { return ToolOutcome.Fail("text recognition failed: " + (e.InnerException ?? e).Message); }
+        }
+
+        static bool Own(ToolContext ctx, string full)
+        {
+            if (ctx.Changes != null && ctx.Changes.WasMade(full)) return true;
+            lock (ctx.Session.DocSources) return ctx.Session.DocSources.ContainsKey(full);
         }
 
         public static string Short(string p)
@@ -628,7 +634,7 @@ namespace MinGent
                             return none;
                         }
                         text = doc.Text;
-                        lock (ctx.Session.DocSources) foreign = !ctx.Session.DocSources.ContainsKey(t.Full);
+                        foreign = !Own(ctx, t.Full);
                     }
                     else
                     {
@@ -1304,7 +1310,7 @@ namespace MinGent
         public override string Name { get { return "find_files"; } }
         public override string Description { get { return "Find files by name pattern, for example \"*.py\", \"**/*.test.js\" or \"src/**/config.{json,yaml}\". Searches below a folder (default: the workspace), skipping .git, node_modules, bin, obj and similar."; } }
         public override Dictionary<string, object> Schema { get { return Obj("pattern", P("string", "Glob pattern"), true, "path", P("string", "Folder to search (default: the workspace)"), false); } }
-        public override string Label(Dictionary<string, object> a) { return "Find " + S(a, "pattern"); }
+        public override string Label(Dictionary<string, object> a) { return "Find files named " + S(a, "pattern"); }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
@@ -1386,7 +1392,7 @@ namespace MinGent
                            "offset", P("integer", "Skip this many results to see the ones after the first page"), false);
             }
         }
-        public override string Label(Dictionary<string, object> a) { return "Search for “" + Trunc(S(a, "query"), 40) + "”"; }
+        public override string Label(Dictionary<string, object> a) { return "Search the files for “" + Trunc(S(a, "query"), 40) + "”"; }
         static string Trunc(string s, int n) { s = s ?? ""; return s.Length > n ? s.Substring(0, n) + "…" : s; }
 
         class Find
@@ -1563,7 +1569,7 @@ namespace MinGent
     class CodeRun
     {
         public string Source, Title, Danger, Category, Key, What;
-        public bool Network;
+        public bool Network, Plain;
     }
 
     class RunCommandTool : AgentTool
@@ -1697,6 +1703,16 @@ namespace MinGent
                 w.Summary = "Not run: helpers don't open other programs";
                 return w;
             }
+            if (CommandSafety.BlindInput(code != null ? code.Source : cmd))
+            {
+                if (ctx.Session.IsHelper)
+                {
+                    ToolOutcome w = ToolOutcome.Fail("Not run: this " + (code != null ? "program " : "command ") + "types keys or clicks into whatever window is in front, which may be the one the user is working in. Set values and press buttons on the program's own window with UI Automation patterns (ValuePattern.SetValue, InvokePattern.Invoke) instead, or judge it by its code.");
+                    w.Summary = "Not run: it would type into the window in front";
+                    return w;
+                }
+                if (danger == null) { danger = CommandSafety.BlindWhy; category = ""; }
+            }
             PermissionState ps = ctx.Session.Perms;
             PermissionAsk ask = null;
             bool terminal = code == null && !ctx.Session.IsHelper && TerminalRules.OpensTerminal(cmd);
@@ -1723,7 +1739,7 @@ namespace MinGent
                 ask = new PermissionAsk();
                 ask.Reason = "";
             }
-            else if (ps.WebGuard && ps.Tainted && !plainWait && (bg || !CommandSafety.OnlyReads(original, shell, cwd, ctx.Workspace)))
+            else if (ps.WebGuard && ps.Tainted && !plainWait && !(code != null && code.Plain) && (bg || !CommandSafety.OnlyReads(original, shell, cwd, ctx.Workspace)))
             {
                 ask = new PermissionAsk();
                 ask.Reason = ps.HasRead + " (" + ps.TaintSource + "), so " + (code != null ? "programs" : "commands") + " need your OK in case " + ps.Planter + " tried to slip in instructions.";
@@ -1905,7 +1921,14 @@ namespace MinGent
                            "stop", P("boolean", "Stop the command"), false);
             }
         }
-        public override string Label(Dictionary<string, object> a) { return (B(a, "stop", false) ? "Stop command " : "Check command ") + S(a, "id"); }
+        public override string Label(Dictionary<string, object> a)
+        {
+            bool stop = B(a, "stop", false);
+            ShellJob j = Shell.Find(I(a, "id", -1));
+            string c = j == null ? "" : (j.Command ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (c.Length == 0) return (stop ? "Stop command " : "Check command ") + S(a, "id");
+            return (stop ? "Stop \u201C" : "Check on \u201C") + (c.Length > 40 ? c.Substring(0, 40) + "\u2026" : c) + "\u201D";
+        }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
@@ -3674,7 +3697,8 @@ namespace MinGent
         {
             IBrowserBridge b = ctx.Browser;
             Uri u;
-            if (b == null || !Uri.TryCreate(b.CurrentUrl ?? "", UriKind.Absolute, out u) || !u.IsFile) return false;
+            if (b == null || !Uri.TryCreate(b.CurrentUrl ?? "", UriKind.Absolute, out u)) return false;
+            if (!u.IsFile) return u.IsLoopback && Shell.Serves(u.Port) && b.PageIsLocal(ctx.Ct);
             string full;
             try { full = Path.GetFullPath(u.LocalPath); } catch { return false; }
             return !AgentPaths.Foreign(full) && b.PageIsLocal(ctx.Ct);
@@ -3979,7 +4003,7 @@ namespace MinGent
             string u = (S(a, "url") ?? "").Trim();
             string l = u.ToLowerInvariant();
             if (l == "close") return "Close the browser";
-            return l == "back" || l == "forward" || l == "reload" ? "Browser: " + l : "Open " + WebFetchTool.Host(u);
+            return l == "back" ? "Go back a page" : l == "forward" ? "Go forward a page" : l == "reload" ? "Reload the page" : "Open " + WebFetchTool.Host(u);
         }
         public override bool Untrusted { get { return true; } }
 
@@ -4674,9 +4698,9 @@ namespace MinGent
         {
             string p = (S(a, "path") ?? "").Trim();
             int bar = p.IndexOf('|');
-            if (bar >= 0) return "Give files to the page";
+            if (bar >= 0) return "Upload files to the page";
             string file = p.Substring(Math.Max(p.LastIndexOf('/'), p.LastIndexOf('\\')) + 1);
-            return "Give " + (file.Length > 0 ? (file.Length > 48 ? file.Substring(0, 48) + "..." : file) : "a file") + " to the page";
+            return "Upload " + (file.Length > 0 ? (file.Length > 48 ? file.Substring(0, 48) + "..." : file) : "a file") + " to the page";
         }
         public override bool Untrusted { get { return true; } }
 
@@ -4864,7 +4888,7 @@ namespace MinGent
                            "description", P("string", "With code: a few plain words saying what the code is for, shown to the user when Mingent asks before running it, e.g. \"Check why the Save button stays disabled\""), false);
             }
         }
-        public override string Label(Dictionary<string, object> a) { return (S(a, "code") ?? "").Trim().Length == 0 ? "Read the console" : "Run code in the console"; }
+        public override string Label(Dictionary<string, object> a) { return (S(a, "code") ?? "").Trim().Length == 0 ? "Read the console messages" : "Run code in the console"; }
         public override bool Untrusted { get { return true; } }
 
         public static PermissionAsk Ask(ToolContext ctx, string url, string code) { return Ask(ctx, url, code, null); }

@@ -434,57 +434,85 @@ namespace MinGent
             return DownloadVerified(url, target, sha256, listed, 2L * 1024 * 1024 * 1024, progress, ct);
         }
 
-        public static string DownloadVerified(string url, string target, string sha256, bool listed, long maxBytes, Action<long, long> progress, CancelToken ct)
+        public static string DownloadVerified(string url, string target, string sha256, bool listed, long maxBytes, Action<long, long> progress, CancelToken ct, bool resume = false)
         {
+            byte[] buf = new byte[1 << 20];
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
                 try
                 {
-                    HttpWebRequest req = Http.Create(url, "GET", 60000, null);
-                    req.AllowAutoRedirect = true;
-                    req.MaximumAutomaticRedirections = 8;
-                    Action abort = delegate { try { req.Abort(); } catch { } };
-                    if (ct != null) ct.Register(abort);
-                    try
+                    using (SHA256 sha = SHA256.Create())
                     {
-                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                        using (Stream s = resp.GetResponseStream())
-                        using (FileStream fs = new FileStream(target, FileMode.Create, FileAccess.Write))
-                        using (SHA256 sha = SHA256.Create())
+                        long got = 0;
+                        int n;
+                        if ((resume || attempt > 0) && File.Exists(target))
+                            using (FileStream old = new FileStream(target, FileMode.Open, FileAccess.Read))
+                                while ((n = old.Read(buf, 0, buf.Length)) > 0)
+                                {
+                                    if (ct != null && ct.IsCancelled) return "Cancelled.";
+                                    sha.TransformBlock(buf, 0, n, null, 0);
+                                    got += n;
+                                }
+                        long had = got;
+                        HttpWebRequest req = Http.Create(url, "GET", 60000, null);
+                        req.AllowAutoRedirect = true;
+                        req.MaximumAutomaticRedirections = 8;
+                        if (had > 0) req.AddRange(had);
+                        Action abort = delegate { try { req.Abort(); } catch { } };
+                        if (ct != null) ct.Register(abort);
+                        try
                         {
-                            Net.Redirected(url, resp.ResponseUri);
-                            long len = resp.ContentLength, got = 0;
-                            byte[] buf = new byte[1 << 20];
-                            int n;
-                            DateTime last = DateTime.MinValue;
-                            while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                            HttpWebResponse resp = null;
+                            try { resp = (HttpWebResponse)req.GetResponse(); }
+                            catch (WebException wex)
                             {
-                                if (Net.Offline) { fs.Close(); try { File.Delete(target); } catch { } return "Offline mode is on (Settings > Privacy), so Mingent stopped the download."; }
-                                fs.Write(buf, 0, n);
-                                sha.TransformBlock(buf, 0, n, null, 0);
-                                got += n;
-                                if (got > maxBytes) { fs.Close(); try { File.Delete(target); } catch { } return "The download was larger than expected, so it was stopped."; }
-                                if (progress != null && (DateTime.UtcNow - last).TotalMilliseconds > 200) { last = DateTime.UtcNow; progress(got, len); }
+                                HttpWebResponse r = wex.Response as HttpWebResponse;
+                                if (had == 0 || r == null || (int)r.StatusCode != 416) throw;
+                                r.Close();
+                            }
+                            if (resp != null) using (resp)
+                            {
+                                Net.Redirected(url, resp.ResponseUri);
+                                if (had > 0 && resp.StatusCode != HttpStatusCode.PartialContent) { had = got = 0; sha.Initialize(); }
+                                long total = resp.ContentLength > 0 ? had + resp.ContentLength : -1;
+                                using (Stream s = resp.GetResponseStream())
+                                using (FileStream fs = new FileStream(target, had > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write))
+                                {
+                                    DateTime last = DateTime.MinValue;
+                                    while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                                    {
+                                        if (Net.Offline) { fs.Close(); if (!resume) try { File.Delete(target); } catch { } return "Offline mode is on (Settings > Privacy), so Mingent stopped the download."; }
+                                        fs.Write(buf, 0, n);
+                                        sha.TransformBlock(buf, 0, n, null, 0);
+                                        got += n;
+                                        if (got > maxBytes) { fs.Close(); try { File.Delete(target); } catch { } return "The download was larger than expected, so it was stopped."; }
+                                        if (progress != null && (DateTime.UtcNow - last).TotalMilliseconds > 200) { last = DateTime.UtcNow; progress(got, total); }
+                                    }
+                                }
+                                if (total > 0 && got < total) throw new IOException("the connection was closed early");
                             }
                             sha.TransformFinalBlock(new byte[0], 0, 0);
                             StringBuilder hex = new StringBuilder();
                             foreach (byte x in sha.Hash) hex.Append(x.ToString("x2"));
-                            if (!string.Equals(hex.ToString(), sha256, StringComparison.OrdinalIgnoreCase))
-                            {
-                                fs.Close();
-                                try { File.Delete(target); } catch { }
-                                return "Security check failed: " + Path.GetFileName(target) + " does not match the SHA-256 checksum " + (listed ? "GitHub lists for it" : "built into Mingent") + ", so it was deleted and not installed.";
-                            }
-                            return null;
+                            if (string.Equals(hex.ToString(), sha256, StringComparison.OrdinalIgnoreCase)) return null;
+                            try { File.Delete(target); } catch { }
+                            if (had > 0) continue;
+                            return "Security check failed: " + Path.GetFileName(target) + " does not match the SHA-256 checksum " + (listed ? "GitHub lists for it" : "built into Mingent") + ", so it was deleted and not installed.";
                         }
+                        finally { if (ct != null) ct.Unregister(abort); }
                     }
-                    finally { if (ct != null) ct.Unregister(abort); }
                 }
                 catch (Exception ex)
                 {
                     Net.Redirected(url, ex as WebException);
                     if (ct != null && ct.IsCancelled) return "Cancelled.";
+                    int code = ex is IOException ? ex.HResult & 0xFFFF : 0;
+                    if (code == 112 || code == 39)
+                    {
+                        try { File.Delete(target); } catch { }
+                        return "The disk is full, so the download was stopped and removed.";
+                    }
                     if (attempt == 3) return "Download failed: " + ex.Message;
                     Thread.Sleep(2000 * (attempt + 1));
                 }

@@ -569,21 +569,50 @@ namespace MinGent.Workspace
 
     public sealed class Solid
     {
-        internal readonly List<CsgPolygon> Polys;
+        List<CsgPolygon> polys;
+        Surface shell;
+        bool loose;
         Box3 bounds;
+        int mine;
+        Dictionary<int, List<Solid>> apart;
+        internal Solid Raw;
+        internal List<EdgeStep> Steps;
+        internal bool Waiting;
 
-        internal Solid(List<CsgPolygon> polys) { Polys = polys; }
+        internal Solid(List<CsgPolygon> polys) { this.polys = polys; }
+
+        internal Solid(Surface s)
+        {
+            if (s == null || s.Count == 0) polys = new List<CsgPolygon>();
+            else shell = s;
+        }
+
+        internal List<CsgPolygon> Polys { get { return polys ?? (polys = shell.Polygons()); } }
+
+        internal Surface Shell
+        {
+            get
+            {
+                if (shell == null && !loose)
+                {
+                    shell = Surface.From(polys);
+                    loose = shell == null;
+                }
+                return shell;
+            }
+        }
 
         public static Solid Empty { get { return new Solid(new List<CsgPolygon>()); } }
 
-        public bool IsEmpty { get { return Polys.Count == 0; } }
-        public int PolygonCount { get { return Polys.Count; } }
+        public bool IsEmpty { get { return shell == null && polys.Count == 0; } }
+        public int PolygonCount { get { return polys != null ? polys.Count : shell.Count; } }
 
         public Box3 Bounds
         {
             get
             {
                 if (bounds != null) return bounds;
+                if (shell != null) return bounds = shell.Bounds;
                 if (Polys.Count == 0) return bounds = new Box3(new Vec3(0, 0, 0), new Vec3(0, 0, 0));
                 Vec3 lo = Polys[0].V[0], hi = lo;
                 foreach (CsgPolygon p in Polys)
@@ -783,6 +812,8 @@ namespace MinGent.Workspace
 
         public static Solid FromMesh(Mesh mesh)
         {
+            Surface closed = Surface.From(mesh);
+            if (closed != null) return new Solid(closed);
             List<Vec3> vs = mesh.Vertices;
             int n = mesh.Triangles.Count;
             Vec3[] normal = new Vec3[n];
@@ -928,9 +959,57 @@ namespace MinGent.Workspace
             return (b - a).Cross(c - b).Dot(pn) >= -1e-9 * Math.Max(1, (b - a).Length * (c - b).Length);
         }
 
+        Dictionary<int, List<Solid>> Pieces()
+        {
+            if (apart != null) return apart;
+            Solid bare = new Solid(polys) { shell = shell, loose = loose, bounds = bounds };
+            return new Dictionary<int, List<Solid>> { { mine, new List<Solid> { bare } } };
+        }
+
+        Solid Like(Solid from, Func<Solid, Solid> change)
+        {
+            if (ReferenceEquals(this, from)) return this;
+            mine = from.mine;
+            if (from.apart == null) return this;
+            apart = new Dictionary<int, List<Solid>>();
+            foreach (KeyValuePair<int, List<Solid>> kv in from.apart) apart[kv.Key] = kv.Value.ConvertAll(delegate(Solid s) { return change(s); });
+            return this;
+        }
+
+        Solid Both(Solid a, Solid b)
+        {
+            if (a.apart == null && b.apart == null && a.mine == b.mine) { mine = a.mine; return this; }
+            apart = new Dictionary<int, List<Solid>>();
+            foreach (Solid s in new[] { a, b })
+                foreach (KeyValuePair<int, List<Solid>> kv in s.Pieces())
+                {
+                    List<Solid> l;
+                    if (!apart.TryGetValue(kv.Key, out l)) apart[kv.Key] = l = new List<Solid>();
+                    l.AddRange(kv.Value);
+                }
+            return this;
+        }
+
+        internal Dictionary<int, Solid> Bodies()
+        {
+            Dictionary<int, Solid> r = new Dictionary<int, Solid>();
+            foreach (KeyValuePair<int, List<Solid>> kv in Pieces())
+            {
+                Solid s = UnionAll(kv.Value);
+                if (!s.IsEmpty) r[kv.Key] = s;
+            }
+            return r;
+        }
+
         public Solid Transform(Mat4 m)
         {
             if (m.IsIdentity) return this;
+            return Moved(m).Like(this, delegate(Solid s) { return s.Moved(m); });
+        }
+
+        Solid Moved(Mat4 m)
+        {
+            if (shell != null && Math.Abs(m.Determinant) > 1e-12) return new Solid(shell.Moved(m));
             bool flip = m.Determinant < 0;
             List<CsgPolygon> r = new List<CsgPolygon>(Polys.Count);
             foreach (CsgPolygon p in Polys)
@@ -946,9 +1025,10 @@ namespace MinGent.Workspace
 
         public Solid Tagged(int part)
         {
+            if (shell != null) return new Solid(shell.Painted(int.MinValue, part)) { mine = part };
             List<CsgPolygon> r = new List<CsgPolygon>(Polys.Count);
             foreach (CsgPolygon p in Polys) r.Add(new CsgPolygon(p.V, p.P, p.Color) { Part = part });
-            return new Solid(r);
+            return new Solid(r) { mine = part };
         }
 
         public Solid Translate(double x, double y, double z) { return Transform(Mat4.Translate(x, y, z)); }
@@ -959,8 +1039,11 @@ namespace MinGent.Workspace
         public Solid Scale(double s) { return Transform(Mat4.Scale(s, s, s)); }
         public Solid Mirror(double x, double y, double z) { return Transform(Mat4.Mirror(new Vec3(x, y, z))); }
 
-        public Solid Color(int argb)
+        public Solid Color(int argb) { return Painted(argb).Like(this, delegate(Solid s) { return s.Painted(argb); }); }
+
+        Solid Painted(int argb)
         {
+            if (shell != null) return new Solid(shell.Painted(argb, int.MinValue));
             List<CsgPolygon> r = new List<CsgPolygon>(Polys.Count);
             foreach (CsgPolygon p in Polys) r.Add(new CsgPolygon(p.V, p.P, argb) { Part = p.Part });
             return new Solid(r);
@@ -981,12 +1064,19 @@ namespace MinGent.Workspace
         {
             if (b == null || b.IsEmpty) return this;
             if (IsEmpty) return b;
+            return Joined(b).Both(this, b);
+        }
+
+        Solid Joined(Solid b)
+        {
             if (!Bounds.Overlaps(b.Bounds, Geo.Eps))
             {
+                if (Shell != null && b.Shell != null) return new Solid(Surface.Join(Shell, b.Shell));
                 List<CsgPolygon> all = Copy(Polys);
                 all.AddRange(b.Polys);
                 return new Solid(all);
             }
+            if (Shell != null && b.Shell != null) return new Solid(Weave.Run(Shell, b.Shell, 0));
             Solid self = this;
             return Geo.Deep(delegate()
             {
@@ -1003,6 +1093,12 @@ namespace MinGent.Workspace
         {
             if (b == null || b.IsEmpty || IsEmpty) return this;
             if (!Bounds.Overlaps(b.Bounds, Geo.Eps)) return this;
+            return Without(b).Like(this, delegate(Solid s) { return s.Difference(b); });
+        }
+
+        Solid Without(Solid b)
+        {
+            if (Shell != null && b.Shell != null) return new Solid(Weave.Run(Shell, b.Shell, 1));
             Solid self = this;
             return Geo.Deep(delegate()
             {
@@ -1020,6 +1116,13 @@ namespace MinGent.Workspace
         {
             if (b == null || b.IsEmpty || IsEmpty) return Empty;
             if (!Bounds.Overlaps(b.Bounds, Geo.Eps)) return Empty;
+            Solid tagged = mine == 0 && apart == null ? b : this, other = ReferenceEquals(tagged, b) ? this : b;
+            return Shared(b).Like(tagged, delegate(Solid s) { return s.Intersection(other); });
+        }
+
+        Solid Shared(Solid b)
+        {
+            if (Shell != null && b.Shell != null) return new Solid(Weave.Run(Shell, b.Shell, 2));
             Solid self = this;
             return Geo.Deep(delegate()
             {
@@ -1072,7 +1175,7 @@ namespace MinGent.Workspace
 
         public Solid Minkowski(Solid b) { return Hull3D.Minkowski(this, b); }
 
-        public Mesh ToMesh() { return Mesh.FromPolygons(Polys); }
+        public Mesh ToMesh() { return Shell != null ? Shell.ToMesh() : Mesh.FromPolygons(Polys); }
 
         public double Volume { get { return ToMesh().Volume; } }
 
@@ -1106,6 +1209,7 @@ namespace MinGent.Workspace
         public List<Vec3> Vertices = new List<Vec3>();
         public List<int[]> Triangles = new List<int[]>();
         public List<int> Colors = new List<int>();
+        public int Side;
 
         sealed class Welder
         {
@@ -1711,6 +1815,25 @@ namespace MinGent.Workspace
             return (Vertices[t[1]] - Vertices[t[0]]).Cross(Vertices[t[2]] - Vertices[t[0]]).Normalized;
         }
 
+        public double Touching(out Vec3 where)
+        {
+            Dictionary<long, double> seen = new Dictionary<long, double>(LongKeys.Mixed);
+            double all = 0, most = 0;
+            where = new Vec3(0, 0, 0);
+            foreach (int[] t in Triangles)
+                for (int i = 0; i < 3; i++)
+                {
+                    Vec3 a = Vertices[t[i]], b = Vertices[t[(i + 1) % 3]], c = Vertices[t[(i + 2) % 3]];
+                    double d = (b - a).Length, high = d > 0 ? (b - a).Cross(c - a).Length / d : 0, other;
+                    long key = ((long)t[i] << 32) | (uint)t[(i + 1) % 3];
+                    if (!seen.TryGetValue(key, out other)) { seen[key] = high; continue; }
+                    if (Math.Min(high, other) < 0.05) continue;
+                    all += d / 2;
+                    if (d > most) { most = d; where = (a + b) / 2; }
+                }
+            return all;
+        }
+
         public bool IsWatertight(out int openEdges, out int badEdges)
         {
             Dictionary<long, int> count = new Dictionary<long, int>(LongKeys.Mixed);
@@ -1777,7 +1900,7 @@ namespace MinGent.Workspace
             using (BinaryWriter w = new BinaryWriter(fs))
             {
                 byte[] header = new byte[80];
-                byte[] text = Encoding.ASCII.GetBytes("Mingent STL, units mm");
+                byte[] text = Encoding.ASCII.GetBytes("Mingent STL, units mm" + (Side > 0 ? ", lies on side " + Side : ""));
                 Array.Copy(text, header, text.Length);
                 w.Write(header);
                 w.Write((uint)Triangles.Count);
@@ -1796,6 +1919,43 @@ namespace MinGent.Workspace
             }
         }
 
+        public static void Save3mf(string path, List<Mesh> meshes, List<string> names, List<int> colors)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                WriteEntry(zip, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>");
+                WriteEntry(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>");
+                ZipArchiveEntry e = zip.CreateEntry("3D/3dmodel.model", CompressionLevel.Optimal);
+                using (Stream s = e.Open())
+                using (StreamWriter w = new StreamWriter(s, new UTF8Encoding(false)))
+                {
+                    w.Write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<resources>\n<basematerials id=\"1\">\n");
+                    for (int i = 0; i < meshes.Count; i++) w.Write("<base name=\"" + System.Security.SecurityElement.Escape(names[i]) + "\" displaycolor=\"#" + (colors[i] & 0xFFFFFF).ToString("X6") + "\"/>\n");
+                    w.Write("</basematerials>\n");
+                    for (int i = 0; i < meshes.Count; i++) { w.Write("<object id=\"" + (i + 2) + "\" type=\"model\" name=\"" + System.Security.SecurityElement.Escape(names[i]) + "\" pid=\"1\" pindex=\"" + i + "\">\n"); meshes[i].Write3mf(w); w.Write("</object>\n"); }
+                    w.Write("</resources>\n<build>\n");
+                    for (int i = 0; i < meshes.Count; i++) w.Write("<item objectid=\"" + (i + 2) + "\"/>\n");
+                    w.Write("</build>\n</model>\n");
+                }
+            }
+        }
+
+        void Write3mf(StreamWriter w)
+        {
+            w.Write("<mesh>\n<vertices>\n");
+            foreach (Vec3 v in Vertices)
+            {
+                w.Write("<vertex x=\""); w.Write(F(v.X)); w.Write("\" y=\""); w.Write(F(v.Y)); w.Write("\" z=\""); w.Write(F(v.Z)); w.Write("\"/>\n");
+            }
+            w.Write("</vertices>\n<triangles>\n");
+            foreach (int[] t in Triangles)
+            {
+                w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]); w.Write("\"/>\n");
+            }
+            w.Write("</triangles>\n</mesh>\n");
+        }
+
         public void Save3mf(string path, string name)
         {
             if (File.Exists(path)) File.Delete(path);
@@ -1809,17 +1969,9 @@ namespace MinGent.Workspace
                 {
                     w.Write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<resources>\n<object id=\"1\" type=\"model\" name=\"");
                     w.Write(System.Security.SecurityElement.Escape(string.IsNullOrEmpty(name) ? "model" : name));
-                    w.Write("\">\n<mesh>\n<vertices>\n");
-                    foreach (Vec3 v in Vertices)
-                    {
-                        w.Write("<vertex x=\""); w.Write(F(v.X)); w.Write("\" y=\""); w.Write(F(v.Y)); w.Write("\" z=\""); w.Write(F(v.Z)); w.Write("\"/>\n");
-                    }
-                    w.Write("</vertices>\n<triangles>\n");
-                    foreach (int[] t in Triangles)
-                    {
-                        w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]); w.Write("\"/>\n");
-                    }
-                    w.Write("</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid=\"1\"/>\n</build>\n</model>\n");
+                    w.Write("\">\n");
+                    Write3mf(w);
+                    w.Write("</object>\n</resources>\n<build>\n<item objectid=\"1\"/>\n</build>\n</model>\n");
                 }
             }
         }
@@ -1852,6 +2004,9 @@ namespace MinGent.Workspace
             bool binary = data.Length >= 84 && 84 + 50L * BitConverter.ToUInt32(data, 80) == data.Length;
             if (binary)
             {
+                string head = Encoding.ASCII.GetString(data, 0, 80);
+                int lies = head.StartsWith("Mingent STL", StringComparison.Ordinal) ? head.IndexOf("lies on side ", StringComparison.Ordinal) : -1;
+                if (lies > 0 && head[lies + 13] >= '1' && head[lies + 13] <= '5') m.Side = head[lies + 13] - '0';
                 uint n = BitConverter.ToUInt32(data, 80);
                 for (int i = 0; i < n; i++)
                 {
@@ -1947,7 +2102,14 @@ namespace MinGent.Workspace
             XmlElement mesh = obj.SelectSingleNode("m:mesh", ns) as XmlElement;
             if (mesh != null)
             {
-                int baseIndex = m.Vertices.Count;
+                int baseIndex = m.Vertices.Count, paint = 0, at;
+                if (int.TryParse(obj.GetAttribute("pindex"), out at))
+                {
+                    XmlNodeList bases = doc.SelectNodes("//m:resources/m:basematerials[@id='" + obj.GetAttribute("pid") + "']/m:base", ns);
+                    string c = bases != null && at >= 0 && at < bases.Count ? ((XmlElement)bases[at]).GetAttribute("displaycolor") : "";
+                    if (c.Length >= 7) int.TryParse(c.Substring(1, 6), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out paint);
+                    if (paint != 0) paint |= unchecked((int)0xFF000000);
+                }
                 foreach (XmlElement v in mesh.SelectNodes("m:vertices/m:vertex", ns))
                     m.Vertices.Add(tf.Apply(new Vec3(double.Parse(v.GetAttribute("x"), CultureInfo.InvariantCulture), double.Parse(v.GetAttribute("y"), CultureInfo.InvariantCulture), double.Parse(v.GetAttribute("z"), CultureInfo.InvariantCulture))));
                 bool flip = tf.Determinant < 0;
@@ -1955,7 +2117,7 @@ namespace MinGent.Workspace
                 {
                     int a = baseIndex + int.Parse(t.GetAttribute("v1")), b = baseIndex + int.Parse(t.GetAttribute("v2")), c = baseIndex + int.Parse(t.GetAttribute("v3"));
                     m.Triangles.Add(flip ? new[] { a, c, b } : new[] { a, b, c });
-                    m.Colors.Add(0);
+                    m.Colors.Add(paint);
                 }
             }
             foreach (XmlElement c in obj.SelectNodes("m:components/m:component", ns))

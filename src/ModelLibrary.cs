@@ -1387,10 +1387,10 @@ namespace MinGent
         public const string Host = "https://huggingface.co";
 
         static readonly HashSet<string> TrustedPublishers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            "lmstudio-community", "ggml-org", "unsloth", "bartowski", "mradermacher", "Qwen", "google", "microsoft", "meta-llama",
+            "lmstudio-community", "ggml-org", "unsloth", "bartowski", "Qwen", "google", "microsoft", "meta-llama",
             "mistralai", "ibm-granite", "nvidia", "openai", "deepseek-ai", "allenai", "HuggingFaceTB", "LiquidAI", "zai-org",
             "moonshotai", "MiniMaxAI", "tencent", "baidu", "inclusionAI", "ByteDance-Seed", "stepfun-ai", "THUDM", "CohereLabs",
-            "ServiceNow-AI", "NousResearch", "arcee-ai", "Mungert", "QuantFactory", "TheBloke" };
+            "ServiceNow-AI", "NousResearch", "arcee-ai" };
 
         static readonly HashSet<string> ChatPipelines = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "text-generation", "image-text-to-text", "text2text-generation", "conversational", "any-to-any", "visual-question-answering", "video-text-to-text" };
@@ -1455,7 +1455,7 @@ namespace MinGent
                     h.TemplateKnown = true;
                 }
                 string baseOrg = h.BaseModel.IndexOf('/') > 0 ? h.BaseModel.Substring(0, h.BaseModel.IndexOf('/')) : "";
-                h.Verified = TrustedPublishers.Contains(h.Author);
+                h.Verified = TrustedPublishers.Contains(h.Author) && (Labs.Contains(h.Author) || Labs.Contains(baseOrg));
                 h.Official = h.Verified && baseOrg.Length > 0 && string.Equals(baseOrg, h.Author, StringComparison.OrdinalIgnoreCase);
                 list.Add(h);
                 if (list.Count >= max) break;
@@ -1520,7 +1520,6 @@ namespace MinGent
             foreach (HubRepo h in Parse(arr, 100))
             {
                 if (!h.Verified || h.Gated) continue;
-                if (!Labs.Contains(Org(h.BaseModel)) && !Labs.Contains(h.Author)) continue;
                 string key = h.BaseModel.Length > 0 ? h.BaseModel : h.Id;
                 int at;
                 if (slot.TryGetValue(key, out at))

@@ -828,6 +828,22 @@ namespace MinGent
             return None;
         }
 
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
+        List<AccPart> AccParts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            KeyValuePair<int, Rectangle>[] all = { new KeyValuePair<int, Rectangle>(OnAttach, attachAt), new KeyValuePair<int, Rectangle>(OnMic, micAt), new KeyValuePair<int, Rectangle>(OnVoice, voiceAt), new KeyValuePair<int, Rectangle>(OnSend, sendAt),
+                new KeyValuePair<int, Rectangle>(OnEnd, endAt), new KeyValuePair<int, Rectangle>(OnSpeak, speakAt), new KeyValuePair<int, Rectangle>(OnMeter, meterAt), new KeyValuePair<int, Rectangle>(OnUsage, usageAt), new KeyValuePair<int, Rectangle>(OnPlan, planAt), new KeyValuePair<int, Rectangle>(OnContext, ContextCloseRect) };
+            foreach (KeyValuePair<int, Rectangle> z in all)
+            {
+                string name = z.Value.IsEmpty ? null : TipOf(z.Key);
+                int zone = z.Key;
+                if (!string.IsNullOrEmpty(name)) l.Add(new AccPart(z.Value, name, AccessibleRole.PushButton, delegate { Press(zone); }));
+            }
+            return l;
+        }
+
         string TipOf(int id)
         {
             switch (id)
@@ -887,24 +903,29 @@ namespace MinGent
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button != MouseButtons.Left) return;
-            switch (At(e.Location))
-            {
-                case OnSend: if (StopMode) Raise(StopRequested); else if (HasContent) Raise(SendRequested); return;
-                case OnEnd: Raise(VoiceClicked); return;
-                case OnVoice: if (handsFree && speaking) ReadAloud.Stop(); else Raise(VoiceClicked); return;
-                case OnMic: Raise(MicClicked); return;
-                case OnAttach: Raise(AttachClicked); return;
-                case OnSpeak: if (speaking) ReadAloud.Stop(); else if (!handsFree) Raise(SpeakClicked); return;
-                case OnPlan: FlipPlan(); return;
-                case OnMeter: Raise(MeterClicked); return;
-                case OnUsage: Raise(UsageClicked); return;
-                case OnContext: contextOff = true; Relayout(); Raise(ContextCleared); return;
-            }
+            if (e.Button != MouseButtons.Left || Press(At(e.Location))) return;
             bool rm;
             int ti = TileAt(e.Location, out rm);
             if (ti >= 0 && rm) { RemoveAttachment(ti); return; }
             Box.Focus();
+        }
+
+        bool Press(int zone)
+        {
+            switch (zone)
+            {
+                case OnSend: if (StopMode) Raise(StopRequested); else if (HasContent) Raise(SendRequested); return true;
+                case OnEnd: Raise(VoiceClicked); return true;
+                case OnVoice: if (handsFree && speaking) ReadAloud.Stop(); else Raise(VoiceClicked); return true;
+                case OnMic: Raise(MicClicked); return true;
+                case OnAttach: Raise(AttachClicked); return true;
+                case OnSpeak: if (speaking) ReadAloud.Stop(); else if (!handsFree) Raise(SpeakClicked); return true;
+                case OnPlan: FlipPlan(); return true;
+                case OnMeter: Raise(MeterClicked); return true;
+                case OnUsage: Raise(UsageClicked); return true;
+                case OnContext: contextOff = true; Relayout(); Raise(ContextCleared); return true;
+            }
+            return false;
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

@@ -26,6 +26,46 @@ namespace MinGent
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
 
+        static string Says(string glyph)
+        {
+            switch (glyph)
+            {
+                case "x": return "Close";
+                case "more": return "More";
+                case "left": return "Back";
+                case "right": return "Forward";
+                case "up": return "Previous";
+                case "down": return "Next";
+                case "plus": return "Add";
+                case "reload": return "Reload";
+                case "external": return "Open in your browser";
+                case "globe": return "Browser";
+                case "notes": return "Notes";
+                case "sidebar": return "Show or hide the chat list";
+                case "newchat": return "New chat";
+                case "search": return "Search";
+                case "library": return "Models";
+                case "gear": return "Settings";
+                case "arrowdown": return "Update Mingent";
+                case "trash": return "Clear";
+                case "word": return "Whole words";
+            }
+            return glyph;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new Acc(this); }
+
+        class Acc : ControlAccessibleObject
+        {
+            readonly FlatButton o;
+            public Acc(FlatButton b) : base(b) { o = b; }
+            public override AccessibleRole Role { get { return o.Toggle ? AccessibleRole.CheckButton : AccessibleRole.PushButton; } }
+            public override string Name { get { return !string.IsNullOrEmpty(o.AccessibleName) ? o.AccessibleName : !string.IsNullOrEmpty(o.Text) ? o.Text : Says(o.Glyph); } set { } }
+            public override AccessibleStates State { get { return base.State | (o.Toggle && o.Checked ? AccessibleStates.Checked : 0); } }
+            public override string DefaultAction { get { return "Press"; } }
+            public override void DoDefaultAction() { if (o.Enabled && o.IsHandleCreated) o.BeginInvoke(new Action(delegate { o.OnClick(EventArgs.Empty); })); }
+        }
+
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; down = false; Invalidate(); }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } }

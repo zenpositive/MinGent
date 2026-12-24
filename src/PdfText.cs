@@ -3132,7 +3132,7 @@ namespace MinGent
             + "arrowleftwhite 21E6|arrowright 2192|arrowrightdblstroke 21CF|arrowrightheavy 279E|"
             + "arrowrightoverleft 21C4|arrowrightwhite 21E8|arrowtableft 21E4|arrowtabright 21E5|arrowup 2191|"
             + "arrowupdn 2195|arrowupdnbse 21A8|arrowupdownbase 21A8|arrowupleft 2196|arrowupleftofdown 21C5|"
-            + "arrowupright 2197|arrowupwhite 21E7|asciicircum 5E|asciitilde 7E|asterisk 2A|asteriskmath 2217|"
+            + "arrowupright 2197|arrowupwhite 21E7|asciicircum 5E|asciitilde 7E|asterisk 2A|asteriskmath 2217|asteriskquill 2051|"
             + "asterism 2042|asymptoticallyequal 2243|at 40|atilde E3|b 62|backslash 5C|bar 7C|"
             + "beamedsixteenthnotes 266C|because 2235|becyrillic 431|beta 3B2|betasymbolgreek 3D0|"
             + "blackcircle 25CF|blackdiamond 25C6|blackdownpointingtriangle 25BC|blackleftpointingpointer 25C4|"

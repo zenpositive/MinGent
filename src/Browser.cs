@@ -503,13 +503,19 @@ namespace MinGent
 
         public bool PageIsLocal(CancelToken ct)
         {
-            if (!(currentUrl ?? "").StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !ready || wv == null) return false;
+            if (!OnThisPc(currentUrl) || !ready || wv == null) return false;
             object v;
             lock (opLock)
             {
                 if (Js("(" + BrowserScripts.WebUsed + ")", ct, out v) != null) return false;
             }
-            return v is bool && !(bool)v && (currentUrl ?? "").StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+            return v is bool && !(bool)v && OnThisPc(currentUrl);
+        }
+
+        static bool OnThisPc(string url)
+        {
+            Uri u;
+            return Uri.TryCreate(url ?? "", UriKind.Absolute, out u) && (u.IsFile || u.IsLoopback);
         }
 
         public bool Available { get { return !missing && WebView2Runtime.Find() != null; } }

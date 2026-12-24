@@ -299,14 +299,56 @@ namespace MinGent.Workspace
 
         static Vec3 V(Vec2 p, double z) { return new Vec3(p.X, p.Y, z); }
 
+        static Solid Hollow(List<List<Vec2>> group, double z0, double z1, double twist, int slices, double sx, double sy)
+        {
+            List<Vec2> pts;
+            List<int[]> tris;
+            if (!Ears.WithHoles(group, out pts, out tris)) return null;
+            List<Vec3[]> layers = new List<Vec3[]>();
+            for (int s = 0; s <= slices; s++)
+            {
+                double t = (double)s / slices, ang = -twist * t * Math.PI / 180, kx = 1 + (sx - 1) * t, ky = 1 + (sy - 1) * t, z = s == slices ? z1 : z0 + (z1 - z0) * t;
+                double c = twist == 0 ? 1 : Math.Cos(ang), si = twist == 0 ? 0 : Math.Sin(ang);
+                Vec3[] l = new Vec3[pts.Count];
+                for (int i = 0; i < l.Length; i++) { double x = pts[i].X * kx, y = pts[i].Y * ky; l[i] = new Vec3(x * c - y * si, x * si + y * c, z); }
+                layers.Add(l);
+            }
+            List<List<Vec3>> faces = new List<List<Vec3>>();
+            Vec3[] low = layers[0], high = layers[slices];
+            foreach (int[] t in tris)
+            {
+                faces.Add(new List<Vec3> { low[t[2]], low[t[1]], low[t[0]] });
+                faces.Add(new List<Vec3> { high[t[0]], high[t[1]], high[t[2]] });
+            }
+            int start = 0;
+            for (int g = 0; g < group.Count; g++)
+            {
+                int n = group[g].Count;
+                bool flip = (SignedArea(group[g]) > 0) != (g == 0);
+                for (int s = 0; s < slices; s++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        int u = start + i, v = start + (i + 1) % n;
+                        if (flip) { int w = u; u = v; v = w; }
+                        Vec3 a = layers[s][u], b = layers[s][v], c = layers[s + 1][v], d = layers[s + 1][u];
+                        if (twist == 0) { faces.Add(new List<Vec3> { a, b, c, d }); continue; }
+                        if ((c - a).Length <= (d - b).Length) { faces.Add(new List<Vec3> { a, b, c }); faces.Add(new List<Vec3> { a, c, d }); }
+                        else { faces.Add(new List<Vec3> { a, b, d }); faces.Add(new List<Vec3> { b, c, d }); }
+                    }
+                start += n;
+            }
+            return Solid.FromFaces(faces, 0);
+        }
+
         internal Solid Slab(double z0, double z1)
         {
             List<Solid> pieces = new List<Solid>();
             foreach (List<List<Vec2>> g in Groups())
             {
-                Solid s = Prism(g[0], z0, z1);
-                if (g.Count > 1)
+                Solid s = g.Count > 1 ? Hollow(g, z0, z1, 0, 1, 1, 1) : Prism(g[0], z0, z1);
+                if (s == null)
                 {
+                    s = Prism(g[0], z0, z1);
                     List<Solid> holes = new List<Solid>();
                     for (int i = 1; i < g.Count; i++) holes.Add(Prism(g[i], z0 - 1, z1 + 1));
                     s = s.Difference(Solid.UnionAll(holes));
@@ -381,10 +423,102 @@ namespace MinGent.Workspace
             List<List<Vec2>> clean = new List<List<Vec2>>();
             foreach (List<Vec2> r in rings)
             {
-                List<Vec2> c = Clean(r);
+                List<Vec2> c = Clean(Stepless(r));
                 if (c.Count >= 3 && Math.Abs(SignedArea(c)) > 1e-12) clean.Add(c);
             }
             return new Shape2D(clean);
+        }
+
+        static List<Vec2> Stepless(List<Vec2> r)
+        {
+            const double least = 0.004;
+            int n = r.Count, from = -1;
+            bool any = false;
+            for (int i = 0; i < n; i++) if ((r[(i + 1) % n] - r[i]).Length < least) any = true; else if (from < 0) from = i + 1;
+            if (!any || from < 0) return r;
+            List<Vec2> done = new List<Vec2>(n);
+            for (int i = 0; i < n; )
+            {
+                int k = i;
+                while (k + 1 < n && (r[(from + k + 1) % n] - r[(from + k) % n]).Length < least) k++;
+                Vec2 a = r[(from + i) % n], b = r[(from + k) % n];
+                done.Add(k == i ? a : new Vec2((a.X + b.X) / 2, (a.Y + b.Y) / 2));
+                i = k + 1;
+            }
+            return done.Count >= 3 ? done : r;
+        }
+
+        internal static Shape2D Strip(List<Vec2> path, double w, bool closed, bool butt, int around)
+        {
+            int n = path.Count, last = closed ? n : n - 1;
+            double r = w / 2;
+            Vec2[] side = new Vec2[last];
+            for (int i = 0; i < last; i++) { Vec2 d = path[(i + 1) % n] - path[i]; double l = d.Length; side[i] = new Vec2(-d.Y / l * r, d.X / l * r); }
+            double[] turn = new double[n];
+            bool smooth = true;
+            for (int i = 0; i < n; i++)
+            {
+                if (!closed && (i == 0 || i == n - 1)) continue;
+                Vec2 a = side[(i + last - 1) % last], b = side[i % last];
+                turn[i] = Math.Atan2(a.Cross(b), a.X * b.X + a.Y * b.Y);
+                if (Math.Abs(turn[i]) > 0.7) smooth = false;
+            }
+            Func<int, int, Vec2> edge = delegate(int i, int seg)
+            {
+                bool end = !closed && (i == 0 || i == n - 1);
+                if (end || Math.Abs(turn[i]) > 0.7) return side[seg];
+                Vec2 a = side[(i + last - 1) % last], b = side[i % last], m = new Vec2(a.X + b.X, a.Y + b.Y);
+                double k = r * r * 2 / (m.X * m.X + m.Y * m.Y);
+                return new Vec2(m.X * k, m.Y * k);
+            };
+            Func<Vec2, Vec2, double, List<Vec2>> arc = delegate(Vec2 at, Vec2 from, double angle)
+            {
+                int steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(angle) / (2 * Math.PI) * around - 1e-9));
+                List<Vec2> l = new List<Vec2>();
+                for (int k = 0; k <= steps; k++) { double q = angle * k / steps, c = Math.Cos(q), s = Math.Sin(q); l.Add(new Vec2(at.X + from.X * c - from.Y * s, at.Y + from.X * s + from.Y * c)); }
+                return l;
+            };
+            if (smooth)
+            {
+                List<Vec2> left = new List<Vec2>(), right = new List<Vec2>();
+                for (int i = 0; i < n; i++) { Vec2 e = edge(i, Math.Min(i, last - 1)); left.Add(new Vec2(path[i].X + e.X, path[i].Y + e.Y)); right.Add(new Vec2(path[i].X - e.X, path[i].Y - e.Y)); }
+                List<List<Vec2>> rings = new List<List<Vec2>>();
+                if (closed) { rings.Add(left); right.Reverse(); rings.Add(right); }
+                else
+                {
+                    List<Vec2> ring = new List<Vec2>(right);
+                    if (!butt) { ring.RemoveAt(ring.Count - 1); ring.AddRange(arc(path[n - 1], new Vec2(-side[last - 1].X, -side[last - 1].Y), Math.PI)); } else ring.Add(left[n - 1]);
+                    for (int i = n - 2; i > 0; i--) ring.Add(left[i]);
+                    if (!butt) { List<Vec2> cap = arc(path[0], side[0], Math.PI); cap.RemoveAt(cap.Count - 1); ring.AddRange(cap); } else ring.Add(left[0]);
+                    rings.Add(ring);
+                }
+                if (!SelfCrossing(rings))
+                {
+                    if (rings.Count == 2 && Math.Abs(SignedArea(rings[0])) < Math.Abs(SignedArea(rings[1]))) rings.Reverse();
+                    if (SignedArea(rings[0]) < 0) rings[0].Reverse();
+                    if (rings.Count == 2 && SignedArea(rings[1]) > 0) rings[1].Reverse();
+                    return new Shape2D(rings);
+                }
+            }
+            List<Shape2D> bits = new List<Shape2D>();
+            for (int i = 0; i < last; i++)
+            {
+                int j = (i + 1) % n;
+                Vec2 p = path[i], q = path[j], a = edge(i, i), b = edge(j, i);
+                bits.Add(Polygon(new List<Vec2> { new Vec2(p.X - a.X, p.Y - a.Y), new Vec2(q.X - b.X, q.Y - b.Y), new Vec2(q.X + b.X, q.Y + b.Y), new Vec2(p.X + a.X, p.Y + a.Y) }));
+            }
+            for (int i = 0; i < n; i++)
+            {
+                bool end = !closed && (i == 0 || i == n - 1);
+                if (end && butt) continue;
+                if (end) { bits.Add(Polygon(arc(path[i], i == 0 ? side[0] : new Vec2(-side[last - 1].X, -side[last - 1].Y), Math.PI))); continue; }
+                if (Math.Abs(turn[i]) <= 0.7) continue;
+                Vec2 a = side[(i + last - 1) % last];
+                List<Vec2> fan = arc(path[i], turn[i] > 0 ? new Vec2(-a.X, -a.Y) : a, turn[i]);
+                fan.Add(path[i]);
+                bits.Add(Polygon(fan));
+            }
+            return UnionAll(bits);
         }
 
         Shape2D Boolean(Shape2D b, int op)
@@ -525,7 +659,7 @@ namespace MinGent.Workspace
             if (IsEmpty || r == 0) return this;
             double ar = Math.Abs(r);
             int n = segments > 0 ? Math.Max(segments, 3) : Geo.Fragments(ar);
-            Shape2D quick = QuickOffset(r, n);
+            Shape2D quick = QuickOffset(r, n) ?? Grown(r, 0, n);
             if (quick != null) return quick;
             List<Vec2> circle = CirclePoints(ar, n);
             if (r > 0 && IsConvex) return SumHull(Rings[0], circle);
@@ -685,36 +819,77 @@ namespace MinGent.Workspace
         public Shape2D OffsetDelta(double delta, bool chamfer = false)
         {
             if (IsEmpty || delta == 0) return this;
-            List<List<Vec2>> rings = new List<List<Vec2>>();
-            foreach (List<Vec2> ring in Rings)
-            {
-                int n = ring.Count;
-                List<Vec2> o = new List<Vec2>();
-                for (int i = 0; i < n; i++)
-                {
-                    Vec2 a = ring[(i + n - 1) % n], b = ring[i], c = ring[(i + 1) % n];
-                    Vec2 n1 = EdgeNormal(a, b), n2 = EdgeNormal(b, c);
-                    double turn = (b - a).Cross(c - b);
-                    bool outward = (turn < 0) == (delta > 0);
-                    if (chamfer && outward && Math.Abs(turn) > 1e-12)
-                    {
-                        o.Add(b + n1 * delta);
-                        o.Add(b + n2 * delta);
-                        continue;
-                    }
-                    double d = 1 + n1.Dot(n2);
-                    if (d < 1e-9) { o.Add(b + n1 * delta); o.Add(b + n2 * delta); continue; }
-                    o.Add(b + (n1 + n2) * (delta / d));
-                }
-                rings.Add(o);
-            }
-            return SelfUnion(FromRings(rings));
+            return Grown(delta, chamfer ? 2 : 1, 0) ?? Offset(delta);
         }
 
-        static Shape2D SelfUnion(Shape2D s)
+        Shape2D Grown(double d, int corner, int around)
         {
-            try { return FromSolidFace(s.Slab(0, 1), 1, true); }
-            catch (Exception) { return s; }
+            Shape2D src = FromRings(Rings);
+            List<List<Vec2>> raw = new List<List<Vec2>>();
+            foreach (List<Vec2> ring in src.Rings) raw.Add(Shifted(ring, d, corner, around));
+            List<List<Vec2>> region = Outlines.Region(raw, 1);
+            if (region == null) return null;
+            List<List<Vec2>> rings = new List<List<Vec2>>();
+            foreach (List<Vec2> r in region)
+            {
+                List<Vec2> c = Clean(r);
+                double length = 0;
+                for (int i = 0; i < c.Count; i++) length += (c[(i + 1) % c.Count] - c[i]).Length;
+                if (c.Count >= 3 && Math.Abs(SignedArea(c)) > 1e-6 * length) rings.Add(c);
+            }
+            double before = src.Area, after = 0;
+            foreach (List<Vec2> r in rings) after += SignedArea(r);
+            if (d > 0 ? after < before : after > before || after < 0) return null;
+            return new Shape2D(rings);
+        }
+
+        static List<Vec2> Shifted(List<Vec2> ring, double d, int corner, int around)
+        {
+            int m = ring.Count;
+            Vec2[] n = new Vec2[m], meet = new Vec2[m];
+            double[] turn = new double[m], open = new double[m];
+            bool[] through = new bool[m];
+            for (int i = 0; i < m; i++) n[i] = EdgeNormal(ring[i], ring[(i + 1) % m]);
+            for (int i = 0; i < m; i++)
+            {
+                Vec2 a = n[(i + m - 1) % m], b = n[i];
+                turn[i] = Math.Atan2(a.Cross(b), a.Dot(b));
+                open[i] = 1 + a.Dot(b);
+                meet[i] = open[i] > 1e-6 ? ring[i] + (a + b) * (d / open[i]) : ring[i];
+                through[i] = open[i] <= 1e-6;
+            }
+            for (int i = 0; i < m; i++)
+            {
+                int j = (i + 1) % m;
+                Vec2 was = ring[j] - ring[i];
+                bool ci = turn[i] > 0 != d > 0, cj = turn[j] > 0 != d > 0;
+                Vec2 s = ci && !through[i] ? meet[i] : ring[i] + n[i] * d, e = cj && !through[j] ? meet[j] : ring[j] + n[i] * d;
+                if ((e - s).Dot(was) > 1e-9 * was.Dot(was)) continue;
+                if (ci) through[i] = true;
+                if (cj) through[j] = true;
+            }
+            List<Vec2> o = new List<Vec2>();
+            for (int i = 0; i < m; i++)
+            {
+                Vec2 p = ring[i], a = p + n[(i + m - 1) % m] * d, b = p + n[i] * d;
+                if (Math.Abs(turn[i]) < 1e-9) { o.Add(b); continue; }
+                if (turn[i] > 0 != d > 0)
+                {
+                    if (!through[i]) { o.Add(meet[i]); continue; }
+                    o.Add(a); o.Add(p); o.Add(b);
+                    continue;
+                }
+                if (corner == 1 && open[i] > 1e-6) { o.Add(meet[i]); continue; }
+                if (corner != 0) { o.Add(a); o.Add(b); continue; }
+                double start = Math.Atan2(a.Y - p.Y, a.X - p.X), ar = Math.Abs(d);
+                int steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(turn[i]) / (2 * Math.PI) * around - 1e-9));
+                for (int k = 0; k <= steps; k++)
+                {
+                    double q = start + turn[i] * k / steps;
+                    o.Add(k == 0 ? a : k == steps ? b : new Vec2(p.X + ar * Math.Cos(q), p.Y + ar * Math.Sin(q)));
+                }
+            }
+            return o;
         }
 
         static Vec2 EdgeNormal(Vec2 a, Vec2 b)
@@ -739,7 +914,9 @@ namespace MinGent.Workspace
             List<Solid> pieces = new List<Solid>();
             foreach (List<List<Vec2>> g in Groups())
             {
-                Solid s = Swept(g[0], z0, z1, twist, slices, scaleX, scaleY);
+                Solid s = g.Count > 1 && scaleX > 0 && scaleY > 0 ? Hollow(g, z0, z1, twist, slices, scaleX, scaleY) : null;
+                if (s == null) s = Swept(g[0], z0, z1, twist, slices, scaleX, scaleY);
+                else { pieces.Add(s); continue; }
                 if (g.Count > 1)
                 {
                     List<Solid> holes = new List<Solid>();

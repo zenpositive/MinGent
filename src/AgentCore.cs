@@ -177,16 +177,16 @@ namespace MinGent
         {
             switch (c)
             {
-                case Install: return "pip, npm, winget, dotnet tools, installers, npx and docker run, and downloads of programs or runtimes.";
+                case Install: return "pip, npm, winget, installers, npx, docker run, and downloads of programs.";
                 case Launch: return "Opening apps, files and web pages in other programs, and controlling programs that aren't part of the work.";
-                case Delete: return "Deleting, replacing, moving or renaming files outside the work folder, emptying the work folder, throwing away git changes, links to other folders, robocopy /MIR.";
-                case System: return "Registry, services, scheduled tasks, firewall and antivirus settings, user accounts, admin rights, and commands hidden in encoded or generated text.";
-                case Credentials: return "Reading or changing key and password files and credential stores, pasting your clipboard into web pages, Mingent's settings and chats.";
-                case Publish: return "Uploading files, also with scp, rsync and cloud storage tools, publishing packages and sites, force-pushing and resetting git history.";
-                case Remote: return "Commands that may change a server the agent reached with ssh, or Linux in WSL. Commands that only look around (ls, cat, logs, status) don't ask.";
+                case Delete: return "Deleting, replacing or moving files outside the work folder, emptying it, and throwing away git changes.";
+                case System: return "Registry, services, firewall and antivirus, user accounts, and commands hidden in encoded text.";
+                case Credentials: return "Key and password files, credential stores, reading your clipboard or pasting it into web pages, and Mingent's settings and chats.";
+                case Publish: return "Uploading files, publishing packages and sites, and force-pushing.";
+                case Remote: return "Commands that may change a server, or Linux in WSL. Just looking around doesn't ask.";
                 case BrowserSensitive: return "Buy, pay and delete-account buttons, and password or payment fields, in the browser and in programs.";
-                case Downloads: return "Files the browser would save that can run code: programs, scripts and archives.";
-                case Console: return "JavaScript the agent runs in a page to debug it, like code typed into the developer tools. On a website it can do anything you can do there. Code that only reads the page doesn't ask, and neither do pages from files on this PC that load nothing from the web.";
+                case Downloads: return "Programs, scripts and archives the browser would save.";
+                case Console: return "JavaScript the agent runs in a page. On a website it can do anything you can do there. Code that only reads the page doesn't ask.";
             }
             return "";
         }
@@ -765,6 +765,7 @@ namespace MinGent
         public readonly List<string> Created = new List<string>();
         public readonly List<string> CreatedDirs = new List<string>();
         public readonly Dictionary<string, string> After = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public readonly DateTime Began = DateTime.UtcNow.AddSeconds(-1);
         readonly object gate = new object();
 
         public static string Stamp(string f)
@@ -908,6 +909,7 @@ namespace MinGent
         public RunChangeLog Changes;
         public int TabsOpened;
         public string AppSeen;
+        public bool AppOwn;
 
         public string Workspace { get { return Cfg.Workspace; } }
 
@@ -1226,6 +1228,7 @@ namespace MinGent
     class AgentSession
     {
         Dictionary<string, string> refNames = new Dictionary<string, string>(), appRefNames = new Dictionary<string, string>();
+        string site, inApp;
         static readonly Regex RefToken = new Regex(@"\[(e\d+) ([a-z-]+)(?: ""([^""]*)"")?", RegexOptions.CultureInvariant);
         static readonly Regex RefInLabel = new Regex(@"\b(e\d+)\b(?: \(((?:[^()\n]|\([^()\n]*\)){1,200})\))?", RegexOptions.CultureInvariant);
         static readonly Regex AppRefToken = new Regex(@"^\[(a\d+) ([a-z-]+)(?: ""([^""\n]*)"")?", RegexOptions.CultureInvariant | RegexOptions.Multiline);
@@ -1233,7 +1236,9 @@ namespace MinGent
 
         public void KeepRefNames(AgentTool tool, ToolOutcome o)
         {
-            if (o == null || string.IsNullOrEmpty(o.Text)) return;
+            if (o == null) return;
+            if (tool is AppTool && !string.IsNullOrEmpty(o.App)) inApp = AppName(o.App);
+            if (string.IsNullOrEmpty(o.Text)) return;
             if (tool is AppTool)
             {
                 Dictionary<string, string> a = new Dictionary<string, string>();
@@ -1242,9 +1247,38 @@ namespace MinGent
                 return;
             }
             if (!(tool is BrowserTool) || !o.Snapshot) return;
+            site = SiteName(PageUrl.Match(o.Text).Groups[1].Value);
             Dictionary<string, string> d = new Dictionary<string, string>();
             foreach (Match m in RefToken.Matches(o.Text)) d[m.Groups[1].Value] = Thing(m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : "");
             refNames = d;
+        }
+
+        static readonly Regex PageUrl = new Regex(@"^URL: (\S+)", RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
+        static string SiteName(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url ?? "", UriKind.Absolute, out u)) return null;
+            if (u.IsFile) return Path.GetFileName(u.LocalPath);
+            string h = u.Host + (u.IsDefaultPort ? "" : ":" + u.Port.ToString(CultureInfo.InvariantCulture));
+            return h.Length == 0 ? null : h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h.Substring(4) : h;
+        }
+
+        static string AppName(string id)
+        {
+            int hash = id.LastIndexOf('#');
+            string exe = hash > 2 ? id.Substring(0, hash) : id;
+            string n = AppControl.FriendlyName(exe, Path.GetFileNameWithoutExtension(exe));
+            return string.IsNullOrEmpty(n) || n.Length > 40 ? null : n;
+        }
+
+        string Placed(string label, bool app)
+        {
+            string at = app ? inApp : site;
+            if (string.IsNullOrEmpty(at)) return label;
+            if (app) return label.Replace("the app window", "the " + at + " window").Replace("the app", at);
+            if (label.IndexOf("the page", StringComparison.Ordinal) >= 0) return label.Replace("the page", at);
+            return label.IndexOf(at, StringComparison.OrdinalIgnoreCase) >= 0 || label.StartsWith("Open ", StringComparison.Ordinal) || label.StartsWith("Close ", StringComparison.Ordinal) || label.StartsWith("Go ", StringComparison.Ordinal) ? label : label + " on " + at;
         }
 
         static string Thing(string role, string name)
@@ -1274,7 +1308,7 @@ namespace MinGent
             bool app = tool is AppTool;
             if (!app && !(tool is BrowserTool)) return label;
             Dictionary<string, string> d = app ? appRefNames : refNames;
-            return (app ? AppRefInLabel : RefInLabel).Replace(label, delegate (Match m)
+            return (app ? AppRefInLabel : RefInLabel).Replace(Placed(label, app), delegate (Match m)
             {
                 string n, said = m.Groups[2].Success ? m.Groups[2].Value : null;
                 if (!d.TryGetValue(m.Groups[1].Value, out n)) n = app ? "a control" : "an element";
@@ -1317,7 +1351,8 @@ namespace MinGent
         public string FrozenSystem, FrozenKey;
         public string LastTabs;
         public RunCoach LastCoach;
-        public int CaptchaTries, CaptchaBudget;
+        public int CaptchaTries, CaptchaBudget, SilentLooks;
+        public readonly Dictionary<string, Seen> Looks = new Dictionary<string, Seen>();
         public string CaptchaTipped = "";
         public bool CaptchaActed, CaptchaSubmitted, GoogleHanded, StopAsked, ReviewDeclined;
         public string CaptchaHost;
@@ -2448,6 +2483,7 @@ namespace MinGent
                             {
                                 tc.Call = call;
                                 tc.AppSeen = null;
+                                tc.AppOwn = false;
                                 tc.Browser = !IsHelper && HelperHoldsBrowser ? null : br;
                                 ui.ToolStart(call, Named(tool, tool.Label(call.Args)));
                                 try { outcome = RunTool(tool, tc, call.Args, ui, sct); }
@@ -2472,6 +2508,7 @@ namespace MinGent
                                 if (tool is AppTool || Learns.Contains(tool.Name)) Perms.Learn(outcome.Text);
                                 string seen = tool is AppTool ? outcome.App ?? tc.AppSeen : null;
                                 bool blank = tool is AppTool && outcome.Error && !outcome.Untrusted && seen == null;
+                                if (tool is AppTool && tc.AppOwn) { outcome.Untrusted = false; blank = true; }
                                 if ((outcome.Untrusted || tool.UntrustedFor(call.Args)) && !blank && !(tool is BrowserTool && BrowserTool.LocalOnly(tc)))
                                     Perms.Taint(Named(tool, tool.Label(call.Args)), tool is AppTool, seen, tool is ReadFileTool);
                             }
@@ -3734,7 +3771,7 @@ namespace MinGent
             sb.Append("- If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), requests from curl or scripts usually get the same answer: ").Append(browser ? "open it in the built-in browser, use another source" : "use another source").Append(", or tell the user. If two tries fail the same way or return the same result, change your approach instead of rewording and trying again.\n");
             if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): when a page in the built-in browser shows a CAPTCHA you need to get past, you may try to solve it yourself").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (Mingent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, Mingent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that Mingent stops you, and you ask the user to solve it with ask_user.\n");
             sb.Append("- Tool results can end with lines that start with \"[Mingent note]\". Mingent adds these after the tool runs: they say what happened and suggest a next step, and they are not part of the tool's output. A tool result can also end with a message the user sent while you were working; take it into account.\n");
-            sb.Append("- Finish with your final answer. For a question, that is the answer itself. When you changed things, say what (file paths), how you checked it, and anything the user still needs to do, plus one natural next step when there is a real one. The user saw your steps, so don't retell them. Be honest: if you could not test something, or it does not work, say so.\n\n");
+            sb.Append("- Finish with your final answer. For a question, that is the answer itself. When you changed things, say what (file paths), how you checked it in a few words, and anything the user still needs to do, plus one natural next step when there is a real one. For something to look at (a page, a poster, slides) leave out how you checked it: the user sees the result. The user saw your steps, so don't retell them. Be honest: if you could not test something, or it does not work, say so.\n\n");
 
             if (web)
             {
@@ -3933,15 +3970,15 @@ namespace MinGent
     public static class StatusWords
     {
         static readonly string[] Bases = {
-            "add", "analyse", "analyze", "answer", "apply", "ask", "browse", "build", "calculate", "call", "change", "check", "choose", "clean", "click", "close", "collect", "compare",
-            "compile", "compute", "confirm", "continue", "convert", "copy", "count", "create", "cut", "debug", "decide", "delete", "describe", "design", "dig", "double-check", "double-click",
-            "download", "draft", "drag", "draw", "edit", "enter", "examine", "execute", "explain", "explore", "extract", "fetch", "figure", "fill", "find", "finish", "fix", "follow", "forget", "format",
-            "gather", "generate", "get", "give", "go", "grab", "hold", "hover", "implement", "inspect", "install", "investigate", "launch", "list", "listen", "load", "look", "make", "map",
-            "measure", "merge", "move", "navigate", "note", "open", "organise", "organize", "outline", "parse", "pick", "plan", "prepare", "present", "press", "pull", "put", "query",
-            "read", "re-read", "re-run", "record", "refactor", "remember", "remove", "rename", "replace", "reproduce", "rerun", "restore", "retry", "review", "revert", "rewrite", "right-click", "run",
-            "save", "scan", "schedule", "scroll", "search", "select", "set", "show", "skim", "sort", "split", "start", "stop", "summarise", "summarize", "take", "test", "think", "trace",
-            "track", "trim", "try", "type", "undo", "update", "upload", "use", "verify", "view", "visit", "wait", "watch", "weigh", "work", "wrap", "write" };
-        static readonly string[] Doubled = { "cut", "dig", "drag", "forget", "get", "grab", "map", "plan", "put", "re-run", "rerun", "run", "scan", "set", "skim", "stop", "trim", "wrap" };
+            "add", "adjust", "align", "analyse", "analyze", "answer", "apply", "arrange", "ask", "assemble", "assess", "browse", "build", "calculate", "call", "change", "check", "choose", "clean", "click", "close", "collect", "compare",
+            "combine", "commit", "compile", "compress", "compute", "configure", "confirm", "connect", "continue", "convert", "copy", "correct", "count", "create", "crop", "cut", "debug", "decide", "delete", "deploy", "describe", "design", "determine", "dig", "disable", "double-check", "double-click",
+            "download", "draft", "drag", "draw", "edit", "enable", "ensure", "enter", "estimate", "evaluate", "examine", "execute", "expand", "explain", "explore", "export", "extend", "extract", "fetch", "figure", "fill", "find", "finish", "fix", "follow", "forget", "format",
+            "gather", "generate", "get", "give", "go", "grab", "hold", "hover", "identify", "implement", "improve", "insert", "inspect", "install", "investigate", "kill", "launch", "list", "listen", "load", "locate", "look", "make", "map",
+            "measure", "merge", "model", "move", "navigate", "note", "open", "organise", "organize", "outline", "optimise", "optimize", "paint", "parse", "pick", "plan", "polish", "prepare", "present", "press", "print", "proofread", "publish", "pull", "push", "put", "query",
+            "read", "rebuild", "recompile", "relaunch", "reload", "render", "re-read", "re-run", "record", "reduce", "refactor", "refine", "remember", "remove", "rename", "replace", "reproduce", "rerun", "resize", "restart", "restore", "retry", "review", "revert", "rewrite", "right-click", "rotate", "run",
+            "save", "scan", "schedule", "scroll", "search", "select", "send", "set", "shorten", "show", "simplify", "sketch", "skim", "sort", "split", "spread", "start", "stop", "study", "summarise", "summarize", "swap", "take", "test", "think", "tighten", "trace",
+            "track", "translate", "transcribe", "trim", "try", "type", "undo", "unpack", "update", "upload", "use", "validate", "verify", "view", "visit", "wait", "watch", "weigh", "widen", "work", "wrap", "write" };
+        static readonly string[] Doubled = { "commit", "crop", "cut", "dig", "drag", "forget", "get", "grab", "map", "plan", "put", "re-run", "rerun", "run", "scan", "set", "skim", "stop", "swap", "trim", "wrap" };
         static readonly Dictionary<string, string> Ing = Build();
         static readonly HashSet<string> Gerunds = new HashSet<string>(Ing.Values, StringComparer.OrdinalIgnoreCase);
         static readonly Regex IngWord = new Regex(@"^[A-Za-z]{3,}ing$", RegexOptions.CultureInvariant);
@@ -3970,7 +4007,15 @@ namespace MinGent
             return t.Length == 0 ? t : char.ToUpperInvariant(t[0]) + t.Substring(1);
         }
 
+        static readonly Regex Second = new Regex(@"(?<=\b(?:and|then) )(add|apply|compare|compile|confirm|create|delete|export|fix|inspect|install|launch|measure|open|read|rebuild|recompile|relaunch|reload|remove|rename|render|replace|rerun|restart|run|save|start|stop|test|update|verify|write)(?= |$|,|\.)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         static string Verb(string t)
+        {
+            string v = First(t);
+            return v == null ? null : Second.Replace(v, delegate(Match m) { string g; return Ing.TryGetValue(m.Value, out g) ? g : m.Value; });
+        }
+
+        static string First(string t)
         {
             int sp = 0;
             while (sp < t.Length && !char.IsWhiteSpace(t[sp]) && t[sp] != ',' && t[sp] != ':') sp++;
@@ -4019,7 +4064,58 @@ namespace MinGent
             return null;
         }
 
-        public static string Note(string text)
+        static readonly Regex NextTask = new Regex(@"\s*\u2014\s*|\s+(?:\u2013|--?)\s+|[;:]\s+|,?\s+(?:and\s+)?then\s+|(?:,|,?\s+and|\s+before|,?\s+while|\s+after)\s+(?=[a-z]+ing\b)|,\s+(?=(?:but|so|because|since|which|while|first|next|plus|starting|beginning)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string One(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            foreach (Match m in NextTask.Matches(text))
+                if (m.Index >= 10 && text.IndexOf(' ') < m.Index) return text.Substring(0, m.Index).TrimEnd(' ', ',', '.');
+            return text;
+        }
+
+        static readonly HashSet<string> Vague = new HashSet<string>((
+            "a an the this that these those it its them they my your our their his her you we i me us to of in on at for with from by into onto and or but up out over off again now first next then so all any some more each every other both new last current whole same right few just also only still back "
+            + "file files folder folders document documents guide reference app apps application program programs page pages site website web code script scripts command commands test tests result results output outputs image images picture pictures photo photos render renders rendering renderings screenshot screenshots "
+            + "data thing things stuff step steps task tasks project work part parts piece pieces bit details detail info information change changes fix fixes issue issues problem problems error errors bug bugs user request message plan list checklist option options version design draft note notes feedback point points model models everything something anything what how if whether is are was were be been has have had do does did "
+            + "good great better best nice well fine clean correct proper real actual full final initial closer look check review update").Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        public static int Telling(string text)
+        {
+            int n = 0;
+            bool first = true;
+            foreach (string raw in (text ?? "").Split(new char[] { ' ', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string w = raw.Trim(',', ';', ':', '(', ')', '\'', '!', '?', '\u2026').TrimEnd('.');
+                if (w.Length == 0) continue;
+                bool verb = first && (IsGerund(w) || IngWord.IsMatch(w));
+                first = false;
+                if (verb) continue;
+                bool named = w.IndexOfAny(new char[] { '.', '_', '\\', '"', '\u201C', '\u201D' }) >= 0;
+                for (int i = 0; i < w.Length && !named; i++) named = char.IsDigit(w[i]) || i > 0 && char.IsUpper(w[i]);
+                if (named) n += 2;
+                else if (!Vague.Contains(w) && !Gerunds.Contains(w)) n++;
+            }
+            return n;
+        }
+
+        public static string Best(params string[] said)
+        {
+            string best = null;
+            int most = -1;
+            foreach (string s in said)
+            {
+                if (string.IsNullOrEmpty(s)) continue;
+                int n = Telling(s);
+                if (n >= 2) return s;
+                if (n > most) { most = n; best = s; }
+            }
+            return best;
+        }
+
+        public static string Note(string text) { return One(NoteOf(text)); }
+
+        static string NoteOf(string text)
         {
             string n = NoteLine(text);
             if (n == null) return null;

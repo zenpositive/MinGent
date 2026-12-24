@@ -1437,6 +1437,19 @@ namespace MinGent
             p.InFront = true;
             aiPanel = p;
             bool agentOn = shell.AgentOn;
+            shell.InOneGo(delegate { Swap(old, p, nh, agentOn); });
+            asked.Remove(p);
+            sidebar.SetActive(p.ActiveChatPath, p.Running);
+            SyncNotesChat();
+            UpdateAiChip();
+            UpdateTitle();
+            UpdateWork();
+            if (agentOn) p.FocusInput();
+            if (!old.Running) BeginInvoke(new Action(delegate { Retire(old); }));
+        }
+
+        void Swap(AiPanel old, AiPanel p, PanelHost nh, bool agentOn)
+        {
             shell.Center = p;
             p.Visible = agentOn;
             old.Visible = false;
@@ -1464,14 +1477,6 @@ namespace MinGent
             shell.PerformLayout();
             p.SetPanes(shell.NotesOn, shell.BrowserOn);
             p.SetContextLabel(null);
-            asked.Remove(p);
-            sidebar.SetActive(p.ActiveChatPath, p.Running);
-            SyncNotesChat();
-            UpdateAiChip();
-            UpdateTitle();
-            UpdateWork();
-            if (agentOn) p.FocusInput();
-            if (!old.Running) BeginInvoke(new Action(delegate { Retire(old); }));
         }
 
         void Park(BrowserPane b)

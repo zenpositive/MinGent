@@ -68,7 +68,7 @@ namespace MinGent
         static readonly string[] ModelExts = { ".stl", ".3mf", ".step", ".stp", ".obj", ".glb", ".gltf" };
         static readonly Regex Picture = new Regex(@"!\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
         static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
-        static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|section-.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|plate|strength|move\d*|section-.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static bool IsModel(string path) { return Array.IndexOf(ModelExts, (System.IO.Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()) >= 0; }
 
@@ -107,20 +107,94 @@ namespace MinGent
             return l;
         }
 
-        public static List<OutFile> Pick(ICollection<string> changed, ICollection<string> created, ICollection<string> linked, ICollection<string> shown)
+        static readonly string[] Pages = { ".html", ".htm", ".css", ".md" };
+
+        static string TextOf(ICollection<string> files)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (string f in files)
+                try
+                {
+                    if (Array.IndexOf(Pages, Ext(f)) < 0) continue;
+                    FileInfo fi = new FileInfo(f);
+                    if (fi.Exists && fi.Length < 4 * 1024 * 1024) sb.Append(Encoding.UTF8.GetString(ToolKit.ReadShared(f))).Append('\n');
+                }
+                catch (Exception) { }
+            return sb.ToString();
+        }
+
+        static readonly HashSet<string> Results = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".apk", ".zip" };
+
+        public static bool Result(string f) { return Results.Contains(Ext(f)); }
+
+        public static List<string> Fresh(string folder, DateTime since, ICollection<string> known)
+        {
+            Dictionary<string, KeyValuePair<DateTime, string>> found = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> have = new HashSet<string>(known, StringComparer.OrdinalIgnoreCase);
+            Queue<string> todo = new Queue<string>();
+            if (!string.IsNullOrEmpty(folder)) todo.Enqueue(folder);
+            int looked = 0, files = 0;
+            while (todo.Count > 0 && looked++ < 200 && files < 4000)
+            {
+                string d = todo.Dequeue();
+                try
+                {
+                    foreach (FileInfo f in new DirectoryInfo(d).GetFiles())
+                    {
+                        files++;
+                        if (f.LastWriteTimeUtc < since || have.Contains(f.FullName) || !Worth(f.FullName)) continue;
+                        KeyValuePair<DateTime, string> was;
+                        if (!found.TryGetValue(f.Name, out was) || was.Key < f.LastWriteTimeUtc) found[f.Name] = new KeyValuePair<DateTime, string>(f.LastWriteTimeUtc, f.FullName);
+                    }
+                    foreach (DirectoryInfo sub in new DirectoryInfo(d).GetDirectories())
+                        if (Array.IndexOf(Skipped, sub.Name.ToLowerInvariant()) < 0 && (sub.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden)) == 0) todo.Enqueue(sub.FullName);
+                }
+                catch (Exception) { }
+            }
+            List<string> l = new List<string>();
+            foreach (KeyValuePair<DateTime, string> v in found.Values) l.Add(v.Value);
+            return l;
+        }
+
+        static readonly string[] Skipped = { "node_modules", ".git", "obj", "__pycache__", ".venv", "venv", "site-packages", "packages", ".vs", ".next", ".cache" };
+
+        public static HashSet<string> Parts(ICollection<string> changed)
+        {
+            HashSet<string> l = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string pages = TextOf(changed);
+            bool program = false;
+            foreach (string f in changed) if (Ext(f) == ".exe" || Ext(f) == ".msi") program = true;
+            foreach (string f in changed)
+            {
+                string e = Ext(f);
+                if (program && e == ".ico") l.Add(f);
+                bool part = ToolKit.IsImagePath(f) || e == ".svg" || e == ".css" || e == ".js" || e == ".woff2" || e == ".ttf";
+                if (part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
+            }
+            return l;
+        }
+
+        public static List<OutFile> Pick(ICollection<string> changed, ICollection<string> created, ICollection<string> linked, ICollection<string> shown) { return Pick(changed, created, linked, shown, null); }
+
+        public static List<OutFile> Pick(ICollection<string> changed, ICollection<string> created, ICollection<string> linked, ICollection<string> shown, HashSet<string> parts)
         {
             HashSet<string> made = new HashSet<string>(created, StringComparer.OrdinalIgnoreCase), seen = new HashSet<string>(shown, StringComparer.OrdinalIgnoreCase);
             List<string> all = new List<string>();
             foreach (string f in changed) if (Worth(f)) all.Add(f);
             HashSet<string> stems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string f in all) if (IsModel(f) || Ext(f) == ".svg" || Ext(f) == ".dxf") stems.Add(Stem(f));
+            foreach (string f in all)
+                if (IsModel(f) || Ext(f) == ".svg" || Ext(f) == ".dxf")
+                {
+                    stems.Add(Stem(f));
+                    if (Whole(f)) stems.Add(Stem(f).Substring(0, Stem(f).Length - Together.Length));
+                }
             List<string> pick = new List<string>();
             foreach (string f in linked) if (all.Exists(delegate(string x) { return Same(x, f); }) && !Has(pick, f) && !seen.Contains(f)) pick.Add(f);
             List<string>[] rest = { new List<string>(), new List<string>(), new List<string>() };
             List<string> plain = new List<string>();
             foreach (string f in all)
             {
-                if (Has(pick, f) || seen.Contains(f)) continue;
+                if (Has(pick, f) || seen.Contains(f) || parts != null && parts.Contains(f)) continue;
                 bool picture = ToolKit.IsImagePath(f);
                 if (picture && HelperOf(f, stems)) continue;
                 if (Ext(f) == ".scad" && stems.Contains(Stem(f))) continue;
@@ -130,7 +204,11 @@ namespace MinGent
                 else if (made.Contains(f)) plain.Add(f);
             }
             foreach (List<string> r in rest) pick.AddRange(r);
+            int put = pick.FindIndex(Whole);
+            if (put < 0) put = pick.FindIndex(delegate(string x) { return Ext(x) == ".exe" || Ext(x) == ".msi"; });
+            if (put > 0) { string f = pick[put]; pick.RemoveAt(put); pick.Insert(0, f); }
             if (pick.Count == 0 && plain.Count <= 3) pick.AddRange(plain);
+            if (pick.Count == 0 && parts != null && parts.Count > 0) return Pick(changed, created, linked, shown, null);
             List<OutFile> l = new List<OutFile>();
             foreach (string f in pick)
             {
@@ -140,6 +218,9 @@ namespace MinGent
             }
             return l;
         }
+
+        const string Together = "-assembled";
+        static bool Whole(string f) { return Ext(f) == ".3mf" && Stem(f).EndsWith(Together, StringComparison.OrdinalIgnoreCase); }
 
         static bool HelperOf(string picture, HashSet<string> stems)
         {
@@ -212,6 +293,44 @@ namespace MinGent
         }
 
         static readonly object drawing = new object();
+
+        public static string KeepBytes(byte[] png, string dir)
+        {
+            try
+            {
+                string name;
+                using (SHA256 sha = SHA256.Create()) name = Hex(sha.ComputeHash(png)) + ".png";
+                string to = System.IO.Path.Combine(dir, name);
+                if (File.Exists(to)) return to;
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(to + ".tmp", png);
+                File.Move(to + ".tmp", to);
+                return to;
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static void DrawPdf(string pdf, string dir, Action<string> done)
+        {
+            Thread t = new Thread(delegate()
+            {
+                string made = null;
+                lock (drawing)
+                {
+                    try
+                    {
+                        List<double[]> sizes;
+                        List<byte[]> pages = Workspace.WinRt.PdfPages(pdf, null, new List<int> { 1 }, 760, out sizes);
+                        if (pages.Count > 0) made = KeepBytes(pages[0], dir);
+                    }
+                    catch (Exception) { }
+                }
+                done(made);
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
 
         public static void DrawModel(string model, string dir, Action<string> done)
         {

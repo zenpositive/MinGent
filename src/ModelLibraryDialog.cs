@@ -263,6 +263,25 @@ namespace MinGent
             }
         }
 
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
+        List<AccPart> AccParts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            using (Graphics g = CreateGraphics())
+                for (int i = Math.Max(0, scroll / RowH); i < Items.Count && i * RowH - scroll < Height; i++)
+                {
+                    int row = i;
+                    RowItem it = Items[i];
+                    AccPart p = new AccPart(new Rectangle(0, i * RowH - scroll, RightEdge, RowH), (it.Title + "\n" + it.Sub + (it.ProgressText.Length > 0 ? "\n" + it.ProgressText : "")).Trim(), AccessibleRole.ListItem, delegate { Press(row, -1); });
+                    p.State = AccessibleStates.Selectable | (it.Selected ? AccessibleStates.Selected : 0);
+                    l.Add(p);
+                    List<Rectangle> rs = ButtonRects(i, g);
+                    for (int k = 0; k < rs.Count && k < it.Buttons.Count; k++) { int btn = k; l.Add(new AccPart(rs[k], it.Buttons[k], AccessibleRole.PushButton, delegate { Press(row, btn); })); }
+                }
+            return l;
+        }
+
         void HitTest(Point p, out int row, out int btn)
         {
             row = (p.Y + scroll) / RowH;
@@ -332,7 +351,12 @@ namespace MinGent
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
-            if (row < 0 || row != downRow || btn != downBtn) return;
+            if (row >= 0 && row == downRow && btn == downBtn) Press(row, btn);
+        }
+
+        void Press(int row, int btn)
+        {
+            if (row >= Items.Count) return;
             RowItem it = Items[row];
             if (RowClicked == null) SelectRow(row);
             if (btn >= 0 && btn < it.Buttons.Count) { if (ButtonClicked != null) ButtonClicked(it, it.Buttons[btn]); return; }

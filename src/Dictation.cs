@@ -30,11 +30,19 @@ namespace MinGent
     static class SpeechModels
     {
         public static readonly SpeechModel[] All = {
-            new SpeechModel("qwen3-asr-1.7b", "Qwen3-ASR 1.7B", "most accurate", "ggml-org/Qwen3-ASR-1.7B-GGUF",
+            new SpeechModel("cohere-transcribe-2", "Cohere Transcribe 2", "most accurate, 14 languages", "ggml-org/cohere-transcribe-2.0-GGUF",
+                new string[] { "cohere-transcribe-2.0-Q8_0.gguf", "mmproj-cohere-transcribe-2.0-Q8_0.gguf" },
+                new string[] { "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b", "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a" },
+                160930880L + 2105130240L),
+            new SpeechModel("cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano", "light and fast, 14 languages", "ggml-org/cohere-transcribe-2.0-nano-GGUF",
+                new string[] { "cohere-transcribe-2.0-nano-Q8_0.gguf", "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf" },
+                new string[] { "f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7", "8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c" },
+                89564544L + 383457888L),
+            new SpeechModel("qwen3-asr-1.7b", "Qwen3-ASR 1.7B", "30 languages", "ggml-org/Qwen3-ASR-1.7B-GGUF",
                 new string[] { "Qwen3-ASR-1.7B-Q8_0.gguf", "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf" },
                 new string[] { "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d", "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883" },
                 2165035232L + 355709376L),
-            new SpeechModel("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", "faster on older processors", "ggml-org/Qwen3-ASR-0.6B-GGUF",
+            new SpeechModel("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", "30 languages, lighter", "ggml-org/Qwen3-ASR-0.6B-GGUF",
                 new string[] { "Qwen3-ASR-0.6B-Q8_0.gguf", "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf" },
                 new string[] { "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d" },
                 804749536L + 214392544L)
@@ -60,7 +68,53 @@ namespace MinGent
         public static SpeechModel Find(string id)
         {
             foreach (SpeechModel m in All) if (m.Id == id) return m;
-            return All[0];
+            return Array.IndexOf(Fourteen, System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) >= 0 ? All[0] : All[2];
+        }
+
+        static readonly string[] Fourteen = { "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar" };
+
+        static readonly string[] Common = {
+            "en the and you to is that it of in for this can what we",
+            "fr le la les et je est que pas un une des pour dans avec",
+            "de der die das und ich nicht ist ein eine zu es mit wir auf",
+            "it il che di \u00e8 una non per sono con della mi come questo",
+            "es el los que y es una por est\u00e1 con para lo del qu\u00e9 pero",
+            "pt o que n\u00e3o uma para \u00e9 os com do da voc\u00ea isso mais em",
+            "nl de het een en ik is van niet dat je met voor we op",
+            "pl i w nie to si\u0119 na jest \u017ce z do jak co mam tak",
+            "vi v\u00e0 l\u00e0 c\u1ee7a kh\u00f4ng c\u00f3 t\u00f4i cho \u0111\u01b0\u1ee3c n\u00e0y m\u1ed9t b\u1ea1n"
+        };
+
+        public static string LanguageOf(string text)
+        {
+            int kana = 0, han = 0, hangul = 0, arabic = 0, greek = 0, letters = 0;
+            foreach (char c in text)
+            {
+                if (!char.IsLetter(c)) continue;
+                letters++;
+                if (c >= 0x3040 && c <= 0x30ff) kana++;
+                else if (c >= 0x4e00 && c <= 0x9fff) han++;
+                else if (c >= 0xac00 && c <= 0xd7a3) hangul++;
+                else if (c >= 0x0600 && c <= 0x06ff) arabic++;
+                else if (c >= 0x0370 && c <= 0x03ff) greek++;
+            }
+            if (letters < 8) return null;
+            if (kana > 0.1 * letters) return "ja";
+            if (han > 0.5 * letters) return "zh";
+            if (hangul > 0.5 * letters) return "ko";
+            if (arabic > 0.5 * letters) return "ar";
+            if (greek > 0.5 * letters) return "el";
+            string[] words = text.ToLowerInvariant().Split(new[] { ' ', '\n', ',', '.', '!', '?', ';', ':', '"', '\u2019', '\'' }, StringSplitOptions.RemoveEmptyEntries);
+            string best = null;
+            int most = 0, next = 0;
+            foreach (string l in Common)
+            {
+                string[] known = l.Split(' ');
+                int hits = 0;
+                foreach (string w in words) if (Array.IndexOf(known, w, 1) > 0) hits++;
+                if (hits > most) { next = most; most = hits; best = known[0]; } else next = Math.Max(next, hits);
+            }
+            return most >= 3 && most >= 2 * next ? best : null;
         }
 
         public static readonly string[] CloudIds = { "microsoft/mai-transcribe-2.5", "elevenlabs/scribe-v2", "mistralai/voxtral-small-transcribe-3-0", "qwen/qwen3-asr-1.7b" };
@@ -79,6 +133,8 @@ namespace MinGent
         public static readonly SpeechEngine Instance = new SpeechEngine(), Voice = new SpeechEngine();
         static readonly object installing = new object();
         const string VersionFile = "llama.cpp-version.txt";
+        const string BuildTag = "b13368", BuildFile = "llama-b13368-bin-win-cpu-x64.zip", BuildSha256 = "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f";
+        const long BuildBytes = 27446602;
 
         public static string Root { get { return Path.Combine(Program.DataDir ?? Path.GetTempPath(), "speech"); } }
         static string EngineDir { get { return Path.Combine(Root, "engine"); } }
@@ -88,6 +144,7 @@ namespace MinGent
         readonly StringBuilder log = new StringBuilder();
         Process proc;
         string key = "", modelId = "";
+        volatile string spoken = "";
         volatile int port, listenPort;
         int generation;
         static readonly System.Text.RegularExpressions.Regex Listening = new System.Text.RegularExpressions.Regex(@"listening on https?://127\.0\.0\.1:(\d{1,5})\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -101,7 +158,7 @@ namespace MinGent
                 try
                 {
                     string v = Path.Combine(EngineDir, VersionFile);
-                    return File.Exists(Path.Combine(EngineDir, "llama-server.exe")) && File.Exists(v) && File.ReadAllText(v).Trim() == Engine.BuildTag;
+                    return File.Exists(Path.Combine(EngineDir, "llama-server.exe")) && File.Exists(v) && File.ReadAllText(v).Trim() == BuildTag;
                 }
                 catch { return false; }
             }
@@ -117,29 +174,30 @@ namespace MinGent
 
         public static long MissingBytes(SpeechModel m)
         {
-            long n = ModelInstalled(m) ? 0 : m.Bytes;
-            if (!EngineInstalled) { EngineBuild b = Engine.BuildFor("cpu"); n += b != null ? b.ApproxBytes : 0; }
-            return n;
+            return (ModelInstalled(m) ? 0 : m.Bytes) + (EngineInstalled ? 0 : BuildBytes);
         }
 
         public string Setup(SpeechModel m, Action<long, long> progress, CancelToken ct)
         {
             if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download the speech model.";
+            lock (m) return Fetch(m, progress, ct);
+        }
+
+        string Fetch(SpeechModel m, Action<long, long> progress, CancelToken ct)
+        {
             long total = MissingBytes(m), done = 0;
             try
             {
                 Directory.CreateDirectory(ModelDir);
                 lock (installing) if (!EngineInstalled)
                 {
-                    EngineBuild b = Engine.BuildFor("cpu");
-                    if (b == null) return "Unknown engine build.";
                     string tmp = Path.Combine(Root, "download-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                     Directory.CreateDirectory(tmp);
                     try
                     {
-                        string zip = Path.Combine(tmp, b.Assets[0]);
+                        string zip = Path.Combine(tmp, BuildFile);
                         long start = done;
-                        string err = Engine.DownloadVerified("https://github.com/ggml-org/llama.cpp/releases/download/" + Engine.BuildTag + "/" + b.Assets[0], zip, b.Sha256[0], false, 256L * 1024 * 1024,
+                        string err = Engine.DownloadVerified("https://github.com/ggml-org/llama.cpp/releases/download/" + BuildTag + "/" + BuildFile, zip, BuildSha256, false, 256L * 1024 * 1024,
                             delegate (long d, long t) { if (progress != null) progress(start + d, total); }, ct);
                         if (err != null) return err;
                         done += new FileInfo(zip).Length;
@@ -154,7 +212,7 @@ namespace MinGent
                         Voice.Stop();
                         if (Directory.Exists(EngineDir)) Directory.Delete(EngineDir, true);
                         Directory.Move(Path.GetDirectoryName(server), EngineDir);
-                        File.WriteAllText(Path.Combine(EngineDir, VersionFile), Engine.BuildTag);
+                        File.WriteAllText(Path.Combine(EngineDir, VersionFile), BuildTag);
                     }
                     finally { try { Directory.Delete(tmp, true); } catch { } }
                 }
@@ -165,8 +223,8 @@ namespace MinGent
                     string part = target + ".part";
                     long start = done;
                     string err = Engine.DownloadVerified("https://huggingface.co/" + m.Repo + "/resolve/main/" + m.Files[i], part, m.Sha256[i], false, 4L * 1024 * 1024 * 1024,
-                        delegate (long d, long t) { if (progress != null) progress(start + d, total); }, ct);
-                    if (err != null) { try { File.Delete(part); } catch { } return err; }
+                        delegate (long d, long t) { if (progress != null) progress(start + d, total); }, ct, true);
+                    if (err != null) return err;
                     done += new FileInfo(part).Length;
                     File.Move(part, target);
                 }
@@ -178,6 +236,12 @@ namespace MinGent
                 return null;
             }
             catch (Exception ex) { return "The speech model could not be set up: " + ex.Message; }
+        }
+
+        public static void DropParts(SpeechModel[] models)
+        {
+            foreach (SpeechModel m in models)
+                lock (m) for (int i = 0; i < m.Files.Length; i++) { try { File.Delete(ModelFile(m, i) + ".part"); } catch { } }
         }
 
         public bool Ready
@@ -297,6 +361,7 @@ namespace MinGent
         {
             Process p;
             lock (gate) { p = proc; proc = null; port = 0; modelId = ""; }
+            spoken = "";
             if (p == null) return;
             try { if (!p.HasExited) p.Kill(); } catch { }
             try { p.WaitForExit(3000); } catch { }
@@ -304,6 +369,17 @@ namespace MinGent
         }
 
         public string Transcribe(byte[] wav, CancelToken ct, out string text)
+        {
+            bool brief = wav.Length < 44 + 4 * 2 * MicCapture.Rate, asks;
+            lock (gate) asks = modelId.StartsWith("cohere", StringComparison.Ordinal);
+            string err = Transcribe(wav, brief && asks ? spoken : "", ct, out text);
+            if (err != null || brief || text == null) return err;
+            string l = SpeechModels.LanguageOf(text);
+            if (l != null) spoken = l;
+            return null;
+        }
+
+        public string Transcribe(byte[] wav, string language, CancelToken ct, out string text)
         {
             text = null;
             int pt;
@@ -314,6 +390,7 @@ namespace MinGent
             f["response_format"] = "json";
             f["temperature"] = "0";
             f["max_tokens"] = "512";
+            if (language.Length > 0) f["language"] = language;
             return SpeechHttp.Post("http://127.0.0.1:" + pt + "/v1/audio/transcriptions", k, f, wav, ct, out text);
         }
 
@@ -542,8 +619,9 @@ namespace MinGent
 
     class DictationSession
     {
-        const int Rate = MicCapture.Rate, Frame = 480;
-        const int PreRoll = Rate * 3 / 10, PauseFrames = 37, ShortPauseFrames = 10;
+        const int Rate = MicCapture.Rate, Frame = SpeechDetector.Size;
+        const int PreRoll = Rate * 3 / 10, PauseFrames = 35, ShortPauseFrames = 9, WordPauseFrames = 12;
+        const int NoticedFrames = 8, SureFrames = 16;
         const int LongSegment = Rate * 16, MaxSegment = Rate * 28;
 
         readonly object gate = new object();
@@ -561,7 +639,7 @@ namespace MinGent
         {
             public short[] Audio;
             public string Text = "";
-            public bool Typed;
+            public bool Typed, Over;
         }
 
         readonly List<Piece> pieces = new List<Piece>();
@@ -569,8 +647,10 @@ namespace MinGent
         int frameFill, speechFrames, silenceRun, firstSpeech = -1, liveId, partialLen;
         long heard, loudSamples;
         double floor = -60, level;
-        readonly double[] recent = new double[100];
-        int recentCount, recentAt;
+        readonly double[] recent = new double[94], latest = { -100, -100, -100, -100, -100, -100 };
+        int recentCount, recentAt, latestAt, voiced, hush;
+        bool noticed, worded, strict;
+        readonly SpeechDetector detector = new SpeechDetector();
         string partial = "";
         volatile bool stopping, ended;
         string error;
@@ -593,8 +673,28 @@ namespace MinGent
         public volatile bool Waiting;
         public bool WantEchoFree;
         public bool EchoFree { get; private set; }
-        public volatile bool Muted, Strict;
-        public event Action SpeechStarted;
+        public volatile bool Muted;
+        public event Action SpeechNoticed;
+
+        public bool Strict
+        {
+            get { return strict; }
+            set { lock (gate) { if (strict && !value) worded = false; strict = value; } }
+        }
+
+        public bool Hearing
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (heard - lastSpeech > Rate * 3 / 2 || (speechFrames == 0 && !busy && Pending() == null)) noticed = false;
+                    return noticed;
+                }
+            }
+        }
+
+        public bool Talking { get { lock (gate) return voiced >= SureFrames || worded; } }
 
         public int QuietMs { get { lock (gate) return (int)Math.Min(int.MaxValue, (heard - lastSpeech) * 1000 / Rate); } }
 
@@ -721,7 +821,7 @@ namespace MinGent
             {
                 lock (gate)
                 {
-                    if (live.Count > 0 || speechFrames > 0) { live.Clear(); speechFrames = 0; silenceRun = 0; firstSpeech = -1; liveId++; partial = ""; partialLen = 0; }
+                    if (live.Count > 0 || speechFrames > 0) { live.Clear(); Rest(); voiced = 0; noticed = false; }
                     heard += s.Length;
                     lastSpeech = heard;
                     frameFill = 0;
@@ -761,19 +861,31 @@ namespace MinGent
             Array.Copy(recent, sorted, recentCount);
             Array.Sort(sorted);
             floor = Math.Max(-85, Math.Min(-35, sorted[recentCount * 15 / 100]));
-            bool speech = Strict ? db > floor + 18 && db > -46 : db > floor + 12 && db > -52;
-            if (speech)
+            latest[latestAt] = db;
+            latestAt = (latestAt + 1) % latest.Length;
+            double loudest = -100;
+            foreach (double v in latest) loudest = Math.Max(loudest, v);
+            double chance = detector.Hear(frameBuf);
+            bool near = loudest > (Strict ? Math.Max(-46, floor + 18) : -56);
+            if (near && chance > (speechFrames > 0 && silenceRun == 0 ? 0.35 : 0.5))
             {
                 speechFrames++;
                 silenceRun = 0;
                 lastSpeech = heard;
                 if (firstSpeech < 0) firstSpeech = Math.Max(0, live.Count - Frame);
-                if (speechFrames == (Strict ? 8 : 6)) ThreadPool.QueueUserWorkItem(delegate { Fire(SpeechStarted); });
             }
             else silenceRun++;
+            if (near && chance > 0.8)
+            {
+                voiced++;
+                hush = 0;
+                if (voiced == NoticedFrames) noticed = true;
+                if (Strict && (voiced == NoticedFrames || voiced == SureFrames)) Notice();
+            }
+            else if (++hush > NoticedFrames) voiced = 0;
             if (speechFrames >= 4)
             {
-                if (silenceRun >= PauseFrames || (live.Count >= LongSegment && silenceRun >= ShortPauseFrames) || live.Count >= MaxSegment) PushLive(false);
+                if (silenceRun >= (Strict && speechFrames < SureFrames ? WordPauseFrames : PauseFrames) || (live.Count >= LongSegment && silenceRun >= ShortPauseFrames) || live.Count >= MaxSegment) PushLive(false);
             }
             else if (firstSpeech < 0 && live.Count > Rate * 2)
             {
@@ -786,12 +898,21 @@ namespace MinGent
             }
         }
 
+        void Notice() { ThreadPool.QueueUserWorkItem(delegate { Fire(SpeechNoticed); }); }
+
+        void Heard(string text, bool over)
+        {
+            if (!over || !Strict || Talk.Noise(text)) return;
+            worded = true;
+            Notice();
+        }
+
         void PushLive(bool all)
         {
             if (speechFrames >= 4 || (all && speechFrames >= 2))
             {
                 int from = Math.Max(0, firstSpeech - PreRoll);
-                pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial });
+                pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial, Over = Strict });
             }
             else if (all && partial.Length > 0) pieces.Add(new Piece { Text = partial });
             live.Clear();
@@ -835,7 +956,7 @@ namespace MinGent
                         if (error != null) break;
                         seg = Pending();
                         if (seg != null) busy = true;
-                        else if (!stopping && speechFrames >= 2 && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
+                        else if (!stopping && speechFrames >= (Strict ? NoticedFrames : 2) && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
                         {
                             int from = Math.Max(0, firstSpeech - PreRoll);
                             snap = live.GetRange(from, live.Count - from).ToArray();
@@ -850,7 +971,7 @@ namespace MinGent
                         string text;
                         string err = stt(SpeechHttp.Wav(seg.Audio, 0, seg.Audio.Length, Rate), ct, out text);
                         if (err != null) { lock (gate) busy = false; if (!ct.IsCancelled) error = err; break; }
-                        lock (gate) { seg.Text = text ?? ""; seg.Audio = null; if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
+                        lock (gate) { seg.Text = text ?? ""; seg.Audio = null; Heard(seg.Text, seg.Over); if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
                         Fire(TextChanged, Text);
                         continue;
                     }
@@ -863,7 +984,7 @@ namespace MinGent
                         if (err != null && pct.IsCancelled && !ct.IsCancelled) continue;
                         if (err != null) { if (!ct.IsCancelled) error = err; break; }
                         bool show = false;
-                        lock (gate) { if (id == liveId && !stopping) { partial = text ?? ""; show = true; } }
+                        lock (gate) { if (id == liveId && !stopping) { partial = text ?? ""; show = true; Heard(partial, true); } }
                         if (show) Fire(TextChanged, Text);
                         continue;
                     }
@@ -887,7 +1008,9 @@ namespace MinGent
     {
         static readonly object gate = new object();
         static string mode = "off", modelId = "", cloudModel = "", cloudKey = "";
+        static readonly object work = new object();
         static int generation;
+        static CancelToken running;
         static volatile string problem;
         static volatile bool preparing;
         static double progress = -1;
@@ -904,39 +1027,49 @@ namespace MinGent
         public static void Apply(Settings s)
         {
             string m = s.Dictation == "local" || s.Dictation == "cloud" ? s.Dictation : "off";
+            SpeechModel model = SpeechModels.Find(s.DictationModel);
+            CancelToken ct = new CancelToken(), before;
             int gen;
             lock (gate)
             {
-                mode = m;
-                modelId = SpeechModels.Find(s.DictationModel).Id;
                 cloudModel = string.IsNullOrEmpty(s.DictationCloud) ? SpeechModels.CloudIds[0] : s.DictationCloud;
                 cloudKey = s.KeyOpenRouter ?? "";
+                if (m == "local" && mode == m && modelId == model.Id && (preparing || (problem == null && SpeechEngine.Instance.RunningModel(model)))) return;
+                mode = m;
+                modelId = model.Id;
                 gen = ++generation;
+                before = running;
+                running = ct;
+                preparing = m == "local";
             }
+            if (before != null) before.Cancel();
             problem = null;
             if (m != "local")
             {
-                preparing = false;
                 progress = -1;
-                ThreadPool.QueueUserWorkItem(delegate { SpeechEngine.Instance.Stop(); });
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    SpeechEngine.Instance.Stop();
+                    lock (work) if (Current(gen)) SpeechEngine.DropParts(SpeechModels.All);
+                });
                 Fire();
                 return;
             }
-            SpeechModel model = Model;
-            preparing = true;
             progress = SpeechEngine.Installed(model) ? -1 : 0;
             Fire();
             Thread t = new Thread(delegate ()
             {
                 string err = null;
-                CancelToken ct = new CancelToken();
-                if (!SpeechEngine.Installed(model))
-                    err = SpeechEngine.Instance.Setup(model, delegate (long d, long total)
-                    {
-                        if (Current(gen)) { progress = total > 0 ? Math.Min(1.0, d / (double)total) : 0; Fire(); }
-                        else ct.Cancel();
-                    }, ct);
-                if (err == null && Current(gen)) { progress = -1; Fire(); err = SpeechEngine.Instance.Start(model, ct); }
+                lock (work)
+                {
+                    if (!Current(gen)) return;
+                    if (!SpeechEngine.Installed(model))
+                        err = SpeechEngine.Instance.Setup(model, delegate (long d, long total)
+                        {
+                            if (Current(gen)) { progress = total > 0 ? Math.Min(1.0, d / (double)total) : 0; Fire(); }
+                        }, ct);
+                    if (err == null && Current(gen)) { progress = -1; Fire(); err = SpeechEngine.Instance.Start(model, ct); }
+                }
                 if (!Current(gen)) return;
                 preparing = false;
                 progress = -1;

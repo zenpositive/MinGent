@@ -75,7 +75,7 @@ namespace MinGent.Workspace
         {
             FileInfo fi = new FileInfo(path);
             if (!fi.Exists || fi.Length == 0 || fi.Length > 300L * 1024 * 1024) return null;
-            return Mesh.Load(path);
+            return Plate.Stood(Mesh.Load(path));
         }
     }
 
@@ -168,12 +168,69 @@ namespace MinGent.Workspace
             }
         }
 
+        ModelView first;
+        bool looked;
+
+        public ModelView First
+        {
+            get
+            {
+                if (looked) return first;
+                first = ModelView.Start;
+                double yaw = first.Yaw, front = Shows(yaw, first.Pitch), most = Math.Max(front * 1.6, front + 120);
+                foreach (int turn in new[] { 90, -90, 180 })
+                {
+                    double shows = Shows(yaw + turn, first.Pitch);
+                    if (shows <= most) continue;
+                    most = shows;
+                    first.Yaw = yaw + turn;
+                }
+                looked = true;
+                return first;
+            }
+        }
+
+        double Shows(double yaw, double pitch)
+        {
+            const int n = 170;
+            Lens l = new Lens(yaw, pitch);
+            l.S = n * 0.49 / radius;
+            float[] x = new float[nv], y = new float[nv], d = new float[nv], depth = new float[n * n], lit = new float[n * n];
+            for (int i = 0; i < nv; i++)
+            {
+                Vec3 p = new Vec3(px[i], py[i], pz[i]);
+                x[i] = (float)(n / 2.0 + p.Dot(l.R) * l.S);
+                y[i] = (float)(n / 2.0 - p.Dot(l.U) * l.S);
+                d[i] = (float)p.Dot(l.F);
+            }
+            int[] who = new int[n * n];
+            for (int i = 0; i < depth.Length; i++) depth[i] = float.PositiveInfinity;
+            for (int i = 0; i < nt; i++)
+            {
+                int a = tri[i * 3], b = tri[i * 3 + 1], c = tri[i * 3 + 2];
+                Fill(n, 0, n, depth, lit, who, x[a], y[a], d[a], 0, x[b], y[b], d[b], 0, x[c], y[c], d[c], 0, i);
+            }
+            int seen = 0;
+            for (int i = 0; i < depth.Length; i++)
+            {
+                if (float.IsPositiveInfinity(depth[i])) continue;
+                for (int k = 0; k < 2; k++)
+                {
+                    int o = k == 0 ? i + 1 : i + n;
+                    if (o >= depth.Length || k == 0 && o % n == 0 || float.IsPositiveInfinity(depth[o]) || who[o] == who[i]) continue;
+                    int p = who[i] * 9, q = who[o] * 9;
+                    if (normals[p] * normals[q] + normals[p + 1] * normals[q + 1] + normals[p + 2] * normals[q + 2] < 0.9 || Math.Abs(depth[o] - depth[i]) * l.S > 7) { seen++; break; }
+                }
+            }
+            return seen;
+        }
+
         public double FitScale(int w, int h) { return Math.Min(w, h) * 0.46 / radius; }
 
         public Bitmap Still(int pw, int ph)
         {
             const int ss = 2;
-            ModelView v = ModelView.Start;
+            ModelView v = First;
             Lens l = new Lens(v.Yaw, v.Pitch);
             double r0 = double.MaxValue, r1 = -double.MaxValue, u0 = double.MaxValue, u1 = -double.MaxValue;
             for (int i = 0; i < nv; i++)

@@ -729,6 +729,7 @@ namespace MinGent
         public int Tag;
         public Color Fill;
         public byte Brk, Blank;
+        public DrawOp Copy() { return (DrawOp)MemberwiseClone(); }
         public bool NoSelect;
         public MBox Box;
         public int Base;
@@ -903,6 +904,7 @@ namespace MinGent
             List<DrawOp> merged = null;
             int lineStart = ops.Count;
             double up = 0, down = 0;
+            bool apart = true;
             DrawOp cur = null;
             Action newline = delegate
             {
@@ -952,6 +954,7 @@ namespace MinGent
                             lineEmpty = false;
                             cur = null;
                         }
+                        apart = false;
                         continue;
                     }
                     run = new MdRun(run.Text, MdRun.Code, run.Link);
@@ -962,21 +965,48 @@ namespace MinGent
                 int pad = code ? UI.S(3) : 0;
                 List<string> tokens = Tokens(run.Text);
                 cur = null;
+                bool begins = true;
                 foreach (string tok in tokens)
                 {
                     if (tok == "\n")
                     {
                         newline();
                         if (pending < 2) pending = 2;
+                        apart = true;
                         continue;
                     }
-                    bool space = tok.Trim().Length == 0;
+                    bool space = tok.Trim().Length == 0, glued = begins && !apart && !lineEmpty && tok[0] < 0x2E80;
+                    begins = false;
+                    apart = space || tok[tok.Length - 1] >= 0x2E80;
                     if (space && lineEmpty) continue;
                     int w = f.Width(g, tok, font);
                     if (!space && x + w + pad * 2 > right && !lineEmpty)
                     {
-                        newline();
-                        if (pending == 0) pending = 1;
+                        List<DrawOp> tail = glued ? LastWord(g, ops, lineStart, f) : null;
+                        if (tail != null || !glued || !Closes(tok))
+                        {
+                            newline();
+                            if (pending == 0) pending = (byte)(glued && tail == null ? 4 : 1);
+                            if (tail != null)
+                            {
+                                int shift = x0 + (tail[0].Kind == DrawOp.KCodeSpan ? UI.S(3) : 0) - tail[0].R.X;
+                                foreach (DrawOp t in tail)
+                                {
+                                    t.R.X += shift;
+                                    t.R.Y = y;
+                                    t.Brk = pending;
+                                    pending = 0;
+                                    ops.Add(t);
+                                    x = t.R.Right + (t.Kind == DrawOp.KCodeSpan ? UI.S(3) : 0);
+                                }
+                                lineEmpty = false;
+                                if (x + w + pad * 2 > right && !Closes(tok))
+                                {
+                                    newline();
+                                    pending = 4;
+                                }
+                            }
+                        }
                     }
                     if (!space && w + pad * 2 > width)
                     {
@@ -1036,6 +1066,48 @@ namespace MinGent
                     if (exact > 0) op.R.Width = exact;
                 }
             return y + lineH + Grow(ops, lineStart, up, down, asc, lineH);
+        }
+
+        static bool Closes(string s)
+        {
+            if (s.Length > 3) return false;
+            foreach (char c in s) if (",.;:!?)]}%\"'\u201D\u2019\u00BB\u2026".IndexOf(c) < 0) return false;
+            return true;
+        }
+
+        static List<DrawOp> LastWord(Graphics g, List<DrawOp> ops, int from, ChatFonts f)
+        {
+            List<DrawOp> tail = new List<DrawOp>();
+            for (int i = ops.Count - 1; i >= from; i--)
+            {
+                DrawOp o = ops[i];
+                if (o.Kind != DrawOp.KText && o.Kind != DrawOp.KCodeSpan || o.Text.Length == 0) return null;
+                int cut = o.Text.LastIndexOf(' ');
+                if (cut == o.Text.Length - 1) return tail.Count == 0 ? null : Taken(ops, i + 1, tail);
+                if (cut >= 0)
+                {
+                    DrawOp t = o.Copy();
+                    t.Text = o.Text.Substring(cut + 1);
+                    t.R.Width = f.Width(g, t.Text, t.Font);
+                    t.R.X = o.R.Right - t.R.Width;
+                    o.Text = o.Text.Substring(0, cut).TrimEnd();
+                    o.R.Width = f.Width(g, o.Text, o.Font);
+                    tail.Insert(0, t);
+                    return Taken(ops, i + 1, tail);
+                }
+                tail.Insert(0, o);
+                if (i == from) return null;
+                DrawOp p = ops[i - 1];
+                int near = (o.Kind == DrawOp.KCodeSpan ? UI.S(3) : 0) + (p.Kind == DrawOp.KCodeSpan ? UI.S(3) : 0);
+                if (o.R.X - p.R.Right > near + 1) return Taken(ops, i, tail);
+            }
+            return null;
+        }
+
+        static List<DrawOp> Taken(List<DrawOp> ops, int from, List<DrawOp> tail)
+        {
+            ops.RemoveRange(from, ops.Count - from);
+            return tail;
         }
 
         static int Grow(List<DrawOp> ops, int from, double up, double down, int asc, int lineH)
@@ -1363,6 +1435,7 @@ namespace MinGent
             int cols = 0;
             foreach (List<string> r in b.Rows) cols = Math.Max(cols, r.Count);
             if (cols == 0) return y;
+            bool bare = b.Rows.Count > 1 && b.Rows[0].TrueForAll(delegate(string s) { return string.IsNullOrEmpty(s) || s.Trim().Length == 0; });
             List<List<MdRun>[]> cells = new List<List<MdRun>[]>();
             int[] natural = new int[cols];
             int[] word = new int[cols];
@@ -1426,7 +1499,7 @@ namespace MinGent
             }
             int tableW = 0;
             foreach (int w in colW) tableW += w;
-            for (int ri = 0; ri < cells.Count; ri++)
+            for (int ri = bare ? 1 : 0; ri < cells.Count; ri++)
             {
                 int x = 0;
                 int rowBottom = y;

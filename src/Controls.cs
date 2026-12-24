@@ -381,6 +381,27 @@ namespace MinGent
         }
     }
 
+    class OneOf : Control
+    {
+        readonly Control[] all;
+
+        public OneOf(params Control[] controls)
+        {
+            all = controls;
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            foreach (Control c in all) { c.Visible = c == all[0]; Controls.Add(c); }
+        }
+
+        public void Pick(int i) { for (int k = 0; k < all.Length; k++) all[k].Visible = k == i; }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            foreach (Control c in all) c.Bounds = ClientRectangle;
+        }
+    }
+
     class SwitchRow : Control, IRow, IThemed
     {
         Theme th;
@@ -546,6 +567,10 @@ namespace MinGent
 
         public void SetNote(string text) { note = text ?? ""; Invalidate(); }
 
+        public FieldRow Fits(params string[] notes) { room = notes; return this; }
+
+        string[] room = { };
+
         public FieldRow(Theme t, string title, string note, Control field, int fieldWidth, int fieldHeight, bool stacked, Control extra)
         {
             th = t;
@@ -594,7 +619,8 @@ namespace MinGent
 
         public int MeasureHeight(int width)
         {
-            int tb = TextBlock(TextWidth(width));
+            int tw = TextWidth(width), tb = TextBlock(tw);
+            foreach (string s in room) if (s.Length > 0) tb = Math.Max(tb, TitleH(tw) + UI.S(2) + Fonts.Height(s, Fonts.Note, tw));
             if (stacked) return PadY + tb + (tb > 0 ? UI.S(10) : 0) + fieldH + PadY + UI.S(2);
             return Math.Max(UI.S(56), Math.Max(tb, fieldH) + PadY * 2);
         }
@@ -902,6 +928,7 @@ namespace MinGent
             }
             public override string DefaultAction { get { return "Select"; } }
             public override void DoDefaultAction() { o.Pick(i, true); }
+            public override void Select(AccessibleSelection how) { if ((how & AccessibleSelection.TakeSelection) != 0) DoDefaultAction(); }
         }
     }
 
@@ -1071,6 +1098,7 @@ namespace MinGent
             }
             public override string DefaultAction { get { return "Switch"; } }
             public override void DoDefaultAction() { o.Pick(i, true); }
+            public override void Select(AccessibleSelection how) { if ((how & AccessibleSelection.TakeSelection) != 0) DoDefaultAction(); }
         }
     }
 
@@ -2027,6 +2055,7 @@ namespace MinGent
             }
             public override string DefaultAction { get { return "Choose"; } }
             public override void DoDefaultAction() { o.Pick(pos); }
+            public override void Select(AccessibleSelection how) { if ((how & AccessibleSelection.TakeSelection) != 0) DoDefaultAction(); }
         }
     }
 }

@@ -3903,8 +3903,17 @@ namespace MinGent
             return Gate(ctx, w, acting, cancelOnly, acting ? Act : "look");
         }
 
+        protected static bool OwnWork(ToolContext ctx, AppWindow w)
+        {
+            string exe = w == null || w.Terminal ? null : AppControl.ExePath(w.Pid);
+            if (exe == null || AgentPaths.Foreign(exe)) return false;
+            if (!string.IsNullOrEmpty(ctx.Workspace) && AgentPaths.IsInside(exe, ctx.Workspace)) return true;
+            return !w.Granted && !w.Adopted && AppControl.Trusted(w, ctx.Workspace);
+        }
+
         protected string Gate(ToolContext ctx, AppWindow w, bool acting, bool cancelOnly, string act)
         {
+            ctx.AppOwn = OwnWork(ctx, w);
             if (Environment.OSVersion.Platform != PlatformID.Win32NT) return "app control only works on Windows";
             string why = AppControl.Allowed(w);
             if (why != null) return why;
@@ -4924,6 +4933,7 @@ namespace MinGent
             AppControl.Unminimize(w, ctx.Ct);
             for (int i = 0; i < BusyWait * 4 && !ctx.Ct.IsCancelled && AppControl.Hung(w); i++) ctx.Ct.Sleep(250);
             string list = all.Count > 1 ? "Windows you can use:\n" + AppControl.ListText(all) : null;
+            if (!all.TrueForAll(delegate(AppWindow x) { return OwnWork(ctx, x); })) ctx.AppOwn = false;
             string wait = Waiting(ctx, w);
             if (wait != null) list = (list != null ? list : "") + wait;
             string text = Read(ctx, w, State(ctx), list, true, Math.Max(1, I(a, "part", 1)));

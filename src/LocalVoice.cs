@@ -16,6 +16,7 @@ namespace MinGent
         static double progress = -1;
         static string problem;
         static bool busy;
+        static CancelToken running;
         static readonly HashSet<string> Spoken = new HashSet<string>("ar da de el en es fi fr he it ja ko nl pl pt sv tr zh".Split(' '));
 
         static double OwnWork()
@@ -57,18 +58,32 @@ namespace MinGent
         public static void Choose(string id)
         {
             int gen;
+            CancelToken before;
             lock (gate)
             {
                 if (!Is(id)) id = "";
-                if (id == wanted) return;
+                if (id == wanted && (busy || problem == null)) return;
                 wanted = id;
+                before = running;
+                running = null;
+                busy = false;
                 problem = null;
                 speed = Kokoro(id) ? 1.2 : 0.8;
                 made = 0;
                 warned = false;
                 gen = ++generation;
             }
-            if (id.Length == 0) { ThreadPool.QueueUserWorkItem(delegate { SpeechEngine.Voice.Stop(); }); Fire(); return; }
+            if (before != null) before.Cancel();
+            if (id.Length == 0)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    SpeechEngine.Voice.Stop();
+                    lock (setup) if (Current(gen)) SpeechEngine.DropParts(SpeechModels.Voices);
+                });
+                Fire();
+                return;
+            }
             Download(gen, id);
         }
 
@@ -76,16 +91,16 @@ namespace MinGent
         {
             SpeechModel m = SpeechModels.Voice(id);
             if (SpeechEngine.Installed(m)) { Fire(); return; }
-            lock (gate) { busy = true; progress = 0; }
+            CancelToken ct = new CancelToken();
+            lock (gate) { if (gen != generation) return; busy = true; progress = 0; running = ct; }
             Fire();
             Thread t = new Thread(delegate()
             {
-                CancelToken ct = new CancelToken();
                 string err;
                 lock (setup)
                     err = !Current(gen) ? null : SpeechEngine.Voice.Setup(m, delegate(long d, long total)
                     {
-                        if (!Current(gen)) { ct.Cancel(); return; }
+                        if (!Current(gen)) return;
                         progress = total > 0 ? Math.Min(1.0, d / (double)total) : 0;
                         Fire();
                     }, ct);

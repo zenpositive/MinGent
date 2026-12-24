@@ -302,6 +302,28 @@ namespace MinGent.Workspace
             return this;
         }
 
+        public Bitmap OnChecks()
+        {
+            Bitmap b = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                int side = Math.Max(8, Math.Max(bmp.Width, bmp.Height) / 60);
+                using (Bitmap tile = new Bitmap(side * 2, side * 2))
+                {
+                    using (Graphics t = Graphics.FromImage(tile))
+                    using (SolidBrush dark = new SolidBrush(Color.FromArgb(150, 152, 156)))
+                    {
+                        t.Clear(Color.FromArgb(188, 190, 194));
+                        t.FillRectangle(dark, 0, 0, side, side);
+                        t.FillRectangle(dark, side, side, side, side);
+                    }
+                    using (TextureBrush back = new TextureBrush(tile)) g.FillRectangle(back, 0, 0, b.Width, b.Height);
+                }
+                g.DrawImage(bmp, new Rectangle(0, 0, b.Width, b.Height));
+            }
+            return b;
+        }
+
         public Picture RoundCorners(int radius)
         {
             Bitmap b = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format32bppArgb);

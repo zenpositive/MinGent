@@ -106,7 +106,8 @@ namespace MinGent
                     ModelScene s = new ModelScene(m);
                     Vec3 b = s.Box.Size;
                     size = ModelCheck.Mm(b.X) + " \u00D7 " + ModelCheck.Mm(b.Y) + " \u00D7 " + ModelCheck.Mm(b.Z) + " mm";
-                    scene = s;
+                    ModelView v = s.First;
+                    lock (gate) { if (!moved) view = v; scene = s; }
                 }
             }
             catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; }
@@ -205,7 +206,7 @@ namespace MinGent
 
         void Reset()
         {
-            view = ModelView.Start;
+            view = scene != null ? scene.First : ModelView.Start;
             Ask();
         }
 
