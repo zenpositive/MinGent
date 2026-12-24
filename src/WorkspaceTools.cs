@@ -27,7 +27,7 @@ namespace MinGent
             return full;
         }
 
-        protected static string Output(ToolContext ctx, string path, string fallback, out ToolOutcome fail)
+        internal static string Output(ToolContext ctx, string path, string fallback, out ToolOutcome fail)
         {
             fail = null;
             string want = string.IsNullOrEmpty(path) ? fallback : path;
@@ -57,7 +57,7 @@ namespace MinGent
             return full;
         }
 
-        protected static string Rel(ToolContext ctx, string full)
+        internal static string Rel(ToolContext ctx, string full)
         {
             return full.StartsWith(ctx.Workspace + "\\", StringComparison.OrdinalIgnoreCase) || full.StartsWith(ctx.Workspace + "/", StringComparison.OrdinalIgnoreCase) ? full.Substring(ctx.Workspace.Length + 1) : full;
         }
@@ -145,7 +145,7 @@ namespace MinGent
             switch (act)
             {
                 case "info": return "Read PDF info of " + p;
-                case "merge": return "Merge PDFs";
+                case "merge": return "Merge PDFs" + (string.IsNullOrEmpty(S(a, "output")) ? "" : " into " + ReadFileTool.Short(S(a, "output")));
                 case "pages": return "Pick pages of " + p;
                 case "delete": return "Delete pages of " + p;
                 case "split": return "Split " + p;
@@ -293,7 +293,7 @@ namespace MinGent
         static readonly string[] Views = { "all", "3d", "front", "back", "left", "right", "top", "bottom", "none" };
 
         public override string Name { get { return "model_3d"; } }
-        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print, brackets, holders, cases, adapters, and 2D shapes for laser cutting. Write OpenSCAD code (mm): modules, functions, for/if/let, list comprehensions, cube, sphere, cylinder, polyhedron, square, circle, polygon, text, linear_extrude (twist, scale), rotate_extrude, translate, rotate, scale, mirror, multmatrix, resize, color, offset, hull, minkowski, union, difference, intersection, projection, import of .stl/.3mf and include/use of local .scad files. BOSL2's common parts are built in (include <BOSL2/std.scad> is fine): cuboid (rounding or chamfer on all edges or just some: edges=\"Z\", edges=TOP, edges=[FRONT+LEFT, FRONT+RIGHT], except=BOTTOM; a negative rounding on TOP or BOTTOM flares out), cyl and xcyl/ycyl/zcyl (rounding1/2, chamfer1/2), tube, torus, wedge, teardrop/teardrop2d, prismoid, rect, regular_ngon/pentagon/hexagon/octagon, round2d, offset_sweep with os_circle/os_chamfer/os_smooth (the cleanest way to a finished look: draw the side profile in 2D with rounded corners, then offset_sweep it to width with rounded edges and turn it upright), part(\"name\") { ... } to name a part so the report lists its size, position and the gaps to other parts, masks to round or chamfer chosen edges (rounding_edge_mask, chamfer_edge_mask, rounding_corner_mask, chamfer_corner_mask, rounding_cylinder_mask, rounding_hole_mask; subtract them) and fillet for inside corners, up/down/left/right/fwd/back/move, xrot/yrot/zrot, x/y/zcopies, grid_copies, rot_copies, anchor/spin/orient. smooth(r) { ... } rounds every edge of a finished part, inside and out (r under half the thinnest wall; bottom=false keeps the face on the bed sharp). Before the code, settle a short brief yourself: what it is for, what it must fit (look up real sizes), the key sizes, the print side and the look, and make the design calls a good designer would without asking. It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad, and shows you pictures: a 3D view plus front, right and top views on one scale with a 10 mm grid and sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, and compare puts a photo or sketch next to the model. It reports size, volume, watertightness, wall thickness (thin walls red), overhangs, bed contact and a better side to print on. With reference (an .stl, .3mf or .scad of what the part must fit, modelled from real dimensions) the reference shows see-through and the report gives the clearance, contact or overlap. sections cut the model to show holes and walls. path checks or converts an existing .scad, .stl or .3mf."; } }
+        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print (brackets, holders, cases, hinges, clips, threads, gears), CAD parts, and 2D shapes for laser cutting. Before the first design in a chat, send only brief and read the design guide it answers with: the shapes it knows and how to get a part right. Then send OpenSCAD code (mm; BOSL2's common parts are built in, plus exact edge rounding). It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad and shows pictures: a 3D view plus front, right and top views on one scale with sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, sections cut the model open, compare puts a photo or sketch next to it. It reports size, volume, wall thickness (thin walls red), overhangs and a better side to print on, how named parts fit together, the clearance to a reference model, how much load it holds (strength) and whether moving parts hit anything (moves). path checks or converts an existing .scad, .stl or .3mf."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -303,7 +303,8 @@ namespace MinGent
                 view["enum"] = Json.A(Views);
                 Dictionary<string, object> sections = P("array", "Cuts to show, like [\"y=40\", \"z=3\"] (mm)");
                 sections["items"] = Json.O("type", "string");
-                return Obj("code", P("string", "OpenSCAD code for the model, in mm"), false,
+                return Obj("brief", P("string", "On its own, before the first design: what the part is for, what it must fit, the sizes known so far and the look. Answers with the design guide"), false,
+                           "code", P("string", "OpenSCAD code for the model, in mm"), false,
                            "path", P("string", "Instead of code: an existing .scad, .stl or .3mf to check, picture or convert"), false,
                            "output", P("string", "Where to save: .stl (default model.stl in your work folder), .3mf, or .step for CAD programs; .svg or .dxf for a 2D shape. Use the same name to replace an earlier version"), false,
                            "reference", P("string", "An .stl, .3mf or .scad of what the model must fit, placed where it really is"), false,
@@ -314,8 +315,30 @@ namespace MinGent
                            "close_up_size", P("number", "How wide the close-up is, in mm (default 20)"), false,
                            "compare", P("string", "A photo or sketch (.png, .jpg) of what the part should look like; it is shown next to the model seen from look_from, so pick look_from to match the photo's angle"), false,
                            "see_through", P("boolean", "Show hidden edges through the part, to check holes, pockets and parts inside"), false,
+                           "strength", StrengthSpec(), false,
+                           "moves", MovesSpec(), false,
+                           "print_in_place", P("boolean", "True only when the named parts come off the printer working, like a chain or a hinge printed in one go: each one has to start on the bed or right above another. Otherwise every part(\"name\") is saved as its own file, laid flat on its best side"), false,
                            "thin_wall", P("number", "Walls thinner than this are flagged and shown red, in mm (default 0.8)"), false);
             }
+        }
+
+        static Dictionary<string, object> StrengthSpec()
+        {
+            const string place = "a side of the part (bottom, top, left, right, front or back: the outermost face that way), a flat face like \"z=12\", a spot [x, y, z, radius], or a box [x0, y0, z0, x1, y1, z1]";
+            Dictionary<string, object> d = P("object", "Test the finished part under load: finds the weakest spot, how many times the load it holds and how far it bends, and shows it in a picture. Use it for anything that carries weight, clips in or gets pulled");
+            Dictionary<string, object> loads = P("array", "What pushes or pulls, all at once. at: " + place + ". With it one of kg (a weight, straight down), force ([x, y, z] in newtons) or move ([x, y, z] in mm: how far a clip must bend to snap in)");
+            loads["items"] = Json.O("type", "object");
+            d["properties"] = Json.O("hold", P("array", "Where it is held: a list of places, each " + place + ". A screw is a spot at its hole"), "loads", loads,
+                "material", P("string", StrengthMaterial.Names + " (default PLA)"), "walls", P("number", "Printed walls (default 2)"), "infill", P("number", "Infill in percent (default 15)"));
+            d["required"] = Json.A("hold", "loads");
+            return d;
+        }
+
+        static Dictionary<string, object> MovesSpec()
+        {
+            Dictionary<string, object> d = P("array", "Check that named parts move without hitting the others: a lid that opens, a drawer that slides out, a cap that unscrews (turn and slide together), or a part on its way into place. Model every part where it sits when assembled, each in its own part(\"name\"). Each move: part (a name, or a list that moves together), turn (degrees, right-handed) with axis (x, y, z or a direction) and about (a point on the axis), and/or slide ([x, y, z] in mm). For a lid or clip that snaps, snap: over how many degrees (or mm of slide) at the start it presses past the catch");
+            d["items"] = Json.O("type", "object");
+            return d;
         }
 
         static Dictionary<string, object> Triple(string what)
@@ -352,9 +375,18 @@ namespace MinGent
         public override string Label(Dictionary<string, object> a)
         {
             string output = S(a, "output"), path = S(a, "path");
-            if (!string.IsNullOrEmpty(S(a, "code"))) return "Model " + ReadFileTool.Short(string.IsNullOrEmpty(output) ? "model.stl" : output);
+            if (string.IsNullOrEmpty(S(a, "code")) && string.IsNullOrEmpty(path)) return "Plan the design";
+            if (!string.IsNullOrEmpty(S(a, "code"))) return "Design " + ReadFileTool.Short(string.IsNullOrEmpty(output) ? "model.stl" : output);
             if (!string.IsNullOrEmpty(output)) return "Convert " + ReadFileTool.Short(path) + " to " + Path.GetExtension(output).TrimStart('.').ToUpperInvariant();
             return "Check " + ReadFileTool.Short(path);
+        }
+
+        static string Called(string file)
+        {
+            string n = "";
+            try { n = Regex.Replace(Path.GetFileNameWithoutExtension(file ?? ""), @"[_\-\s]+", " ").Trim(); }
+            catch (ArgumentException) { }
+            return n.Length == 0 || n.Length > 40 || n.Equals("model", StringComparison.OrdinalIgnoreCase) ? "the model" : n.StartsWith("the ", StringComparison.OrdinalIgnoreCase) ? n : "the " + n;
         }
 
         sealed class Job
@@ -363,7 +395,11 @@ namespace MinGent
             public Mesh Mesh, Reference;
             public Shape2D Shape;
             public ModelCheck Check;
+            public Strength Strength;
+            public List<MoveCheck> Moves = new List<MoveCheck>();
             public string PartInfo;
+            public List<PartBody> Bodies;
+            public Plate Plate;
             public List<string> Infos = new List<string>();
         }
 
@@ -371,7 +407,12 @@ namespace MinGent
         {
             string code = S(a, "code"), path = S(a, "path"), refPath = S(a, "reference");
             ToolOutcome fail;
-            if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code (OpenSCAD) or a path to an .scad, .stl or .3mf");
+            if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(path))
+            {
+                if (string.IsNullOrEmpty(S(a, "brief"))) return ToolOutcome.Fail("send brief to start a design, code (OpenSCAD), or a path to an .scad, .stl or .3mf");
+                bool known = ModelGuide.Known(ctx);
+                return ToolOutcome.Ok((known ? "You have the design guide above." : ModelGuide.Text) + ModelExamples.Near(S(a, "brief"), delegate(string s) { return Shown(ctx, s); }) + SecondLook.Idea(ctx, SecondLook.PartMaker, SecondLook.PartIdea, S(a, "brief"), null) + (known ? "\n\nNow write the code." : ""), "Read the design guide");
+            }
             if (!string.IsNullOrEmpty(code) && !string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code or path, not both: code models new OpenSCAD, path checks or converts an existing file");
             Vec3 lookFrom, closeAt;
             bool hasLook = Vec(a, "look_from", out lookFrom), hasClose = Vec(a, "close_up", out closeAt);
@@ -423,6 +464,15 @@ namespace MinGent
             }
             double thin = D(a, "thin_wall", 0.8);
             if (thin < 0) thin = 0;
+            StrengthAsk load = null;
+            object asked;
+            if (a.TryGetValue("strength", out asked) && asked != null)
+            {
+                Dictionary<string, object> spec = asked as Dictionary<string, object>;
+                string wrong = "strength should be an object with hold and loads";
+                if (spec != null) load = StrengthAsk.Read(spec, out wrong);
+                if (load == null) return ToolOutcome.Fail(wrong);
+            }
             Func<string, string> resolve = delegate(string p)
             {
                 string err;
@@ -433,7 +483,19 @@ namespace MinGent
                 if (deny != null) throw new IOException(deny);
                 return full;
             };
+            bool together = B(a, "print_in_place", false);
+            string kind = Path.GetExtension(S(a, "output") ?? "").ToLowerInvariant();
+            bool lay = fromCode && !together && (kind.Length == 0 || kind == ".stl" || kind == ".3mf");
+            List<MoveAsk> moves = new List<MoveAsk>();
+            if (a.TryGetValue("moves", out asked) && asked != null)
+            {
+                string wrong;
+                moves = MoveAsk.Read(asked, out wrong);
+                if (moves == null) return ToolOutcome.Fail(wrong);
+            }
             Job job;
+            string it = Called(fromCode ? S(a, "output") : path);
+            Action<string> now = delegate(string s) { if (ctx.Ui != null) ctx.Ui.Phase(s); };
             DateTime began = DateTime.UtcNow;
             bool late = false;
             try
@@ -445,11 +507,30 @@ namespace MinGent
                     Job j = new Job();
                     if (scadCode != null)
                     {
+                        now("Building " + it + " in 3D");
                         j.Result = Scad.Run(scadCode, baseFolder, resolve);
                         if (j.Result.Solid != null && !j.Result.Solid.IsEmpty)
                         {
                             j.Mesh = j.Result.Solid.ToMesh();
-                            if (j.Result.Parts.Count > 0) j.PartInfo = PartReport.Of(j.Result.Solid, j.Result.Parts);
+                            if (j.Result.Parts.Count > 0 || moves.Count > 0)
+                            {
+                                Scad.Doing = "the parts";
+                                List<PartBody> bodies = PartBody.Of(j.Result.Solid, j.Result.Parts, j.Result.Ghosts);
+                                List<PartBody> real = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; });
+                                j.Bodies = bodies;
+                                if (real.Count > 1) j.Mesh.Colors = j.Result.Solid.Shell != null ? j.Result.Solid.Shell.Painted(delegate(int id) { return PartBody.TintOf(id, j.Result.Parts, j.Result.Ghosts); }) : j.Mesh.Colors;
+                                if (real.Count > 1 && !together) j.Plate = Plate.Of(bodies);
+                                if (real.Count > 0 && real.Count < bodies.Count)
+                                {
+                                    Solid ghosts = Solid.UnionAll(bodies.FindAll(delegate(PartBody b) { return b.Ghost; }).ConvertAll(delegate(PartBody b) { return b.Solid; })), kept = Solid.UnionAll(real.ConvertAll(delegate(PartBody b) { return b.Solid; }));
+                                    j.Mesh = kept.ToMesh();
+                                    if (real.Count > 1 && kept.Shell != null) j.Mesh.Colors = kept.Shell.Painted(delegate(int id) { return PartBody.TintOf(id, j.Result.Parts, j.Result.Ghosts); });
+                                    if (refFull == null) j.Reference = ghosts.ToMesh();
+                                }
+                                if (j.Result.Parts.Count > 0) j.PartInfo = PartBody.Report(bodies, j.Result.Parts, j.Plate);
+                                if (moves.Count > 0) now("Testing how the parts of " + it + " move");
+                                foreach (MoveAsk m in moves) { Scad.Doing = "the move of " + string.Join(" and ", m.Parts.ToArray()); j.Moves.Add(MoveCheck.Of(m, bodies)); }
+                            }
                         }
                         else if (j.Result.Shape != null && !j.Result.Shape.IsEmpty) j.Shape = j.Result.Shape;
                     }
@@ -466,7 +547,14 @@ namespace MinGent
                         else j.Reference = Mesh.Load(refFull);
                     }
                     Scad.Doing = "the check of the finished model";
-                    if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin);
+                    now("Checking " + it + " for gaps, thin walls and overhangs");
+                    if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin, j.Plate != null, j.Result != null, lay, together && j.Bodies != null ? delegate(Vec3 at) { return PartBody.At(j.Bodies, at); } : (Func<Vec3, string>)null);
+                    if (j.Mesh != null && load != null)
+                    {
+                        Scad.Doing = "the strength check";
+                        now("Testing how much weight " + it + " holds");
+                        j.Strength = Strength.Of(j.Mesh, load);
+                    }
                     return j;
                 }, delegate() { late = (DateTime.UtcNow - began).TotalSeconds > 150; return late || (ctx.Ct != null && ctx.Ct.IsCancelled); });
             }
@@ -501,6 +589,29 @@ namespace MinGent
                     if (scadFull == null) return fail;
                 }
             }
+            List<string> partFiles = new List<string>();
+            string plateFile = null, wholeFile = null;
+            if (outFull != null && job.Plate != null)
+            {
+                string ox = Path.GetExtension(outFull).ToLowerInvariant(), root = Path.ChangeExtension(outFull, null);
+                if (ox == ".stl")
+                    foreach (Plate.Sheet n in job.Plate.Sheets)
+                    {
+                        string f = Output(ctx, root + "-" + Safe(n.Name) + ".stl", null, out fail);
+                        if (f == null) return fail;
+                        partFiles.Add(f);
+                    }
+                if (ox == ".stl" || ox == ".3mf")
+                {
+                    wholeFile = Output(ctx, root + "-assembled.3mf", null, out fail);
+                    if (wholeFile == null) return fail;
+                }
+                if (view != "none")
+                {
+                    plateFile = Output(ctx, root + "-plate.png", null, out fail);
+                    if (plateFile == null) return fail;
+                }
+            }
             string stem = outFull != null ? Path.ChangeExtension(outFull, null) : Path.Combine(ctx.Workspace, Path.GetFileNameWithoutExtension(input));
             List<string> pictures = new List<string>();
             List<string> sectionInfo = new List<string>();
@@ -516,6 +627,20 @@ namespace MinGent
                 lookFile = Output(ctx, stem + (compareFull != null ? "-compare.png" : hasClose ? "-closeup.png" : "-look.png"), null, out fail);
                 if (lookFile == null) return fail;
             }
+            string loadFile = null;
+            if (job.Strength != null && job.Strength.Problem == null)
+            {
+                loadFile = Output(ctx, stem + "-strength.png", null, out fail);
+                if (loadFile == null) return fail;
+            }
+            List<string> moveFiles = new List<string>();
+            foreach (MoveCheck m in job.Moves)
+            {
+                if (m.Problem != null) continue;
+                string f = Output(ctx, stem + "-move" + (job.Moves.Count > 1 ? (moveFiles.Count + 1).ToString(CultureInfo.InvariantCulture) : "") + ".png", null, out fail);
+                if (f == null) return fail;
+                moveFiles.Add(f);
+            }
             List<string> sectionFiles = new List<string>();
             if (!twoD)
                 foreach (KeyValuePair<char, double> pl in planes)
@@ -525,6 +650,7 @@ namespace MinGent
                     sectionFiles.Add(f);
                 }
             string shapeInfo = null;
+            if (view != "none" || lookFile != null) now("Drawing pictures of " + it);
             try
             {
                 Geo.Run(delegate()
@@ -532,27 +658,35 @@ namespace MinGent
                     if (outFull != null)
                     {
                         if (twoD) job.Shape.Save(outFull);
-                        else job.Mesh.Save(outFull);
+                        else if (partFiles.Count > 0) for (int i = 0; i < partFiles.Count; i++) job.Plate.Sheets[i].Mesh.SaveStl(partFiles[i]);
+                        else if (job.Plate != null && wholeFile != null) Mesh.Save3mf(outFull, job.Plate.Meshes, job.Plate.Names, job.Plate.Tints);
+                        else (job.Check.Side == 0 ? job.Mesh : Plate.Laid(job.Mesh, job.Check.Side)).Save(outFull);
+                        if (wholeFile != null) Mesh.Save3mf(wholeFile, job.Plate.Modelled, job.Plate.Names, job.Plate.Tints);
                     }
+                    if (plateFile != null) using (System.Drawing.Bitmap b = Render3D.Plate(job.Plate.All)) b.Save(plateFile, System.Drawing.Imaging.ImageFormat.Png);
                     if (scadFull != null) File.WriteAllText(scadFull, code.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
                     if (viewsFile != null)
                     {
                         System.Drawing.Bitmap b;
                         if (twoD) b = Render3D.Shape(job.Shape, out shapeInfo);
-                        else if (view == "all") b = Render3D.Views(job.Mesh, job.Reference, job.Check.Thin, 1600, 1200, xray);
-                        else b = Render3D.View(job.Mesh, view, job.Reference, job.Check.Thin, 1200, 900, xray);
+                        else if (view == "all") b = Render3D.Views(job.Check.Shown, job.Reference, job.Check.ShownThin, 1600, 1200, xray);
+                        else b = Render3D.View(job.Check.Shown, view, job.Reference, job.Check.ShownThin, 1200, 900, xray);
                         using (b) b.Save(viewsFile, System.Drawing.Imaging.ImageFormat.Png);
                     }
                     if (lookFile != null)
-                        using (System.Drawing.Bitmap b = Render3D.Look(job.Mesh, Vec(a, "look_from", out lookFrom) ? lookFrom : new Vec3(1, -1.25, 0.95), hasClose ? (Vec3?)closeAt : null, D(a, "close_up_size", 20), xray, job.Reference, job.Check.Thin))
+                        using (System.Drawing.Bitmap b = Render3D.Look(job.Check.Shown, Vec(a, "look_from", out lookFrom) ? lookFrom : new Vec3(1, -1.25, 0.95), hasClose ? (Vec3?)closeAt : null, D(a, "close_up_size", 20), xray, job.Reference, job.Check.ShownThin))
                         {
                             if (compareFull == null) b.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
                             else using (System.Drawing.Bitmap c = Render3D.SideBySide(compareFull, b)) c.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
                         }
+                    if (loadFile != null) using (System.Drawing.Bitmap b = Render3D.Strength(job.Strength)) b.Save(loadFile, System.Drawing.Imaging.ImageFormat.Png);
+                    int shown = 0;
+                    foreach (MoveCheck m in job.Moves)
+                        if (m.Problem == null) using (System.Drawing.Bitmap b = Render3D.Moves(m, hasLook && compareFull == null ? (Vec3?)lookFrom : null)) b.Save(moveFiles[shown++], System.Drawing.Imaging.ImageFormat.Png);
                     for (int i = 0; i < sectionFiles.Count; i++)
                     {
                         string info;
-                        using (System.Drawing.Bitmap b = Render3D.Section(job.Mesh, planes[i].Key, planes[i].Value, job.Reference, out info))
+                        using (System.Drawing.Bitmap b = Render3D.Section(job.Mesh, planes[i].Key, planes[i].Value, job.Reference, out info, 1200, 900, job.Bodies))
                             b.Save(sectionFiles[i], System.Drawing.Imaging.ImageFormat.Png);
                         sectionInfo.Add(info);
                     }
@@ -562,6 +696,9 @@ namespace MinGent
             catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
             catch (Exception e) { return ToolOutcome.Fail("could not save: " + Problem(e)); }
             if (viewsFile != null) pictures.Add(viewsFile);
+            if (plateFile != null) pictures.Add(plateFile);
+            if (loadFile != null) pictures.Add(loadFile);
+            pictures.AddRange(moveFiles);
             if (lookFile != null) pictures.Add(lookFile);
             pictures.AddRange(sectionFiles);
             StringBuilder sb = new StringBuilder();
@@ -569,11 +706,33 @@ namespace MinGent
             o.Paths = new List<string>();
             if (outFull != null)
             {
-                sb.Append("Saved ").Append(Rel(ctx, outFull));
+                List<string> made = partFiles.Count > 0 ? partFiles : new List<string> { outFull };
+                sb.Append("Saved ").Append(string.Join(", ", made.ConvertAll(delegate(string f) { return Rel(ctx, f); }).ToArray()));
+                if (partFiles.Count > 0) sb.Append(" (every part lies the way it prints").Append(job.Plate.Told).Append(')');
+                else if (wholeFile != null) sb.Append(" (every part its own object, laid out the way it prints)");
+                if (wholeFile != null) sb.Append(", ").Append(Rel(ctx, wholeFile)).Append(" (put together, in colour, to look at)");
                 if (scadFull != null) sb.Append(" and the code as ").Append(Rel(ctx, scadFull));
                 sb.Append(".\n");
-                o.Paths.Add(outFull);
+                o.Paths.AddRange(made);
+                if (wholeFile != null) o.Paths.Add(wholeFile);
                 if (scadFull != null) o.Paths.Add(scadFull);
+            }
+            if (!twoD)
+            {
+                List<string> first = new List<string>(job.Check.Faults);
+                if (job.Plate != null) first.AddRange(job.Plate.Faults);
+                foreach (MoveCheck m in job.Moves) if (m.Fault != null) first.Add(m.Fault);
+                if (job.Strength != null && job.Strength.Fault != null) first.Add(job.Strength.Fault);
+                sb.Append(first.Count > 0 ? "Fix first: " + string.Join("; ", first.ToArray()) + ".\n" : "The checks found nothing that has to be fixed.\n");
+                if (job.Check.Support || job.Plate != null && job.Plate.Support) sb.Append("Whatever stays like that prints only with support. Then say so in your answer, and don't tell the user to turn a part over: every file already lies on the side that works best.\n");
+            }
+            bool draft = fromCode && outFull != null && !Shown(ctx, "Saved " + Path.GetFileNameWithoutExtension(outFull));
+            string second = twoD || !fromCode || outFull == null || !SecondLook.Wanted(ctx, outFull) ? "" : Judged(ctx, job, outFull, code ?? "", viewsFile, plateFile);
+            if (draft && job.Plate != null && moves.Count == 0 && !B(a, "print_in_place", false))
+            {
+                Vec3 whole = job.Mesh.Bounds.Size;
+                if (Math.Max(whole.X, Math.Max(whole.Y, whole.Z)) < 300)
+                    sb.Append("It has ").Append(job.Plate.Names.Count).Append(" parts to put together. If nothing has to open, turn or come off, and nothing needs another material, make it one piece.\n");
             }
             if (job.Result != null)
             {
@@ -583,15 +742,21 @@ namespace MinGent
             if (twoD) sb.Append(shapeInfo ?? "2D shape").Append('\n');
             else sb.Append(job.Check.Report).Append('\n');
             if (!twoD && job.PartInfo != null) sb.Append(job.PartInfo).Append('\n');
+            foreach (MoveCheck m in job.Moves) sb.Append(m.Report()).Append('\n');
+            if (moves.Count > 0 && job.Moves.Count == 0) sb.Append("move: parts can only move in a model made from code with part(\"name\") { ... }\n");
+            if (job.Strength != null) sb.Append(job.Strength.Report()).Append('\n');
+            else if (load != null) sb.Append("strength: a 2D shape has no strength to check; extrude it first\n");
             foreach (string si in sectionInfo) sb.Append(si).Append('\n');
             if (pictures.Count > 0)
             {
                 sb.Append("Pictures: ");
                 for (int i = 0; i < pictures.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Rel(ctx, pictures[i]));
-                sb.Append(ctx.Cfg.Vision ? " (shown below). Look at them as a product designer before you answer: does it do its job and fit (sizes, gaps, the reference), does it look finished and well proportioned or blocky and unfinished, and will it print well on the side shown. Fix what you find and run again; zoom in on any spot you are unsure about.\n" : ".\n");
+                sb.Append(!ctx.Cfg.Vision ? ".\n" : " (shown below). " + (draft && second.Length == 0 ? "This is the first draft, so look at it like a picky buyer: what are the three weakest points of its shape (blocky, stubby, kinked or stacked forms, straight cuts where a curve would flow, clumsy proportions, raw edges, something that looks stuck on)? Fix those and run again before you answer, unless it is a plain technical piece nobody looks at." : "Look at them as a product designer before you answer: does it do its job and fit (sizes, gaps, the reference), does it look finished and well proportioned, and will it print well on the side shown. Fix what you find and run again; zoom in on any spot you are unsure about.") + " Put the work where the person would notice it: shape, fit, strength, how it prints. A small note above that nobody would see or feel in the finished part can stay.\n");
                 o.Paths.AddRange(pictures);
-                o.Images = Show(ctx, pictures, 4);
+                o.Images = Show(ctx, pictures, 6);
             }
+            sb.Append(second);
+            if (fromCode && ctx.Cfg.ContextTokens >= 16000 && !ModelGuide.Known(ctx)) sb.Append("\nYou haven't read the design guide in this chat, so here it is. Check this version against it and improve it before you answer.\n\n").Append(ModelGuide.Text).Append(ModelExamples.Near(Path.GetFileNameWithoutExtension(output ?? "") + " " + Remarks(code), null));
             o.Text = sb.ToString();
             if (twoD) o.Summary = "2D shape";
             else
@@ -600,8 +765,66 @@ namespace MinGent
                 o.Summary = ModelCheck.Mm(sz.X) + " x " + ModelCheck.Mm(sz.Y) + " x " + ModelCheck.Mm(sz.Z) + " mm";
                 if (job.Check.OverlapVolume > 0.5) o.Summary += ", overlaps the reference";
                 else if (!double.IsNaN(job.Check.Clearance)) o.Summary += job.Check.Clearance <= 0.001 ? ", touches the reference" : ", " + ModelCheck.Mm(job.Check.Clearance) + " mm clearance";
+                if (job.Strength != null && job.Strength.Problem == null) o.Summary += job.Strength.Safety < 1 ? ", breaks under the load" : ", holds " + job.Strength.Safety.ToString(job.Strength.Safety < 10 ? "0.0" : "0", CultureInfo.InvariantCulture) + " times the load";
             }
             return o;
+        }
+
+        static string Judged(ToolContext ctx, Job job, string file, string code, string views, string plate)
+        {
+            List<ImageData> pictures = Sides(job, views, plate);
+            ImageData face = pictures[views != null && pictures.Count > 1 ? 1 : 0];
+            StringBuilder words = new StringBuilder();
+            foreach (string line in code.Replace("\r", "").Split('\n'))
+            {
+                string l = line.Trim();
+                if (l.StartsWith("//", StringComparison.Ordinal) && words.Length < 600) words.Append(l.TrimStart('/', ' ', '-', '=')).Append(' ');
+                else if (l.Length > 0) break;
+            }
+            string about = "The maker calls it " + Path.GetFileNameWithoutExtension(file) + (words.ToString().Trim().Length > 12 ? " and describes it like this: " + words.ToString().Trim() : "") + "\nThe pictures: " + (views != null ? "four views with sizes in mm, where grey see-through shapes only show the fit and aren't part of it; then the " : "the ") + "part alone from the front and from behind" + (plate != null ? "; last, the separate parts the way they lie on the printer." : ".");
+            return SecondLook.See(ctx, file, Called(file), SecondLook.Part, SecondLook.PartAsk, about, pictures, face);
+        }
+
+        static List<ImageData> Sides(Job job, string views, string plate)
+        {
+            List<ImageData> l = new List<ImageData>();
+            string err;
+            ImageData d = views != null ? ToolKit.LoadImage(views, out err) : null;
+            if (d != null) l.Add(d);
+            foreach (Vec3 from in new[] { new Vec3(1, -1.35, 0.6), new Vec3(-1.1, 1.2, 0.35) })
+                using (System.Drawing.Bitmap b = Geo.Run(delegate() { return Render3D.Look(job.Check.Shown, from, null, 0, false, null, job.Check.ShownThin, 1100, 850); }, null)) l.Add(ImageTools.Encode(b, 1100));
+            d = plate != null ? ToolKit.LoadImage(plate, out err) : null;
+            if (d != null) l.Add(d);
+            return l;
+        }
+
+        static string Safe(string name)
+        {
+            StringBuilder s = new StringBuilder();
+            foreach (char c in name) s.Append(char.IsLetterOrDigit(c) || c == '_' || c == '-' ? c : ' ');
+            string r = string.Join("_", s.ToString().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
+            return r.Length == 0 ? "part" : r.Length > 40 ? r.Substring(0, 40) : r;
+        }
+
+        static bool Shown(ToolContext ctx, string text)
+        {
+            if (ctx == null || ctx.Session == null) return false;
+            foreach (Msg m in ctx.Session.History.ToArray())
+                if (m.Role == "tool" && m.ToolName == "model_3d" && !m.Cut && m.Text.Contains(text)) return true;
+            return false;
+        }
+
+        static string Remarks(string code)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (string line in code.Split('\n'))
+            {
+                int at = line.IndexOf("//", StringComparison.Ordinal);
+                if (at >= 0) sb.Append(line.Substring(at)).Append(' ');
+                at = line.IndexOf("part(\"", StringComparison.Ordinal);
+                if (at >= 0) sb.Append(line.Substring(at, Math.Min(40, line.Length - at))).Append(' ');
+            }
+            return sb.ToString();
         }
 
         static string ScadError(string code, ScadException e)
@@ -714,7 +937,7 @@ namespace MinGent
                 {
                     try
                     {
-                        using (System.Drawing.Bitmap flat = new System.Drawing.Bitmap(pic.Bitmap)) { o.Images = new List<ImageData> { ImageTools.Encode(flat, 1568) }; }
+                        using (System.Drawing.Bitmap flat = pic.OnChecks()) { o.Images = new List<ImageData> { ImageTools.Encode(flat, 1568) }; }
                     }
                     catch (Exception) { }
                 }
@@ -806,7 +1029,14 @@ namespace MinGent
             }
         }
 
-        public override string Label(Dictionary<string, object> a) { return string.IsNullOrEmpty(S(a, "sql")) ? "Look at data" : "Query data"; }
+        public override string Label(Dictionary<string, object> a) { string t;
+            object c;
+            List<string> files = Strings(a, "files");
+            string from = files.Count == 0 ? "the data" : ReadFileTool.Short(files[0]) + (files.Count == 1 ? "" : files.Count == 2 ? " and " + ReadFileTool.Short(files[1]) : " and " + (files.Count - 1) + " more files");
+            Dictionary<string, object> chart = a.TryGetValue("chart", out c) ? c as Dictionary<string, object> : null;
+            if (chart != null && !string.IsNullOrEmpty(t = Json.Str(chart, "title"))) return "Draw the chart \u201C" + (t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t) + "\u201D";
+            return (chart != null ? "Draw a chart from " : string.IsNullOrEmpty(S(a, "sql")) ? "Look at " : "Analyze ") + from;
+        }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {

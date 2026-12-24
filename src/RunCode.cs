@@ -200,6 +200,8 @@ static class MinGentRun
             catch (Exception) { }
         }
 
+        static readonly Regex Beyond = new Regex(@"\b(WebClient|HttpClient|HttpWebRequest|WebRequest|Socket|TcpClient|UdpClient|FtpWebRequest|SmtpClient|System\s*\.\s*Net|Mail|Dns|WebBrowser|Clipboard|Registry\w*|Win32|Environment|SpecialFolder|DriveInfo|DllImport|extern|unsafe|dynamic|Reflection|Assembly|Activator|GetType|InvokeMember|CodeDom|Expression|Emit|Marshal|Process\w*|AppDomain|ManagementObject\w*|GetFullPath|GetTempPath|GetTempFileName|CreateShortcut|ProtectedData|Uri)\b|[A-Za-z]:\\|\\\\|\.\.[\\/]|\\u[0-9a-fA-F]{4}|file:|https?:", RegexOptions.CultureInvariant);
+
         public static CodeRun Risk(string code, string source)
         {
             CodeRun r = new CodeRun();
@@ -216,6 +218,7 @@ static class MinGentRun
             else if (Regex.IsMatch(c, @"\bRegistry(Key)?\s*\.\s*\w*\s*\.?\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\b|\.\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\s*\(") && c.Contains("Registry")) { r.Danger = "changes Windows settings in the registry"; r.Category = PermissionCategory.System; }
             else if (Regex.IsMatch(c, @"EnvironmentVariableTarget\s*\.\s*(Machine|User)")) { r.Danger = "changes environment variables for the whole user or PC"; r.Category = PermissionCategory.System; }
             else if (Regex.IsMatch(c, @"\b(File|Directory|FileSystem)\s*\.\s*(Delete|DeleteDirectory|DeleteFile)\s*\(|\.\s*Delete\s*\(\s*(true)?\s*\)")) { r.Danger = "deletes files or folders"; r.Category = PermissionCategory.Delete; }
+            r.Plain = r.Danger == null && !Beyond.IsMatch(Regex.Replace(code, @"//[^\n]*|/\*.*?\*/", "", RegexOptions.Singleline));
             return r;
         }
 
@@ -296,7 +299,6 @@ static class MinGentRun
             string bad = CommandSafety.Invisible(code);
             if (bad != null) return ToolOutcome.Fail("refused: " + bad + ". Use plain characters only.");
             if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
-            ctx.Ui.Phase("Compiling the program");
             string exe, errors;
             bool script;
             string fail;
@@ -319,7 +321,6 @@ static class MinGentRun
             RunCommandTool runner = new RunCommandTool();
             runner.Sandboxed = Sandboxed;
             DateTime start = DateTime.UtcNow.AddSeconds(-1);
-            ctx.Ui.Phase("Running the program");
             ToolOutcome o = runner.Run(ctx, args, run);
             if (o.Denied || (o.Error && o.Text.StartsWith("Error: Not run"))) return o;
             List<string> shown = new List<string>();

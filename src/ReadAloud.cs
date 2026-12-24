@@ -1492,11 +1492,22 @@ namespace MinGent
         static readonly int FlagsAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwFlags");
         const int Step = 40;
 
-        readonly Queue<IntPtr[]> playing = new Queue<IntPtr[]>();
+        const double Low = 0.22, Turn = 0.09;
+
+        sealed class Block
+        {
+            public IntPtr Header, Data;
+            public short[] Pcm;
+            public long From;
+        }
+
+        readonly Queue<Block> playing = new Queue<Block>();
         readonly List<float> loud = new List<float>();
         readonly object gate = new object();
         IntPtr h;
         int rate, channels;
+        long written, turnAt;
+        double turnFrom = 1, turnTo = 1;
 
         public string Write(short[] pcm, int hz, int ch, Func<bool> live)
         {
@@ -1514,19 +1525,21 @@ namespace MinGent
                 IntPtr made;
                 int mm = waveOutOpen(out made, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
                 if (mm != 0) return "Windows could not open the speakers (error " + mm + ").";
-                lock (gate) { h = made; rate = hz; channels = ch; loud.Clear(); }
+                lock (gate) { h = made; rate = hz; channels = ch; loud.Clear(); written = 0; turnAt = 0; turnFrom = turnTo; }
             }
             Wait(1, live);
             if (!live()) return null;
-            IntPtr data = Marshal.AllocHGlobal(pcm.Length * 2), hdr = Marshal.AllocHGlobal(HdrSize);
-            Marshal.Copy(pcm, 0, data, pcm.Length);
+            Block b = new Block { Data = Marshal.AllocHGlobal(pcm.Length * 2), Header = Marshal.AllocHGlobal(HdrSize), Pcm = pcm };
             WAVEHDR w = new WAVEHDR();
-            w.lpData = data;
+            w.lpData = b.Data;
             w.dwBufferLength = pcm.Length * 2;
-            Marshal.StructureToPtr(w, hdr, false);
-            waveOutPrepareHeader(h, hdr, HdrSize);
+            Marshal.StructureToPtr(w, b.Header, false);
+            waveOutPrepareHeader(h, b.Header, HdrSize);
             lock (gate)
             {
+                b.From = written;
+                written += pcm.Length / channels;
+                Fill(b, 0);
                 int n = Math.Max(1, rate * Step / 1000 * channels);
                 for (int i = 0; i < pcm.Length; i += n)
                 {
@@ -1535,9 +1548,47 @@ namespace MinGent
                     loud.Add(top / 32768f);
                 }
             }
-            waveOutWrite(h, hdr, HdrSize);
-            playing.Enqueue(new[] { hdr, data });
+            lock (gate) playing.Enqueue(b);
+            waveOutWrite(h, b.Header, HdrSize);
             return null;
+        }
+
+        double Volume(long frame)
+        {
+            double t = (frame - turnAt) / (Turn * rate);
+            return t <= 0 ? turnFrom : t >= 1 ? turnTo : turnFrom + (turnTo - turnFrom) * t;
+        }
+
+        void Fill(Block b, long from)
+        {
+            int first = (int)Math.Max(0, Math.Min(b.Pcm.Length / channels, from - b.From)), n = b.Pcm.Length - first * channels;
+            if (n <= 0) return;
+            short[] s = new short[n];
+            bool flat = turnFrom == 1 && turnTo == 1;
+            for (int i = 0; i < n; i++) s[i] = flat ? b.Pcm[first * channels + i] : (short)(b.Pcm[first * channels + i] * Volume(b.From + first + i / channels));
+            Marshal.Copy(s, 0, new IntPtr(b.Data.ToInt64() + first * channels * 2L), n);
+        }
+
+        public void Soften(bool on)
+        {
+            lock (gate)
+            {
+                double to = on ? Low : 1;
+                if (turnTo == to) return;
+                if (h == IntPtr.Zero) { turnFrom = turnTo = to; return; }
+                long at = Position() + rate / 50;
+                turnFrom = Volume(at);
+                turnTo = to;
+                turnAt = at;
+                foreach (Block b in playing) Fill(b, at);
+            }
+        }
+
+        long Position()
+        {
+            MMTIME t = new MMTIME { Type = 2 };
+            if (waveOutGetPosition(h, ref t, Marshal.SizeOf(typeof(MMTIME))) != 0) return 0;
+            return t.Type == 4 ? (uint)t.Value / Math.Max(1, channels * 2) : (uint)t.Value;
         }
 
         public double Level
@@ -1547,11 +1598,9 @@ namespace MinGent
                 lock (gate)
                 {
                     if (h == IntPtr.Zero || rate == 0) return 0;
-                    MMTIME t = new MMTIME { Type = 2 };
-                    if (waveOutGetPosition(h, ref t, Marshal.SizeOf(typeof(MMTIME))) != 0) return 0;
-                    long at = t.Type == 4 ? (uint)t.Value / Math.Max(1, channels * 2) : (uint)t.Value;
+                    long at = Position();
                     int i = (int)(at * 1000 / rate / Step);
-                    return i >= 0 && i < loud.Count ? Math.Min(1, loud[i] * 1.6) : 0;
+                    return i >= 0 && i < loud.Count ? Math.Min(1, loud[i] * 1.6 * Volume(at)) : 0;
                 }
             }
         }
@@ -1560,17 +1609,17 @@ namespace MinGent
         {
             while (true)
             {
-                while (playing.Count > 0 && (Marshal.ReadInt32(playing.Peek()[0], FlagsAt) & 1) != 0) Free(playing.Dequeue());
+                lock (gate) while (playing.Count > 0 && (Marshal.ReadInt32(playing.Peek().Header, FlagsAt) & 1) != 0) Free(playing.Dequeue());
                 if (playing.Count <= most || !live()) return;
                 Thread.Sleep(15);
             }
         }
 
-        void Free(IntPtr[] b)
+        void Free(Block b)
         {
-            waveOutUnprepareHeader(h, b[0], HdrSize);
-            Marshal.FreeHGlobal(b[0]);
-            Marshal.FreeHGlobal(b[1]);
+            waveOutUnprepareHeader(h, b.Header, HdrSize);
+            Marshal.FreeHGlobal(b.Header);
+            Marshal.FreeHGlobal(b.Data);
         }
 
         public void Drain(Func<bool> live)
@@ -1582,8 +1631,13 @@ namespace MinGent
         {
             if (h == IntPtr.Zero) return;
             waveOutReset(h);
-            while (playing.Count > 0) Free(playing.Dequeue());
-            lock (gate) { waveOutClose(h); h = IntPtr.Zero; loud.Clear(); }
+            lock (gate)
+            {
+                while (playing.Count > 0) Free(playing.Dequeue());
+                waveOutClose(h);
+                h = IntPtr.Zero;
+                loud.Clear();
+            }
         }
 
         public void Dispose() { Close(); }
@@ -1658,7 +1712,7 @@ namespace MinGent
             return false;
         }
 
-        public static string Speak(List<string> parts, string voice, string lang, Func<bool> live)
+        public static string Speak(List<string> parts, string voice, string lang, Func<bool> live, Func<bool> soft)
         {
             object v = null;
             try
@@ -1675,12 +1729,16 @@ namespace MinGent
                 }
                 object pick = own != null && (native == null || Matches(own, lang)) ? own : native != null && !Matches(Get(v, "Voice"), lang) ? native : own;
                 if (pick != null) Set(v, "Voice", pick);
+                bool low = false;
                 foreach (string p in parts)
                 {
                     if (!live()) break;
                     Call(v, "Speak", p, 1);
                     while (!(bool)Call(v, "WaitUntilDone", 60))
+                    {
                         if (!live()) { Call(v, "Speak", "", 3); return null; }
+                        if (soft() != low) { low = !low; Set(v, "Volume", low ? 30 : 100); }
+                    }
                 }
                 return null;
             }
@@ -1704,13 +1762,16 @@ namespace MinGent
             public bool Cloud, Last;
             public int State;
             public Clip Clip;
+            public object About;
+
+            public Part Again() { return new Part { Text = Text, Model = Model, Voice = Voice, Key = Key, Lang = Lang, Cloud = Cloud, Last = Last, About = About, State = State == 2 ? 2 : 0, Clip = Clip }; }
         }
 
         const int Ahead = 3;
         static readonly object gate = new object();
         static readonly List<Part> parts = new List<Part>();
         static int generation;
-        static bool speaking, told;
+        static bool speaking, told, soft;
         static object owner;
         static PcmStream stream;
         static string model = VoiceModels.Default, voice = "", key = "";
@@ -1766,6 +1827,40 @@ namespace MinGent
             Stop();
         }
 
+        public static void Drop(object about)
+        {
+            bool over = false;
+            int gen = 0;
+            CancelToken old = null;
+            lock (gate)
+            {
+                if (!speaking || about == null || !parts.Exists(delegate(Part p) { return p.About == about; })) return;
+                bool now = parts[0].About == about;
+                parts.RemoveAll(delegate(Part p) { return p.About == about; });
+                if (now)
+                {
+                    old = making;
+                    making = new CancelToken();
+                    gen = ++generation;
+                    for (int i = 0; i < parts.Count; i++) parts[i] = parts[i].Again();
+                    if (over = parts.Count == 0) { speaking = false; owner = null; }
+                    Monitor.PulseAll(gate);
+                }
+            }
+            if (old == null) return;
+            old.Cancel();
+            if (over) Raise(); else Play(gen);
+        }
+
+        public static void Soften(bool on)
+        {
+            PcmStream s;
+            lock (gate) { if (soft == on || !speaking) return; soft = on; s = stream; }
+            if (s != null) s.Soften(on);
+        }
+
+        static bool Softened() { lock (gate) return soft; }
+
         static void Raise()
         {
             Action h = Changed;
@@ -1780,7 +1875,7 @@ namespace MinGent
 
         static bool Live(int gen) { lock (gate) return gen == generation; }
 
-        public static void Speak(string markdown, object who, bool after)
+        public static void Speak(string markdown, object who, bool after, object about = null)
         {
             bool own;
             lock (gate) own = LocalVoice.Is(model);
@@ -1806,9 +1901,10 @@ namespace MinGent
                     note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Name(model) + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
                 }
                 string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "";
-                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1 });
+                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1, About = about });
                 owner = who;
                 start = !speaking;
+                if (start) soft = false;
                 speaking = true;
                 gen = generation;
                 Monitor.PulseAll(gate);
@@ -1816,6 +1912,11 @@ namespace MinGent
             if (note != null) Fail(note);
             if (!start) return;
             Raise();
+            Play(gen);
+        }
+
+        static void Play(int gen)
+        {
             Thread t = new Thread(delegate() { Run(gen); });
             t.IsBackground = true;
             t.Name = "Read aloud";
@@ -1854,7 +1955,7 @@ namespace MinGent
                     if (!p.Cloud)
                     {
                         if (s != null) { s.Drain(live); lock (gate) stream = null; s.Dispose(); s = null; }
-                        err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live);
+                        err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live, Softened);
                         Next(gen, p);
                         continue;
                     }
@@ -1869,7 +1970,7 @@ namespace MinGent
                         if (gen != generation) break;
                     }
                     if (p.Clip.Error != null) { err = p.Clip.Error; break; }
-                    if (s == null) { s = new PcmStream(); lock (gate) stream = s; }
+                    if (s == null) { s = new PcmStream(); lock (gate) { stream = s; s.Soften(soft); } }
                     err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live);
                     Next(gen, p);
                 }

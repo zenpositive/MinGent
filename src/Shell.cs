@@ -427,6 +427,13 @@ namespace MinGent
             return l;
         }
 
+        public static bool Serves(int port)
+        {
+            Regex named = new Regex(@"(?<![\d.])" + port.ToString(CultureInfo.InvariantCulture) + @"(?![\d.]\d|\d)", RegexOptions.CultureInvariant);
+            foreach (ShellJob j in Background()) if (named.IsMatch(j.Command) || named.IsMatch(StripAnsi(j.Text(Math.Max(0, j.Length - 200000))))) return true;
+            return false;
+        }
+
         public static void KillAll()
         {
             ShellJob[] all;
@@ -515,6 +522,7 @@ namespace MinGent
                 { @"\bgit\s+(checkout\b(?![^\n;|&]*\s-[bB]\b|[^\n;|&]*\s--orphan\b)[^\n;|&]*(\s--(\s|$)|\s-f\b|\s--force\b|\s\.(\s|$)|\s[""']?(\.[\\/]|[^\s""'-][^\s""']*\.[a-z][a-z0-9]{0,7}[""']?(\s|$)|[^\s""']*[*?]))|restore\b(?=[^\n;|&]*(\s--worktree\b|\s(?-i:-[a-zA-Z]*W)))|restore\b(?![^\n;|&]*(\s--staged\b|\s(?-i:-[a-zA-Z]*S)))|stash\s+(drop|clear)\b)", "throws away changes in the work folder that git hasn't saved", PermissionCategory.Delete },
                 { @"\b(npm|pnpm|yarn)\s+publish\b|\bdotnet\s+nuget\s+push\b|\btwine\s+upload\b|\bdocker\s+push\b|\bcargo\s+publish\b|\bgh\s+(release|repo\s+delete)", "publishes or deletes something online", PermissionCategory.Publish },
                 { @"\b(cmdkey|vaultcmd)\b|\bmimikatz\b|\\config\\(sam|security|system)\b|login data|\bpasswords?\.(txt|csv)\b", "reads stored passwords or credentials", PermissionCategory.Credentials },
+                { @"\bget-clipboard\b|(^|[\s;|(&])gcb\b|\bclipboard\]?(::|\.)get(text|data|dataobject|image|filedroplist)\b|\bpyperclip\.paste\b|\bwin32clipboard\b", "reads your clipboard, which can hold passwords or private text", PermissionCategory.Credentials },
                 { @"[~\\/]\.(ssh|aws|azure|kube|gnupg)(\b|[\\/])|(^|[\s'""\\/=])\.(git-credentials|npmrc|pypirc|netrc)\b|[\\/]\.docker[\\/]config\.json|[\\/]\.cargo[\\/]credentials|\\github cli\\|\bid_(rsa|ed25519|ecdsa)\b", "touches credential, token or key files", PermissionCategory.Credentials },
                 { @"\$profile\b|\\documents\\(windows)?powershell\\.*profile\.ps1|\\start menu\\programs\\startup(\\|['""\s]|$)|\bshell:(common\s*)?startup\b|getfolderpath\s*\(\s*['""]?(\[environment\+specialfolder\]::)?(common)?startup\b|\\currentversion\\run", "sets something to run automatically at startup", PermissionCategory.System },
                 { @"\b(set-itemproperty|new-itemproperty)\b[^\n]*\\(policies|system)\\", "changes Windows policies", PermissionCategory.System },
@@ -590,7 +598,7 @@ namespace MinGent
             string launchCat;
             string install = InstallOrLaunch(flat, workspace, dir, out launchCat);
             if (install != null && launchCat != PermissionCategory.Launch) { category = launchCat; return install; }
-            string pwdFree = Pwd(flat);
+            string pwdFree = Pwd(Known(flat));
             string del = DeleteDanger(pwdFree, workspace, dir) ?? WriteDanger(pwdFree, workspace, dir);
             if (del != null) { category = PermissionCategory.Delete; return del; }
             if (install != null) { category = PermissionCategory.Launch; return install; }
@@ -621,6 +629,13 @@ namespace MinGent
         {
             return Rebinds.IsMatch(command ?? "");
         }
+
+        static readonly Regex Blind = new Regex(
+            @"\bsendkeys\]?\s*(::|\.)\s*send(wait)?\s*\(|\.\s*sendkeys\s*\(|\b(keybd_event|mouse_event|sendinput)\s*\(|\bpyautogui\s*\.\s*(type\w*|write|press|click|hotkey|move\w*|drag\w*|scroll|key\w+|\w+click)\s*\(|\bpynput\b|\bcursor\]?\s*(::|\.)\s*position\s*=(?!=)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public const string BlindWhy = "types keys or clicks into whatever window is in front, which may be the one you are working in";
+
+        public static bool BlindInput(string code) { return !string.IsNullOrEmpty(code) && Blind.IsMatch(code); }
 
         public static bool OpensWindow(string reason)
         {
@@ -1452,6 +1467,24 @@ namespace MinGent
         static string Writes(string full)
         {
             return "replaces " + Leaf(full) + " outside the work folder, and Undo can't bring it back";
+        }
+
+        static readonly Regex Constant = new Regex(@"(?<![\w:$`])\$(\w+)\s*=(?!=)\s*(?:""([^""$`\r\n]*)""|'([^'\r\n]*)')\s*(?=[;\r\n]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Dynamic = new Regex(@"\b(set-variable|sv|new-variable|nv|clear-variable|invoke-expression|iex|import-module|ipmo)\b|-(out|pipeline|error|warning|information)variable\b|-(ov|pv|ev|wv|iv)\b|\$\{|(^|[\s;|&(])\.\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Known(string c)
+        {
+            if (c.IndexOf('$') < 0 || Dynamic.IsMatch(c)) return c;
+            for (Match m = Constant.Match(c); m.Success; m = Constant.Match(c, m.Index + m.Length))
+            {
+                string name = m.Groups[1].Value, v = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+                if (v.IndexOf('\'') >= 0) continue;
+                string set = @"\$(\w+:)?" + name + @"\b\s*([-+*/%]|\?\?)?=(?!=)|\$(\w+:)?" + name + @"\s*(\+\+|--)|(\+\+|--)\s*\$" + name + @"\b|\bforeach\s*\(\s*\$" + name + @"\b|\bparam\s*\([^)]*\$" + name + @"\b|\$" + name + @"\s*,[^;\n]*=(?!=)|,\s*\$" + name + @"\s*(,[^;\n=]*)?=(?!=)|\[ref\]\s*\$" + name + @"\b";
+                if (Regex.Matches(c, set, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Count != 1) continue;
+                int from = m.Index + m.Length;
+                c = c.Substring(0, from) + Regex.Replace(c.Substring(from), @"(?<=^|[\s(,=|;])\$" + name + @"(?=[\s),;|]|$)", delegate(Match x) { return "'" + v + "'"; }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            }
+            return c;
         }
 
         static string WriteDanger(string c, string workspace, string cwd)

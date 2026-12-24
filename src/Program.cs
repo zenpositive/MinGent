@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.23.0.0")]
-[assembly: AssemblyFileVersion("1.23.0.0")]
-[assembly: AssemblyInformationalVersion("1.23.0")]
+[assembly: AssemblyVersion("1.24.0.0")]
+[assembly: AssemblyFileVersion("1.24.0.0")]
+[assembly: AssemblyInformationalVersion("1.24.0")]
 
 namespace MinGent
 {
@@ -454,6 +454,59 @@ namespace MinGent
                 return DwmSetWindowAttribute(f.Handle, 13, ref v, 4) == 0;
             }
             catch { return false; }
+        }
+
+        public static void HoldPainting(Control c, bool hold)
+        {
+            try { if (c.IsHandleCreated) SendMessage(c.Handle, 0x000B, (IntPtr)(hold ? 0 : 1), IntPtr.Zero); }
+            catch { }
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetDCEx(IntPtr hwnd, IntPtr clip, int flags);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern int SaveDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool RestoreDC(IntPtr dc, int saved);
+        [DllImport("gdi32.dll")] static extern bool OffsetViewportOrgEx(IntPtr dc, int x, int y, IntPtr was);
+        [DllImport("gdi32.dll")] static extern int IntersectClipRect(IntPtr dc, int left, int top, int right, int bottom);
+        [DllImport("gdi32.dll")] static extern int ExcludeClipRect(IntPtr dc, int left, int top, int right, int bottom);
+
+        public static void ShowAtOnce(Control c, Control live)
+        {
+            try
+            {
+                Rectangle all = new Rectangle(Point.Empty, c.ClientSize);
+                IntPtr dc = c.IsHandleCreated && c.Visible && all.Width > 0 && all.Height > 0 ? GetDCEx(c.Handle, IntPtr.Zero, 0x2) : IntPtr.Zero;
+                if (dc != IntPtr.Zero)
+                    try
+                    {
+                        if (live != null) ExcludeClipRect(dc, live.Left, live.Top, live.Right, live.Bottom);
+                        using (BufferedGraphics b = BufferedGraphicsManager.Current.Allocate(dc, all))
+                        {
+                            IntPtr mem = b.Graphics.GetHdc();
+                            try { Print(c, live, mem); }
+                            finally { b.Graphics.ReleaseHdc(mem); }
+                            b.Render(dc);
+                        }
+                    }
+                    finally { ReleaseDC(c.Handle, dc); }
+            }
+            catch (Exception) { }
+            PaintNow(c);
+        }
+
+        static void Print(Control c, Control live, IntPtr mem)
+        {
+            SendMessage(c.Handle, 0x0317, mem, (IntPtr)(live == null ? 0x1E : 0x0E));
+            for (int i = live == null ? -1 : c.Controls.Count - 1; i >= 0; i--)
+            {
+                Control k = c.Controls[i];
+                if (k == live || !k.Visible || !k.IsHandleCreated) continue;
+                int was = SaveDC(mem);
+                OffsetViewportOrgEx(mem, k.Left, k.Top, IntPtr.Zero);
+                IntersectClipRect(mem, 0, 0, k.Width, k.Height);
+                SendMessage(k.Handle, 0x0317, mem, (IntPtr)0x1E);
+                RestoreDC(mem, was);
+            }
         }
 
         public static void PaintNow(Control c)

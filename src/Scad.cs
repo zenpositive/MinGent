@@ -13,6 +13,7 @@ namespace MinGent.Workspace
         public List<string> Echo = new List<string>();
         public List<string> Warnings = new List<string>();
         public List<string> Parts = new List<string>();
+        public readonly List<string> Ghosts = new List<string>();
     }
 
     public sealed class ScadException : Exception
@@ -696,7 +697,7 @@ namespace MinGent.Workspace
         public Shape2D P;
     }
 
-    sealed class ScadInterp
+    sealed partial class ScadInterp
     {
         readonly string folder;
         readonly ScadResult result = new ScadResult();
@@ -705,6 +706,7 @@ namespace MinGent.Workspace
         bool rootFound;
         List<Geom> rootGeom;
         readonly HashSet<string> warned = new HashSet<string>();
+        SCall finishing;
 
         readonly Func<string, string> resolve;
 
@@ -722,6 +724,12 @@ namespace MinGent.Workspace
         {
             string m = "line " + line + ": " + msg;
             if (warned.Add(m) && result.Warnings.Count < 50) result.Warnings.Add(m);
+        }
+
+        void Unwarn(string msg, int line)
+        {
+            string m = "line " + line + ": " + msg;
+            if (warned.Remove(m)) result.Warnings.Remove(m);
         }
 
         public ScadResult Run(string code)
@@ -762,7 +770,7 @@ namespace MinGent.Workspace
             if (++steps > 20000000) throw new ScadException("the code runs too long (an endless loop or recursion?)", line);
         }
 
-        List<Geom> Block(List<SStmt> stmts, ScadEnv env)
+        List<Geom> Block(List<SStmt> stmts, ScadEnv env, bool grouped = false)
         {
             Dictionary<string, SExpr> assigns = new Dictionary<string, SExpr>();
             Dictionary<string, int> lines = new Dictionary<string, int>();
@@ -801,9 +809,24 @@ namespace MinGent.Workspace
             foreach (SStmt s in stmts)
             {
                 if (s is SAssign || s is SModuleDef || s is SFuncDef || s is SInclude) continue;
-                r.AddRange(Instance(s, env));
+                List<Geom> made = Instance(s, env);
+                if (!grouped) { r.AddRange(made); continue; }
+                if (made.Count == 0 && Silent(s)) continue;
+                Solid solid;
+                Shape2D shape;
+                Combine(made, out solid, out shape);
+                r.Add(new Geom { S = solid, P = shape });
             }
             return r;
+        }
+
+        static bool Silent(SStmt s)
+        {
+            SCall call = s as SCall;
+            SIf sif = s as SIf;
+            SFor sfor = s as SFor;
+            char mod = call != null ? call.Modifier : sif != null ? sif.Modifier : sfor != null ? sfor.Modifier : '\0';
+            return mod == '*' || mod == '%' || (call != null && (call.Name == "echo" || call.Name == "assert"));
         }
 
         static List<SStmt> library;
@@ -891,6 +914,49 @@ module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false) 
 module pentagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=5, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
 module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=6, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
 module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ngon(n=8, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign);
+module ellipse(r, d) polygon(ellipse(r=is_undef(r) ? 1 : r, d=d));
+module star(n=5, r, ir, d, or, od, id, step=0) polygon(star(n=n, r=!is_undef(od) ? od/2 : !is_undef(or) ? or : !is_undef(d) ? d/2 : is_undef(r) ? 1 : r, ir=!is_undef(id) ? id/2 : !is_undef(ir) ? ir : (!is_undef(od) ? od/2 : !is_undef(or) ? or : !is_undef(d) ? d/2 : is_undef(r) ? 1 : r)/2, step=step));
+module trapezoid(h=1, w1=1, w2=1, shift=0, rounding=0) { p = trapezoid(h, w1, w2, shift); if (rounding > 0) polygon(round_corners(p, r=rounding)); else polygon(p); }
+module pie_slice(h=1, r, ang=90, d, center=false) { rr = !is_undef(r) ? r : !is_undef(d) ? d/2 : 1; translate([0,0,center ? -h/2 : 0]) linear_extrude(h) polygon(concat([[0,0]], arc(r=rr, angle=[0,ang]))); }
+module onion(r, d, ang=45, cap_h) { rr = !is_undef(r) ? r : !is_undef(d) ? d/2 : 1; rotate_extrude() intersection() { teardrop2d(r=rr, ang=ang, cap_h=cap_h); translate([0,-2*rr]) square([2*rr, 6*rr]); } }
+module limb(points, d, smooth=true) {
+  n = len(points);
+  ds = is_list(d) ? d : [for (i=[0:1:n-1]) d];
+  assert(n > 1 && len(ds) == n, ""limb needs at least two points and one size, or a size for each point"");
+  k = smooth && n > 2 ? 6 : 1;
+  p = k > 1 ? smooth_path(points, splinesteps=k) : points;
+  s = [for (i=[0:1:n-2], j=[0:1:k-1]) let(u=j/k, w=u*u*(3-2*u)) ds[i]*(1-w) + ds[i+1]*w];
+  q = concat(s, [ds[n-1]]);
+  for (i=[0:1:len(p)-2]) hull() { translate(p[i]) sphere(d=q[i]); translate(p[i+1]) sphere(d=q[i+1]); }
+}
+function trapezoid(h=1, w1=1, w2=1, shift=0) = [[w2/2+shift, h/2], [-w2/2+shift, h/2], [-w1/2, -h/2], [w1/2, -h/2]];
+function regular_ngon(n=6, r, d, or, od, ir, id, side, realign=false) = let(R = !is_undef(r) ? r : !is_undef(or) ? or : !is_undef(d) ? d/2 : !is_undef(od) ? od/2 : !is_undef(ir) ? ir/cos(180/n) : !is_undef(id) ? id/2/cos(180/n) : !is_undef(side) ? side/2/sin(180/n) : 1, off = realign ? 180/n : 0) [for (i=[0:1:n-1]) R*[cos(360*i/n+off), sin(360*i/n+off)]];
+function pentagon(r, d, or, od, ir, id, side, realign=false) = regular_ngon(5, r, d, or, od, ir, id, side, realign);
+function hexagon(r, d, or, od, ir, id, side, realign=false) = regular_ngon(6, r, d, or, od, ir, id, side, realign);
+function octagon(r, d, or, od, ir, id, side, realign=false) = regular_ngon(8, r, d, or, od, ir, id, side, realign);
+function pitch_radius(circ_pitch, teeth=11, helical=0, mod, pitch, diam_pitch) = (!is_undef(mod) ? mod : !is_undef(circ_pitch) ? circ_pitch/PI : !is_undef(pitch) ? pitch/PI : !is_undef(diam_pitch) ? 25.4/diam_pitch : 1) * teeth / 2 / cos(helical);
+function outer_radius(circ_pitch, teeth=11, helical=0, profile_shift=0, mod, pitch, diam_pitch) = pitch_radius(circ_pitch, teeth, helical, mod, pitch, diam_pitch) + (!is_undef(mod) ? mod : !is_undef(circ_pitch) ? circ_pitch/PI : !is_undef(pitch) ? pitch/PI : !is_undef(diam_pitch) ? 25.4/diam_pitch : 1) * (1 + profile_shift);
+function gear_dist(circ_pitch, teeth1=11, teeth2=11, helical=0, profile_shift1=0, profile_shift2=0, internal1=false, internal2=false, mod, pitch, diam_pitch) = let(m = !is_undef(mod) ? mod : !is_undef(circ_pitch) ? circ_pitch/PI : !is_undef(pitch) ? pitch/PI : !is_undef(diam_pitch) ? 25.4/diam_pitch : 1) (internal1 || internal2 ? abs(teeth1 - teeth2) : teeth1 + teeth2) * m / 2 / cos(helical) + (profile_shift1 + profile_shift2) * m;
+function lerp(a, b, u) = is_num(u) ? a + (b - a) * u : [for (v=u) a + (b - a) * v];
+function lerpn(a, b, n, endpoint=true) = [for (i=[0:1:n-1]) a + (b - a) * i / (endpoint ? max(1, n-1) : n)];
+function select(list, start, end) = let(l = len(list), s = ((start % l) + l) % l) is_undef(end) ? (is_list(start) ? [for (i=start) list[((i % l) + l) % l]] : list[s]) : let(e = ((end % l) + l) % l) s <= e ? [for (i=[s:1:e]) list[i]] : concat([for (i=[s:1:l-1]) list[i]], [for (i=[0:1:e]) list[i]]);
+function last(list) = list[len(list)-1];
+function sum(v, dflt=0) = len(v) == 0 ? dflt : [for (i=0, s=v[0]; i < len(v); i=i+1, s = i < len(v) ? s + v[i] : s) if (i == len(v)-1) s][0];
+function mean(v) = sum(v) / len(v);
+function unit(v) = norm(v) == 0 ? v : v / norm(v);
+function constrain(v, lo, hi) = min(hi, max(lo, v));
+function posmod(x, m) = (x % m + m) % m;
+function quantup(x, y) = ceil(x / y) * y;
+function quantdn(x, y) = floor(x / y) * y;
+function quant(x, y) = floor(x / y + 0.5) * y;
+function default(v, dflt) = is_undef(v) ? dflt : v;
+function is_def(v) = !is_undef(v);
+function idx(list, s=0, e=-1) = [s : 1 : len(list) + e];
+function count(n, s=0, step=1) = [for (i=[0:1:n-1]) s + i*step];
+function repeat(val, n) = [for (i=[0:1:n-1]) val];
+function polar_to_xy(r, theta) = is_undef(theta) ? [r[0]*cos(r[1]), r[0]*sin(r[1])] : [r*cos(theta), r*sin(theta)];
+function cylindrical_to_xyz(r, theta, z) = [r*cos(theta), r*sin(theta), z];
+function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*sin(theta), r*cos(phi)];
 ";
 
         void Include(SInclude inc, ScadEnv env)
@@ -900,7 +966,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
             if (lower.StartsWith("bosl2/") || lower.StartsWith("bosl/")) return;
             string full = Locate(path, inc.Line);
             if (!File.Exists(full))
-                throw new ScadException((inc.Use ? "use" : "include") + " <" + path + ">: the file isn't there. Only BOSL2's common shapes are built in (cuboid, cyl, prismoid, rect, round2d, offset_sweep and the move, copy and rotate helpers); write anything else in plain OpenSCAD", inc.Line);
+                throw new ScadException((inc.Use ? "use" : "include") + " <" + path + ">: the file isn't there. BOSL2's common shapes, threads, gears, sweeps and textures are built in and need no include; write anything else in plain OpenSCAD", inc.Line);
             List<SStmt> prog = new ScadParser(ScadLexer.Lex(File.ReadAllText(full))).Program();
             if (inc.Use)
             {
@@ -1021,6 +1087,24 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
             return r;
         }
 
+        Dictionary<string, object> Only(Dictionary<string, object> a, SCall c, string names, params string[] same)
+        {
+            for (int i = 0; i + 1 < same.Length; i += 2)
+            {
+                object v;
+                if (!a.TryGetValue(same[i], out v)) continue;
+                a.Remove(same[i]);
+                if (!a.ContainsKey(same[i + 1])) a[same[i + 1]] = v;
+            }
+            string[] known = names.Split(' ');
+            foreach (string k in a.Keys)
+                if (Array.IndexOf(known, k) < 0)
+                    Warn(c.Name + " takes " + names.Replace(" ", ", ") + ", so " + k + " was left out" + ((c.Name == "cube" || c.Name == "cylinder") && Array.IndexOf(Placing, k) >= 0 ? " (" + (c.Name == "cube" ? "cuboid" : "cyl") + " knows it)" : ""), c.Line);
+            return a;
+        }
+
+        static readonly string[] Placing = { "anchor", "spin", "orient", "rounding", "rounding1", "rounding2", "chamfer", "chamfer1", "chamfer2", "edges", "except" };
+
         static double Num(Dictionary<string, object> a, string k, double def)
         {
             object v;
@@ -1069,6 +1153,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
         static string Suggest(string n, ScadEnv env)
         {
             List<string> known = new List<string>(BuiltinModules);
+            known.AddRange(MoreModules);
             for (ScadEnv e = env; e != null; e = e.Parent)
                 if (e.Modules != null) known.AddRange(e.Modules.Keys);
             foreach (SStmt st in Library)
@@ -1131,12 +1216,12 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                     case "intersection":
                         {
                             Bind(c.Args, new string[0], env, local);
-                            List<Geom> ch = Children(c, env, local);
+                            List<Geom> ch = Block(c.Children, new ScadEnv(env, local), true);
                             return new List<Geom> { Boolean(ch, n == "difference", c.Line) };
                         }
                     case "cube":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "center" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "size", "center" }, env, local), c, "size center");
                             object size;
                             if (!a.TryGetValue("size", out size)) size = 1.0;
                             Vec3 v = V3(size, 1, c.Line, "cube size");
@@ -1145,14 +1230,14 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "sphere":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "r" }, env, local), c, "r d", "radius", "r", "diameter", "d");
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             if (r <= 0) return new List<Geom>();
                             return new List<Geom> { Wrap(Solid.SphereFn(r, Frags(local, r))) };
                         }
                     case "cylinder":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "h", "r1", "r2", "center" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "h", "r1", "r2", "center" }, env, local), c, "h r r1 r2 d d1 d2 center", "height", "h", "l", "h", "length", "h", "radius", "r", "diameter", "d");
                             double h = Num(a, "h", 1);
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             double r1 = a.ContainsKey("d1") ? Num(a, "d1", 2) / 2 : a.ContainsKey("r1") ? Num(a, "r1", r) : r;
@@ -1182,7 +1267,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "square":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "size", "center" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "size", "center" }, env, local), c, "size center");
                             object size;
                             if (!a.TryGetValue("size", out size)) size = 1.0;
                             Vec3 v = V3(size, 1, c.Line, "square size");
@@ -1190,7 +1275,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "circle":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "r" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "r" }, env, local), c, "r d", "radius", "r", "diameter", "d");
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             if (r <= 0) return new List<Geom>();
                             return new List<Geom> { Wrap(new Shape2D(new List<List<Vec2>> { Shape2D.CirclePoints(r, Frags(local, r)) })) };
@@ -1324,7 +1409,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                     case "minkowski":
                         {
                             Bind(c.Args, new string[0], env, local);
-                            List<Geom> ch = Children(c, env, local);
+                            List<Geom> ch = Block(c.Children, new ScadEnv(env, local), true);
                             Solid s = null;
                             Shape2D p = null;
                             foreach (Geom g in ch)
@@ -1340,7 +1425,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "linear_extrude":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "height", "center", "convexity", "twist", "slices", "scale" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "height", "center", "convexity", "twist", "slices", "scale" }, env, local), c, "height center convexity twist slices scale", "h", "height", "l", "height", "length", "height");
                             List<Geom> ch = Children(c, env, local);
                             Solid s; Shape2D p;
                             Combine(ch, out s, out p);
@@ -1362,7 +1447,7 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "rotate_extrude":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "angle", "convexity" }, env, local);
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "angle", "convexity" }, env, local), c, "angle convexity", "a", "angle");
                             List<Geom> ch = Children(c, env, local);
                             Solid s; Shape2D p;
                             Combine(ch, out s, out p);
@@ -1459,8 +1544,26 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                             double ch1 = a.ContainsKey("chamfer1") ? Num(a, "chamfer1", 0) : ch, ch2 = a.ContainsKey("chamfer2") ? Num(a, "chamfer2", 0) : ch;
                             int fr = Frags(local, Math.Max(r1, r2));
                             Solid body;
-                            try { body = RoundShapes.Cyl(h, Math.Max(r1, 0), Math.Max(r2, 0), rd1, rd2, ch1, ch2, fr); }
-                            catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
+                            if (Get(a, "texture") != null)
+                            {
+                                double low = Math.Max(r1, 0.01), high = Math.Max(r2, 0.01), up = Num(a, "tex_depth", 1);
+                                List<double> stops = new List<double>();
+                                foreach (double e in new[] { rd1, ch1 }) for (int i = 1; e > 0 && i <= 8; i++) stops.Add(e * (1 - Math.Cos(i * Math.PI / 16)));
+                                foreach (double e in new[] { rd2, ch2 }) for (int i = 1; e > 0 && i <= 8; i++) stops.Add(h - e * (1 - Math.Cos(i * Math.PI / 16)));
+                                Func<double, double> most = delegate(double z)
+                                {
+                                    double top = h - z, m = up;
+                                    if (rd1 > 0 && z < rd1) m = Math.Min(m, up - rd1 + Math.Sqrt(Math.Max(0, rd1 * rd1 - (rd1 - z) * (rd1 - z))));
+                                    if (rd2 > 0 && top < rd2) m = Math.Min(m, up - rd2 + Math.Sqrt(Math.Max(0, rd2 * rd2 - (rd2 - top) * (rd2 - top))));
+                                    if (ch1 > 0 && z < ch1) m = Math.Min(m, up - ch1 + z);
+                                    if (ch2 > 0 && top < ch2) m = Math.Min(m, up - ch2 + top);
+                                    return m;
+                                };
+                                body = TexturedShape(Shape2D.Circle(low, Math.Max(48, fr)), h, a, 0, delegate(double f) { return 1 + (high / low - 1) * f; }, c.Line, most, stops).Translate(0, 0, -h / 2);
+                            }
+                            else
+                                try { body = RoundShapes.Cyl(h, Math.Max(r1, 0), Math.Max(r2, 0), rd1, rd2, ch1, ch2, fr); }
+                                catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
                             object center = Get(a, "center");
                             Vec3 anchor = center != null && !Truthy(center) ? new Vec3(0, 0, -1) : new Vec3(0, 0, 0);
                             double rr = Math.Max(r1, r2);
@@ -1522,11 +1625,12 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         }
                     case "part":
                         {
-                            Dictionary<string, object> a = Bind(c.Args, new[] { "name" }, env, local);
-                            object nv = Get(a, "name");
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "name", "print" }, env, local);
+                            object nv = Get(a, "name"), pv = Get(a, "print");
                             string name = nv == null ? "part " + (result.Parts.Count + 1) : nv as string ?? Str(nv);
                             int id = result.Parts.IndexOf(name);
                             if (id < 0) { result.Parts.Add(name); id = result.Parts.Count - 1; }
+                            if (pv != null && !Truthy(pv) && !result.Ghosts.Contains(name)) result.Ghosts.Add(name);
                             List<Geom> ch = Children(c, env, local);
                             List<Geom> res = new List<Geom>();
                             foreach (Geom g in ch) res.Add(g.S != null ? Wrap(g.S.Tagged(id + 1)) : g);
@@ -1616,6 +1720,8 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                             return new List<Geom> { Wrap(body) };
                         }
                     default:
+                        List<Geom> more = More(n, c, env, local);
+                        if (more != null) return more;
                         throw new ScadException("unknown module " + n + "()" + Suggest(n, env), c.Line);
                 }
             }
@@ -1648,6 +1754,12 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
         {
             if (ch.Count == 0) return new Geom();
             Geom first = ch[0];
+            for (int i = 0; i < (diff ? 1 : ch.Count); i++)
+                if (ch[i].S == null && ch[i].P == null)
+                {
+                    if (ch.Count > 1) Warn(diff ? "the first shape inside difference() is empty, so nothing is left to cut from" : "shape " + (i + 1) + " inside intersection() is empty, so nothing is left", line);
+                    return new Geom();
+                }
             Solid s = first.S;
             Shape2D p = first.P;
             List<Solid> cuts = new List<Solid>();
@@ -2466,6 +2578,8 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false) regular_ng
                         return r;
                     }
                 default:
+                    object extra;
+                    if (MoreFunc(n, a, named, c, env, out extra)) return extra;
                     throw new ScadException("unknown function " + n + "()", c.Line);
             }
         }

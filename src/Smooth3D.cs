@@ -7,8 +7,26 @@ namespace MinGent.Workspace
     {
         public const int Budget = 4000000;
 
-        public static Solid Run(Solid solid, double r, bool bottom, out string warning)
+        public static Solid Run(Solid solid, double r, bool bottom, out string warning) { return Work(solid, r, bottom, false, 0, out warning); }
+
+        public static Solid Blend(List<Solid> parts, double r, double detail, out string warning)
         {
+            warning = null;
+            if (parts.Count == 0) return Solid.Empty;
+            Solid all = Solid.UnionAll(parts);
+            double floor = all.Bounds.Min.Z, area = 0;
+            Mesh m = all.ToMesh();
+            foreach (int[] t in m.Triangles)
+            {
+                Vec3 a = m.Vertices[t[0]], b = m.Vertices[t[1]], c = m.Vertices[t[2]];
+                if (Math.Abs(a.Z - floor) < 1e-6 && Math.Abs(b.Z - floor) < 1e-6 && Math.Abs(c.Z - floor) < 1e-6) area += (b - a).Cross(c - a).Length / 2;
+            }
+            return Work(all, r, area < 1, true, detail, out warning);
+        }
+
+        static Solid Work(Solid solid, double r, bool bottom, bool fill, double detail, out string warning)
+        {
+            string name = fill ? "blend(" : "smooth(";
             warning = null;
             if (solid == null || solid.IsEmpty || r <= 0) return solid;
             Mesh mesh = solid.ToMesh();
@@ -16,7 +34,8 @@ namespace MinGent.Workspace
             int color = mesh.Colors != null && mesh.Colors.Count > 0 ? mesh.Colors[0] : 0;
             Box3 box = solid.Bounds;
             double floor = box.Min.Z;
-            double h = r / 6, pad = 0;
+            double h = detail > 0 ? Math.Min(detail, r / 2) : r / 6, pad = 0;
+            if (fill && detail <= 0) h = Math.Max(Math.Min(h, box.Size.Length / 160), box.Size.Length / 700);
             Mesh seeds = mesh;
             Field g = null;
             for (int attempt = 0; attempt < 40 && g == null; attempt++)
@@ -29,7 +48,7 @@ namespace MinGent.Workspace
             }
             if (g == null)
             {
-                warning = "smooth(" + Fmt(r) + ") can't work on a part this large; round its edges with cuboid, cyl or offset_sweep rounding instead";
+                warning = name + Fmt(r) + ") can't work on a part this large; " + (fill ? "blend smaller pieces" : "round its edges with cuboid, cyl or offset_sweep rounding instead");
                 return solid;
             }
             g.Alloc();
@@ -46,17 +65,21 @@ namespace MinGent.Workspace
                 f[i] = inside[i] ? -d : d;
             }
 
-            g.Reset();
-            g.LevelSeeds(f, (float)-r);
-            g.Spread();
             long deep = 0, solidCount = 0;
             float[] o = new float[n];
-            for (int i = 0; i < n; i++)
+            if (fill) Array.Copy(f, o, n);
+            else
             {
-                float d = g.D2[i] >= float.MaxValue ? 1e9f : (float)Math.Sqrt(g.D2[i]);
-                o[i] = (f[i] <= -r ? -d : d) - (float)r;
-                if (f[i] < 0) solidCount++;
-                if (f[i] < -0.75 * r && o[i] > 0) deep++;
+                g.Reset();
+                g.LevelSeeds(f, (float)-r);
+                g.Spread();
+                for (int i = 0; i < n; i++)
+                {
+                    float d = g.D2[i] >= float.MaxValue ? 1e9f : (float)Math.Sqrt(g.D2[i]);
+                    o[i] = (f[i] <= -r ? -d : d) - (float)r;
+                    if (f[i] < 0) solidCount++;
+                    if (f[i] < -0.75 * r && o[i] > 0) deep++;
+                }
             }
 
             g.Reset();
@@ -80,7 +103,7 @@ namespace MinGent.Workspace
             Mesh result = Contour(g, f, bedK, bottom ? 0 : (floor - g.Oz) / h - bedK);
             if (result.Triangles.Count == 0)
             {
-                warning = "smooth(" + Fmt(r) + ") rounded the whole part away; use a smaller radius";
+                warning = name + Fmt(r) + ") rounded the whole part away; use a smaller radius";
                 return Solid.Empty;
             }
             bool[] held = Snap(result, seeds, 0.5 * h, Math.Cos(10 * Math.PI / 180));
@@ -94,7 +117,7 @@ namespace MinGent.Workspace
             if (!bottom) FlattenBed(result, floor, 0.05 * h);
             if (deep > Math.Max(50, solidCount / 500))
                 warning = "smooth(" + Fmt(r) + ") rounded away parts thinner than " + Fmt(2 * r) + " mm; use a smaller radius to keep them";
-            else if (h > r / 3)
+            else if (h > r / 3 && !fill)
                 warning = "smooth(" + Fmt(r) + ") on a part this large works in " + Fmt(h) + " mm steps, so its rounding is rough; smooth smaller pieces before joining them, or use cuboid, cyl or offset_sweep rounding for crisp edges";
             result.Colors = new List<int>(result.Triangles.Count);
             for (int i = 0; i < result.Triangles.Count; i++) result.Colors.Add(color);
@@ -283,7 +306,7 @@ namespace MinGent.Workspace
             return m;
         }
 
-        sealed class Field
+        internal sealed class Field
         {
             public const int B = 8, BB = 512;
             public int Nx, Ny, Nz, BX, BY, BZ, Blocks;
@@ -293,7 +316,7 @@ namespace MinGent.Workspace
 
             public int Count { get { return Blocks * BB; } }
 
-            public static Field Plan(Box3 box, double pad, double h, Mesh seeds, double band, int budget)
+            public static Field Plan(Box3 box, double pad, double h, Mesh seeds, double band, int budget, Box3 whole = null, Box3 only = null)
             {
                 Field g = new Field();
                 g.H = h;
@@ -321,6 +344,12 @@ namespace MinGent.Workspace
                     int x0 = Math.Max(0, (int)Math.Floor((lo.X - reach - g.Ox) / bs)), x1 = Math.Min(g.BX - 1, (int)Math.Floor((hi.X + reach - g.Ox) / bs));
                     int y0 = Math.Max(0, (int)Math.Floor((lo.Y - reach - g.Oy) / bs)), y1 = Math.Min(g.BY - 1, (int)Math.Floor((hi.Y + reach - g.Oy) / bs));
                     int z0 = Math.Max(0, (int)Math.Floor((lo.Z - reach - g.Oz) / bs)), z1 = Math.Min(g.BZ - 1, (int)Math.Floor((hi.Z + reach - g.Oz) / bs));
+                    if (only != null)
+                    {
+                        x0 = Math.Max(x0, (int)Math.Floor((only.Min.X - g.Ox) / bs)); x1 = Math.Min(x1, (int)Math.Floor((only.Max.X - g.Ox) / bs));
+                        y0 = Math.Max(y0, (int)Math.Floor((only.Min.Y - g.Oy) / bs)); y1 = Math.Min(y1, (int)Math.Floor((only.Max.Y - g.Oy) / bs));
+                        z0 = Math.Max(z0, (int)Math.Floor((only.Min.Z - g.Oz) / bs)); z1 = Math.Min(z1, (int)Math.Floor((only.Max.Z - g.Oz) / bs));
+                    }
                     for (int bz = z0; bz <= z1; bz++)
                         for (int by = y0; by <= y1; by++)
                             for (int bx = x0; bx <= x1; bx++)
@@ -333,6 +362,12 @@ namespace MinGent.Workspace
                                 g.Map[at] = count++;
                             }
                 }
+                if (whole != null)
+                    for (int bz = Math.Max(0, (int)Math.Floor((whole.Min.Z - g.Oz) / bs)); bz <= Math.Min(g.BZ - 1, (int)Math.Floor((whole.Max.Z - g.Oz) / bs)); bz++)
+                        for (int by = Math.Max(0, (int)Math.Floor((whole.Min.Y - g.Oy) / bs)); by <= Math.Min(g.BY - 1, (int)Math.Floor((whole.Max.Y - g.Oy) / bs)); by++)
+                            for (int bx = Math.Max(0, (int)Math.Floor((whole.Min.X - g.Ox) / bs)); bx <= Math.Min(g.BX - 1, (int)Math.Floor((whole.Max.X - g.Ox) / bs)); bx++)
+                                if (g.Map[(bz * g.BY + by) * g.BX + bx] < 0) g.Map[(bz * g.BY + by) * g.BX + bx] = count++;
+                if (count > limit) return null;
                 g.Blocks = count;
                 g.BI = new int[count];
                 g.BJ = new int[count];
@@ -378,6 +413,8 @@ namespace MinGent.Workspace
                 for (int i = 0; i < D2.Length; i++) D2[i] = float.MaxValue;
             }
 
+            public float Far(int i) { return D2[i] >= float.MaxValue ? 1e9f : (float)Math.Sqrt(D2[i]); }
+
             public void Offer(int at, double px, double py, double pz, double qx, double qy, double qz)
             {
                 double dx = px - qx, dy = py - qy, dz = pz - qz;
@@ -412,7 +449,7 @@ namespace MinGent.Workspace
                 }
             }
 
-            public void Spread()
+            public void Spread(int passes = 2)
             {
                 int[] di = new int[13], dj = new int[13], dk = new int[13];
                 int c = 0;
@@ -423,7 +460,7 @@ namespace MinGent.Workspace
                             if (z > 0 || (z == 0 && y > 0) || (z == 0 && y == 0 && x >= 0)) continue;
                             di[c] = x; dj[c] = y; dk[c] = z; c++;
                         }
-                for (int pass = 0; pass < 2; pass++)
+                for (int pass = 0; pass < passes; pass++)
                 {
                     Sweep(di, dj, dk, 1);
                     Sweep(di, dj, dk, -1);
@@ -492,7 +529,7 @@ namespace MinGent.Workspace
             }
         }
 
-        static bool[] Occupancy(Field g, Mesh mesh, double floorZ)
+        internal static bool[] Occupancy(Field g, Mesh mesh, double floorZ)
         {
             int n = g.Count;
             bool[] inside = new bool[n];
@@ -548,7 +585,7 @@ namespace MinGent.Workspace
             return inside;
         }
 
-        static void SurfaceSeeds(Field g, Mesh mesh)
+        internal static void SurfaceSeeds(Field g, Mesh mesh)
         {
             double h = g.H, band = 1.5 * h;
             List<Vec3> vs = mesh.Vertices;
@@ -595,8 +632,6 @@ namespace MinGent.Workspace
             }
         }
 
-        internal static Vec3 ClosestPoint(Vec3 p, Vec3 a, Vec3 b, Vec3 c) { return Closest(p, a, b, c); }
-
         static Vec3 Closest(Vec3 p, Vec3 a, Vec3 b, Vec3 c)
         {
             Vec3 ab = b - a, ac = c - a, ap = p - a;
@@ -625,6 +660,7 @@ namespace MinGent.Workspace
             double h = g.H;
             float tiny = (float)(h * 1e-6);
             for (int i = 0; i < f.Length; i++) if (f[i] == 0) f[i] = tiny;
+            Untangle(g, f, tiny);
             int[] vid = new int[n];
             for (int i = 0; i < n; i++) vid[i] = -1;
             double[] c = new double[8];
@@ -706,6 +742,44 @@ namespace MinGent.Workspace
                 vid[p] = m.Vertices.Count;
                 m.Vertices.Add(new Vec3(g.Ox + (i + pu) * h, g.Oy + (j + pv) * h, g.Oz + (k + pw) * h));
             }
+            Stitch(g, f, vid, m);
+            return m;
+        }
+
+        static void Untangle(Field g, float[] f, float tiny)
+        {
+            float near = (float)(2 * g.H);
+            int[] di = { 1, 0, 1 }, dj = { 0, 1, 0 }, ei = { 0, 0, 0 }, ej = { 1, 0, 0 }, dk = { 0, 0, 0 }, ek = { 0, 1, 1 };
+            for (int pass = 0; pass < 12; pass++)
+            {
+                bool any = false;
+                for (int p = 0; p < g.Count; p++)
+                {
+                    float fa = f[p];
+                    if (Math.Abs(fa) > near) continue;
+                    int i, j, k;
+                    g.Cell(p, out i, out j, out k);
+                    for (int s = 0; s < 3; s++)
+                    {
+                        int i1 = i + di[s], j1 = j + dj[s], k1 = k + dk[s], i2 = i + ei[s], j2 = j + ej[s], k2 = k + ek[s];
+                        if (i1 + ei[s] >= g.Nx || j1 + ej[s] >= g.Ny || k1 + ek[s] >= g.Nz) continue;
+                        int b = g.Idx(i1, j1, k1), d = g.Idx(i2, j2, k2);
+                        if (b < 0 || d < 0 || (f[b] < 0) == (fa < 0) || (f[d] < 0) == (fa < 0)) continue;
+                        int c = g.Idx(i1 + ei[s], j1 + ej[s], k1 + ek[s]);
+                        if (c < 0 || (f[c] < 0) != (fa < 0)) continue;
+                        int fill = fa < 0 ? (f[b] < f[d] ? b : d) : (fa < f[c] ? p : c);
+                        f[fill] = -tiny;
+                        fa = f[p];
+                        any = true;
+                    }
+                }
+                if (!any) return;
+            }
+        }
+
+        internal static void Stitch(Field g, float[] f, int[] vid, Mesh m)
+        {
+            int nx = g.Nx, ny = g.Ny, nz = g.Nz, n = g.Count;
             Func<int, int, int, int> V = delegate(int i, int j, int k) { int at = g.Idx(i, j, k); return at < 0 ? -1 : vid[at]; };
             for (int p = 0; p < n; p++)
             {
@@ -729,7 +803,6 @@ namespace MinGent.Workspace
                     if (b >= 0 && (fa < 0) != (f[b] < 0)) Quad(m, V(i - 1, j - 1, k), V(i, j - 1, k), V(i, j, k), V(i - 1, j, k), fa > 0);
                 }
             }
-            return m;
         }
 
         static void Quad(Mesh m, int a, int b, int c, int d, bool flip)
@@ -1028,6 +1101,6 @@ namespace MinGent.Workspace
             }
         }
 
-        static void Simplify(Mesh m, double tolerance) { new Simplifier().Run(m, tolerance); }
+        internal static void Simplify(Mesh m, double tolerance) { new Simplifier().Run(m, tolerance); }
     }
 }

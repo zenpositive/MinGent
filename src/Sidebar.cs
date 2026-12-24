@@ -678,7 +678,11 @@ namespace MinGent
                 if (row >= 0) ShowRowMenu(row, e.Location);
                 return;
             }
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button == MouseButtons.Left) Press(zone, row);
+        }
+
+        void Press(int zone, int row)
+        {
             switch (zone)
             {
                 case ZNew: if (NewChatClicked != null) NewChatClicked(this, EventArgs.Empty); break;
@@ -689,6 +693,34 @@ namespace MinGent
                 case ZRow: Open(rows[row].Chat); break;
                 case ZMore: { Rectangle m = MoreRect(row); ShowRowMenu(row, new Point(m.Left, m.Bottom + UI.S(2))); } break;
             }
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
+        List<AccPart> AccParts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            if (collapsed) return l;
+            foreach (int z in new int[] { ZNew, ZLibrary, ZUpdate, ZArchived, ZSettings })
+            {
+                int zone = z;
+                Rectangle r = z == ZNew ? NewRect : z == ZLibrary ? LibraryRect : z == ZUpdate ? UpdateRect : z == ZArchived ? ArchivedRect : SettingsRect;
+                if (r.IsEmpty || z == ZUpdate && updateText == null || z == ZArchived && !ShowArchived) continue;
+                l.Add(new AccPart(r, z == ZNew ? "New chat" : z == ZLibrary ? "Models" : z == ZUpdate ? updateText : z == ZArchived ? (archiveView ? "Back to chats" : "Archived chats") : "Settings", AccessibleRole.PushButton, delegate { Press(zone, -1); }));
+            }
+            Rectangle lr = ListRect;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (!Pickable(rows[i]) || rows[i].Chat == null) continue;
+                Rectangle r = RowRect(i);
+                if (r.Bottom <= lr.Top || r.Top >= lr.Bottom) continue;
+                int row = i;
+                ChatInfo c = rows[i].Chat;
+                AccPart p = new AccPart(Rectangle.Intersect(r, lr), c.Title, AccessibleRole.Link, delegate { if (row < rows.Count && rows[row].Chat == c) Press(ZRow, row); });
+                p.State = AccessibleStates.Selectable | (IsActive(c) ? AccessibleStates.Selected : 0);
+                l.Add(p);
+            }
+            return l;
         }
 
         void Open(ChatInfo c) { if (c != null && OpenClicked != null) OpenClicked(c.Path); }

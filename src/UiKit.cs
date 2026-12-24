@@ -781,6 +781,76 @@ namespace MinGent
         }
     }
 
+    sealed class AccPart
+    {
+        public readonly Rectangle Area;
+        public readonly string Name;
+        public readonly AccessibleRole Role;
+        public readonly Action Press;
+        public AccessibleStates State;
+
+        public AccPart(Rectangle area, string name, AccessibleRole role, Action press) { Area = area; Name = name; Role = role; Press = press; }
+    }
+
+    sealed class PartsAccessible : Control.ControlAccessibleObject
+    {
+        readonly Control owner;
+        readonly Func<List<AccPart>> read;
+        List<AccPart> now = new List<AccPart>();
+
+        public PartsAccessible(Control c, Func<List<AccPart>> parts) : base(c) { owner = c; read = parts; }
+
+        public override int GetChildCount()
+        {
+            now = read();
+            foreach (Control c in owner.Controls) if (c.Visible) { Control k = c; now.Add(new AccPart(c.Bounds, null, AccessibleRole.None, delegate { k.Focus(); })); }
+            return now.Count;
+        }
+
+        public override AccessibleObject GetChild(int index)
+        {
+            if (now.Count == 0) GetChildCount();
+            if (index < 0 || index >= now.Count) return null;
+            AccPart p = now[index];
+            if (p.Name != null) return new One(this, owner, p, index);
+            foreach (Control c in owner.Controls) if (c.Visible && c.Bounds == p.Area) return c.AccessibilityObject;
+            return null;
+        }
+
+        public override AccessibleObject HitTest(int x, int y)
+        {
+            Point at = owner.PointToClient(new Point(x, y));
+            GetChildCount();
+            for (int i = now.Count - 1; i >= 0; i--) if (now[i].Press != null && now[i].Area.Contains(at)) return GetChild(i);
+            for (int i = 0; i < now.Count; i++) if (now[i].Area.Contains(at)) return GetChild(i);
+            return owner.ClientRectangle.Contains(at) ? this : null;
+        }
+
+        sealed class One : AccessibleObject
+        {
+            readonly PartsAccessible parent;
+            readonly Control owner;
+            readonly AccPart part;
+            readonly int index;
+
+            public One(PartsAccessible a, Control c, AccPart p, int i) { parent = a; owner = c; part = p; index = i; }
+            public override string Name { get { return part.Name; } set { } }
+            public override AccessibleRole Role { get { return part.Role; } }
+            public override AccessibleObject Parent { get { return parent; } }
+            public override Rectangle Bounds { get { return owner.IsHandleCreated ? owner.RectangleToScreen(part.Area) : Rectangle.Empty; } }
+            public override AccessibleStates State { get { return part.State | (owner.ClientRectangle.IntersectsWith(part.Area) ? 0 : AccessibleStates.Offscreen); } }
+            public override string DefaultAction { get { return part.Press == null ? null : part.Role == AccessibleRole.Link ? "Open" : "Press"; } }
+            public override void DoDefaultAction() { if (part.Press != null && owner.IsHandleCreated) owner.BeginInvoke(part.Press); }
+            public override void Select(AccessibleSelection how) { if ((how & AccessibleSelection.TakeSelection) != 0) DoDefaultAction(); }
+            public override AccessibleObject Navigate(AccessibleNavigation to)
+            {
+                if (to == AccessibleNavigation.Next || to == AccessibleNavigation.Down) return parent.GetChild(index + 1);
+                if (to == AccessibleNavigation.Previous || to == AccessibleNavigation.Up) return parent.GetChild(index - 1);
+                return base.Navigate(to);
+            }
+        }
+    }
+
     class ToggleChip : Control
     {
         bool on, hover, keyDown, compact;
@@ -1324,6 +1394,23 @@ namespace MinGent
 
         public bool RailShown { get { return LeftCollapsed || autoRail; } }
 
+        bool held;
+        Size sized;
+
+        public void InOneGo(Action act)
+        {
+            if (held || !IsHandleCreated || !Visible) { act(); return; }
+            held = true;
+            Native.HoldPainting(this, true);
+            try { act(); }
+            finally
+            {
+                held = false;
+                Native.HoldPainting(this, false);
+                Native.ShowAtOnce(this, BrowserShown ? Browser : null);
+            }
+        }
+
         int Gap { get { return Math.Max(4, UI.S(5)); } }
 
         bool NotesShown { get { return NotesOn && Notes != null; } }
@@ -1353,7 +1440,6 @@ namespace MinGent
             bool auto = !LeftCollapsed && w - Sidebar.FullWidth - gaps - mins < CenterMin;
             autoRail = auto;
             bool rail = LeftCollapsed || auto;
-            if (Side.Collapsed != rail) Side.Collapsed = rail;
             int side = rail ? Sidebar.RailWidth : Sidebar.FullWidth;
             int avail = Math.Max(0, w - side - gaps);
             int nN = NotesShown ? NotesWidth : 0, nB = BrowserShown ? BrowserWidth : 0;
@@ -1373,13 +1459,20 @@ namespace MinGent
                 }
             }
             int cw = Math.Max(0, avail - nN - nB);
-            Side.SetBounds(0, 0, side, h);
-            int x = side;
-            Center.SetBounds(x, 0, cw, h);
-            x += cw;
-            if (NotesShown) { x += gap; Notes.SetBounds(x, 0, nN, h); x += nN; }
-            if (BrowserShown) { x += gap; Browser.SetBounds(x, 0, nB, h); }
-            Invalidate();
+            Action place = delegate
+            {
+                if (Side.Collapsed != rail) Side.Collapsed = rail;
+                Side.SetBounds(0, 0, side, h);
+                int x = side;
+                Center.SetBounds(x, 0, cw, h);
+                x += cw;
+                if (NotesShown) { x += gap; Notes.SetBounds(x, 0, nN, h); x += nN; }
+                if (BrowserShown) { x += gap; Browser.SetBounds(x, 0, nB, h); }
+                Invalidate();
+            };
+            bool moved = drag < 0 && sized == Size && (Center.Left != side || Center.Width != cw);
+            sized = Size;
+            if (moved) InOneGo(place); else place();
         }
 
         Rectangle SplitRect(int which)

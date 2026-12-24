@@ -165,7 +165,7 @@ namespace MinGent
             S(Rel, Symbol, 0x2276, "lessgtr"); S(Rel, Symbol, 0x2277, "gtrless"); S(Rel, Symbol, 0x22DA, "lesseqgtr"); S(Rel, Symbol, 0x22DB, "gtreqless");
             S(Rel, Symbol, 0x225C, "triangleq"); S(Rel, Symbol, 0x2254, "coloneqq coloneq Coloneqq"); S(Rel, Symbol, 0x2255, "eqqcolon eqcolon");
             S(Rel, Symbol, 0x224F, "bumpeq"); S(Rel, Symbol, 0x224E, "Bumpeq"); S(Rel, Symbol, 0x2257, "circeq"); S(Rel, Symbol, 0x2256, "eqcirc");
-            S(Rel, Symbol, 0x2253, "risingdotseq"); S(Rel, Symbol, 0x2252, "fallingdotseq"); S(Rel, Symbol, 0x223D, "backsim"); S(Rel, Symbol, 0x22CD, "backsimeq");
+            S(Rel, Symbol, 0x2253, "risingdotseq"); S(Rel, Symbol, 0x2252, "fallingdotseq fallingdotsim"); S(Rel, Symbol, 0x223D, "backsim"); S(Rel, Symbol, 0x22CD, "backsimeq");
             S(Rel, Symbol, 0x2242, "eqsim"); S(Rel, Symbol, 0x22B2, "vartriangleleft"); S(Rel, Symbol, 0x22B3, "vartriangleright");
             S(Rel, Symbol, 0x22B4, "trianglelefteq"); S(Rel, Symbol, 0x22B5, "trianglerighteq"); S(Rel, Symbol, 0x22EA, "ntriangleleft");
             S(Rel, Symbol, 0x22EB, "ntriangleright"); S(Rel, Symbol, 0x226C, "between"); S(Rel, Symbol, 0x22D4, "pitchfork");
