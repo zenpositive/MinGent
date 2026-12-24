@@ -9,7 +9,7 @@ namespace MinGent
 {
     class TextChip : Control
     {
-        bool hover;
+        readonly Glows glow, push;
         Theme th = Theme.Light(Color.SteelBlue);
         public Color Surface = Color.Empty;
         public bool Alarm;
@@ -21,6 +21,14 @@ namespace MinGent
             Font = UI.Font;
             Cursor = Cursors.Hand;
             AccessibleRole = AccessibleRole.ButtonDropDown;
+            glow = Glows.Hover(this);
+            push = Glows.Press(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { glow.Dispose(); push.Dispose(); }
+            base.Dispose(disposing);
         }
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
@@ -28,21 +36,27 @@ namespace MinGent
         public int PreferredWidth { get { return TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + UI.S(16); } }
 
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); glow.On = push.On = false; }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) push.On = true; }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); push.On = false; }
 
-        protected override void OnPaint(PaintEventArgs e)
+        void Ground(Graphics g) { Composer.Behind(g, this, Surface.IsEmpty ? th.Back : Surface); }
+
+        protected override void OnPaint(PaintEventArgs e) { Glows.Shrink(e.Graphics, Size, push.Value, Ground, Draw); }
+
+        void Draw(Graphics g)
         {
-            e.Graphics.Clear(Surface.IsEmpty ? th.Back : Surface);
-            if (hover) Glyphs.Hover(e.Graphics, th, th.ButtonHover, new Rectangle(0, 0, Width - 1, Height - 1), UI.S(7));
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Alarm && !th.HighContrast ? th.Error : hover ? th.Fore : th.ChromeFore,
+            Ground(g);
+            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(0, 0, Width - 1, Height - 1), UI.S(8), glow.Value);
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Alarm && !th.HighContrast ? th.Error : Theme.Blend(th.ChromeFore, th.Fore, glow.Value),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
     }
 
     class Composer : Control
     {
-        const int None = 0, OnAttach = 1, OnMic = 2, OnVoice = 3, OnSend = 4, OnSpeak = 5, OnMeter = 6, OnUsage = 7, OnPlan = 8, OnContext = 9, OnEnd = 10;
+        const int None = 0, OnAttach = 1, OnMic = 2, OnVoice = 3, OnSend = 4, OnSpeak = 5, OnMeter = 6, OnUsage = 7, OnContext = 9, OnEnd = 10;
 
         public readonly CueTextBox Box = new CueTextBox();
         public readonly ModelChip Model = new ModelChip();
@@ -55,31 +69,41 @@ namespace MinGent
         int hover, micState, usedTok, ctxTok, hoverTile = -1, hiddenTiles, lastH;
         bool hoverRemove;
         double sendRing = -1;
-        string level = "ask", contextLabel, prompt;
+        string level = "manual", contextLabel, prompt;
         GeminiUsage geminiUsage;
         Color backdrop = Color.Empty;
         readonly List<Attachment> attachments = new List<Attachment>();
         readonly List<Rectangle> tiles = new List<Rectangle>();
         readonly Dictionary<Attachment, Bitmap> thumbs = new Dictionary<Attachment, Bitmap>();
-        readonly float[] wave = new float[96], told = new float[96];
+        readonly float[] told = new float[96];
+        readonly SoundView sound = new SoundView();
         int waveAt;
 
-        Rectangle attachAt, micAt, waveAtRect, voiceAt, sendAt, endAt, speakAt, meterAt, usageAt, planAt;
+        Rectangle attachAt, micAt, soundAt, voiceAt, sendAt, endAt, speakAt, meterAt, usageAt;
         bool meterText, usageText;
 
         public Func<double> MicLevel, MicProgress;
         public Func<bool> MicOpen;
         public Func<string> MicTip;
         public Func<Keys, bool> KeyFilter;
-        public bool Dictating;
+        bool dictating;
+        int keptLines;
+
+        public bool Dictating
+        {
+            get { return dictating; }
+            set { if (dictating == value) return; dictating = value; sending = false; keptLines = 0; Relayout(); }
+        }
+
+        bool sending;
+
+        public bool Sending { set { if (sending == value) return; sending = value; Invalidate(); } }
 
         public event EventHandler SendRequested, StopRequested, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked, SpeakClicked, VoiceClicked, MeterClicked, UsageClicked, CustomizeAuto, EditLastRequested;
-        public event Action<bool> PlanChanged;
         public event Action<string> LevelChosen, Refused;
         public event Action<string[]> FilesDropped;
 
         const string IdleCue = "Ask anything, or describe a task";
-        const string PlanCue = "Describe the task, and the agent shows you a plan first";
         const string BusyCue = "Send a message, and the agent reads it at its next step";
 
         public Composer()
@@ -94,14 +118,20 @@ namespace MinGent
             Box.AcceptsReturn = true;
             Box.WordWrap = true;
             Box.ScrollBars = ScrollBars.None;
-            Box.Font = new Font(UI.Font.FontFamily, 10.5f);
+            Box.Font = new Font(UI.Font.FontFamily, Settings.ChatSize * UI.Grow);
             Box.Cue = IdleCue;
             levelChip.AccessibleName = "Permission mode";
-            levelChip.Text = "Ask";
+            levelChip.Text = "Manual";
             Controls.Add(Box);
             Controls.Add(Model);
             Controls.Add(levelChip);
-            tip.SetToolTip(Model, "Choose the model and how much it thinks");
+            sound.Visible = false;
+            sound.Heard = delegate { return MicLevel != null && Hears ? MicLevel() : 0; };
+            sound.Told = delegate { return ReadAloud.Level; };
+            sound.FaceClicked += delegate { if (speaking) ReadAloud.Stop(); };
+            Controls.Add(sound);
+            Model.ZoneChanged += delegate { ModelTip(); };
+            ModelTip();
             tip.SetToolTip(levelChip, LevelTip);
             levelChip.Click += delegate { ShowLevelMenu(); };
             Model.Click += delegate { Raise(ModelClicked); };
@@ -109,13 +139,44 @@ namespace MinGent
             Box.CanPasteOther = CanPasteAttachment;
             Box.PasteOther = PasteAttachment;
             Box.TextChanged += delegate { Relayout(); };
-            Box.GotFocus += delegate { Invalidate(); };
-            Box.LostFocus += delegate { Invalidate(); };
+            lit = new Tween(this, 0, Invalidate);
+            Box.GotFocus += delegate { lit.To(1, 180); };
+            Box.LostFocus += delegate { lit.To(0, 180); };
+            glow = Glows.Hover(this, Fresh);
+            push = Glows.Press(this, Fresh);
+        }
+
+        readonly Tween lit;
+        readonly Glows glow, push;
+
+        float Heat(int zone) { return glow[zone.ToString(CultureInfo.InvariantCulture)]; }
+        float Pushed(int zone) { return push[zone.ToString(CultureInfo.InvariantCulture)]; }
+
+        void Fresh(string zone)
+        {
+            Rectangle r = Spot(int.Parse(zone, CultureInfo.InvariantCulture));
+            if (r.IsEmpty) Invalidate(); else Invalidate(Rectangle.Inflate(r, UI.S(4), UI.S(4)));
+        }
+
+        Rectangle Spot(int zone)
+        {
+            switch (zone)
+            {
+                case OnAttach: return attachAt;
+                case OnMic: return micAt;
+                case OnVoice: return voiceAt;
+                case OnSend: return sendAt;
+                case OnSpeak: return speakAt;
+                case OnMeter: return meterAt;
+                case OnUsage: return usageAt;
+                case OnEnd: return endAt;
+            }
+            return Rectangle.Empty;
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { beat.Dispose(); tip.Dispose(); DropThumbs(); }
+            if (disposing) { glow.Dispose(); push.Dispose(); lit.Dispose(); beat.Dispose(); tip.Dispose(); DropThumbs(); }
             base.Dispose(disposing);
         }
 
@@ -149,7 +210,7 @@ namespace MinGent
         public bool HandsFree
         {
             get { return handsFree; }
-            set { if (handsFree == value) return; handsFree = value; Array.Clear(wave, 0, wave.Length); RefreshTip(); UpdateCue(); UpdateMicTimer(); Relayout(); }
+            set { if (handsFree == value) return; handsFree = value; RefreshTip(); UpdateCue(); UpdateMicTimer(); Relayout(); }
         }
 
         public double SendRing
@@ -160,7 +221,8 @@ namespace MinGent
                 double v = value < 0 ? -1 : Math.Min(1, value);
                 if (Math.Abs(v - sendRing) < 0.01) return;
                 sendRing = v;
-                Invalidate(Rectangle.Inflate(sendAt, UI.S(4), UI.S(4)));
+                sound.Due = handsFree ? v : -1;
+                if (!handsFree) Invalidate(Rectangle.Inflate(sendAt, UI.S(4), UI.S(4)));
             }
         }
 
@@ -173,7 +235,6 @@ namespace MinGent
             {
                 if (micState != value)
                 {
-                    if (micState == 0) Array.Clear(wave, 0, wave.Length);
                     micState = value;
                     UpdateCue();
                     Relayout();
@@ -187,16 +248,14 @@ namespace MinGent
             bool on = handsFree || speaking || (micVisible && (micState != 0 || (MicProgress != null && MicProgress() >= 0)));
             if (on && !beat.Enabled) beat.Start();
             else if (!on && beat.Enabled) beat.Stop();
-            double v = MicLevel != null && (handsFree || micState == 1) && Hears ? MicLevel() : 0;
-            waveAt = (waveAt + 1) % wave.Length;
-            wave[waveAt] = (float)Math.Max(0, Math.Min(1, v));
+            Hear();
+            waveAt = (waveAt + 1) % told.Length;
             told[waveAt] = speaking ? (float)Math.Max(0, Math.Min(1, ReadAloud.Level)) : 0f;
-            if (handsFree && hears != Hears) { hears = !hears; UpdateCue(); Invalidate(Rectangle.Inflate(voiceAt, UI.S(2), UI.S(2))); }
+            if (handsFree && hears != Hears) { hears = !hears; UpdateCue(); }
             if (!on) return;
-            Invalidate(Rectangle.Inflate(waveAtRect, UI.S(2), UI.S(2)));
             Invalidate(Rectangle.Inflate(micAt, UI.S(2), UI.S(2)));
-            if (handsFree) Invalidate(Rectangle.Inflate(voiceAt, UI.S(2), UI.S(2)));
-            if (speaking) Invalidate(speakAt);
+            if (sending) Invalidate(sendAt);
+            if (speaking && !handsFree) Invalidate(speakAt);
         }
 
         bool hears = true;
@@ -219,20 +278,20 @@ namespace MinGent
 
         void UpdateCue()
         {
-            string cue = handsFree ? (speaking ? (hears ? "Speaking. Talk to interrupt" : "Speaking. Click the speaker to stop it") : running ? "Working on it" : "Listening. It sends when you pause")
-                : micState == 1 ? "Listening" : prompt ?? (running ? BusyCue : plan ? PlanCue : IdleCue);
+            string cue = handsFree ? (speaking ? (hears ? "Speaking. Talk to interrupt" : "Speaking. Click the robot to stop it") : running ? "Working on it" : "Listening. It sends when you pause")
+                : micState == 1 ? "Listening" : prompt ?? (running ? BusyCue : IdleCue);
             if (Box.Cue != cue) { Box.Cue = cue; Box.Invalidate(); }
         }
 
-        public bool Auto { get { return level != "ask"; } }
+        public bool Auto { get { return level != "manual"; } }
 
         public string Level
         {
             get { return level; }
             set
             {
-                level = value == "auto" || value == "full" ? value : "ask";
-                levelChip.Text = level == "full" ? "Full auto" : level == "auto" ? "Auto" : "Ask";
+                level = value == "auto" || value == "full" ? value : "manual";
+                levelChip.Text = level == "full" ? "Full auto" : level == "auto" ? "Auto" : "Manual";
                 levelChip.Alarm = level == "full";
                 tip.SetToolTip(levelChip, LevelTip);
                 PerformLayout();
@@ -244,7 +303,7 @@ namespace MinGent
             get
             {
                 return level == "full" ? "Full auto: the agent asks nothing until Mingent closes" : level == "auto" ? "Auto: the agent works without asking, except before the steps you chose in Settings > Safety"
-                    : "Ask: the agent asks before commands, web access and changes outside the work folder";
+                    : "Manual: the agent asks before commands, web access and changes outside the work folder";
             }
         }
 
@@ -252,11 +311,11 @@ namespace MinGent
         {
             if (menuClosed) { menuClosed = false; return; }
             ContextMenuStrip m = Menus.Create(th);
-            m.Items.Add(Menus.Detail("Ask", "asks before commands, web and outside changes", level == "ask", delegate { if (LevelChosen != null) LevelChosen("ask"); }));
-            m.Items.Add(Menus.Detail("Auto", "asks only before the steps you chose", level == "auto", delegate { if (LevelChosen != null) LevelChosen("auto"); }));
+            m.Items.Add(Menus.Choice("Manual", "Asks before commands, web access and changes outside the work folder", level == "manual", delegate { if (LevelChosen != null) LevelChosen("manual"); }));
+            m.Items.Add(Menus.Choice("Auto", "Works on its own and asks only before the steps you chose", level == "auto", delegate { if (LevelChosen != null) LevelChosen("auto"); }));
             if (level == "full")
             {
-                ToolStripMenuItem full = Menus.Detail("Full auto", "asks nothing until Mingent closes", true, delegate { });
+                ToolStripMenuItem full = Menus.Choice("Full auto", "Asks nothing until Mingent closes", true, delegate { });
                 full.ForeColor = th.HighContrast ? th.Fore : th.Error;
                 m.Items.Add(full);
             }
@@ -272,13 +331,7 @@ namespace MinGent
             m.Show(levelChip, new Point(levelChip.Width, -UI.S(2)), ToolStripDropDownDirection.AboveLeft);
         }
 
-        public bool Plan { get { return plan; } set { if (plan == value) return; plan = value; UpdateCue(); Relayout(); } }
-
-        public void FlipPlan()
-        {
-            Plan = !plan;
-            if (PlanChanged != null) PlanChanged(plan);
-        }
+        public bool Plan { get { return plan; } set { plan = value; } }
 
         public override string Text { get { return Box.Text; } set { Box.Text = value ?? ""; } }
         public bool ContextEnabled { get { return !contextOff; } }
@@ -321,10 +374,18 @@ namespace MinGent
             Surfaces();
             Model.SetTheme(t);
             levelChip.SetTheme(t);
+            sound.SetTheme(t);
             Invalidate(true);
         }
 
         protected override void OnParentBackColorChanged(EventArgs e) { base.OnParentBackColorChanged(e); Surfaces(); Invalidate(true); }
+
+        public static void Behind(Graphics g, Control child, Color ground)
+        {
+            g.Clear(ground);
+            Composer c = child.Parent as Composer;
+            if (c != null) Relief.Shadow(g, new Rectangle(-child.Left, -child.Top, c.Width, c.CardH), c.Radius, c.th, Relief.Box);
+        }
 
         public void FocusInput() { Box.Focus(); }
 
@@ -378,7 +439,7 @@ namespace MinGent
             get
             {
                 if (UsageFraction < 0) return null;
-                return "Context: " + Tokens(usedTok) + " of " + Tokens(ctxTok) + " tokens (" + PercentText + ")\nOlder messages are summarized automatically when it fills up.\nClick to compact now, or type /compact.";
+                return "Context: " + Tokens(usedTok) + " of " + Tokens(ctxTok) + " tokens (" + PercentText + ")\nWhen it is full, older messages are summarized.\nClick to compact now, or type /compact.";
             }
         }
 
@@ -386,6 +447,7 @@ namespace MinGent
         public Point MeterAnchor { get { return meterAt.IsEmpty ? new Point(UI.S(8), UnderY) : new Point(meterAt.X, meterAt.Y - UI.S(2)); } }
         public Point UsageAnchor { get { return usageAt.IsEmpty ? MeterAnchor : new Point(usageAt.X, usageAt.Y - UI.S(2)); } }
 
+        public Action<Action> Smooth;
         public bool HasAttachments { get { return attachments.Count > 0; } }
         public bool HasPictures { get { return PictureCount > 0; } }
         public int PictureCount { get { return Attachments.Pictures(attachments); } }
@@ -472,55 +534,58 @@ namespace MinGent
         }
 
         int LineH { get { return (int)Math.Ceiling(Box.Font.GetHeight()) + UI.S(1); } }
-        int Ctl { get { return UI.S(32); } }
-        int RowH { get { return UI.S(50); } }
+        int Ctl { get { return UI.S(36); } }
+        int RowH { get { return UI.S(52); } }
+        public int Radius { get { return UI.S(26); } }
+        public int CardHeight { get { return CardH; } }
         int UnderH { get { return UI.S(32); } }
+        int Row { get { return handsFree ? UI.S(100) : RowH; } }
         int UnderY { get { return Height - UnderH + UI.S(5); } }
         int CardH { get { return Height - UnderH; } }
 
         bool HasContent { get { return Box.TextLength > 0 || attachments.Count > 0; } }
-        bool StopMode { get { return running && !HasContent; } }
-
-        int WaveW(int width) { return width >= UI.S(520) ? UI.S(132) : width >= UI.S(380) ? UI.S(76) : UI.S(44); }
+        bool StopMode { get { return running && !HasContent && !dictating; } }
+        bool Sendable { get { return HasContent || dictating; } }
 
         int Place(int width, int cardH)
         {
-            int gap = UI.S(4), y = cardH - RowH + (RowH - Ctl) / 2, x = width - UI.S(9);
-            attachAt = new Rectangle(UI.S(9), y, Ctl, Ctl);
-            sendAt = voiceAt = micAt = endAt = waveAtRect = Rectangle.Empty;
+            int gap = UI.S(4), y = cardH - Row + (Row - Ctl) / 2, x = width - UI.S(8);
+            attachAt = new Rectangle(UI.S(8), y, Ctl, Ctl);
+            sendAt = voiceAt = micAt = endAt = soundAt = Rectangle.Empty;
             Rectangle last = new Rectangle(x - Ctl, y, Ctl, Ctl);
+            if (handsFree)
+            {
+                endAt = last;
+                if (HasContent) sendAt = new Rectangle(last.X - gap - Ctl, y, Ctl, Ctl);
+                int side = UI.S(8) + 2 * Ctl + gap + UI.S(8);
+                if (width < UI.S(420)) side = UI.S(8) + Ctl + UI.S(6);
+                soundAt = new Rectangle(side, cardH - Row, Math.Max(1, width - 2 * side), Row - UI.S(2));
+                return x - UI.S(8);
+            }
             x -= Ctl + gap;
-            bool idle = !HasContent && micState == 0 && !handsFree && micVisible;
+            bool idle = !HasContent && micState == 0 && micVisible;
             if (idle && !running) voiceAt = last; else sendAt = last;
             if (!micVisible) return x - UI.S(4);
             x -= Ctl;
-            if (handsFree)
-            {
-                endAt = new Rectangle(x, y, Ctl, Ctl);
-                int w = Math.Min(UI.S(96), WaveW(width) + UI.S(20));
-                x -= gap + w;
-                voiceAt = new Rectangle(x, y, w, Ctl);
-                return x - UI.S(8);
-            }
             micAt = new Rectangle(x, y, Ctl, Ctl);
             if (idle && running) { x -= gap + Ctl; voiceAt = new Rectangle(x, y, Ctl, Ctl); }
-            if (micState == 1)
+            if (dictating && micState != 0)
             {
-                int w = WaveW(width);
-                x -= UI.S(8) + w;
-                waveAtRect = new Rectangle(x, y + UI.S(5), w, Ctl - UI.S(10));
+                int left = attachAt.Right + UI.S(12);
+                soundAt = new Rectangle(left, y + UI.S(1), Math.Max(1, micAt.X - UI.S(12) - left), Ctl - UI.S(2));
             }
             return x - UI.S(8);
         }
 
         bool NeedsRoom(int width)
         {
+            if (dictating || handsFree) return true;
             string t = Box.Text;
             if (t.Length == 0) return false;
             if (t.Length > 600 || t.IndexOf('\n') >= 0) return true;
-            int room = Place(width, RowH) - (attachAt.Right + UI.S(6));
+            int room = Place(width, Row) - (attachAt.Right + UI.S(6));
             Place(Width, CardH);
-            return TextRenderer.MeasureText(t, Box.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > room - UI.S(14);
+            return TextRenderer.MeasureText(t, Box.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > (room - UI.S(14)) * (tall ? 0.75 : 1.0);
         }
 
         int TextLines(int width)
@@ -537,10 +602,13 @@ namespace MinGent
             return Math.Max(1, (int)Math.Ceiling(s.Height / (double)Box.Font.GetHeight()));
         }
 
+        public int LeastHeight { get { return RowH + UnderH; } }
+        public SoundView Sound { get { return sound; } }
+
         public int PreferredHeight(int width)
         {
-            int h = RowH + UnderH;
-            if (NeedsRoom(width)) h += UI.S(14) + Math.Min(12, Math.Max(1, TextLines(width - UI.S(34)))) * LineH - UI.S(2);
+            int h = Row + UnderH;
+            if (NeedsRoom(width)) h += UI.S(14) + Math.Min(12, Math.Max(dictating ? Math.Max(1, keptLines) : 1, TextLines(width - UI.S(34)))) * LineH - UI.S(2);
             if (ShowContextLine) h += UI.S(32);
             int t = LayoutTiles(width, null);
             return h + t + (t > 0 ? UI.S(4) : 0);
@@ -548,6 +616,8 @@ namespace MinGent
 
         void Relayout()
         {
+            if (Box.TextLength == 0) keptLines = 0;
+            else if (dictating && tall) keptLines = Math.Max(keptLines, TextLines(Width - UI.S(34)));
             int h = PreferredHeight(Width);
             if (h != lastH) { lastH = h; if (HeightChanged != null) HeightChanged(this, EventArgs.Empty); }
             PerformLayout();
@@ -563,15 +633,29 @@ namespace MinGent
             if (tall)
             {
                 int top = UI.S(14) + (ShowContextLine ? UI.S(30) : 0) + tile;
-                Box.SetBounds(UI.S(17), top, Width - UI.S(34), Math.Max(LineH, CardH - RowH - top + UI.S(2)));
+                Box.SetBounds(UI.S(17), top, Width - UI.S(34), Math.Max(LineH, CardH - Row - top + UI.S(2)));
+                if (Box.LinesAll <= Box.LinesShown) Native.ScrollLines(Box, -Native.FirstLine(Box));
             }
             else
             {
                 int left = attachAt.Right + UI.S(6);
                 Box.SetBounds(left, attachAt.Y + (Ctl - LineH) / 2 + UI.S(1), Math.Max(UI.S(20), right - left), LineH);
             }
+            bool heard = !soundAt.IsEmpty && soundAt.Width > UI.S(30);
+            if (heard) sound.Bounds = soundAt;
+            sound.Visible = heard;
             Under();
         }
+
+        void Hear()
+        {
+            sound.Talk = handsFree;
+            sound.Due = handsFree ? sendRing : -1;
+            sound.Mode = handsFree ? speaking ? ReadAloud.Audible ? SoundView.Speaking : SoundView.Working : running || micState == 2 ? SoundView.Working : SoundView.Listening : !dictating || micState == 0 ? SoundView.Off : micState == 2 ? SoundView.Working : SoundView.Listening;
+            if (!Held && sound.Mode != SoundView.Off) sound.Begin();
+        }
+
+        public bool Held;
 
         void Under()
         {
@@ -581,15 +665,10 @@ namespace MinGent
             end -= lw + UI.S(2);
             speakAt = new Rectangle(attachAt.X + (attachAt.Width - UI.S(28)) / 2, y, UI.S(28), h);
             x = speakAt.Right;
-            meterAt = usageAt = planAt = Rectangle.Empty;
+            meterAt = usageAt = Rectangle.Empty;
             meterText = usageText = false;
             int want = Math.Min(Model.PreferredWidth, UI.S(300)), room = end - x - Math.Min(want, UI.S(110));
             int bare = UI.S(28);
-            if (plan)
-            {
-                int w = TextRenderer.MeasureText("Plan first", Font, Size.Empty, TextFormatFlags.NoPadding).Width + UI.S(48);
-                if (w <= room) { planAt = new Rectangle(x, y, w, h); x += w + UI.S(2); room -= w + UI.S(2); }
-            }
             if (UsageFraction >= 0 && bare <= room)
             {
                 int t = TextRenderer.MeasureText(PercentText, Font, Size.Empty, TextFormatFlags.NoPadding).Width + UI.S(7);
@@ -610,8 +689,13 @@ namespace MinGent
             int mw = Math.Max(UI.S(40), Math.Min(want, end - x - UI.S(4)));
             Model.Visible = end - x >= UI.S(44);
             Model.SetBounds(end - mw, y, mw, h);
-            string modelTip = mw < Model.PreferredWidth && !string.IsNullOrEmpty(Model.AccessibleDescription) ? Model.AccessibleDescription : "Choose the model and how much it thinks";
-            if (tip.GetToolTip(Model) != modelTip) tip.SetToolTip(Model, modelTip);
+            ModelTip();
+        }
+
+        void ModelTip()
+        {
+            string t = Model.Zone == 2 ? "How much the model thinks before it answers" : Model.Width < Model.PreferredWidth && !string.IsNullOrEmpty(Model.AccessibleDescription) ? Model.AccessibleDescription : "Choose the model";
+            if (tip.GetToolTip(Model) != t) tip.SetToolTip(Model, t);
         }
 
         Rectangle ContextRect
@@ -625,7 +709,7 @@ namespace MinGent
 
         Rectangle ContextCloseRect { get { if (!ShowContextLine) return Rectangle.Empty; Rectangle r = ContextRect; return new Rectangle(r.Right - UI.S(23), r.Y + UI.S(2), UI.S(20), UI.S(20)); } }
 
-        Color OnAccent { get { return th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White; } }
+        Color OnAccent { get { return th.OnAccent; } }
 
         Color Lift(Color c, bool hot) { return hot ? Theme.Blend(c, th.Dark ? Color.White : Color.Black, 0.12) : c; }
 
@@ -633,9 +717,9 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Around);
-            Rectangle card = new Rectangle(0, 0, Width - 1, CardH - 1);
-            Glyphs.FillRound(g, th.InputBack, card, UI.S(20));
-            Glyphs.DrawRound(g, Box.Focused ? Theme.Blend(th.InputBorder, th.Fore, 0.3) : th.InputBorder, card, UI.S(20));
+            Rectangle card = new Rectangle(0, 0, Width, CardH);
+            Relief.Shadow(g, card, Radius, th, Relief.Box);
+            Relief.Fill(g, card, Radius, th.InputTop, th.InputBack, Theme.Blend(th.InputBorder, th.Fore, 0.28 * lit.Value), th.Shine);
             if (ShowContextLine)
             {
                 Rectangle chip = ContextRect;
@@ -670,8 +754,11 @@ namespace MinGent
         void Icon(Graphics g, string name, Rectangle r, int id, Color c)
         {
             if (r.IsEmpty) return;
-            if (hover == id) Glyphs.Hover(g, th, th.ButtonHover, r, r.Height / 2);
-            Glyphs.Draw(name, g, r, c);
+            Glows.Shrink(g, r, Pushed(id), delegate
+            {
+                Glyphs.Hover(g, th, th.ButtonHover, r, r.Height / 2, Heat(id));
+                Glyphs.Draw(name, g, r, c);
+            });
         }
 
         void Disc(Graphics g, Rectangle r, Color c)
@@ -717,16 +804,18 @@ namespace MinGent
             if (micAt.IsEmpty) return;
             if (micState == 1)
             {
-                Bars(g, wave, waveAtRect, th.Accent, th.InputBack, true);
-                Disc(g, micAt, Lift(th.Accent, hover == OnMic));
-                Glyphs.Draw("stop", g, micAt, OnAccent);
+                Glows.Shrink(g, micAt, Pushed(OnMic), delegate
+                {
+                    Relief.Disc(g, micAt, th.Fore, th, Heat(OnMic), true);
+                    Glyphs.Draw("stop", g, micAt, th.Back);
+                });
                 return;
             }
             if (micState == 2)
             {
                 Disc(g, micAt, th.ButtonHover);
                 Glyphs.Draw("mic", g, micAt, th.ChromeDim);
-                Arc(g, micAt, Color.Empty, th.Accent, (Environment.TickCount / 3) % 360, 90, 0);
+                if (!dictating) Arc(g, micAt, Color.Empty, th.Accent, (Environment.TickCount / 3) % 360, 90, 0);
                 return;
             }
             Icon(g, "mic", micAt, OnMic, th.ChromeFore);
@@ -736,47 +825,43 @@ namespace MinGent
 
         void PaintVoice(Graphics g)
         {
-            if (voiceAt.IsEmpty) return;
-            if (!handsFree) { Icon(g, "voice", voiceAt, OnVoice, th.ChromeFore); return; }
-            Color pill = hears ? th.Accent : th.ButtonHover;
-            Glyphs.FillRound(g, Lift(pill, hover == OnVoice), voiceAt, voiceAt.Height / 2);
-            Bars(g, wave, Rectangle.Inflate(voiceAt, -UI.S(14), -UI.S(8)), hears ? OnAccent : th.ChromeDim, pill, false);
-            Disc(g, endAt, hover == OnEnd ? Theme.Blend(th.ButtonHover, th.Fore, 0.12) : th.ButtonHover);
-            Glyphs.Draw("cross", g, endAt, th.Fore);
+            if (!handsFree) { if (!voiceAt.IsEmpty) Icon(g, "voice", voiceAt, OnVoice, th.ChromeFore); return; }
+            Glows.Shrink(g, endAt, Pushed(OnEnd), delegate
+            {
+                Disc(g, endAt, Theme.Blend(th.ButtonHover, th.Fore, 0.12 * Heat(OnEnd)));
+                Glyphs.Draw("cross", g, endAt, th.Fore);
+            });
         }
 
         void PaintSend(Graphics g)
         {
             if (sendAt.IsEmpty) return;
-            bool stop = StopMode, can = stop || HasContent;
+            bool stop = StopMode, can = stop || Sendable;
             Color fill = stop ? th.Fore : can ? th.Accent : th.ButtonHover;
-            Disc(g, sendAt, can ? Lift(fill, hover == OnSend) : fill);
-            if (sendRing >= 0) Arc(g, sendAt, Theme.Blend(th.Accent, th.InputBack, 0.65), th.Fore, -90, (float)Math.Max(4, 360 * sendRing), -UI.S(3));
-            Glyphs.Draw(stop ? "stop" : "send", g, sendAt, stop ? th.Back : can ? OnAccent : th.ChromeDim);
+            Glows.Shrink(g, sendAt, can ? Pushed(OnSend) : 0, delegate
+            {
+                Relief.Disc(g, sendAt, fill, th, can ? Heat(OnSend) : 0, stop || !can);
+                if (sendRing >= 0 && !handsFree) Arc(g, sendAt, Theme.Blend(th.Accent, th.InputBack, 0.65), th.Fore, -90, (float)Math.Max(4, 360 * sendRing), -UI.S(3));
+                if (sending) { Arc(g, sendAt, Color.Empty, OnAccent, (Environment.TickCount / 3) % 360, 100, UI.S(9)); return; }
+                Glyphs.Draw(stop ? "stop" : "send", g, sendAt, stop ? th.Back : can ? OnAccent : th.ChromeDim);
+            });
         }
 
         void PaintUnder(Graphics g)
         {
             Color track = th.HighContrast ? th.ChromeDim : Theme.Blend(th.ChromeDim, Around, th.Dark ? 0.62 : 0.7);
-            if (hover == OnSpeak) Glyphs.Hover(g, th, th.ButtonHover, speakAt, UI.S(7));
-            if (speaking)
+            Glyphs.Hover(g, th, th.ButtonHover, speakAt, UI.S(8), Heat(OnSpeak));
+            if (speaking && !handsFree)
             {
                 int h = UI.S(14);
                 Bars(g, told, new Rectangle(speakAt.X + UI.S(5), speakAt.Y + (speakAt.Height - h) / 2, speakAt.Width - UI.S(10), h), th.Accent, Around, false);
             }
             else Glyphs.Draw(speakOn || handsFree ? "speaker" : "speakeroff", g, speakAt, speakOn || handsFree ? th.Accent : hover == OnSpeak ? th.Fore : th.ChromeDim);
             const TextFormatFlags side = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-            if (!planAt.IsEmpty)
-            {
-                Glyphs.FillRound(g, hover == OnPlan ? th.ButtonHover : Theme.Blend(th.Accent, Around, 0.84), planAt, UI.S(7));
-                Glyphs.Draw("map", g, new Rectangle(planAt.X + UI.S(6), planAt.Y, UI.S(16), planAt.Height), th.Accent);
-                TextRenderer.DrawText(g, "Plan first", Font, new Rectangle(planAt.X + UI.S(26), planAt.Y, planAt.Width - UI.S(44), planAt.Height), th.Accent, side);
-                Glyphs.X(g, new Rectangle(planAt.Right - UI.S(20), planAt.Y, UI.S(16), planAt.Height), hover == OnPlan ? th.Fore : th.ChromeDim, UI.S(3));
-            }
             if (!meterAt.IsEmpty)
             {
                 double f = UsageFraction;
-                if (hover == OnMeter) Glyphs.Hover(g, th, th.ButtonHover, meterAt, UI.S(7));
+                Glyphs.Hover(g, th, th.ButtonHover, meterAt, UI.S(8), Heat(OnMeter));
                 Color c = LevelColor(f, th.ChromeDim);
                 int ring = UI.S(14);
                 Rectangle at = new Rectangle(meterAt.X + UI.S(7), meterAt.Y + (meterAt.Height - ring) / 2, ring, ring);
@@ -786,7 +871,7 @@ namespace MinGent
             if (!usageAt.IsEmpty)
             {
                 DateTime now = DateTime.UtcNow;
-                if (hover == OnUsage) Glyphs.Hover(g, th, th.ButtonHover, usageAt, UI.S(7));
+                Glyphs.Hover(g, th, th.ButtonHover, usageAt, UI.S(8), Heat(OnUsage));
                 int bw = UI.S(15), bh = Math.Max(3, UI.S(4)), gap = Math.Max(2, UI.S(3)), bx = usageAt.X + UI.S(6), by = usageAt.Y + (usageAt.Height - bh * 2 - gap) / 2;
                 SmoothingMode sm = g.SmoothingMode;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -818,10 +903,9 @@ namespace MinGent
             if (sendAt.Contains(p)) return OnSend;
             if (endAt.Contains(p)) return OnEnd;
             if (voiceAt.Contains(p)) return OnVoice;
-            if (micAt.Contains(p) || waveAtRect.Contains(p)) return OnMic;
+            if (micAt.Contains(p)) return OnMic;
             if (attachAt.Contains(p)) return OnAttach;
             if (speakAt.Contains(p)) return OnSpeak;
-            if (planAt.Contains(p)) return OnPlan;
             if (meterAt.Contains(p)) return OnMeter;
             if (usageAt.Contains(p)) return OnUsage;
             if (ContextCloseRect.Contains(p)) return OnContext;
@@ -834,7 +918,7 @@ namespace MinGent
         {
             List<AccPart> l = new List<AccPart>();
             KeyValuePair<int, Rectangle>[] all = { new KeyValuePair<int, Rectangle>(OnAttach, attachAt), new KeyValuePair<int, Rectangle>(OnMic, micAt), new KeyValuePair<int, Rectangle>(OnVoice, voiceAt), new KeyValuePair<int, Rectangle>(OnSend, sendAt),
-                new KeyValuePair<int, Rectangle>(OnEnd, endAt), new KeyValuePair<int, Rectangle>(OnSpeak, speakAt), new KeyValuePair<int, Rectangle>(OnMeter, meterAt), new KeyValuePair<int, Rectangle>(OnUsage, usageAt), new KeyValuePair<int, Rectangle>(OnPlan, planAt), new KeyValuePair<int, Rectangle>(OnContext, ContextCloseRect) };
+                new KeyValuePair<int, Rectangle>(OnEnd, endAt), new KeyValuePair<int, Rectangle>(OnSpeak, speakAt), new KeyValuePair<int, Rectangle>(OnMeter, meterAt), new KeyValuePair<int, Rectangle>(OnUsage, usageAt), new KeyValuePair<int, Rectangle>(OnContext, ContextCloseRect) };
             foreach (KeyValuePair<int, Rectangle> z in all)
             {
                 string name = z.Value.IsEmpty ? null : TipOf(z.Key);
@@ -855,9 +939,8 @@ namespace MinGent
                     if (micState == 1) return "Stop dictating (Esc)";
                     if (micState == 2) return Dictating ? "Writing down the last words..." : "Getting ready...";
                     return MicTip != null ? MicTip() : "Dictate";
-                case OnAttach: return "Attach files, plan first and more";
+                case OnAttach: return "Attach files and more";
                 case OnSpeak: return speaking ? "Stop reading aloud" : handsFree ? "Replies are read aloud in voice mode" : speakOn ? "Replies are read aloud. Click to turn it off" : "Read replies aloud";
-                case OnPlan: return "The agent shows you a plan before it changes anything. Click to turn it off (Shift+Tab)";
                 case OnMeter: return MeterTip;
                 case OnUsage: return geminiUsage == null ? null : geminiUsage.Tip(DateTime.UtcNow);
                 case OnContext: return "Don't send this";
@@ -887,6 +970,7 @@ namespace MinGent
             Cursor = id != None || rm ? Cursors.Hand : ti >= 0 || e.Y >= CardH ? Cursors.Default : Cursors.IBeam;
             tip.Hide(this);
             tip.SetToolTip(this, id != None ? TipOf(id) : rm ? "Remove" : ti >= 0 ? Attachments.Tip(attachments[ti]) : null);
+            glow.To(id == None ? null : id.ToString(CultureInfo.InvariantCulture));
             Invalidate();
         }
 
@@ -897,16 +981,26 @@ namespace MinGent
             hoverRemove = false;
             hoverTile = -1;
             tip.SetToolTip(this, null);
+            glow.To(null);
+            push.To(null);
             Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            int id = e.Button == MouseButtons.Left ? At(e.Location) : None;
+            if (id != None) push.To(id.ToString(CultureInfo.InvariantCulture));
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            push.To(null);
             if (e.Button != MouseButtons.Left || Press(At(e.Location))) return;
             bool rm;
             int ti = TileAt(e.Location, out rm);
-            if (ti >= 0 && rm) { RemoveAttachment(ti); return; }
+            if (ti >= 0 && rm) { if (Smooth != null) Smooth(delegate { RemoveAttachment(ti); }); else RemoveAttachment(ti); return; }
             Box.Focus();
         }
 
@@ -914,13 +1008,12 @@ namespace MinGent
         {
             switch (zone)
             {
-                case OnSend: if (StopMode) Raise(StopRequested); else if (HasContent) Raise(SendRequested); return true;
+                case OnSend: if (StopMode) Raise(StopRequested); else if (Sendable && !sending) Raise(SendRequested); return true;
                 case OnEnd: Raise(VoiceClicked); return true;
                 case OnVoice: if (handsFree && speaking) ReadAloud.Stop(); else Raise(VoiceClicked); return true;
                 case OnMic: Raise(MicClicked); return true;
                 case OnAttach: Raise(AttachClicked); return true;
                 case OnSpeak: if (speaking) ReadAloud.Stop(); else if (!handsFree) Raise(SpeakClicked); return true;
-                case OnPlan: FlipPlan(); return true;
                 case OnMeter: Raise(MeterClicked); return true;
                 case OnUsage: Raise(UsageClicked); return true;
                 case OnContext: contextOff = true; Relayout(); Raise(ContextCleared); return true;
@@ -930,11 +1023,6 @@ namespace MinGent
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == (Keys.Shift | Keys.Tab) && Box.Focused)
-            {
-                FlipPlan();
-                return true;
-            }
             if (keyData == Keys.Tab && Box.Focused && KeyFilter != null && KeyFilter(Keys.Tab)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }

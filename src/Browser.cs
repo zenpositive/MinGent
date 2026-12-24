@@ -339,7 +339,7 @@ namespace MinGent
         }
     }
 
-    class BrowserPane : Control, IBrowserBridge
+    partial class BrowserPane : Control, IBrowserBridge
     {
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
         [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
@@ -529,7 +529,7 @@ namespace MinGent
         {
             th = t;
             tip.Th = t;
-            BackColor = t.Chrome;
+            BackColor = t.Pane;
             address.Field = true;
             address.Pill = true;
             address.SetTheme(t);
@@ -547,18 +547,28 @@ namespace MinGent
             try { WvColor col = new WvColor(); col.A = 255; col.R = c.R; col.G = c.G; col.B = c.B; ctl.SetDefaultBackgroundColor(col); } catch { }
         }
 
-        int ToolbarH { get { return UI.S(38); } }
+        int cornerRoom = UI.S(10);
+
+        public int CornerRoom { set { if (cornerRoom == value) return; cornerRoom = value; PerformLayout(); } }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (WindowFrame.Through(this, ref m, null)) return;
+            base.WndProc(ref m);
+        }
+
+        int ToolbarH { get { return UI.S(52); } }
         int NoticeH { get { return notice == null ? 0 : UI.S(34); } }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            int pad = UI.S(6), bh = UI.S(28), bw = UI.S(30), y = UI.S(7);
+            int pad = UI.S(8), bh = UI.S(32), bw = UI.S(32), y = UI.S(10);
             int x = pad;
             bBack.SetBounds(x, y, bw, bh); x += bw + UI.S(1);
             bFwd.SetBounds(x, y, bw, bh); x += bw + UI.S(1);
             bReload.SetBounds(x, y, bw, bh); x += bw + UI.S(6);
-            int right = Width - pad;
+            int right = Width - cornerRoom;
             bClose.SetBounds(right - bw, y, bw, bh); right -= bw + UI.S(2);
             bMore.SetBounds(right - bw, y, bw, bh); right -= bw + UI.S(2);
             bExternal.SetBounds(right - bw, y, bw, bh); right -= bw + UI.S(6);
@@ -591,9 +601,9 @@ namespace MinGent
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            using (SolidBrush b = new SolidBrush(th.Chrome)) g.FillRectangle(b, ClientRectangle);
+            Backdrop.Paint(g, th, ClientRectangle, 0);
             int top = ToolbarH;
-            using (Pen p = new Pen(th.Border)) g.DrawLine(p, 0, top - 1, Width, top - 1);
+            using (Pen p = new Pen(th.TabBorder)) g.DrawLine(p, 0, top - 1, Width, top - 1);
             if (notice != null)
             {
                 Rectangle nr = new Rectangle(0, top, Width, NoticeH);
@@ -1591,6 +1601,29 @@ namespace MinGent
             if (string.IsNullOrEmpty(url)) return;
             if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int AssocQueryString(int flags, int what, string assoc, string extra, System.Text.StringBuilder to, ref int size);
+
+        public static bool IsPage(string file)
+        {
+            string e = (Path.GetExtension(file ?? "") ?? "").ToLowerInvariant();
+            return e == ".html" || e == ".htm";
+        }
+
+        public static bool OpenPage(string file)
+        {
+            try
+            {
+                int size = 1024;
+                System.Text.StringBuilder exe = new System.Text.StringBuilder(size);
+                if (AssocQueryString(0, 2, "https", "open", exe, ref size) == 0 && File.Exists(exe.ToString()) && !Path.GetFileName(exe.ToString()).Equals("LaunchWinApp.exe", StringComparison.OrdinalIgnoreCase))
+                    using (Process.Start(new ProcessStartInfo(exe.ToString(), "\"" + new Uri(file).AbsoluteUri + "\"") { UseShellExecute = false })) return true;
+            }
+            catch (Exception) { }
+            try { using (Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })) return true; }
+            catch (Exception) { return false; }
         }
 
         void ClosePopups()

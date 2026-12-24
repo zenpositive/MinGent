@@ -1273,7 +1273,7 @@ namespace MinGent
     class HubRepo
     {
         public string Id = "", Author = "";
-        public long Downloads, Likes;
+        public long Downloads, Likes, Weights;
         public DateTime Modified, Created;
         public bool Gated, Official, Verified, GoodSize, Vision, Thinking, TemplateKnown, Tools;
         public string BaseModel = "", Pipeline = "";
@@ -1376,7 +1376,7 @@ namespace MinGent
         public string Quant = "", Label = "", Extra = "";
         public bool Main = true;
 
-        public string Name { get { return Quant.Length == 0 ? Label : Extra.Length > 0 ? Quant + " \u00B7 " + Extra : Quant; } }
+        public string Name { get { return Quant.Length == 0 ? Label : Extra.Length > 0 ? Quant + ", " + Extra : Quant; } }
         public List<HubFile> Files = new List<HubFile>();
         public HubFile Projector;
         public long TotalBytes, OffGpu, Lazy;
@@ -1447,6 +1447,7 @@ namespace MinGent
                         string name = System.IO.Path.GetFileName(Json.Str(f, "rfilename") ?? "");
                         if (ModelTraits.IsProjectorName(name) && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) { h.Vision = true; break; }
                     }
+                h.Weights = Json.Long(o, "gguf", "total");
                 string template = Json.Str(o, "gguf", "chat_template");
                 if (!string.IsNullOrEmpty(template))
                 {
@@ -1941,79 +1942,6 @@ namespace MinGent
             bool ramPool;
             Pool(out budget, out fitsLimit, out limit, out ramPool);
             return Room(weights, shape, Usable(ramPool), bytesPerElem);
-        }
-
-        static readonly Dictionary<string, string> descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        static readonly Regex CardNoise = new Regex(@"quantiz|\bgguf\b|llama\.cpp|imatrix|original model|model creator|quantized by|made by|provided files|prompt format|download a file|lm studio|special thanks|community model|discord|twitter|huggingface-cli|ollama run|this repo(sitory)? contains|static quants|weighted/imatrix|usage|license", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-        public static string Describe(string repoId, string baseModel, CancelToken ct)
-        {
-            string key = repoId + "|" + baseModel;
-            lock (descriptions) { string have; if (descriptions.TryGetValue(key, out have)) return have; }
-            string text = null;
-            foreach (string id in new string[] { baseModel, repoId })
-            {
-                if (string.IsNullOrEmpty(id) || !Regex.IsMatch(id, @"^[A-Za-z0-9][A-Za-z0-9._\-]*/[A-Za-z0-9][A-Za-z0-9._\-]*$")) continue;
-                if (ct != null && ct.IsCancelled) return null;
-                HttpResult r = Http.Get(Api + "/" + id + "/raw/main/README.md", null, 15000, ct);
-                if (!r.Ok || string.IsNullOrEmpty(r.Text)) continue;
-                text = Summary(r.Text);
-                if (text != null) break;
-            }
-            lock (descriptions) descriptions[key] = text;
-            return text;
-        }
-
-        static readonly TimeSpan CardTime = TimeSpan.FromSeconds(2);
-
-        public static string Summary(string card)
-        {
-            try { return CardSummary(card, DateTime.UtcNow + CardTime); }
-            catch (RegexMatchTimeoutException) { return null; }
-        }
-
-        static string CardSummary(string card, DateTime until)
-        {
-            string t = (card ?? "").Replace("\r\n", "\n");
-            if (t.StartsWith("---"))
-            {
-                int end = t.IndexOf("\n---", 3, StringComparison.Ordinal);
-                if (end > 0) t = t.Substring(end + 4);
-            }
-            t = Web.TimedReplace(t, @"<!--.*?-->", " ", RegexOptions.Singleline, until);
-            t = Web.TimedReplace(t, @"```.*?```", "\n\n", RegexOptions.Singleline, until);
-            t = Web.TimedReplace(t, @"<(script|style)\b.*?</\1>", " ", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, until);
-            t = Web.TimedReplace(t, @"!\[[^\]]*\]\([^)]*\)", " ", RegexOptions.None, until);
-            t = Web.TimedReplace(t, @"\[([^\]]*)\]\([^)]*\)", "$1", RegexOptions.None, until);
-            t = Web.TimedReplace(t, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, until);
-            t = Web.TimedReplace(t, @"</?(p|div|h\d|ul|ol|li|table|tr)\b[^>]*>", "\n\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, until);
-            t = Web.TimedReplace(t, @"<[^>]+>", " ", RegexOptions.None, until);
-            t = System.Net.WebUtility.HtmlDecode(t);
-            foreach (string block in Regex.Split(t, @"\n\s*\n", RegexOptions.None, Web.Scan(until)))
-            {
-                if (DateTime.UtcNow > until) return null;
-                string b = block.Trim();
-                if (b.Length < 60 || b.StartsWith("#") || b.StartsWith("|") || b.StartsWith(">") || b.StartsWith("-") || b.StartsWith("*") || Regex.IsMatch(b, @"^\d+\.", RegexOptions.None, Web.Scan(until))) continue;
-                b = Web.TimedReplace(b, @"[*_`]+", "", RegexOptions.None, until);
-                b = Web.TimedReplace(b, @"\s+", " ", RegexOptions.None, until).Trim();
-                if (b.Split(' ').Length < 9 || CardNoise.IsMatch(b.Length > 160 ? b.Substring(0, 160) : b)) continue;
-                MatchCollection sentences = Regex.Matches(b, @"[^.!?]+(?:[.!?](?=\s|$)|$)", RegexOptions.None, Web.Scan(until));
-                StringBuilder sb = new StringBuilder();
-                foreach (Match m in sentences)
-                {
-                    if (DateTime.UtcNow > until) return null;
-                    string sentence = m.Value.Trim();
-                    if (sentence.Length == 0) continue;
-                    if (sb.Length > 0 && sb.Length + sentence.Length > 320) break;
-                    if (sb.Length > 0) sb.Append(' ');
-                    sb.Append(sentence);
-                    if (sb.Length > 160) break;
-                }
-                string res = sb.ToString().Trim();
-                if (res.Length > 340) res = res.Substring(0, 337).TrimEnd() + "...";
-                if (res.Length >= 40) return res;
-            }
-            return null;
         }
 
         static int Room(long weights, GgufShape shape, long usable, double bytesPerElem)
@@ -2621,9 +2549,9 @@ namespace MinGent
                         text = ModelCatalog.Size(done) + " of " + ModelCatalog.Size(total);
                         if (rate > 1024)
                         {
-                            text += "  \u00B7  " + ModelCatalog.Size((long)rate) + "/s";
+                            text += ", " + ModelCatalog.Size((long)rate) + "/s";
                             double left = (total - done) / rate;
-                            if (left >= 1) text += "  \u00B7  " + Eta(left) + " left";
+                            if (left >= 1) text += ", " + Eta(left) + " left";
                         }
                     }
                     job.Progress = (int)Math.Min(1000, done * 1000 / total);
@@ -2636,7 +2564,7 @@ namespace MinGent
             {
                 job.Pausing = false;
                 job.Paused = true;
-                job.Text = "Paused  \u00B7  " + ModelCatalog.Size(job.D.Done) + " of " + ModelCatalog.Size(Math.Max(job.D.Done, job.D.Total));
+                job.Text = "Paused, " + ModelCatalog.Size(job.D.Done) + " of " + ModelCatalog.Size(Math.Max(job.D.Done, job.D.Total));
                 job.Finished = true;
                 Raise(job);
                 return;

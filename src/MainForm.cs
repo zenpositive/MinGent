@@ -26,8 +26,8 @@ namespace MinGent
         public int NotesWidth = 560;
         public string AiModel = "";
         public string AiLastLmModel = "";
-        public string AiMode = "ask";
-        public bool AiAutoExplained, AiPlanExplained, AiFullExplained;
+        public string AiMode = "manual";
+        public bool AiAutoExplained, AiFullExplained;
         public string AiAutoAllow = PermissionCategory.BalancedList;
         public string AiAutoLevel, AiAutoOwn;
         public bool AiCaptcha;
@@ -51,7 +51,8 @@ namespace MinGent
         public string AiWorkspace = "";
         public string QuickKey = "";
         public string AiLastChat = "";
-        public float ChatFontSize = 10f;
+        public const float ChatSize = 11.25f;
+        public float ChatFontSize = ChatSize;
         public string KeyAnthropic = "", KeyOpenAi = "", KeyGemini = "", KeyOpenRouter = "", KeyCustom = "", KeyLmStudio = "";
         public string CustomUrl = "", CustomModel = "";
         public int LmContext;
@@ -59,7 +60,7 @@ namespace MinGent
         public int EngineContext;
         public string EngineKv = "q8_0";
         public bool OfferEngineUpdates;
-        public bool UpdateCheck = true;
+        public bool UpdateCheck = true, Animations = true, BigCards = true;
         public bool BrowserVisible;
         public int BrowserWidth = 560;
         public int BrowserConsoleHeight;
@@ -88,7 +89,7 @@ namespace MinGent
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
             "ModelsFolder", "ModelsOldFolders", "AiModel", "RouterRecent", "AiLastLmModel", "AiLastChat",
             "Bounds", "Maximized", "NotesVisible", "AgentVisible", "SidebarCollapsed", "NotesWidth", "BrowserWidth", "BrowserVisible", "BrowserConsoleHeight",
-            "AiAutoExplained", "AiPlanExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
+            "AiAutoExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
 
         public void ResetPreferences()
         {
@@ -105,6 +106,8 @@ namespace MinGent
             Net.Offline = Offline;
             Net.KeepLog = KeepNetLog;
             Program.KeepErrorLog = KeepErrorLog;
+            Native.Animations = Animations;
+            ChatView.BigCards = BigCards;
             GeminiHelper.Apply(GeminiWeb, GeminiBrowser);
         }
 
@@ -163,9 +166,8 @@ namespace MinGent
                         case "aiModelRef": oldRef = v; break;
                         case "aiModel2": newRef = v; break;
                         case "aiLastLm": s.AiLastLmModel = v; break;
-                        case "aiPermissions": s.AiMode = v == "auto" ? "auto" : "ask"; break;
+                        case "aiPermissions": s.AiMode = v == "auto" ? "auto" : "manual"; break;
                         case "aiAutoExplained": s.AiAutoExplained = v == "1"; break;
-                        case "aiPlanExplained": s.AiPlanExplained = v == "1"; break;
                         case "aiFullExplained": s.AiFullExplained = v == "1"; break;
                         case "aiAutoAllow": s.AiAutoAllow = v; break;
                         case "aiAutoPreset": sawPreset = true; break;
@@ -195,7 +197,7 @@ namespace MinGent
                         case "quickKey": s.QuickKey = QuickEntry.Clean(v); break;
                         case "aiLastChat": if (v.IndexOfAny(Path.GetInvalidFileNameChars()) < 0) s.AiLastChat = v; break;
                         case "chatFontSize":
-                            if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out fv) && fv >= 7 && fv <= 20) s.ChatFontSize = fv;
+                            if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out fv) && fv >= 7 && fv <= 20 && fv != 10) s.ChatFontSize = fv;
                             break;
                         case "keyAnthropic": s.KeyAnthropic = v; break;
                         case "keyOpenAi": s.KeyOpenAi = v; break;
@@ -223,6 +225,8 @@ namespace MinGent
                         case "engineKv": if (v == "f16" || v == "q8_0" || v == "q4_0") s.EngineKv = v; break;
                         case "engineUpdates": s.OfferEngineUpdates = v == "1"; break;
                         case "updateCheck": s.UpdateCheck = v != "0"; break;
+                        case "animations": s.Animations = v != "0"; break;
+                        case "bigCards": s.BigCards = v != "0"; break;
                         case "browserVisible": s.BrowserVisible = v == "1"; break;
                         case "modelsFolder": s.ModelsFolder = Program.FromStored(v); break;
                         case "modelsOld": s.ModelsOldFolders = StoredList(v, false); break;
@@ -293,7 +297,6 @@ namespace MinGent
                 w("aiLastLm", AiLastLmModel);
                 w("aiPermissions", AiMode);
                 w("aiAutoExplained", AiAutoExplained ? "1" : "0");
-                w("aiPlanExplained", AiPlanExplained ? "1" : "0");
                 w("aiFullExplained", AiFullExplained ? "1" : "0");
                 w("aiAutoAllow", AiAutoAllow);
                 w("aiAutoPreset", "1");
@@ -349,6 +352,8 @@ namespace MinGent
                 w("engineKv", EngineKv);
                 w("engineUpdates", OfferEngineUpdates ? "1" : "0");
                 w("updateCheck", UpdateCheck ? "1" : "0");
+                w("animations", Animations ? "1" : "0");
+                w("bigCards", BigCards ? "1" : "0");
                 w("browserVisible", BrowserVisible ? "1" : "0");
                 if (ModelsFolder.Length > 0) w("modelsFolder", Program.ToStored(ModelsFolder));
                 if (ModelsOldFolders.Length > 0) w("modelsOld", StoredList(ModelsOldFolders, true));
@@ -437,7 +442,9 @@ namespace MinGent
         AiPanel aiPanel;
         BrowserPane browser;
         readonly TabNav nav = new TabNav();
-        readonly Panel tabRow = new Panel();
+        readonly Panel tabRow = new TopRow();
+        readonly WindowFrame frame;
+        int notesRoom;
         readonly ThemedTip navTip = new ThemedTip();
         readonly List<NavPoint> navBack = new List<NavPoint>(), navFwd = new List<NavPoint>();
         bool navigating;
@@ -476,6 +483,7 @@ namespace MinGent
         ToolStripMenuItem cmUndo, cmRedo, cmCut, cmCopy, cmPaste, cmDelete, cmExplain, cmFix;
         ToolStripMenuItem tmCopyPath, tmOpenFolder;
         Theme theme;
+        public Theme Look { get { return theme; } }
         readonly Settings settings;
         readonly Timer sessionTimer = new Timer();
         readonly Timer findTimer = new Timer();
@@ -484,7 +492,6 @@ namespace MinGent
         Pos searchOrigin;
         int tabMenuIndex = -1;
         string lastSessionError;
-        Font editorFont;
 
         string SessionPath { get { return Path.Combine(Program.SessionDir ?? Program.DataDir, "session.txt"); } }
         string BackupDir { get { return Path.Combine(Program.SessionDir ?? Program.DataDir, "backup"); } }
@@ -536,11 +543,11 @@ namespace MinGent
         void RefreshUpdateRow()
         {
             if (sidebar == null || sidebar.IsDisposed) return;
-            if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update available", "Mingent " + ReleaseVersion.Display(appUpdate)); return; }
+            if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update to " + ReleaseVersion.Display(appUpdate), null); return; }
             Engine e = Engine.Instance;
             EngineRelease newer = EngineUpdates.Available;
-            if (e.Installed && newer != null && Engine.TagNumber(newer.Tag) > Engine.TagNumber(Engine.BuildTag)) { sidebar.SetUpdate("Update the engine", "llama.cpp " + newer.Version); return; }
-            if (e.Installed && e.OlderThanTested) { sidebar.SetUpdate("Update the engine", "llama.cpp " + Engine.BuildVersion); return; }
+            if (e.Installed && newer != null && Engine.TagNumber(newer.Tag) > Engine.TagNumber(Engine.BuildTag)) { sidebar.SetUpdate("Update the engine", null); return; }
+            if (e.Installed && e.OlderThanTested) { sidebar.SetUpdate("Update the engine", null); return; }
             sidebar.SetUpdate(null, null);
         }
 
@@ -623,7 +630,7 @@ namespace MinGent
             nav.Forward.Click += delegate { NavGo(false); };
             navTip.SetToolTip(nav.Back, "Back (Alt+Left)");
             navTip.SetToolTip(nav.Forward, "Forward (Alt+Right)");
-            bAgent = notesTools.Add("face", "Show the agent (Ctrl+Shift+A)", delegate { ShowAgent(true, true); });
+            bAgent = notesTools.Add("chat", "Show the agent (Ctrl+Shift+A)", delegate { ShowAgent(true, true); });
             notesTools.AddGap();
             bUndo = notesTools.Add("undo", "Undo (Ctrl+Z)", delegate { editor.Undo(); editor.Focus(); UpdateUndoButtons(); });
             bRedo = notesTools.Add("redo", "Redo (Ctrl+Y)", delegate { editor.Redo(); editor.Focus(); UpdateUndoButtons(); });
@@ -652,8 +659,10 @@ namespace MinGent
             browser = NewPane();
             aiPanel = MakePanel(browser);
 
-            sidebar.NewChatClicked += delegate { aiPanel.NewChat(); };
-            sidebar.OpenClicked += delegate (string p) { OpenFromSidebar(p); };
+            sidebar.NewChatClicked += delegate { shell.EndPeek(); aiPanel.NewChat(); };
+            sidebar.OpenClicked += delegate (string p) { shell.EndPeek(); OpenFromSidebar(p); };
+            shell.NewChat.Click += delegate { aiPanel.NewChat(); };
+            shell.ShowList.Click += delegate { ToggleSidebar(); };
             sidebar.ArchiveClicked += delegate (string p) { (PanelWith(p) ?? aiPanel).ArchiveChat(p); RefreshSidebar(); };
             sidebar.RestoreClicked += delegate (string p) { aiPanel.RestoreChat(p); RefreshSidebar(); };
             sidebar.ArchiveViewClicked += delegate { showArchived = !showArchived; RefreshSidebar(); };
@@ -669,7 +678,7 @@ namespace MinGent
             contentPanel.Visible = settings.NotesVisible;
             sidebar.Visible = aiPanel.Visible = settings.AgentVisible;
             notesTools.SetShown(bAgent, !settings.AgentVisible);
-            notesTools.Width = notesTools.PreferredWidth;
+            notesTools.Width = notesTools.PreferredWidth + notesRoom;
             shell.AgentOn = settings.AgentVisible;
             shell.Side = sidebar;
             shell.Center = aiPanel;
@@ -693,6 +702,15 @@ namespace MinGent
                 settings.BrowserWidth = (int)Math.Round(shell.BrowserWidth / UI.Scale);
             };
 
+            frame = new WindowFrame(this, shell);
+            shell.CornerRoom += delegate(Control c, int room)
+            {
+                AiPanel p = c as AiPanel;
+                BrowserPane bp = c as BrowserPane;
+                if (p != null) p.CornerRoom = room;
+                else if (bp != null) bp.CornerRoom = room;
+                else if (notesTools.Width != notesTools.PreferredWidth + room) { notesRoom = room; notesTools.Width = notesTools.PreferredWidth + room; }
+            };
             Controls.Add(shell);
             aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
 
@@ -1069,7 +1087,7 @@ namespace MinGent
             Environment.SetEnvironmentVariable("MINGENT_ACCENT", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(false) : Theme.Brand(false)));
             Environment.SetEnvironmentVariable("MINGENT_ACCENT_DARK", ColorTranslator.ToHtml(windows ? Theme.SystemAccent(true) : Theme.Brand(true)));
             SuspendLayout();
-            BackColor = t.Chrome;
+            BackColor = t.Ground;
             ForeColor = t.ChromeFore;
             ThemedRenderer r = new ThemedRenderer(t);
             ToolStripManager.Renderer = r;
@@ -1082,10 +1100,10 @@ namespace MinGent
             editor.SetTheme(t);
             tabs.SetTheme(t);
             nav.SetTheme(t);
-            tabRow.BackColor = t.Chrome;
+            tabRow.BackColor = t.Pane;
             navTip.Th = t;
             findBar.SetTheme(t);
-            if (contentPanel != null) contentPanel.BackColor = t.Chrome;
+            if (contentPanel != null) contentPanel.BackColor = t.Pane;
             foreach (AiPanel p in panels) p.SetTheme(t);
             foreach (PanelHost h in hosts.Values) if (h.Pane != null) h.Pane.SetTheme(t);
             shell.SetTheme(t);
@@ -1100,8 +1118,7 @@ namespace MinGent
         {
             try
             {
-                Native.SetIcons(this, Glyphs.BlankIcon(), Glyphs.AppIcon(UI.S(24)));
-                Native.HideCaption(this);
+                Native.SetIcons(this, Glyphs.AppIcon(UI.S(16)), Glyphs.AppIcon(UI.S(24)));
             }
             catch { }
         }
@@ -1115,7 +1132,7 @@ namespace MinGent
 
         void ApplyFont()
         {
-            float size = Math.Max(5f, Math.Min(96f, settings.FontSize + settings.Zoom));
+            float size = Math.Max(5f, Math.Min(96f, settings.FontSize + settings.Zoom)) * UI.Grow;
             Font f = null;
             try
             {
@@ -1128,11 +1145,8 @@ namespace MinGent
                 try { f = new Font("Consolas", size); } catch { f = null; }
                 if (f == null || f.Name != "Consolas") f = new Font(FontFamily.GenericMonospace, size);
             }
-            Font old = editorFont;
-            editorFont = f;
             editor.SetEditorFont(f);
             foreach (AiPanel p in panels) p.SetEditorFont(f);
-            if (old != null) old.Dispose();
             UpdateStatus();
         }
 
@@ -1199,7 +1213,7 @@ namespace MinGent
                 sidebar.Visible = show;
                 aiPanel.Visible = show;
                 notesTools.SetShown(bAgent, !show);
-                notesTools.Width = notesTools.PreferredWidth;
+                notesTools.Width = notesTools.PreferredWidth + notesRoom;
                 shell.PerformLayout();
                 UpdateTitle();
                 UpdateAiChip();
@@ -1227,11 +1241,14 @@ namespace MinGent
             if (!show && !shell.AgentOn) ShowAgent(true, focus);
             if (shell.NotesOn != show)
             {
-                shell.NotesOn = show;
-                contentPanel.Visible = show;
+                shell.Swing(delegate
+                {
+                    shell.NotesOn = show;
+                    contentPanel.Visible = show;
+                    shell.PerformLayout();
+                    aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
+                });
                 settings.NotesVisible = show;
-                shell.PerformLayout();
-                aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
                 UpdateAiChip();
                 UpdateTitle();
                 aiPanel.WorkspaceChanged();
@@ -1245,12 +1262,15 @@ namespace MinGent
             if (browser == null) return;
             if (shell.BrowserOn != show)
             {
-                browser.Visible = show;
-                if (!show) browser.MarkClosed();
-                shell.BrowserOn = show;
+                shell.Swing(delegate
+                {
+                    browser.Visible = show;
+                    if (!show) browser.MarkClosed();
+                    shell.BrowserOn = show;
+                    shell.PerformLayout();
+                    aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
+                });
                 settings.BrowserVisible = show;
-                shell.PerformLayout();
-                aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
             }
             if (show && focus) { browser.MarkUserOpened(); browser.FocusAddress(); }
             else if (!show && (focus || browser.ContainsFocus)) FocusMain();
@@ -1258,14 +1278,12 @@ namespace MinGent
 
         void ToggleSidebar()
         {
-            if (shell.RailShown && !shell.LeftCollapsed)
-            {
-                if (shell.BrowserOn) ShowBrowser(false, false);
-                if (shell.RailShown && shell.NotesOn) ShowNotes(false, false);
-            }
-            else shell.LeftCollapsed = !shell.LeftCollapsed;
+            if (shell.Peek) { shell.EndPeek(); return; }
+            if (shell.NoRoom) { shell.StartPeek(); return; }
+            bool inside = sidebar.ContainsFocus;
+            shell.Glide(delegate { shell.LeftCollapsed = !shell.LeftCollapsed; });
             settings.SidebarCollapsed = shell.LeftCollapsed;
-            shell.PerformLayout();
+            if (inside && shell.ListAway) FocusMain();
         }
 
         bool showArchived;
@@ -1422,7 +1440,7 @@ namespace MinGent
             fresh.InFront = false;
             fresh.Visible = false;
             if (theme != null) fresh.SetTheme(theme);
-            fresh.SetEditorFont(editor.Font);
+            fresh.SetEditorFont(editor.EditorFont);
             shell.Controls.Add(fresh);
             BringFront(fresh);
             return fresh;
@@ -1511,11 +1529,14 @@ namespace MinGent
                 if (asked.Add(p) && Form.ActiveForm != this) AiPanel.FlashTaskbar(this);
             }
             else asked.Remove(p);
-            if (!p.Running) BeginInvoke(new Action(delegate { if (!p.Running && p != aiPanel) { if (Form.ActiveForm != this) AiPanel.FlashTaskbar(this); Retire(p); } }));
+            if (!p.Running) BeginInvoke(new Action(delegate { if (!p.Running && p != aiPanel) { if (p.ActiveChatPath != null) finished.Add(p.ActiveChatPath); if (Form.ActiveForm != this) AiPanel.FlashTaskbar(this); Retire(p); UpdateWork(); } }));
         }
+
+        readonly HashSet<string> finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void UpdateWork()
         {
+            if (aiPanel != null && aiPanel.ActiveChatPath != null) finished.Remove(aiPanel.ActiveChatPath);
             List<string> busy = new List<string>(), waits = new List<string>();
             foreach (AiPanel p in panels)
             {
@@ -1523,7 +1544,8 @@ namespace MinGent
                 busy.Add(p.ActiveChatPath);
                 if (p.WaitsForUser) waits.Add(p.ActiveChatPath);
             }
-            sidebar.SetWork(busy, waits);
+            sidebar.SetWork(busy, waits, finished);
+            shell.ShowList.Badge = sidebar.Sign;
         }
 
         void Retire(AiPanel p)
@@ -1935,7 +1957,7 @@ namespace MinGent
             int from = a.Line + 1, to = b.Col == 0 && b.Line > a.Line ? b.Line : b.Line + 1;
             string sel = d.GetText(a, b);
             if (sel.Length > 30000) sel = sel.Substring(0, 30000) + "\n...(selection truncated)";
-            label = d.DisplayName + " \u00B7 " + (from == to ? "line " + from : "lines " + from + "-" + to);
+            label = d.DisplayName + ", " + (from == to ? "line " + from : "lines " + from + "-" + to);
             string fence = sel.Contains("```") ? "````" : "```";
             return "[The user selected " + (from == to ? "line " + from : "lines " + from + "-" + to) + " of " + (d.Path != null ? d.Path : "\"" + name + "\" (an unsaved tab)") + ":]\n" + fence + "\n" + sel + "\n" + fence;
         }
@@ -2199,8 +2221,7 @@ namespace MinGent
                         if (th == settings.ThemeName && ac == settings.AccentName) return;
                         settings.ThemeName = th;
                         settings.AccentName = ac;
-                        ApplyTheme();
-                        shown.Retheme(theme);
+                        Soft.Fade(this, 220, delegate { Soft.Fade(shown, 220, delegate { ApplyTheme(); shown.Retheme(theme); }); });
                     };
                     dlg.EraseAll = delegate (IWin32Window o)
                     {
@@ -2256,7 +2277,7 @@ namespace MinGent
                 settings.Save();
                 ApplyQuickEntry();
                 Alert.Show(this, theme, "Windows did not give Mingent the shortcut " + refused + ", most likely because another program uses it. Choose another one.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                ShowSettings("Keyboard shortcuts");
+                ShowSettings("Shortcut");
             }
         }
 
@@ -3667,6 +3688,7 @@ namespace MinGent
 
         protected override void WndProc(ref Message m)
         {
+            if (frame != null && frame.Before(ref m)) return;
             base.WndProc(ref m);
             if (QuickEntry.Hit(m.Msg, m.WParam)) { Summon(); return; }
             if (m.Msg == 0x0016 && m.WParam == IntPtr.Zero && closing && !IsDisposed)
@@ -3919,8 +3941,17 @@ namespace MinGent
             if (updateTo != null && !Program.Erased)
             {
                 string err = Updater.StartFinish(updateTo);
-                if (err != null) MessageBox.Show("Mingent could not start the update: " + err + "\n\nNothing was changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (err != null) Alert.Show(null, theme, "Mingent could not start the update: " + err + "\n\nNothing was changed.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+    }
+
+    class TopRow : Panel
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (WindowFrame.Through(this, ref m, null)) return;
+            base.WndProc(ref m);
         }
     }
 

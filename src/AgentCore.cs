@@ -654,7 +654,7 @@ namespace MinGent
 
     class PermissionState
     {
-        public string Mode = "ask";
+        public string Mode = "manual";
         public volatile bool Planning;
         public bool WebGuard = true;
         public bool Tainted;
@@ -3793,10 +3793,10 @@ namespace MinGent
             sb.Append("- Folders: home ").Append(home).Append(", Desktop ").Append(SafeFolder(Environment.SpecialFolder.DesktopDirectory))
               .Append(", Documents ").Append(SafeFolder(Environment.SpecialFolder.MyDocuments)).Append(", Downloads ").Append(System.IO.Path.Combine(home, "Downloads")).Append(".\n");
             sb.Append("- Workspace: the folder relative paths resolve in and new files go to: this chat's own folder, unless the user chose another folder for the chat. Files open in the user's tabs count as part of it.\n");
-            sb.Append("- Permissions: in Auto mode your actions run without asking, except risky ones, which the app asks the user about. In Ask mode the app asks the user before commands, web access and writes outside the workspace. In Full auto mode nothing asks, so be extra careful: don't do anything destructive or irreversible the user did not ask for.\n");
+            sb.Append("- Permissions: in Auto mode your actions run without asking, except risky ones, which the app asks the user about. In Manual mode the app asks the user before commands, web access and writes outside the workspace. In Full auto mode nothing asks, so be extra careful: don't do anything destructive or irreversible the user did not ask for.\n");
             if (browser) sb.Append("- The browser is Mingent's own Chromium browser, separate from the user's browser and logins.\n");
             if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and analyze_audio measures the sound of a video file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
-            sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Ask mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n");
+            sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Manual mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n");
             sb.Append("- When that line says voice mode or read aloud is on, Mingent speaks your answers and questions with a voice the user picked in Settings > Voice, so here you do have a voice. What you write between steps is not spoken. Write the same full answers as always: Mingent works out how to say tables, code and symbols. Spoken messages come from speech recognition, so read past misheard words.\n\n");
 
             sb.Append("# Mingent itself\n");
@@ -3930,7 +3930,7 @@ namespace MinGent
 
         public static string EnvLine(List<TabInfo> tabs, AgentSession session, string workspace, bool workspaceIsDefault, bool auto)
         {
-            return EnvLine(tabs, session, workspace, workspaceIsDefault, auto ? "auto" : "ask");
+            return EnvLine(tabs, session, workspace, workspaceIsDefault, auto ? "auto" : "manual");
         }
 
         public static string EnvLine(List<TabInfo> tabs, AgentSession session, string workspace, bool workspaceIsDefault, string level, string sound = null)
@@ -3938,7 +3938,7 @@ namespace MinGent
             StringBuilder sb = new StringBuilder("[");
             sb.Append(DateTime.Now.ToString("dddd d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture));
             if (!string.IsNullOrEmpty(workspace)) sb.Append(workspaceIsDefault ? " | Workspace, this chat's own folder: " : " | Workspace: ").Append(workspace);
-            sb.Append(level == "full" ? " | Full auto mode" : level == "auto" ? " | Auto mode" : " | Ask mode");
+            sb.Append(level == "full" ? " | Full auto mode" : level == "auto" ? " | Auto mode" : " | Manual mode");
             string t = TabsText(tabs);
             if (session == null || t != session.LastTabs)
             {

@@ -29,8 +29,8 @@ namespace MinGent
             return new Font(UI.Font.FontFamily, size, FontStyle.Bold);
         }
 
-        public const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl | TextFormatFlags.Left | TextFormatFlags.Top;
-        public const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
+        public const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl | TextFormatFlags.Left | TextFormatFlags.Top;
+        public const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
 
         public static int Height(string text, Font f, int width)
         {
@@ -45,48 +45,30 @@ namespace MinGent
         }
     }
 
-    class Tween : IDisposable
+    class Words : Label
     {
-        readonly Timer timer = new Timer();
-        readonly Action changed;
-        DateTime start;
-        float from, to;
-        int ms;
-        public float Value;
-
-        public Tween(float value, Action onChange)
+        protected override void WndProc(ref Message m)
         {
-            Value = value;
-            changed = onChange;
-            timer.Interval = 15;
-            timer.Tick += delegate { Step(); };
+            if (m.Msg == 0x84 && Parent is ThemedForm) { m.Result = (IntPtr)(-1); return; }
+            base.WndProc(ref m);
         }
 
-        public void To(float target, int durationMs, bool animate)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            if (!animate || durationMs <= 0 || !Native.Animations)
+            if (AutoSize || Image != null) { base.OnPaint(e); return; }
+            TextFormatFlags f = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            int a = (int)TextAlign;
+            if ((a & 0x070) != 0) f |= TextFormatFlags.VerticalCenter; else if ((a & 0x700) != 0) f |= TextFormatFlags.Bottom;
+            if ((a & 0x222) != 0) f |= TextFormatFlags.HorizontalCenter; else if ((a & 0x444) != 0) f |= TextFormatFlags.Right;
+            Rectangle r = ClientRectangle;
+            if ((a & 0x070) != 0)
             {
-                timer.Stop();
-                Value = target;
-                changed();
-                return;
+                int h = TextRenderer.MeasureText(e.Graphics, Text, Font, new Size(r.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Height;
+                if (h < r.Height) { r.Y += (r.Height - h) / 2; r.Height = h; }
+                f &= ~TextFormatFlags.VerticalCenter;
             }
-            from = Value;
-            to = target;
-            ms = durationMs;
-            start = DateTime.UtcNow;
-            timer.Start();
+            TextRenderer.DrawText(e.Graphics, Text, Font, r, Enabled ? ForeColor : SystemColors.GrayText, f);
         }
-
-        void Step()
-        {
-            double t = (DateTime.UtcNow - start).TotalMilliseconds / ms;
-            if (t >= 1) { Value = to; timer.Stop(); }
-            else Value = (float)(from + (to - from) * (1 - Math.Pow(1 - t, 3)));
-            changed();
-        }
-
-        public void Dispose() { timer.Stop(); timer.Dispose(); }
     }
 
     static partial class Glyphs
@@ -189,34 +171,28 @@ namespace MinGent
 
     static class SwitchPaint
     {
-        public static Size Size { get { return new Size(UI.S(40), UI.S(20)); } }
+        public static Size Size { get { return new Size(UI.S(44), UI.S(26)); } }
 
-        public static void Draw(Graphics g, Rectangle track, float t, bool hover, bool enabled, Theme th)
+        public static void Draw(Graphics g, Rectangle track, float t, bool hover, bool enabled, Theme th) { Draw(g, track, t, 0, hover, enabled, th); }
+
+        public static void Draw(Graphics g, Rectangle track, float t, float press, bool hover, bool enabled, Theme th)
         {
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             t = Math.Max(0f, Math.Min(1f, t));
-            Color shade = th.Dark ? Color.White : Color.Black;
-            Color offLine = !enabled ? th.MenuDisabled : hover ? th.ChromeFore : th.ChromeDim;
-            Color onFill = th.HighContrast ? SystemColors.Highlight : !enabled ? Theme.Blend(th.Chrome, th.ChromeDim, 0.5) : hover ? Theme.Blend(th.Accent, shade, 0.1) : th.Accent;
-            Color onKnob = th.HighContrast ? SystemColors.HighlightText : th.OnAccent;
-            RectangleF tr = new RectangleF(track.X + 0.5f, track.Y + 0.5f, track.Width - 1f, track.Height - 1f);
+            Color off = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x4B, 0x4E, 0x4B) : Color.FromArgb(0xC4, 0xC8, 0xC3), on = th.HighContrast ? SystemColors.Highlight : th.Accent;
+            if (hover && enabled) { off = Theme.Blend(off, th.Fore, 0.1); on = Theme.Blend(on, Color.White, 0.08); }
+            if (!enabled) { off = Theme.Blend(th.Card, off, 0.5); on = Theme.Blend(th.Card, on, 0.45); }
+            RectangleF tr = new RectangleF(track.X, track.Y, track.Width, track.Height);
             using (GraphicsPath p = Glyphs.Pill(tr))
             {
-                if (t < 1f)
-                    using (Pen pen = new Pen(Color.FromArgb((int)(255 * (1 - t)), offLine), Math.Max(1f, UI.Scale)))
-                        g.DrawPath(pen, p);
-                if (t > 0f)
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * t), onFill)))
-                        g.FillPath(b, p);
+                using (SolidBrush b = new SolidBrush(Theme.Blend(off, on, t))) g.FillPath(b, p);
+                if (th.HighContrast) using (Pen pen = new Pen(th.Fore)) g.DrawPath(pen, p);
             }
-            float h = track.Height;
-            float offD = h - UI.S(8), onD = h - UI.S(6);
-            float d = offD + (onD - offD) * t + (hover && enabled ? UI.S(1) : 0);
-            float cxL = track.X + h / 2f, cxR = track.Right - h / 2f;
-            float cx = cxL + (cxR - cxL) * t, cy = track.Y + h / 2f;
-            using (SolidBrush b = new SolidBrush(Theme.Blend(offLine, onKnob, t)))
-                g.FillEllipse(b, cx - d / 2f, cy - d / 2f, d, d);
+            float gap = UI.S(3), d = track.Height - 2 * gap, w = d + UI.S(4) * press, x = track.X + gap + (track.Width - 2 * gap - w) * t;
+            Color knob = th.HighContrast ? (t > 0.5f ? SystemColors.HighlightText : th.Fore) : enabled ? Color.White : Theme.Blend(th.Card, Color.White, th.Dark ? 0.55 : 0.9);
+            using (GraphicsPath p = Glyphs.Pill(new RectangleF(x, track.Y + gap, w, d)))
+            using (SolidBrush b = new SolidBrush(knob)) g.FillPath(b, p);
             g.SmoothingMode = old;
         }
     }
@@ -226,14 +202,22 @@ namespace MinGent
         Theme th;
         readonly bool primary;
         public bool Danger;
-        bool hover, down;
+        readonly Glows glow, push;
 
         public void SetTheme(Theme t) { th = t; Invalidate(true); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { glow.Dispose(); push.Dispose(); }
+            base.Dispose(disposing);
+        }
 
         public PillButton(string text, Theme t, bool primary)
         {
             th = t;
             this.primary = primary;
+            glow = Glows.Hover(this);
+            push = Glows.Press(this);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
@@ -247,25 +231,31 @@ namespace MinGent
 
         public bool Chevron, ChevronUp, PathText;
         public string Glyph;
+        public Color Ground = Color.Empty;
 
         public int PreferredWidth { get { return Math.Max(UI.S(80), Fonts.Width(Text, Font) + UI.S(32) + (Chevron ? UI.S(18) : 0) + (Glyph != null ? UI.S(22) : 0)); } }
 
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; down = false; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); glow.On = push.On = false; }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) push.On = true; }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); push.On = false; }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            Color bg = Parent != null ? Parent.BackColor : th.Chrome;
+            Color bg = !Ground.IsEmpty ? Ground : Parent != null ? Parent.BackColor : th.Chrome;
+            Glows.Shrink(e.Graphics, Size, Enabled ? push.Value : 0, delegate(Graphics g) { g.Clear(bg); }, delegate(Graphics g) { Draw(g, bg); });
+        }
+
+        void Draw(Graphics g, Color bg)
+        {
             g.Clear(bg);
+            float hot = Enabled ? glow.Value : 0;
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            int rad = UI.S(8);
+            int rad = UI.S(9);
             Color shade = th.Dark ? Color.White : Color.Black;
             Color fill, line, text;
             if (!Enabled)
@@ -276,25 +266,31 @@ namespace MinGent
             }
             else if (primary)
             {
-                fill = down ? Theme.Blend(th.Accent, shade, 0.2) : hover ? Theme.Blend(th.Accent, shade, 0.1) : th.Accent;
+                fill = Theme.Blend(th.Accent, shade, 0.1 * hot);
                 line = fill;
                 text = th.OnAccent;
             }
             else if (Danger)
             {
-                fill = down ? Theme.Blend(th.Ctl, th.Error, 0.24) : hover ? Theme.Blend(th.Ctl, th.Error, 0.13) : th.Ctl;
-                line = hover || down ? Theme.Blend(th.CtlBorder, th.Error, 0.55) : th.CtlBorder;
-                text = th.Dark && !th.HighContrast && (hover || down) ? Theme.Blend(th.Error, Color.White, 0.35) : th.Error;
+                fill = Theme.Blend(th.Ctl, th.Error, 0.13 * hot);
+                line = Theme.Blend(th.CtlBorder, th.Error, 0.55 * hot);
+                text = th.Dark && !th.HighContrast ? Theme.Blend(th.Error, Color.White, 0.35 * hot) : th.Error;
             }
             else
             {
-                fill = down ? Theme.Blend(th.CtlHover, shade, 0.06) : hover ? th.CtlHover : th.Ctl;
+                fill = Theme.Blend(th.Ctl, th.CtlHover, hot);
                 line = th.CtlBorder;
                 text = th.Fore;
             }
-            Glyphs.FillRound(g, fill, r, rad);
-            if (line != fill) Glyphs.DrawRound(g, line, r, rad);
-            if (Focused && ShowFocusCues) Glyphs.Ring(g, primary ? th.Fore : th.Accent, new Rectangle(0, 0, Width, Height), rad, Glyphs.FocusWidth);
+            Rectangle whole = new Rectangle(0, 0, Width, Height);
+            if (primary && Enabled && !th.HighContrast) Relief.Button(g, new Rectangle(0, 0, Width, Height - UI.S(1)), rad, th.Accent, th, hot, false);
+            else
+            {
+                Glyphs.FillRound(g, fill, r, rad);
+                if (line != fill && (Danger || th.HighContrast || !th.Dark || !Enabled)) Glyphs.DrawRound(g, line, r, rad);
+                else if (!primary && !th.HighContrast) Relief.Fill(g, whole, rad, fill, fill, Color.Empty, th.Shine);
+            }
+            if (Focused && ShowFocusCues) Glyphs.Ring(g, primary ? th.Fore : th.Accent, whole, rad, Glyphs.FocusWidth);
             Rectangle tr = r;
             if (Chevron)
             {
@@ -325,6 +321,9 @@ namespace MinGent
         Theme th;
         readonly List<Control> rows = new List<Control>();
         public bool Dividers = true;
+        public event Action Grew;
+
+        public void Grow() { if (Grew != null) Grew(); }
 
         public void SetTheme(Theme t) { th = t; BackColor = t.Card; Invalidate(true); }
 
@@ -339,7 +338,7 @@ namespace MinGent
         }
 
         public static int Pad { get { return UI.S(4); } }
-        public static int Radius { get { return UI.S(10); } }
+        public static int Radius { get { return UI.S(12); } }
 
         public T Add<T>(T row) where T : Control
         {
@@ -358,7 +357,7 @@ namespace MinGent
                 int h = r != null ? r.MeasureHeight(width - Pad * 2) : c.Height;
                 c.SetBounds(Pad, y, width - Pad * 2, h);
                 y += h;
-                if (Dividers && i < rows.Count - 1) y += 1;
+                if (Dividers && i < rows.Count - 1) y += UI.S(10);
             }
             Size = new Size(width, y + Pad);
             return Height;
@@ -368,16 +367,19 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Glyphs.FillRound(g, th.Card, r, Radius);
-            Glyphs.DrawRound(g, th.CardBorder, r, Radius);
-            if (!Dividers) return;
-            using (Pen p = new Pen(th.CardBorder))
-                for (int i = 0; i < rows.Count - 1; i++)
-                {
-                    int y = rows[i].Bottom;
-                    g.DrawLine(p, UI.S(16), y, Width - UI.S(16), y);
-                }
+            if (!Dividers || rows.Count < 2 || th.HighContrast)
+            {
+                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Radius, th.Card, th.Card, th.HighContrast || !th.Dark ? th.CardBorder : Color.Empty, th.Shine);
+                if (Dividers) using (Pen p = new Pen(th.CardBorder)) for (int i = 0; i < rows.Count - 1; i++) g.DrawLine(p, UI.S(18), rows[i].Bottom + UI.S(5), Width - UI.S(18), rows[i].Bottom + UI.S(5));
+                return;
+            }
+            int near = UI.S(3);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                int top = i == 0 ? 0 : rows[i].Top - UI.S(4), end = i == rows.Count - 1 ? Height : rows[i].Bottom + UI.S(4);
+                int a = i == 0 ? Radius : near, z = i == rows.Count - 1 ? Radius : near;
+                Relief.Fill(g, new Rectangle(0, top, Width, end - top), a, a, z, z, th.Card, th.Card, th.Dark ? Color.Empty : th.CardBorder, th.Shine);
+            }
         }
     }
 
@@ -405,7 +407,7 @@ namespace MinGent
     class SwitchRow : Control, IRow, IThemed
     {
         Theme th;
-        readonly Tween knob;
+        readonly Tween knob, press;
         string note;
         bool on, hover;
         public event EventHandler CheckedChanged;
@@ -423,11 +425,13 @@ namespace MinGent
             Text = title;
             this.note = note ?? "";
             on = value;
-            knob = new Tween(on ? 1f : 0f, Invalidate);
+            knob = new Tween(this, on ? 1f : 0f, Invalidate);
+            press = new Tween(this, 0, Invalidate);
             AccessibleRole = AccessibleRole.CheckButton;
         }
 
         public string Note { get { return note; } set { note = value ?? ""; Invalidate(); } }
+        public string Hint = "";
 
         public bool Checked
         {
@@ -439,7 +443,7 @@ namespace MinGent
         {
             if (on == v) return;
             on = v;
-            knob.To(on ? 1f : 0f, 170, animate && IsHandleCreated && Visible);
+            knob.To(on ? 1f : 0f, 240, animate && IsHandleCreated && Visible);
             AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
             if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
         }
@@ -477,8 +481,10 @@ namespace MinGent
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left) Focus();
+            if (e.Button == MouseButtons.Left) { Focus(); press.To(1, 120); }
         }
+
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); press.To(0, 200); }
 
         protected override void OnClick(EventArgs e)
         {
@@ -508,7 +514,6 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Card);
-            if (hover && Enabled && !th.HighContrast) Glyphs.FillRound(g, th.CardHover, new Rectangle(0, 0, Width - 1, Height - 1), UI.S(8));
             int tw = TextWidth(Width);
             int block = TextBlock(tw);
             int y = (Height - block) / 2;
@@ -517,7 +522,7 @@ namespace MinGent
             if (note.Length > 0)
                 TextRenderer.DrawText(g, note, Fonts.Note, new Rectangle(PadX, y + th1 + UI.S(2), tw, Height), th.ChromeDim, Fonts.Wrap);
             Rectangle tr = Track;
-            SwitchPaint.Draw(g, tr, knob.Value, hover, Enabled, th);
+            SwitchPaint.Draw(g, tr, knob.Value, press.Value, hover, Enabled, th);
             if (Focused && ShowFocusCues)
             {
                 Rectangle ring = Rectangle.Inflate(tr, UI.S(4), UI.S(4));
@@ -527,7 +532,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) knob.Dispose();
+            if (disposing) { knob.Dispose(); press.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -539,7 +544,7 @@ namespace MinGent
             public Acc(SwitchRow r) : base(r) { o = r; }
             public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
             public override string Name { get { return o.Text; } set { } }
-            public override string Description { get { return o.note; } }
+            public override string Description { get { return o.note.Length > 0 ? o.note : o.Hint ?? ""; } }
             public override AccessibleStates State
             {
                 get
@@ -565,7 +570,23 @@ namespace MinGent
 
         public void SetTheme(Theme t) { th = t; Invalidate(true); }
 
-        public void SetNote(string text) { note = text ?? ""; Invalidate(); }
+        public void SetNote(string text)
+        {
+            if (note == (text ?? "")) return;
+            note = text ?? "";
+            Invalidate();
+            Card c = Parent as Card;
+            if (c != null && MeasureHeight(Width) != Height) c.Grow();
+        }
+
+        public void Describe(string hint)
+        {
+            InputBox ib = Field as InputBox;
+            Control target = ib != null ? (Control)ib.Box : Field;
+            if (target == null) AccessibleDescription = hint;
+            else if (target is ButtonBase) target.AccessibleDescription = Text + ". " + hint;
+            else target.AccessibleDescription = hint;
+        }
 
         public FieldRow Fits(params string[] notes) { room = notes; return this; }
 
@@ -675,7 +696,7 @@ namespace MinGent
             AccessibleName = title + ": " + string.Join(", ", keys).Replace(' ', '+');
         }
 
-        public int MeasureHeight(int width) { return UI.S(44); }
+        public int MeasureHeight(int width) { return UI.S(40); }
 
         static int CapW(string k) { return Math.Max(UI.S(24), Fonts.Width(k, Fonts.Small) + UI.S(12)); }
 
@@ -763,7 +784,7 @@ namespace MinGent
             SetStyle(ControlStyles.StandardDoubleClick, false);
             TabStop = true;
             Font = UI.Font;
-            slide = new Tween(sel, Invalidate);
+            slide = new Tween(this, sel, Invalidate);
         }
 
         public int SelectedIndex
@@ -777,7 +798,7 @@ namespace MinGent
             i = Math.Max(0, Math.Min(items.Length - 1, i));
             if (i == sel) return;
             sel = i;
-            slide.To(sel, 190, animate && IsHandleCreated && Visible);
+            slide.To(sel, 240, animate && IsHandleCreated && Visible);
             AccessibilityNotifyClients(AccessibleEvents.Selection, sel);
             if (Focused) AccessibilityNotifyClients(AccessibleEvents.Focus, sel);
             if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
@@ -860,8 +881,8 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Card);
-            int rad = UI.S(8);
-            Glyphs.FillRound(g, th.Track, new Rectangle(0, 0, Width - 1, Height - 1), rad);
+            int rad = UI.S(10);
+            Glyphs.FillRound(g, th.Track, new Rectangle(0, 0, Width, Height), rad);
             if (th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(0, 0, Width - 1, Height - 1), rad);
             float pos = Math.Max(0f, Math.Min(items.Length - 1, slide.Value));
             int a = (int)Math.Floor(pos), b = Math.Min(items.Length - 1, a + 1);
@@ -869,7 +890,8 @@ namespace MinGent
             Rectangle ra = Seg(a), rb = Seg(b);
             RectangleF thumb = new RectangleF(ra.X + (rb.X - ra.X) * f, ra.Y, ra.Width + (rb.Width - ra.Width) * f, ra.Height);
             Color tf = th.HighContrast ? SystemColors.Highlight : th.Dark ? th.CtlHover : Color.White;
-            Glyphs.FillRoundF(g, tf, thumb, UI.S(6));
+            if (th.Dark && !th.HighContrast) Relief.Fill(g, thumb, UI.S(7), tf, tf, Color.Empty, th.Shine);
+            else Glyphs.FillRoundF(g, tf, thumb, UI.S(7));
             if (!th.Dark && !th.HighContrast)
             {
                 SmoothingMode old = g.SmoothingMode;
@@ -951,7 +973,7 @@ namespace MinGent
             TabStop = true;
             Font = UI.Font;
             BackColor = t.Chrome;
-            bar = new Tween(0f, Invalidate);
+            bar = new Tween(this, 0f, Invalidate);
             AccessibleRole = AccessibleRole.PageTabList;
             AccessibleName = "Settings pages";
         }
@@ -974,7 +996,7 @@ namespace MinGent
             if (i < 0 || i >= titles.Count || i == sel) return;
             bool first = sel < 0;
             sel = i;
-            bar.To(i, 200, animate && !first && IsHandleCreated && Visible);
+            bar.To(i, 260, animate && !first && IsHandleCreated && Visible);
             AccessibilityNotifyClients(AccessibleEvents.Selection, sel);
             if (Focused) AccessibilityNotifyClients(AccessibleEvents.Focus, sel);
             if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
@@ -982,7 +1004,7 @@ namespace MinGent
 
         static int ItemH { get { return UI.S(38); } }
         static int Gap { get { return UI.S(2); } }
-        static int TopPad { get { return UI.S(14); } }
+        static int TopPad { get { return UI.S(16); } }
 
         Rectangle Item(int i) { return new Rectangle(UI.S(10), TopPad + i * (ItemH + Gap), Width - UI.S(20), ItemH); }
 
@@ -1038,23 +1060,22 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(BackColor);
-            int rad = UI.S(8);
+            int rad = UI.S(9);
+            if (sel >= 0)
+            {
+                Rectangle at = Item(0);
+                at.Y = TopPad + (int)Math.Round(bar.Value * (ItemH + Gap));
+                Relief.Fill(g, at, rad, th.SideSel, th.SideSel, th.Dark || th.HighContrast ? Color.Empty : th.Edge, th.Shine);
+            }
             for (int i = 0; i < titles.Count; i++)
             {
                 Rectangle r = Item(i);
                 bool s = i == sel;
-                if (s) Glyphs.FillRound(g, th.SideSel, r, rad);
-                else if (i == hot) Glyphs.Hover(g, th, th.SideHover, r, rad);
+                if (!s && i == hot) Glyphs.Hover(g, th, th.SideHover, r, rad);
                 Color fg = th.HighContrast && s ? SystemColors.HighlightText : s ? th.Fore : th.ChromeFore;
                 Rectangle gr = new Rectangle(r.X + UI.S(13), r.Y + (r.Height - UI.S(18)) / 2, UI.S(18), UI.S(18));
-                if (glyphs[i] == "face") Glyphs.Face(g, gr, th, Glyphs.FaceIdle, 0, false);
-                else Glyphs.Draw(glyphs[i], g, gr, th.HighContrast && s ? SystemColors.HighlightText : s ? th.Fore : th.ChromeDim);
+                Glyphs.Draw(glyphs[i], g, gr, th.HighContrast && s ? SystemColors.HighlightText : s ? th.Fore : th.ChromeDim);
                 TextRenderer.DrawText(g, titles[i], s ? Fonts.Semi : Font, new Rectangle(r.X + UI.S(42), r.Y, r.Width - UI.S(48), r.Height), fg, Fonts.Line);
-            }
-            if (sel >= 0 && !th.HighContrast)
-            {
-                float y = TopPad + bar.Value * (ItemH + Gap) + (ItemH - UI.S(16)) / 2f;
-                Glyphs.FillRoundF(g, th.Accent, new RectangleF(UI.S(10) + UI.S(1), y, UI.S(3), UI.S(16)), 1.5f * UI.Scale);
             }
             if (Focused && ShowFocusCues && sel >= 0) Glyphs.Ring(g, th.HighContrast ? SystemColors.HighlightText : th.Accent, Item(sel), rad, Glyphs.FocusWidth);
         }
@@ -1118,12 +1139,6 @@ namespace MinGent
             try { Application.AddMessageFilter(installed); } catch { }
         }
 
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct ScrollInfo { public int Size, Mask, Min, Max, Page, Pos, TrackPos; }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool GetScrollInfo(IntPtr hwnd, int bar, ref ScrollInfo info);
-
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg != 0x020A) return false;
@@ -1133,24 +1148,10 @@ namespace MinGent
             for (Control p = box.Parent; p != null && host == null; p = p.Parent) host = p as ScrollHost;
             if (host == null) return false;
             int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
-            if (box.Multiline && CanScroll(box, delta)) return false;
+            CueTextBox own = box as CueTextBox;
+            if (own != null && own.CanScroll(delta)) return false;
             host.Wheel(delta);
             return true;
-        }
-
-        static bool CanScroll(TextBox box, int delta)
-        {
-            try
-            {
-                ScrollInfo si = new ScrollInfo();
-                si.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(ScrollInfo));
-                si.Mask = 0x7;
-                if (!GetScrollInfo(box.Handle, 1, ref si)) return false;
-                int last = si.Max - Math.Max(0, si.Page - 1);
-                if (last <= si.Min) return false;
-                return delta > 0 ? si.Pos > si.Min : si.Pos < last;
-            }
-            catch { return true; }
         }
     }
 
@@ -1163,17 +1164,31 @@ namespace MinGent
         bool dragging, barHover;
         int dragOffset;
 
-        public void SetTheme(Theme t) { th = t; BackColor = t.Chrome; Content.BackColor = t.Chrome; Invalidate(true); }
+        public void SetTheme(Theme t) { th = t; BackColor = t.Chrome; Content.BackColor = t.Chrome; Fade(); Invalidate(true); }
+
+        readonly EdgeFade high = Halo.Possible ? new EdgeFade(true) : null, low = Halo.Possible ? new EdgeFade(false) : null;
+
+        void Fade()
+        {
+            if (low == null || th.HighContrast) return;
+            int h = UI.S(26), w = Math.Max(1, Width - BarW);
+            bool above = Offset > 0, below = Offset < Max;
+            if (above) high.Set(BackColor, new Rectangle(0, 0, w, h));
+            if (below) low.Set(BackColor, new Rectangle(0, Height - h, w, h));
+            if (high.Visible != above) high.Visible = above;
+            if (low.Visible != below) low.Visible = below;
+        }
 
         public ScrollHost(Theme t)
         {
             th = t;
-            glide = new Tween(0f, Apply);
+            glide = new Tween(this, 0f, Apply);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
             BackColor = t.Chrome;
             Content.BackColor = t.Chrome;
+            if (low != null) { Controls.Add(high); Controls.Add(low); }
             Controls.Add(Content);
             WheelRouter.Install();
         }
@@ -1193,6 +1208,7 @@ namespace MinGent
         void Apply()
         {
             Content.SetBounds(0, -Offset, Math.Max(1, Width - BarW), Math.Max(Height, contentH));
+            Fade();
             Invalidate(new Rectangle(Width - BarW, 0, BarW, Height));
         }
 
@@ -1498,13 +1514,11 @@ namespace MinGent
             Graphics g = e.Graphics;
             Color bg = Parent != null ? Parent.BackColor : th.Card;
             g.Clear(bg);
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            int rad = UI.S(8);
+            int rad = UI.S(9);
             bool open = popup != null;
             Color fill = !Enabled ? Theme.Blend(bg, th.Ctl, 0.5) : open || hover ? th.CtlHover : th.Ctl;
             Color line = !Enabled ? Theme.Blend(bg, th.CtlBorder, 0.6) : open ? th.Accent : th.CtlBorder;
-            Glyphs.FillRound(g, fill, r, rad);
-            Glyphs.DrawRound(g, line, r, rad);
+            Relief.Fill(g, new Rectangle(0, 0, Width, Height), rad, fill, fill, th.HighContrast || !th.Dark ? line : Color.Empty, th.Shine);
             int arrowW = UI.S(34);
             Rectangle tr = new Rectangle(UI.S(12), 0, Math.Max(1, Width - UI.S(12) - arrowW), Height);
             TextRenderer.DrawText(g, SelectedText, Font, tr, Enabled ? th.Fore : th.MenuDisabled, Fonts.Line);
@@ -1528,18 +1542,17 @@ namespace MinGent
     class ChoicePopup : ToolStripDropDown
     {
         readonly ChoiceList list;
-        readonly Color border;
         public event Action<int> Picked;
 
         public ChoicePopup(Theme t, List<Choice> items, int selected, bool below, int minWidth)
         {
-            border = t.Border;
             list = new ChoiceList(t, items, selected, below);
             Menus.Track(this);
+            Func<Theme> now = delegate { return t; };
+            new PopupSkin(this, now);
             AutoSize = false;
             Padding = Padding.Empty;
             Margin = Padding.Empty;
-            DropShadowEnabled = true;
             BackColor = t.MenuBack;
             Size sz = list.Measure(minWidth);
             list.Size = sz;
@@ -1582,31 +1595,9 @@ namespace MinGent
             list.CenterHot();
         }
 
-        bool styled;
-
-        void Style()
-        {
-            if (styled || list == null || !IsHandleCreated) return;
-            styled = true;
-            list.Rounded = Native.RoundPopup(Handle, border);
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Style();
-        }
-
-        protected override void OnOpening(System.ComponentModel.CancelEventArgs e)
-        {
-            base.OnOpening(e);
-            Style();
-        }
-
         protected override void OnOpened(EventArgs e)
         {
             base.OnOpened(e);
-            Style();
             list.Focus();
         }
     }
@@ -1618,9 +1609,9 @@ namespace MinGent
         readonly bool below;
         readonly int sel;
         int hot, scroll;
-        public bool Rounded;
         public event Action<int> Picked;
         public event EventHandler Cancelled;
+        Tween slide;
         bool filterable;
         string query = "";
         List<int> view;
@@ -1661,7 +1652,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) blink.Dispose();
+            if (disposing) { blink.Dispose(); if (bar != null) bar.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -1671,7 +1662,7 @@ namespace MinGent
             set { filterable = value; Blink(); Invalidate(); }
         }
 
-        static int Pad { get { return UI.S(4); } }
+        static int Pad { get { return UI.S(6); } }
         static int SearchH { get { return UI.S(40); } }
         int ListTop { get { return Pad + (filterable ? SearchH : 0); } }
 
@@ -1702,6 +1693,20 @@ namespace MinGent
 
         int MaxScroll { get { return Math.Max(0, ContentH - Height); } }
 
+        Grip bar;
+
+        Grip Bar
+        {
+            get
+            {
+                if (bar == null) bar = new Grip(this, delegate { return new Rectangle(Width - UI.S(10), ListTop, UI.S(10), Math.Max(0, Height - ListTop - Pad)); }, delegate { return MaxScroll; }, delegate { return Height - ListTop; }, delegate { return scroll; }, delegate(int y) { scroll = Math.Max(0, Math.Min(MaxScroll, y)); }) { Slim = true };
+                return bar;
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Bar.Down(e); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Bar.Leave(); }
+
         static int BadgeW(string b) { return Fonts.Width(b, Fonts.Small) + UI.S(12); }
 
         public Size Measure(int minWidth)
@@ -1729,7 +1734,7 @@ namespace MinGent
         {
             int y = ListTop - scroll;
             for (int k = 0; k < pos; k++) y += RowH(k);
-            return new Rectangle(Pad, y, Width - Pad * 2 - (MaxScroll > 0 ? UI.S(6) : 0), RowH(pos));
+            return new Rectangle(Pad, y, Width - Pad * 2, RowH(pos));
         }
 
         int IndexAt(Point p)
@@ -1820,6 +1825,7 @@ namespace MinGent
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (Bar.Move(e)) { Cursor = Cursors.Default; return; }
             int i = IndexAt(e.Location);
             Cursor = i >= 0 ? Cursors.Hand : SearchRect().Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
             if (i >= 0 && i != hot) { hot = i; Invalidate(); }
@@ -1828,7 +1834,7 @@ namespace MinGent
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button != MouseButtons.Left) return;
+            if (Bar.Up() || e.Button != MouseButtons.Left) return;
             int i = IndexAt(e.Location);
             if (i >= 0) Pick(i);
         }
@@ -1925,6 +1931,15 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(th.MenuBack);
+            if (hot >= 0 && hot < Count)
+            {
+                Rectangle on = RowRect(hot);
+                int want = on.Y + scroll;
+                if (slide == null) slide = new Tween(this, want, Invalidate);
+                else if (slide.Target != want) slide.To(want, 160, !th.HighContrast);
+                on.Y = (int)Math.Round(slide.Value) - scroll;
+                Glyphs.FillRound(g, th.MenuHover, on, UI.S(9));
+            }
             for (int pos = 0; pos < Count; pos++)
             {
                 Rectangle r = RowRect(pos);
@@ -1932,11 +1947,9 @@ namespace MinGent
                 int i = ItemAt(pos);
                 Choice c = items[i];
                 bool hc = th.HighContrast && pos == hot;
-                if (pos == hot) Glyphs.FillRound(g, th.MenuHover, r, UI.S(6));
                 if (i == sel && !th.HighContrast)
                 {
-                    int bh = UI.S(16);
-                    Glyphs.FillRoundF(g, th.Accent, new RectangleF(r.X + UI.S(1), r.Y + (r.Height - bh) / 2f, UI.S(3), bh), UI.S(2));
+                    Glyphs.Draw("check", g, new Rectangle(r.Right - UI.S(28), r.Y, UI.S(18), r.Height), th.Dark ? th.Good : th.Accent);
                 }
                 Color fore = hc ? th.MenuHoverFore : th.MenuFore;
                 Color dim = hc ? th.MenuHoverFore : th.ChromeDim;
@@ -1945,7 +1958,7 @@ namespace MinGent
                 int noteH = Fonts.Height("Ag", Fonts.Note, 1000);
                 bool twoLine = below && c.Note.Length > 0;
                 int ty = twoLine ? r.Y + (r.Height - titleH - noteH - UI.S(2)) / 2 : r.Y + (r.Height - titleH) / 2;
-                int right = r.Right - UI.S(12);
+                int right = r.Right - UI.S(i == sel ? 34 : 12);
                 int noteW = 0;
                 if (!twoLine && c.Note.Length > 0)
                 {
@@ -1974,7 +1987,7 @@ namespace MinGent
             if (filterable)
             {
                 using (SolidBrush b = new SolidBrush(th.MenuBack)) g.FillRectangle(b, 0, 0, Width, ListTop);
-                Rectangle box = new Rectangle(Pad + UI.S(4), Pad + UI.S(4), Width - Pad * 2 - UI.S(8), SearchH - UI.S(8));
+                Rectangle box = new Rectangle(Pad, Pad, Width - Pad * 2, SearchH - UI.S(8));
                 bool focused = Focused;
                 Glyphs.FillRound(g, th.Well, box, UI.S(8));
                 Glyphs.DrawRound(g, focused ? th.Accent : th.WellBorder, new Rectangle(box.X, box.Y, box.Width - 1, box.Height - 1), UI.S(8));
@@ -1995,14 +2008,8 @@ namespace MinGent
                 }
                 if (Count == 0) TextRenderer.DrawText(g, "No model matches “" + query.Trim() + "”. Backspace changes the filter.", Fonts.Note, new Rectangle(Pad + UI.S(14), ListTop + UI.S(8), Width - Pad * 2 - UI.S(28), UI.S(40)), th.ChromeDim, Fonts.Wrap);
             }
-            if (MaxScroll > 0)
-            {
-                int track = Height - ListTop - Pad;
-                int len = Math.Max(UI.S(24), track * (Height - ListTop) / Math.Max(1, ContentH - ListTop));
-                int y = ListTop + (track - len) * scroll / Math.Max(1, MaxScroll);
-                Glyphs.FillRound(g, th.Thumb, new Rectangle(Width - UI.S(7), y, UI.S(4), len), UI.S(2));
-            }
-            if (!Rounded)
+            Bar.Paint(g, th, true);
+            if (!Halo.Possible)
                 using (Pen p = new Pen(th.Border))
                     g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
         }

@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace MinGent
+{
+    sealed class WindowFrame
+    {
+        const int Hittest = 0x84, CalcSize = 0x83, Move = 0xA0, Down = 0xA1, Up = 0xA2, Double = 0xA3, Leave = 0x2A2;
+        const int HtCaption = 2, HtMin = 8, HtTop = 12, HtTopLeft = 13, HtTopRight = 14, HtMax = 18, HtClose = 20;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Box { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Track { public int Size, Flags; public IntPtr Window; public int Hover; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Bar { public int Size; public IntPtr Window; public uint Message, Edge; public Box Rect; public IntPtr Param; }
+
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
+        [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref Track t);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, int flags);
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr w, int msg, IntPtr a, IntPtr b);
+        [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(int msg, ref Bar b);
+
+        static readonly List<WindowFrame> all = new List<WindowFrame>();
+
+        readonly Form form;
+        readonly AppShell shell;
+        public readonly WindowButtons Buttons;
+        int pressed;
+        bool tracking;
+
+        public WindowFrame(Form f, AppShell s)
+        {
+            form = f;
+            shell = s;
+            Buttons = new WindowButtons();
+            shell.Buttons = Buttons;
+            shell.Controls.Add(Buttons);
+            Buttons.Chosen += delegate(int which) { Act(which == 0 ? HtMin : which == 1 ? HtMax : HtClose); };
+            all.Add(this);
+            f.Disposed += delegate { all.Remove(this); };
+            f.HandleCreated += delegate { Refresh(); };
+            f.Activated += delegate { Buttons.Awake = true; };
+            f.Deactivate += delegate { Buttons.Awake = false; Buttons.Hot = -1; };
+        }
+
+        public static bool Possible { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
+
+        void Refresh() { if (Possible) SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37); }
+
+        public static bool Through(Control c, ref Message m, Func<Point, bool> busy)
+        {
+            if (m.Msg != Hittest || all.Count == 0) return false;
+            Form f = c.FindForm();
+            foreach (WindowFrame w in all)
+            {
+                if (w.form != f) continue;
+                Point p = At(m.LParam);
+                int hit = w.Hit(p);
+                if (hit == 0 || (hit == HtCaption && busy != null && busy(c.PointToClient(p)))) return false;
+                m.Result = (IntPtr)(-1);
+                return true;
+            }
+            return false;
+        }
+
+        static Point At(IntPtr l) { int v = unchecked((int)l.ToInt64()); return new Point((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF)); }
+
+        int Hit(Point screen)
+        {
+            bool full = IsZoomed(form.Handle);
+            Point p = shell.PointToClient(screen);
+            if (p.Y < 0 || p.X < 0 || p.X >= shell.Width) return 0;
+            if (!full && p.Y < UI.S(5)) return p.X < UI.S(10) ? HtTopLeft : p.X >= shell.Width - UI.S(10) ? HtTopRight : HtTop;
+            int k = Buttons.At(new Point(p.X - Buttons.Left, p.Y - Buttons.Top), full);
+            if (k >= 0) return k == 0 ? HtMin : k == 1 ? HtMax : HtClose;
+            return p.Y < shell.TopH ? HtCaption : 0;
+        }
+
+        public bool Before(ref Message m)
+        {
+            if (!Possible) return false;
+            switch (m.Msg)
+            {
+                case CalcSize: return m.WParam != IntPtr.Zero && Calc(ref m);
+                case Hittest:
+                    int hit = Hit(At(m.LParam));
+                    if (hit == 0) return false;
+                    m.Result = (IntPtr)hit;
+                    return true;
+                case Move:
+                    int over = Which(m.WParam);
+                    Buttons.Hot = over;
+                    if (over >= 0 && !tracking)
+                    {
+                        Track t = new Track { Size = Marshal.SizeOf(typeof(Track)), Flags = 0x12, Window = form.Handle };
+                        tracking = TrackMouseEvent(ref t);
+                    }
+                    return false;
+                case Leave:
+                    tracking = false;
+                    Buttons.Hot = Buttons.Pressed = -1;
+                    return false;
+                case Down:
+                case Double:
+                    if (Which(m.WParam) < 0) return false;
+                    pressed = (int)m.WParam;
+                    Buttons.Pressed = Which(m.WParam);
+                    m.Result = IntPtr.Zero;
+                    return true;
+                case Up:
+                    int was = pressed;
+                    pressed = 0;
+                    Buttons.Pressed = -1;
+                    if (Which(m.WParam) < 0) return false;
+                    if (was == (int)m.WParam) Act(was);
+                    m.Result = IntPtr.Zero;
+                    return true;
+            }
+            return false;
+        }
+
+        static int Which(IntPtr hit) { int h = (int)hit; return h == HtMin ? 0 : h == HtMax ? 1 : h == HtClose ? 2 : -1; }
+
+        void Act(int what)
+        {
+            Buttons.Hot = -1;
+            int c = what == HtMin ? 0xF020 : what == HtClose ? 0xF060 : IsZoomed(form.Handle) ? 0xF120 : 0xF030;
+            form.BeginInvoke(new Action(delegate { SendMessage(form.Handle, 0x112, (IntPtr)c, IntPtr.Zero); }));
+        }
+
+        bool Calc(ref Message m)
+        {
+            Box before = (Box)Marshal.PtrToStructure(m.LParam, typeof(Box));
+            Message n = m;
+            Inner(ref n);
+            Box after = (Box)Marshal.PtrToStructure(m.LParam, typeof(Box));
+            bool full = IsZoomed(form.Handle);
+            after.Top = before.Top + (full ? after.Left - before.Left : 0);
+            if (full && HidesItself()) after.Bottom -= 1;
+            Marshal.StructureToPtr(after, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return true;
+        }
+
+        [DllImport("user32.dll", EntryPoint = "DefWindowProcW")] static extern IntPtr DefWindowProc(IntPtr w, int msg, IntPtr a, IntPtr b);
+
+        void Inner(ref Message m) { m.Result = DefWindowProc(m.HWnd, m.Msg, m.WParam, m.LParam); }
+
+        static bool HidesItself()
+        {
+            try
+            {
+                Bar b = new Bar();
+                b.Size = Marshal.SizeOf(typeof(Bar));
+                return ((int)SHAppBarMessage(4, ref b) & 1) != 0;
+            }
+            catch (Exception) { return false; }
+        }
+    }
+
+    sealed class WindowButtons : Control
+    {
+        static readonly string[] Names = { "Minimize", "Maximize", "Close" };
+        Theme th = Theme.Light(Color.SteelBlue);
+        int hot = -1, pressed = -1;
+        bool awake = true;
+        public event Action<int> Chosen;
+
+        public WindowButtons()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleName = "Window";
+            AccessibleRole = AccessibleRole.TitleBar;
+            Size = Wanted;
+            glow = Glows.Hover(this);
+            push = Glows.Press(this);
+        }
+
+        readonly Glows glow, push;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { glow.Dispose(); push.Dispose(); }
+            base.Dispose(disposing);
+        }
+
+        static string Key(int i) { return i < 0 ? null : Names[i]; }
+
+        public static Size Wanted { get { return new Size(UI.S(42) * 3, UI.S(34)); } }
+
+        public int Hot { get { return hot; } set { if (hot == value) return; hot = value; glow.To(Key(value)); } }
+        public int Pressed { get { return pressed; } set { if (pressed == value) return; pressed = value; push.To(Key(value)); } }
+        public bool Awake { set { if (awake == value) return; awake = value; Invalidate(); } }
+
+        public void SetTheme(Theme t, Color on) { th = t; BackColor = on; Invalidate(); }
+
+        Rectangle Spot(int i) { int w = UI.S(42); return new Rectangle(i * w, 0, w, Height); }
+
+        public int At(Point p, bool full)
+        {
+            if (!Visible) return -1;
+            if (full) { if (p.Y < 0) p.Y = 0; if (p.X >= Width && p.X < Width + UI.S(16)) p.X = Width - 1; }
+            for (int i = 0; i < 3; i++) if (Spot(i).Contains(p)) return i;
+            return -1;
+        }
+
+        int down = -1;
+
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Hot = At(e.Location, false); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Hot = -1; }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Pressed = down = e.Button == MouseButtons.Left ? At(e.Location, false) : -1;
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            int was = down;
+            Pressed = down = -1;
+            if (was >= 0 && At(e.Location, false) == was && Chosen != null) Chosen(was);
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, Parts); }
+
+        List<AccPart> Parts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            for (int i = 0; i < 3; i++)
+            {
+                int k = i;
+                Form f = FindForm();
+                l.Add(new AccPart(Spot(i), i == 1 && f != null && f.WindowState == FormWindowState.Maximized ? "Restore" : Names[i], AccessibleRole.PushButton, delegate { if (Chosen != null) Chosen(k); }));
+            }
+            return l;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Backdrop.Behind(g, this, th);
+            Form f = FindForm();
+            bool full = f != null && f.WindowState == FormWindowState.Maximized;
+            for (int i = 0; i < 3; i++)
+            {
+                Rectangle r = Spot(i);
+                float heat = glow[Key(i)], press = push[Key(i)];
+                bool close = i == 2 && !th.HighContrast;
+                Color ink = Theme.Blend(awake ? Theme.Blend(th.ChromeFore, th.Pane, 0.22) : th.ChromeDim, close ? Color.White : th.ChromeFore, heat);
+                System.Drawing.Drawing2D.GraphicsState was = g.Save();
+                float k = 1 - 0.03f * press;
+                g.TranslateTransform(r.X + r.Width / 2f, r.Y + r.Height / 2f);
+                g.ScaleTransform(k, k);
+                g.TranslateTransform(-r.X - r.Width / 2f, -r.Y - r.Height / 2f);
+                Glyphs.Hover(g, th, close ? Color.FromArgb(0xD1, 0x34, 0x38) : th.TabHover, r, UI.S(9), heat);
+                int s = UI.S(10), x = r.X + (r.Width - s) / 2, y = r.Y + (r.Height - s) / 2;
+                float line = Math.Max(1f, UI.Scale);
+                using (Pen p = new Pen(ink, line))
+                {
+                    if (i == 0) g.DrawLine(p, x, y + s / 2, x + s, y + s / 2);
+                    else if (i == 1)
+                    {
+                        if (!full) g.DrawRectangle(p, x, y, s, s);
+                        else
+                        {
+                            int d = Math.Max(2, UI.S(2));
+                            g.DrawRectangle(p, x, y + d, s - d, s - d);
+                            g.DrawLines(p, new[] { new Point(x + d, y + d), new Point(x + d, y), new Point(x + s, y), new Point(x + s, y + s - d), new Point(x + s - d, y + s - d) });
+                        }
+                    }
+                    else
+                    {
+                        SmoothingMode sm = g.SmoothingMode;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.DrawLine(p, x, y, x + s, y + s);
+                        g.DrawLine(p, x + s, y, x, y + s);
+                        g.SmoothingMode = sm;
+                    }
+                }
+                g.Restore(was);
+            }
+        }
+    }
+
+    static class Layered
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Blend { public byte Op, Flags, Alpha, Format; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Pair { public int X, Y; }
+
+        [DllImport("user32.dll", SetLastError = true)] static extern bool UpdateLayeredWindow(IntPtr w, IntPtr screen, IntPtr at, ref Pair size, IntPtr from, ref Pair start, int key, ref Blend b, int flags);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+
+        public static void Put(IntPtr window, Bitmap b)
+        {
+            IntPtr dc = CreateCompatibleDC(IntPtr.Zero), bits = b.GetHbitmap(Color.FromArgb(0)), old = SelectObject(dc, bits);
+            Pair size = new Pair { X = b.Width, Y = b.Height }, zero = new Pair();
+            Blend how = new Blend { Alpha = 255, Format = 1 };
+            UpdateLayeredWindow(window, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref zero, 0, ref how, 2);
+            SelectObject(dc, old);
+            DeleteObject(bits);
+            DeleteDC(dc);
+        }
+    }
+
+    sealed class EdgeFade : Control
+    {
+        readonly bool top;
+        Color back;
+
+        public EdgeFade(bool top)
+        {
+            this.top = top;
+            Visible = false;
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Graphic;
+        }
+
+        protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80020; return p; } }
+
+        public void Set(Color c, Rectangle at)
+        {
+            if (c == back && at == Bounds) return;
+            back = c;
+            Bounds = at;
+            Draw();
+        }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Draw(); }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84) { m.Result = (IntPtr)(-1); return; }
+            base.WndProc(ref m);
+        }
+
+        void Draw()
+        {
+            if (!IsHandleCreated || Width < 1 || Height < 1 || !Halo.Possible) return;
+            using (Bitmap b = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics g = Graphics.FromImage(b))
+                    for (int y = 0; y < Height; y++)
+                    {
+                        double t = (y + 0.5) / Height;
+                        if (top) t = 1 - t;
+                        using (SolidBrush k = new SolidBrush(Color.FromArgb((int)Math.Round(255 * t * t * (3 - 2 * t)), back))) g.FillRectangle(k, 0, y, Width, 1);
+                    }
+                Layered.Put(Handle, b);
+            }
+        }
+    }
+}

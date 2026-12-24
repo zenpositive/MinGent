@@ -627,12 +627,12 @@ namespace MinGent
 
     class ChatFonts : IDisposable
     {
-        public Font Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall;
+        public Font Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi;
         public string CopyWord = "Copy", CopiedWord = "Copied";
         public float PointSize;
         readonly Dictionary<Font, Dictionary<string, int>> widths = new Dictionary<Font, Dictionary<string, int>>();
         int widthCount;
-        public int LineH, MonoLineH, SmallLineH;
+        public int LineH, MonoLineH, SmallLineH, StatusH, StepH;
         MathFonts maths;
 
         public MathFonts Maths
@@ -646,9 +646,9 @@ namespace MinGent
 
         public ChatFonts(float size, string monoName)
         {
+            size *= UI.Grow;
             PointSize = size;
-            string family = "Segoe UI";
-            try { using (Font f = new Font(family, size)) if (f.Name != family) family = UI.Font.FontFamily.Name; } catch { family = UI.Font.FontFamily.Name; }
+            string family = UI.Font.FontFamily.Name;
             Body = new Font(family, size);
             Bold = new Font(family, size, FontStyle.Bold);
             Italic = new Font(family, size, FontStyle.Italic);
@@ -662,6 +662,14 @@ namespace MinGent
             try { Mono = new Font(mono, size * 0.92f); if (Mono.Name != mono) { Mono.Dispose(); Mono = new Font(FontFamily.GenericMonospace, size * 0.92f); } }
             catch { Mono = new Font(FontFamily.GenericMonospace, size * 0.92f); }
             MonoSmall = new Font(Mono.FontFamily, size * 0.85f);
+            Status = new Font(family, size * 1.067f);
+            Step = new Font(family, size * 0.935f);
+            Time = new Font(family, size * 0.867f);
+            Tiny = new Font(family, size * 0.835f);
+            Title = Fonts.Semibold(size * 1.067f);
+            Semi = Fonts.Semibold(size);
+            StatusH = Status.Height;
+            StepH = Step.Height;
             LineH = (int)Math.Ceiling(Body.GetHeight() * 1.18f);
             MonoLineH = (int)Math.Ceiling(Mono.GetHeight() * 1.12f);
             SmallLineH = (int)Math.Ceiling(Small.GetHeight() * 1.1f);
@@ -714,7 +722,7 @@ namespace MinGent
         public void Dispose()
         {
             if (maths != null) maths.Dispose();
-            foreach (Font f in new Font[] { Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall }) if (f != null) f.Dispose();
+            foreach (Font f in new Font[] { Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi }) if (f != null) f.Dispose();
         }
     }
 
@@ -743,6 +751,55 @@ namespace MinGent
         public int Height;
         public int Hidden;
         public List<string> CodeBlocks = new List<string>();
+    }
+
+    sealed class Arrivals
+    {
+        const int Fade = 280, Apart = 26;
+        readonly List<KeyValuePair<int, double>> words = new List<KeyValuePair<int, double>>();
+        int total;
+        double last;
+        public int Settled;
+
+        public static int Count(DrawOp op) { return op.Text == null || op.Kind == DrawOp.KCopy ? 0 : op.Text.Length; }
+
+        public void Add(MdLayout l)
+        {
+            double now = Motion.Now;
+            List<int> fresh = new List<int>();
+            int n = 0;
+            foreach (DrawOp op in l.Ops)
+            {
+                int len = Count(op);
+                if (n + len > total)
+                    for (int i = Math.Max(0, total - n); i < len; i++)
+                        if (n + i == total || i == 0 || (op.Text[i] != ' ' && op.Text[i - 1] == ' ')) fresh.Add(n + i);
+                n += len;
+            }
+            if (n < total) { words.RemoveAll(delegate(KeyValuePair<int, double> w) { return w.Key >= n; }); Settled = Math.Min(Settled, n); }
+            total = n;
+            if (fresh.Count == 0) return;
+            double start = Math.Max(now, last + 1), step = Math.Min(Apart, (420 - Math.Min(300, start - now)) / fresh.Count);
+            foreach (int at in fresh) { words.Add(new KeyValuePair<int, double>(at, start)); last = start; start += step; }
+        }
+
+        public double Seen(int at)
+        {
+            if (at < Settled) return 1;
+            double born = double.MinValue;
+            foreach (KeyValuePair<int, double> w in words) { if (w.Key > at) break; born = w.Value; }
+            return born == double.MinValue ? 1 : Curve.Out(Math.Max(0, Math.Min(1, (Motion.Now - born) / Fade)));
+        }
+
+        public bool Step()
+        {
+            double old = Motion.Now - Fade;
+            int k = 0;
+            while (k < words.Count && words[k].Value <= old) k++;
+            Settled = k < words.Count ? words[k].Key : total;
+            words.RemoveRange(0, k);
+            return words.Count > 0;
+        }
     }
 
     static class MdRenderer
@@ -1694,20 +1751,49 @@ namespace MinGent
             g.Restore(gs);
         }
 
+        public static Arrivals Arriving;
+
+        static void Words(Graphics g, DrawOp op, Rectangle r, Color c, Color back, int first, ChatFonts f)
+        {
+            const TextFormatFlags one = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
+            int from = Math.Max(0, Math.Min(op.Text.Length, Arriving.Settled - first));
+            if (from > 0) TextRenderer.DrawText(g, op.Text.Substring(0, from), op.Font, new Point(r.X, r.Y), c, one);
+            while (from < op.Text.Length)
+            {
+                int to = from;
+                while (to < op.Text.Length && op.Text[to] == ' ') to++;
+                while (to < op.Text.Length && op.Text[to] != ' ') to++;
+                double seen = Arriving.Seen(first + from);
+                if (seen > 0.02)
+                {
+                    int x = from == 0 ? 0 : f.Width(g, op.Text.Substring(0, from), op.Font, false);
+                    TextRenderer.DrawText(g, op.Text.Substring(from, to - from), op.Font, new Point(r.X + x, r.Y + (int)Math.Round(UI.S(3) * (1 - seen))), Theme.Blend(back, c, seen), one);
+                }
+                from = to;
+            }
+        }
+
         public static void Paint(Graphics g, MdLayout L, int ox, int oy, Rectangle clip, Theme th, bool dimAll, string hoverLink, int hoverCopy, int copiedIdx, ChatFonts f, int selFromOp, int selFromCh, int selToOp, int selToCh)
         {
-            int spaceW = selFromOp >= 0 ? Math.Max(1, f.Width(g, "x x", f.Body) - f.Width(g, "xx", f.Body)) : 0;
+            int spaceW = selFromOp >= 0 ? Math.Max(1, f.Width(g, "x x", f.Body) - f.Width(g, "xx", f.Body)) : 0, chars = 0;
             for (int k = 0; k < L.Ops.Count; k++)
             {
                 DrawOp op = L.Ops[k];
                 Rectangle r = new Rectangle(op.R.X + ox, op.R.Y + oy, op.R.Width, op.R.Height);
-                int inkTop = r.Top, inkBottom = r.Bottom;
+                int first = chars, inkTop = r.Top, inkBottom = r.Bottom;
+                if (Arriving != null) chars += Arrivals.Count(op);
                 if (op.Kind == DrawOp.KMath && op.Box != null)
                 {
                     inkTop = Math.Min(inkTop, r.Y + op.Base - (int)Math.Ceiling(op.Box.H) - 1);
                     inkBottom = Math.Max(inkBottom, r.Y + op.Base + (int)Math.Ceiling(op.Box.D) + 1);
                 }
                 if (inkBottom < clip.Top - UI.S(4) || inkTop > clip.Bottom + UI.S(4)) continue;
+                if (Arriving != null && op.Text != null && op.Text.Length > 0 && chars > Arriving.Settled && op.Kind != DrawOp.KText && Arriving.Seen(Math.Max(first, Arriving.Settled)) < 0.5) continue;
+                if (Arriving != null && op.Kind == DrawOp.KText && chars > Arriving.Settled)
+                {
+                    Words(g, op, r, RoleColor(op.Role, th, dimAll), th.Back, first, f);
+                    continue;
+                }
                 bool sel = selFromOp >= 0 && k >= selFromOp && k <= selToOp && Selectable(op);
                 int sa = k == selFromOp ? selFromCh : 0, sb = k == selToOp ? selToCh : int.MaxValue;
                 Rectangle selRect = Rectangle.Empty;
@@ -1889,8 +1975,7 @@ namespace MinGent
                 using (MinGent.Workspace.Picture p = MinGent.Workspace.Picture.FromBytes(File.ReadAllBytes(path), Path.GetExtension(path)))
                 {
                     Bitmap b = p.Bitmap;
-                    int side = Math.Max(b.Width, b.Height);
-                    double scale = side > 2400 ? 2400.0 / side : 1;
+                    double scale = Math.Min(1, Math.Min(2400.0 / b.Width, 6400.0 / b.Height));
                     Bitmap copy = new Bitmap(Math.Max(1, (int)(b.Width * scale)), Math.Max(1, (int)(b.Height * scale)), PixelFormat.Format32bppPArgb);
                     using (Graphics g = Graphics.FromImage(copy))
                     {

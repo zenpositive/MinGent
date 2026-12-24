@@ -655,6 +655,11 @@ namespace MinGent
         volatile bool stopping, ended;
         string error;
         CancelToken partialCt;
+        string raw;
+        int rawId = -1, flightId = -1, trace;
+        long rawTo, flightTo;
+        bool landing, settled;
+        double own = -100, lively, pace;
 
         public event Action<string> TextChanged;
         public event Action<string> Ended;
@@ -668,7 +673,11 @@ namespace MinGent
             partialGapMs = cloud ? 1500 : 250;
         }
 
-        public double Level { get { return Strict && speechFrames < 4 ? 0 : level; } }
+        public double Level { get { return Strict && speechFrames < 4 ? 0 : level * lively; } }
+        int Least { get { return WantEchoFree ? 6 : 4; } }
+        int Pause { get { return WantEchoFree ? 16 : PauseFrames; } }
+        bool Covers(int id, long to) { return id == liveId && to >= lastSpeech + Rate * 3 / 20; }
+        bool Underway { get { return partialCt != null && Covers(flightId, flightTo); } }
         public bool Stopping { get { return stopping; } }
         public volatile bool Waiting;
         public bool WantEchoFree;
@@ -698,7 +707,7 @@ namespace MinGent
 
         public int QuietMs { get { lock (gate) return (int)Math.Min(int.MaxValue, (heard - lastSpeech) * 1000 / Rate); } }
 
-        public bool Settled { get { lock (gate) return Pending() == null && !busy && speechFrames < 4; } }
+        public bool Settled { get { lock (gate) return Pending() == null && !busy && speechFrames < Least; } }
 
         public string Take()
         {
@@ -747,6 +756,28 @@ namespace MinGent
             }
         }
 
+        static string Core(string w)
+        {
+            int a = 0, b = w.Length;
+            while (a < b && !char.IsLetterOrDigit(w[a])) a++;
+            while (b > a && !char.IsLetterOrDigit(w[b - 1])) b--;
+            return w.Substring(a, b - a).ToLowerInvariant();
+        }
+
+        internal static string Steady(string shown, string now)
+        {
+            now = now.Trim();
+            int end = now.Length;
+            while (end > 0 && ".,;:!?…。，、？！".IndexOf(now[end - 1]) >= 0) end--;
+            now = now.Substring(0, end);
+            if (shown.Length == 0 || now.Length == 0) return now;
+            string[] a = shown.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries), b = now.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int keep = 0, most = Math.Min(a.Length - 3, b.Length);
+            while (keep < most && Core(a[keep]) == Core(b[keep])) keep++;
+            for (int i = 0; i < keep; i++) b[i] = a[i];
+            return string.Join(" ", b);
+        }
+
         public string Text
         {
             get
@@ -790,9 +821,11 @@ namespace MinGent
                 if (!stopping)
                 {
                     stopping = true;
-                    PushLive(true);
+                    landing = Underway;
+                    if (Covers(rawId, rawTo)) Settle(raw);
+                    else if (!landing) PushLive(true);
                 }
-                if (partialCt != null) partialCt.Cancel();
+                if (partialCt != null && !landing) partialCt.Cancel();
             }
             ReleaseMic();
             Fire(Changed);
@@ -805,6 +838,14 @@ namespace MinGent
             ct.Cancel();
             lock (gate) { if (partialCt != null) partialCt.Cancel(); }
             ReleaseMic();
+        }
+
+        void Settle(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text.Length > 0) pieces.Add(new Piece { Text = text });
+            live.Clear();
+            Rest();
         }
 
         void ReleaseMic()
@@ -829,6 +870,7 @@ namespace MinGent
                 }
                 return;
             }
+            bool fresh;
             lock (gate)
             {
                 double peak = 0;
@@ -844,7 +886,10 @@ namespace MinGent
                 }
                 level = Math.Max(peak > 0 ? Math.Min(1.0, Math.Max(0, (20 * Math.Log10(peak) + 50) / 44)) : 0, level * 0.6);
                 if (!EchoFree && heard > Rate * 3 && loudSamples == 0) { error = MicCapture.NoMic; stopping = true; }
+                fresh = settled;
+                settled = false;
             }
+            if (fresh) Fire(TextChanged, Text);
             Fire(Changed);
         }
 
@@ -866,12 +911,16 @@ namespace MinGent
             double loudest = -100;
             foreach (double v in latest) loudest = Math.Max(loudest, v);
             double chance = detector.Hear(frameBuf);
-            bool near = loudest > (Strict ? Math.Max(-46, floor + 18) : -56);
-            if (near && chance > (speechFrames > 0 && silenceRun == 0 ? 0.35 : 0.5))
+            bool near = loudest > (Strict ? Math.Max(-46, floor + 18) : WantEchoFree ? Math.Max(-50, Math.Max(floor + 10, own - 24)) : -56);
+            bool voice = near && chance > (speechFrames > 0 && silenceRun == 0 ? 0.35 : WantEchoFree ? 0.6 : 0.5);
+            own = voice && chance > 0.8 ? own < -90 ? loudest : own + (loudest > own ? 0.2 : 0.02) * (loudest - own) : own - 0.01;
+            lively = voice ? 1 : lively * 0.8;
+            trace = (trace << 1 | (voice ? 1 : 0)) & 0xFF;
+            if (voice)
             {
                 speechFrames++;
                 silenceRun = 0;
-                lastSpeech = heard;
+                if (!WantEchoFree || Ones(trace) >= 4) lastSpeech = heard;
                 if (firstSpeech < 0) firstSpeech = Math.Max(0, live.Count - Frame);
             }
             else silenceRun++;
@@ -883,20 +932,25 @@ namespace MinGent
                 if (Strict && (voiced == NoticedFrames || voiced == SureFrames)) Notice();
             }
             else if (++hush > NoticedFrames) voiced = 0;
-            if (speechFrames >= 4)
+            if (speechFrames >= Least)
             {
-                if (silenceRun >= (Strict && speechFrames < SureFrames ? WordPauseFrames : PauseFrames) || (live.Count >= LongSegment && silenceRun >= ShortPauseFrames) || live.Count >= MaxSegment) PushLive(false);
+                bool pause = silenceRun >= (Strict && speechFrames < SureFrames ? WordPauseFrames : Pause);
+                if (pause && !Strict && Covers(rawId, rawTo)) { Settle(raw); settled = true; }
+                else if (pause && !Strict && Underway) { }
+                else if (pause || (live.Count >= LongSegment && silenceRun >= ShortPauseFrames) || live.Count >= MaxSegment) PushLive(false);
             }
             else if (firstSpeech < 0 && live.Count > Rate * 2)
             {
                 live.RemoveRange(0, live.Count - PreRoll);
             }
-            else if (firstSpeech >= 0 && speechFrames < 4 && silenceRun > PauseFrames)
+            else if (firstSpeech >= 0 && silenceRun > Pause)
             {
                 firstSpeech = -1;
                 speechFrames = 0;
             }
         }
+
+        static int Ones(int v) { int n = 0; for (; v != 0; v &= v - 1) n++; return n; }
 
         void Notice() { ThreadPool.QueueUserWorkItem(delegate { Fire(SpeechNoticed); }); }
 
@@ -909,7 +963,7 @@ namespace MinGent
 
         void PushLive(bool all)
         {
-            if (speechFrames >= 4 || (all && speechFrames >= 2))
+            if (speechFrames >= Least || (all && speechFrames >= 2))
             {
                 int from = Math.Max(0, firstSpeech - PreRoll);
                 pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial, Over = Strict });
@@ -956,13 +1010,15 @@ namespace MinGent
                         if (error != null) break;
                         seg = Pending();
                         if (seg != null) busy = true;
-                        else if (!stopping && speechFrames >= (Strict ? NoticedFrames : 2) && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
+                        else if (!stopping && speechFrames >= (Strict ? NoticedFrames : WantEchoFree ? Least : 2) && (!WantEchoFree || Strict || pace < 700 || silenceRun >= 5) && firstSpeech >= 0 && live.Count - partialLen >= partialStep && (DateTime.UtcNow - lastPartial).TotalMilliseconds >= partialGapMs)
                         {
                             int from = Math.Max(0, firstSpeech - PreRoll);
                             snap = live.GetRange(from, live.Count - from).ToArray();
                             id = liveId;
                             partialLen = live.Count;
                             pct = partialCt = new CancelToken();
+                            flightId = liveId;
+                            flightTo = heard;
                         }
                         else if (stopping) break;
                     }
@@ -980,11 +1036,23 @@ namespace MinGent
                         lastPartial = DateTime.UtcNow;
                         string text;
                         string err = stt(SpeechHttp.Wav(snap, 0, snap.Length, Rate), pct, out text);
-                        lock (gate) partialCt = null;
+                        double took = (DateTime.UtcNow - lastPartial).TotalMilliseconds;
+                        if (err == null) pace = pace == 0 ? took : pace * 0.6 + took * 0.4;
+                        bool last;
+                        lock (gate)
+                        {
+                            partialCt = null;
+                            last = landing;
+                            landing = false;
+                            if (last && err != null && !ct.IsCancelled) PushLive(true);
+                            else if (last) Settle(text);
+                            else if (err == null && id == liveId) { raw = text; rawId = id; rawTo = flightTo; }
+                        }
+                        if (last && !ct.IsCancelled) continue;
                         if (err != null && pct.IsCancelled && !ct.IsCancelled) continue;
                         if (err != null) { if (!ct.IsCancelled) error = err; break; }
                         bool show = false;
-                        lock (gate) { if (id == liveId && !stopping) { partial = text ?? ""; show = true; Heard(partial, true); } }
+                        lock (gate) { if (id == liveId && !stopping) { Heard(text ?? "", true); partial = Steady(partial, text ?? ""); show = true; } }
                         if (show) Fire(TextChanged, Text);
                         continue;
                     }
@@ -1092,7 +1160,7 @@ namespace MinGent
 
         public static string StatusText(Settings s)
         {
-            if (s.Dictation == "cloud") return string.IsNullOrEmpty(s.KeyOpenRouter) ? "Add your OpenRouter key under Cloud models below." : "Uses " + SpeechModels.CloudName(string.IsNullOrEmpty(s.DictationCloud) ? SpeechModels.CloudIds[0] : s.DictationCloud) + " on OpenRouter.";
+            if (s.Dictation == "cloud") return string.IsNullOrEmpty(s.KeyOpenRouter) ? "Add your OpenRouter key in Models" : "Uses " + SpeechModels.CloudName(string.IsNullOrEmpty(s.DictationCloud) ? SpeechModels.CloudIds[0] : s.DictationCloud) + " on OpenRouter.";
             SpeechModel m = SpeechModels.Find(s.DictationModel);
             if (mode == "local" && m.Id == modelId)
             {

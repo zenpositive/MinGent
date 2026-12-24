@@ -19,7 +19,7 @@ namespace MinGent
         public static bool Draw(string name, Graphics g, Rectangle r, Color c)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            if (PixelIcons.Draw(name, g, r, c)) return true;
+            if (LineIcons.Draw(name, g, r, c)) return true;
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float s = Math.Min(r.Width, r.Height);
@@ -32,19 +32,6 @@ namespace MinGent
             {
                 switch (name)
                 {
-                    case "reload":
-                        g.DrawArc(p, cx - 5.5f * u, cy - 5.5f * u, 11f * u, 11f * u, -60, 300);
-                        g.FillPolygon(b, new PointF[] { new PointF(cx + 2.2f * u, cy - 7.6f * u), new PointF(cx + 6.6f * u, cy - 5.6f * u), new PointF(cx + 2.4f * u, cy - 2.6f * u) });
-                        break;
-                    case "external":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 1 * u, cy - 5.5f * u), new PointF(cx - 5.5f * u, cy - 5.5f * u), new PointF(cx - 5.5f * u, cy + 5.5f * u), new PointF(cx + 5.5f * u, cy + 5.5f * u), new PointF(cx + 5.5f * u, cy + 1 * u) });
-                        g.DrawLine(p, cx - 0.5f * u, cy + 0.5f * u, cx + 6f * u, cy - 6f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 1.5f * u, cy - 6f * u), new PointF(cx + 6f * u, cy - 6f * u), new PointF(cx + 6f * u, cy - 1.5f * u) });
-                        break;
-                    case "send":
-                        g.DrawLine(p, cx, cy + 5f * u, cx, cy - 5f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 4.5f * u, cy - 0.5f * u), new PointF(cx, cy - 5f * u), new PointF(cx + 4.5f * u, cy - 0.5f * u) });
-                        break;
                     case "stop":
                         FillRound(g, c, new Rectangle((int)(cx - 4.5f * u), (int)(cy - 4.5f * u), (int)(9 * u), (int)(9 * u)), Math.Max(1, (int)(2 * u)));
                         break;
@@ -59,231 +46,6 @@ namespace MinGent
                         FillRound(g, c, new Rectangle((int)Math.Round(cx - 4.6f * u), (int)Math.Round(cy - 5.5f * u), Math.Max(2, (int)Math.Round(3.2f * u)), (int)Math.Round(11f * u)), 1);
                         FillRound(g, c, new Rectangle((int)Math.Round(cx + 1.4f * u), (int)Math.Round(cy - 5.5f * u), Math.Max(2, (int)Math.Round(3.2f * u)), (int)Math.Round(11f * u)), 1);
                         break;
-                    case "expand":
-                        foreach (int sx in new[] { -1, 1 })
-                            foreach (int sy in new[] { -1, 1 })
-                                g.DrawLines(p, new PointF[] { new PointF(cx + sx * 1.8f * u, cy + sy * 5.6f * u), new PointF(cx + sx * 5.6f * u, cy + sy * 5.6f * u), new PointF(cx + sx * 5.6f * u, cy + sy * 1.8f * u) });
-                        break;
-                    case "newchat":
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 1 * u, cy - 6f * u), new PointF(cx - 6f * u, cy - 6f * u), new PointF(cx - 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy - 1 * u) });
-                        g.DrawLine(p, cx - 1.5f * u, cy + 1.5f * u, cx + 5.5f * u, cy - 5.5f * u);
-                        break;
-                    case "temp":
-                        using (GraphicsPath gp = new GraphicsPath())
-                        using (Pen dp = StrokePen(c, w))
-                        {
-                            float l = cx - 6.5f * u, t = cy - 6f * u, rr = 3.2f * u, rgt = cx + 6.5f * u, bot = cy + 3.5f * u;
-                            gp.AddArc(l, t, rr * 2, rr * 2, 180, 90);
-                            gp.AddArc(rgt - rr * 2, t, rr * 2, rr * 2, 270, 90);
-                            gp.AddArc(rgt - rr * 2, bot - rr * 2, rr * 2, rr * 2, 0, 90);
-                            gp.AddLine(rgt - rr, bot, cx - 1.5f * u, bot);
-                            gp.AddLine(cx - 1.5f * u, bot, cx - 4.5f * u, cy + 6.5f * u);
-                            gp.AddLine(cx - 4.5f * u, cy + 6.5f * u, cx - 4f * u, bot);
-                            gp.AddArc(l, bot - rr * 2, rr * 2, rr * 2, 90, 90);
-                            gp.CloseFigure();
-                            dp.DashStyle = DashStyle.Custom;
-                            dp.DashPattern = new float[] { 1.7f, 1.5f };
-                            dp.DashCap = DashCap.Round;
-                            g.DrawPath(dp, gp);
-                        }
-                        break;
-                    case "history":
-                        g.DrawEllipse(p, cx - 6f * u, cy - 6f * u, 12f * u, 12f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx, cy - 3.5f * u), new PointF(cx, cy), new PointF(cx + 2.8f * u, cy + 1.8f * u) });
-                        break;
-                    case "speaker":
-                    case "speakeroff":
-                        {
-                            PointF[] body = { new PointF(cx - 6.5f * u, cy - 2.2f * u), new PointF(cx - 3.8f * u, cy - 2.2f * u), new PointF(cx + 0.2f * u, cy - 5.8f * u), new PointF(cx + 0.2f * u, cy + 5.8f * u), new PointF(cx - 3.8f * u, cy + 2.2f * u), new PointF(cx - 6.5f * u, cy + 2.2f * u) };
-                            g.DrawPolygon(p, body);
-                            if (name == "speaker")
-                            {
-                                g.DrawArc(p, cx - 1.8f * u, cy - 3.2f * u, 6.4f * u, 6.4f * u, -50, 100);
-                                g.DrawArc(p, cx - 3.6f * u, cy - 6.2f * u, 12.4f * u, 12.4f * u, -50, 100);
-                            }
-                            else
-                            {
-                                g.DrawLine(p, cx + 3.2f * u, cy - 2.6f * u, cx + 6.8f * u, cy + 2.6f * u);
-                                g.DrawLine(p, cx + 3.2f * u, cy + 2.6f * u, cx + 6.8f * u, cy - 2.6f * u);
-                            }
-                            break;
-                        }
-                    case "voice":
-                        for (int i = -2; i <= 2; i++)
-                        {
-                            float h = i == 0 ? 6.2f : i == -1 ? 4f : i == 1 ? 3.4f : 1.4f;
-                            g.DrawLine(p, cx + i * 3f * u, cy - h * u, cx + i * 3f * u, cy + h * u);
-                        }
-                        break;
-                    case "talk":
-                        {
-                            RectangleF bub = new RectangleF(cx - 6.5f * u, cy - 5.8f * u, 13f * u, 9.6f * u);
-                            float rr = 2.8f * u;
-                            using (GraphicsPath gp = new GraphicsPath())
-                            {
-                                gp.AddArc(bub.Left, bub.Top, rr * 2, rr * 2, 180, 90);
-                                gp.AddArc(bub.Right - rr * 2, bub.Top, rr * 2, rr * 2, 270, 90);
-                                gp.AddArc(bub.Right - rr * 2, bub.Bottom - rr * 2, rr * 2, rr * 2, 0, 90);
-                                gp.AddLine(bub.Right - rr, bub.Bottom, cx - 0.8f * u, bub.Bottom);
-                                gp.AddLine(cx - 0.8f * u, bub.Bottom, cx - 3.8f * u, bub.Bottom + 2.8f * u);
-                                gp.AddLine(cx - 3.8f * u, bub.Bottom + 2.8f * u, cx - 3.4f * u, bub.Bottom);
-                                gp.AddArc(bub.Left, bub.Bottom - rr * 2, rr * 2, rr * 2, 90, 90);
-                                gp.CloseFigure();
-                                g.DrawPath(p, gp);
-                            }
-                            float my = bub.Top + bub.Height / 2;
-                            float[] hs = { 1.1f, 2.5f, 1.5f };
-                            for (int i = 0; i < hs.Length; i++)
-                            {
-                                float x = cx + (i - 1) * 2.7f * u;
-                                g.DrawLine(p, x, my - hs[i] * u, x, my + hs[i] * u);
-                            }
-                            break;
-                        }
-                    case "mic":
-                        DrawRoundF(g, p, new RectangleF(cx - 2.6f * u, cy - 6.5f * u, 5.2f * u, 8.4f * u), 2.6f * u);
-                        g.DrawArc(p, cx - 5f * u, cy - 4f * u, 10f * u, 8f * u, 0, 180);
-                        g.DrawLine(p, cx, cy + 4f * u, cx, cy + 6.5f * u);
-                        break;
-                    case "attach":
-                        g.DrawLine(p, cx - 5.5f * u, cy, cx + 5.5f * u, cy);
-                        g.DrawLine(p, cx, cy - 5.5f * u, cx, cy + 5.5f * u);
-                        break;
-                    case "file":
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 1.5f * u, cy - 6.5f * u), new PointF(cx - 4.5f * u, cy - 6.5f * u), new PointF(cx - 4.5f * u, cy + 6.5f * u), new PointF(cx + 4.5f * u, cy + 6.5f * u), new PointF(cx + 4.5f * u, cy - 3.5f * u), new PointF(cx + 1.5f * u, cy - 6.5f * u), new PointF(cx + 1.5f * u, cy - 3.5f * u), new PointF(cx + 4.5f * u, cy - 3.5f * u) });
-                        break;
-                    case "pencil":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 5.5f * u, cy + 5.5f * u), new PointF(cx - 5f * u, cy + 2.5f * u), new PointF(cx + 3f * u, cy - 5.5f * u), new PointF(cx + 5.5f * u, cy - 3f * u), new PointF(cx - 2.5f * u, cy + 5f * u), new PointF(cx - 5.5f * u, cy + 5.5f * u) });
-                        break;
-                    case "download":
-                        g.DrawLine(p, cx, cy - 6f * u, cx, cy + 2f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 3.5f * u, cy - 1.5f * u), new PointF(cx, cy + 2f * u), new PointF(cx + 3.5f * u, cy - 1.5f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy + 3f * u), new PointF(cx - 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 6f * u), new PointF(cx + 6f * u, cy + 3f * u) });
-                        break;
-                    case "folder":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy + 5f * u), new PointF(cx - 6.5f * u, cy - 5f * u), new PointF(cx - 2f * u, cy - 5f * u), new PointF(cx - 0.5f * u, cy - 3f * u), new PointF(cx + 6.5f * u, cy - 3f * u), new PointF(cx + 6.5f * u, cy + 5f * u), new PointF(cx - 6.5f * u, cy + 5f * u) });
-                        break;
-                    case "search":
-                        g.DrawEllipse(p, cx - 6f * u, cy - 6f * u, 9f * u, 9f * u);
-                        g.DrawLine(p, cx + 1.8f * u, cy + 1.8f * u, cx + 6f * u, cy + 6f * u);
-                        break;
-                    case "terminal":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy - 4.5f * u), new PointF(cx - 1.5f * u, cy), new PointF(cx - 6f * u, cy + 4.5f * u) });
-                        g.DrawLine(p, cx + 0.5f * u, cy + 5f * u, cx + 6.5f * u, cy + 5f * u);
-                        break;
-                    case "globe":
-                        g.DrawEllipse(p, cx - 6.5f * u, cy - 6.5f * u, 13f * u, 13f * u);
-                        g.DrawEllipse(p, cx - 2.8f * u, cy - 6.5f * u, 5.6f * u, 13f * u);
-                        g.DrawLine(p, cx - 6.3f * u, cy, cx + 6.3f * u, cy);
-                        break;
-                    case "cursor":
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx - 5f * u, cy - 6f * u), new PointF(cx + 5f * u, cy + 0.5f * u), new PointF(cx + 0.5f * u, cy + 1.5f * u), new PointF(cx - 1.5f * u, cy + 6f * u) });
-                        break;
-                    case "map":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy - 4.5f * u), new PointF(cx - 2.2f * u, cy - 6f * u), new PointF(cx + 2.2f * u, cy - 4.5f * u), new PointF(cx + 6.5f * u, cy - 6f * u), new PointF(cx + 6.5f * u, cy + 4.5f * u), new PointF(cx + 2.2f * u, cy + 6f * u), new PointF(cx - 2.2f * u, cy + 4.5f * u), new PointF(cx - 6.5f * u, cy + 6f * u), new PointF(cx - 6.5f * u, cy - 4.5f * u) });
-                        g.DrawLine(p, cx - 2.2f * u, cy - 6f * u, cx - 2.2f * u, cy + 4.5f * u);
-                        g.DrawLine(p, cx + 2.2f * u, cy - 4.5f * u, cx + 2.2f * u, cy + 6f * u);
-                        break;
-                    case "checklist":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy - 4f * u), new PointF(cx - 5f * u, cy - 2.5f * u), new PointF(cx - 2.5f * u, cy - 5.5f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy + 3f * u), new PointF(cx - 5f * u, cy + 4.5f * u), new PointF(cx - 2.5f * u, cy + 1.5f * u) });
-                        g.DrawLine(p, cx + 0.5f * u, cy - 4f * u, cx + 6.5f * u, cy - 4f * u);
-                        g.DrawLine(p, cx + 0.5f * u, cy + 3f * u, cx + 6.5f * u, cy + 3f * u);
-                        break;
-                    case "check":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 5f * u, cy + 0.5f * u), new PointF(cx - 1.5f * u, cy + 4f * u), new PointF(cx + 5.5f * u, cy - 4f * u) });
-                        break;
-                    case "cross":
-                        g.DrawLine(p, cx - 4f * u, cy - 4f * u, cx + 4f * u, cy + 4f * u);
-                        g.DrawLine(p, cx - 4f * u, cy + 4f * u, cx + 4f * u, cy - 4f * u);
-                        break;
-                    case "minus":
-                        g.DrawLine(p, cx - 4.5f * u, cy, cx + 4.5f * u, cy);
-                        break;
-                    case "copy":
-                        DrawRoundF(g, p, new RectangleF(cx - 3f * u, cy - 3f * u, 9f * u, 9f * u), 1.6f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy + 3f * u), new PointF(cx - 6f * u, cy - 6f * u), new PointF(cx + 3f * u, cy - 6f * u) });
-                        break;
-                    case "image":
-                        DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5f * u, 13f * u, 10f * u), 1.6f * u);
-                        g.DrawEllipse(p, cx + 1.4f * u, cy - 3f * u, 2.4f * u, 2.4f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy + 3.5f * u), new PointF(cx - 2.2f * u, cy - 0.6f * u), new PointF(cx + 1f * u, cy + 2.6f * u), new PointF(cx + 2.8f * u, cy + 1f * u), new PointF(cx + 6f * u, cy + 4f * u) });
-                        break;
-                    case "code":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 3f * u, cy - 4f * u), new PointF(cx - 6.5f * u, cy), new PointF(cx - 3f * u, cy + 4f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 3f * u, cy - 4f * u), new PointF(cx + 6.5f * u, cy), new PointF(cx + 3f * u, cy + 4f * u) });
-                        g.DrawLine(p, cx + 1.4f * u, cy - 5.5f * u, cx - 1.4f * u, cy + 5.5f * u);
-                        break;
-                    case "cube":
-                        {
-                            PointF top = new PointF(cx, cy - 6.5f * u), rt = new PointF(cx + 5.8f * u, cy - 3.3f * u), lt = new PointF(cx - 5.8f * u, cy - 3.3f * u);
-                            PointF mid = new PointF(cx, cy - 0.1f * u), rb = new PointF(cx + 5.8f * u, cy + 3.3f * u), lb = new PointF(cx - 5.8f * u, cy + 3.3f * u), bot = new PointF(cx, cy + 6.5f * u);
-                            g.DrawPolygon(p, new PointF[] { top, rt, rb, bot, lb, lt });
-                            g.DrawLines(p, new PointF[] { lt, mid, rt });
-                            g.DrawLine(p, mid, bot);
-                            break;
-                        }
-                    case "chart":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6.5f * u, cy - 6f * u), new PointF(cx - 6.5f * u, cy + 5.5f * u), new PointF(cx + 6.5f * u, cy + 5.5f * u) });
-                        DrawRoundF(g, p, new RectangleF(cx - 4f * u, cy + 0.5f * u, 2.6f * u, 5f * u), 0.6f * u);
-                        DrawRoundF(g, p, new RectangleF(cx - 0.3f * u, cy - 4.5f * u, 2.6f * u, 10f * u), 0.6f * u);
-                        DrawRoundF(g, p, new RectangleF(cx + 3.4f * u, cy - 1.5f * u, 2.6f * u, 7f * u), 0.6f * u);
-                        break;
-                    case "pdf":
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx - 5f * u, cy - 6.5f * u), new PointF(cx + 1.8f * u, cy - 6.5f * u), new PointF(cx + 5f * u, cy - 3.3f * u), new PointF(cx + 5f * u, cy + 6.5f * u), new PointF(cx - 5f * u, cy + 6.5f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 1.8f * u, cy - 6.5f * u), new PointF(cx + 1.8f * u, cy - 3.3f * u), new PointF(cx + 5f * u, cy - 3.3f * u) });
-                        g.DrawLine(p, cx - 2.6f * u, cy + 0.4f * u, cx + 2.6f * u, cy + 0.4f * u);
-                        g.DrawLine(p, cx - 2.6f * u, cy + 3.2f * u, cx + 1f * u, cy + 3.2f * u);
-                        break;
-                    case "office":
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 3.5f * u, cy - 1.5f * u), new PointF(cx + 3.5f * u, cy - 3.6f * u), new PointF(cx + 0.6f * u, cy - 6.5f * u), new PointF(cx - 6f * u, cy - 6.5f * u), new PointF(cx - 6f * u, cy + 6.5f * u), new PointF(cx - 1.5f * u, cy + 6.5f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx + 0.6f * u, cy - 6.5f * u), new PointF(cx + 0.6f * u, cy - 3.6f * u), new PointF(cx + 3.5f * u, cy - 3.6f * u) });
-                        g.DrawLine(p, cx - 3.6f * u, cy - 0.8f * u, cx + 0.4f * u, cy - 0.8f * u);
-                        g.DrawLine(p, cx - 3.6f * u, cy + 2.2f * u, cx - 1.2f * u, cy + 2.2f * u);
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx + 5.2f * u, cy + 0.2f * u), new PointF(cx + 7f * u, cy + 2f * u), new PointF(cx + 2f * u, cy + 7f * u), new PointF(cx - 0.2f * u, cy + 7.2f * u), new PointF(cx + 0.2f * u, cy + 5f * u) });
-                        break;
-                    case "table":
-                        DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5f * u, 13f * u, 10f * u), 1.6f * u);
-                        g.DrawLine(p, cx - 6.5f * u, cy - 1.6f * u, cx + 6.5f * u, cy - 1.6f * u);
-                        g.DrawLine(p, cx - 6.5f * u, cy + 1.8f * u, cx + 6.5f * u, cy + 1.8f * u);
-                        g.DrawLine(p, cx - 1.5f * u, cy - 5f * u, cx - 1.5f * u, cy + 5f * u);
-                        break;
-                    case "ask":
-                        DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5.5f * u, 13f * u, 9.5f * u), 3f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 3.5f * u, cy + 4f * u), new PointF(cx - 4.5f * u, cy + 6.8f * u), new PointF(cx - 0.5f * u, cy + 4f * u) });
-                        break;
-                    case "warning":
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx, cy - 6.5f * u), new PointF(cx + 7f * u, cy + 5.5f * u), new PointF(cx - 7f * u, cy + 5.5f * u) });
-                        g.DrawLine(p, cx, cy - 2f * u, cx, cy + 1.5f * u);
-                        g.FillEllipse(b, cx - 0.9f * u, cy + 3f * u, 1.8f * u, 1.8f * u);
-                        break;
-                    case "shield":
-                        g.DrawLines(p, new PointF[] { new PointF(cx, cy - 6.5f * u), new PointF(cx + 5.5f * u, cy - 4.5f * u), new PointF(cx + 5.5f * u, cy), new PointF(cx, cy + 6.5f * u), new PointF(cx - 5.5f * u, cy), new PointF(cx - 5.5f * u, cy - 4.5f * u), new PointF(cx, cy - 6.5f * u) });
-                        break;
-                    case "spark":
-                        g.DrawLine(p, cx, cy - 6f * u, cx, cy + 6f * u);
-                        g.DrawLine(p, cx - 6f * u, cy, cx + 6f * u, cy);
-                        g.DrawLine(p, cx - 3.6f * u, cy - 3.6f * u, cx + 3.6f * u, cy + 3.6f * u);
-                        g.DrawLine(p, cx - 3.6f * u, cy + 3.6f * u, cx + 3.6f * u, cy - 3.6f * u);
-                        break;
-                    case "chip":
-                        DrawRoundF(g, p, new RectangleF(cx - 4.5f * u, cy - 4.5f * u, 9f * u, 9f * u), 1.5f * u);
-                        for (int i = -1; i <= 1; i++)
-                        {
-                            g.DrawLine(p, cx + i * 3f * u, cy - 4.5f * u, cx + i * 3f * u, cy - 6.8f * u);
-                            g.DrawLine(p, cx + i * 3f * u, cy + 4.5f * u, cx + i * 3f * u, cy + 6.8f * u);
-                        }
-                        break;
-                    case "down":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 4f * u, cy - 2f * u), new PointF(cx, cy + 2f * u), new PointF(cx + 4f * u, cy - 2f * u) });
-                        break;
-                    case "right":
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 2f * u, cy - 4f * u), new PointF(cx + 2f * u, cy), new PointF(cx - 2f * u, cy + 4f * u) });
-                        break;
-                    case "arrowdown":
-                        g.DrawLine(p, cx, cy - 5f * u, cx, cy + 5f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 4.5f * u, cy + 0.5f * u), new PointF(cx, cy + 5f * u), new PointF(cx + 4.5f * u, cy + 0.5f * u) });
-                        break;
                     case "dot":
                         g.FillEllipse(b, cx - 2.5f * u, cy - 2.5f * u, 5f * u, 5f * u);
                         break;
@@ -291,129 +53,6 @@ namespace MinGent
                         for (int i = -1; i <= 1; i++)
                             g.FillEllipse(b, cx + i * 5f * u - 1.5f * u, cy - 1.5f * u, 3f * u, 3f * u);
                         break;
-                    case "tool":
-                        {
-                            PointF[] head = { new PointF(cx + 6.8f * u, cy - 0.02f * u), new PointF(cx + 3.98f * u, cy + 2.81f * u), new PointF(cx - 2.81f * u, cy - 3.98f * u), new PointF(cx + 0.02f * u, cy - 6.8f * u) };
-                            g.FillPolygon(b, head);
-                            using (Pen handle = StrokePen(c, w * 1.25f)) g.DrawLine(handle, cx - 6f * u, cy + 6f * u, cx + 1.6f * u, cy - 1.6f * u);
-                            break;
-                        }
-                    case "eye":
-                        g.DrawBezier(p, cx - 7f * u, cy, cx - 3.5f * u, cy - 5.5f * u, cx + 3.5f * u, cy - 5.5f * u, cx + 7f * u, cy);
-                        g.DrawBezier(p, cx + 7f * u, cy, cx + 3.5f * u, cy + 5.5f * u, cx - 3.5f * u, cy + 5.5f * u, cx - 7f * u, cy);
-                        g.FillEllipse(b, cx - 2.3f * u, cy - 2.3f * u, 4.6f * u, 4.6f * u);
-                        break;
-                    case "bulb":
-                        g.DrawArc(p, cx - 4.6f * u, cy - 6.8f * u, 9.2f * u, 9.2f * u, 135f, 270f);
-                        g.DrawLine(p, cx - 3.25f * u, cy + 1.05f * u, cx - 1.9f * u, cy + 3.4f * u);
-                        g.DrawLine(p, cx + 3.25f * u, cy + 1.05f * u, cx + 1.9f * u, cy + 3.4f * u);
-                        g.DrawLine(p, cx - 1.9f * u, cy + 3.4f * u, cx + 1.9f * u, cy + 3.4f * u);
-                        g.DrawLine(p, cx - 1.4f * u, cy + 5.6f * u, cx + 1.4f * u, cy + 5.6f * u);
-                        break;
-                    case "film":
-                        g.DrawRectangle(p, cx - 6.5f * u, cy - 5f * u, 13f * u, 10f * u);
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx - 2f * u, cy - 2.6f * u), new PointF(cx + 2.8f * u, cy), new PointF(cx - 2f * u, cy + 2.6f * u) });
-                        break;
-                    case "wave":
-                        {
-                            float[] hs = { 1f, 3f, 2f, 6f, 4f, 5f, 2f, 1f };
-                            for (int i = 0; i < hs.Length; i++)
-                            {
-                                float x = cx + (i * 2 - 7) * 0.9f * u;
-                                g.DrawLine(p, x, cy - hs[i] * u, x, cy + hs[i] * u);
-                            }
-                            break;
-                        }
-                    case "branch":
-                        {
-                            float nr = 1.9f * u;
-                            g.DrawEllipse(p, cx - 4f * u - nr, cy - 5f * u - nr, nr * 2, nr * 2);
-                            g.DrawEllipse(p, cx - 4f * u - nr, cy + 5f * u - nr, nr * 2, nr * 2);
-                            g.DrawEllipse(p, cx + 4f * u - nr, cy - 3f * u - nr, nr * 2, nr * 2);
-                            g.DrawLine(p, cx - 4f * u, cy - 5f * u + nr, cx - 4f * u, cy + 5f * u - nr);
-                            g.DrawBezier(p, new PointF(cx + 4f * u, cy - 3f * u + nr), new PointF(cx + 4f * u, cy + 1.5f * u), new PointF(cx - 4f * u, cy), new PointF(cx - 4f * u, cy + 3f * u));
-                            break;
-                        }
-                    case "sidebar":
-                        DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5.5f * u, 13f * u, 11f * u), 2f * u);
-                        g.DrawLine(p, cx - 2f * u, cy - 5.5f * u, cx - 2f * u, cy + 5.5f * u);
-                        break;
-                    case "trash":
-                        g.DrawLine(p, cx - 6f * u, cy - 4f * u, cx + 6f * u, cy - 4f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 2f * u, cy - 4f * u), new PointF(cx - 2f * u, cy - 6f * u), new PointF(cx + 2f * u, cy - 6f * u), new PointF(cx + 2f * u, cy - 4f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 4.5f * u, cy - 4f * u), new PointF(cx - 3.8f * u, cy + 6f * u), new PointF(cx + 3.8f * u, cy + 6f * u), new PointF(cx + 4.5f * u, cy - 4f * u) });
-                        g.DrawLine(p, cx - 1.2f * u, cy - 1.5f * u, cx - 1.2f * u, cy + 3.5f * u);
-                        g.DrawLine(p, cx + 1.2f * u, cy - 1.5f * u, cx + 1.2f * u, cy + 3.5f * u);
-                        break;
-                    case "gear":
-                        g.DrawEllipse(p, cx - 2.3f * u, cy - 2.3f * u, 4.6f * u, 4.6f * u);
-                        g.DrawEllipse(p, cx - 5f * u, cy - 5f * u, 10f * u, 10f * u);
-                        for (int i = 0; i < 8; i++)
-                        {
-                            double a = i * Math.PI / 4;
-                            float ca = (float)Math.Cos(a), sa = (float)Math.Sin(a);
-                            g.DrawLine(p, cx + ca * 5f * u, cy + sa * 5f * u, cx + ca * 7f * u, cy + sa * 7f * u);
-                        }
-                        break;
-                    case "archive":
-                        DrawRoundF(g, p, new RectangleF(cx - 6.5f * u, cy - 5.5f * u, 13f * u, 3.6f * u), 1f * u);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 5.5f * u, cy - 1.9f * u), new PointF(cx - 5.5f * u, cy + 5.5f * u), new PointF(cx + 5.5f * u, cy + 5.5f * u), new PointF(cx + 5.5f * u, cy - 1.9f * u) });
-                        g.DrawLine(p, cx - 2f * u, cy + 1f * u, cx + 2f * u, cy + 1f * u);
-                        break;
-                    case "back":
-                        g.DrawLine(p, cx - 5.5f * u, cy, cx + 5.5f * u, cy);
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 1f * u, cy - 4.5f * u), new PointF(cx - 5.5f * u, cy), new PointF(cx - 1f * u, cy + 4.5f * u) });
-                        break;
-                    case "library":
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx, cy - 6.5f * u), new PointF(cx + 6f * u, cy - 3.2f * u), new PointF(cx + 6f * u, cy + 3.2f * u), new PointF(cx, cy + 6.5f * u), new PointF(cx - 6f * u, cy + 3.2f * u), new PointF(cx - 6f * u, cy - 3.2f * u) });
-                        g.DrawLines(p, new PointF[] { new PointF(cx - 6f * u, cy - 3.2f * u), new PointF(cx, cy), new PointF(cx + 6f * u, cy - 3.2f * u) });
-                        g.DrawLine(p, cx, cy, cx, cy + 6.5f * u);
-                        break;
-                    case "notes":
-                        DrawRoundF(g, p, new RectangleF(cx - 5f * u, cy - 6.5f * u, 10f * u, 13f * u), 1.6f * u);
-                        g.DrawLine(p, cx - 2.5f * u, cy - 3f * u, cx + 2.5f * u, cy - 3f * u);
-                        g.DrawLine(p, cx - 2.5f * u, cy, cx + 2.5f * u, cy);
-                        g.DrawLine(p, cx - 2.5f * u, cy + 3f * u, cx + 0.5f * u, cy + 3f * u);
-                        break;
-                    case "sliders":
-                        {
-                            float y1 = cy - 3.5f * u, y2 = cy + 3.5f * u, k = 2.1f * u, k1 = cx + 2.5f * u, k2 = cx - 2.5f * u;
-                            g.DrawLine(p, cx - 6.5f * u, y1, k1 - k, y1);
-                            g.DrawLine(p, k1 + k, y1, cx + 6.5f * u, y1);
-                            g.DrawEllipse(p, k1 - k, y1 - k, 2 * k, 2 * k);
-                            g.DrawLine(p, cx - 6.5f * u, y2, k2 - k, y2);
-                            g.DrawLine(p, k2 + k, y2, cx + 6.5f * u, y2);
-                            g.DrawEllipse(p, k2 - k, y2 - k, 2 * k, 2 * k);
-                            break;
-                        }
-                    case "lock":
-                        DrawRoundF(g, p, new RectangleF(cx - 5f * u, cy - 1f * u, 10f * u, 7.5f * u), 1.6f * u);
-                        using (GraphicsPath sh = new GraphicsPath())
-                        {
-                            sh.AddLine(cx - 3.2f * u, cy - 1f * u, cx - 3.2f * u, cy - 3.3f * u);
-                            sh.AddArc(cx - 3.2f * u, cy - 6.5f * u, 6.4f * u, 6.4f * u, 180, 180);
-                            sh.AddLine(cx + 3.2f * u, cy - 3.3f * u, cx + 3.2f * u, cy - 1f * u);
-                            g.DrawPath(p, sh);
-                        }
-                        break;
-                    case "bookmark":
-                        g.DrawPolygon(p, new PointF[] { new PointF(cx - 4.5f * u, cy + 6.5f * u), new PointF(cx - 4.5f * u, cy - 6f * u), new PointF(cx + 4.5f * u, cy - 6f * u), new PointF(cx + 4.5f * u, cy + 6.5f * u), new PointF(cx, cy + 3f * u) });
-                        break;
-                    case "undo":
-                    case "redo":
-                        {
-                            float m = name == "undo" ? 1f : -1f;
-                            using (GraphicsPath path = new GraphicsPath())
-                            {
-                                path.AddLine(cx - m * 5.5f * u, cy - 2.5f * u, cx + m * 1.5f * u, cy - 2.5f * u);
-                                if (m > 0) path.AddArc(cx - 2f * u, cy - 2.5f * u, 7f * u, 7f * u, -90, 180);
-                                else path.AddArc(cx - 5f * u, cy - 2.5f * u, 7f * u, 7f * u, -90, -180);
-                                path.AddLine(cx + m * 1.5f * u, cy + 4.5f * u, cx - m * 2.5f * u, cy + 4.5f * u);
-                                g.DrawPath(p, path);
-                            }
-                            g.DrawLines(p, new PointF[] { new PointF(cx - m * 2.5f * u, cy - 5.5f * u), new PointF(cx - m * 5.5f * u, cy - 2.5f * u), new PointF(cx - m * 2.5f * u, cy + 0.5f * u) });
-                            break;
-                        }
                     default:
                         done = false;
                         break;
@@ -501,28 +140,8 @@ namespace MinGent
             "........................"
         };
 
-        static readonly string[] FaceSmall = {
-            "................",
-            "..........LGG...",
-            "..........GGG...",
-            ".........KGGG...",
-            "........K.......",
-            "...KKKKKKKKKK...",
-            "..KWWWWWWWWWWK..",
-            ".KWWWWWWWWWWWWK.",
-            ".KWWWWWWWWWWWWK.",
-            ".KWWWWWWWWWWWWK.",
-            ".KWWWWWWWWWWWWK.",
-            ".KWWWWWWWWWWWWK.",
-            ".KCCWWMWWMWWCCK.",
-            ".KWWWWWMMWWWWWK.",
-            "..KWWWWWWWWWWK..",
-            "...KKKKKKKKKK..."
-        };
-
         static readonly string[] EyeBig = { ".GG.", "GLGG", "GLGG", "GGGG", "GGGG", "GGGG", ".GG." };
         static readonly string[] EyeMid = { "GGG", "LGG", "LGG", "GGG", "GGG" };
-        static readonly string[] EyeSmall = { "GG", "GG", "GG" };
 
         static Color FaceColor(char c, Theme th)
         {
@@ -561,13 +180,12 @@ namespace MinGent
         public static void Face(Graphics g, RectangleF r, Theme th, int mood, int phase, bool blink)
         {
             float s = Math.Min(r.Width, r.Height);
-            int ub = (int)(s / 32f), um = (int)(s / 24f), us = (int)(s / 16f);
+            int ub = (int)(s / 32f), um = (int)(s / 24f);
             string[] grid, eye;
             int top, blinkAt;
             int[] lefts;
             float u;
-            if (um < 1) { grid = FaceSmall; eye = EyeSmall; top = 8; lefts = new[] { 4, 10 }; blinkAt = 1; u = us >= 1 ? us : s / 16f; }
-            else if (32 * ub >= 24 * um) { grid = FaceBig; eye = EyeBig; top = 15; lefts = new[] { 10, 18 }; blinkAt = 4; u = ub; }
+            if (32 * ub >= 24 * um) { grid = FaceBig; eye = EyeBig; top = 15; lefts = new[] { 10, 18 }; blinkAt = 4; u = ub; }
             else { grid = FaceMid; eye = EyeMid; top = 11; lefts = new[] { 7, 14 }; blinkAt = 3; u = um; }
             float size = grid.Length * u;
             float x0 = (float)Math.Round(r.X + (r.Width - size) / 2f), y0 = (float)Math.Round(r.Y + (r.Height - size) / 2f);
@@ -603,6 +221,74 @@ namespace MinGent
                 foreach (SolidBrush b in brushes.Values) b.Dispose();
                 g.SmoothingMode = oldSmooth;
                 g.PixelOffsetMode = oldOffset;
+            }
+        }
+
+        static readonly string[] NapBig = { "GGGG", "GGGG" }, JoyBig = { ".GG.", "GGGG", "G..G" };
+        static readonly string[] NapMid = { "GGG" }, JoyMid = { ".G.", "G.G" };
+
+        static readonly string[][] MouthBig = { null, new[] { "MMMMMM", ".MMMM." }, new[] { "MMMMMM", "MCCCCM", ".MMMM." } };
+        static readonly string[][] MouthMid = { null, new[] { "MMMM", ".MM." }, new[] { "MMMM", "MCCM", ".MM." } };
+        static readonly string[] BallBig = { ".LLLL.", "LLLLLL", "LLLLLL", "LLLLLG", ".LLLG." }, BallMid = { ".LLL.", "LLLLL", "LLLLL", "LLLLG" };
+
+        public static void Bot(Graphics g, Rectangle r, Theme th, int dx, int dy, int eyes) { Bot(g, r, th, dx, dy, eyes, 0, false); }
+
+        public static void Bot(Graphics g, Rectangle r, Theme th, int dx, int dy, int eyes, int mouth, bool lit)
+        {
+            int s = Math.Min(r.Width, r.Height), ub = s / 32, um = s / 24, u;
+            bool big = 32 * ub >= 24 * um;
+            string[] grid = big ? FaceBig : FaceMid;
+            u = Math.Max(1, big ? ub : um);
+            int size = grid.Length * u, x0 = r.X + (r.Width - size) / 2, y0 = r.Y + (r.Height - size) / 2;
+            if (!big) { dx = Math.Sign(dx); dy = Math.Sign(dy); }
+            string[] eye = eyes == 1 ? big ? NapBig : NapMid : eyes == 2 ? big ? JoyBig : JoyMid : big ? EyeBig : EyeMid;
+            int top = (big ? 15 : 11) + (eyes == 1 ? big ? 4 : 3 : eyes == 2 ? big ? 2 : 1 : 0);
+            SmoothingMode sm = g.SmoothingMode;
+            PixelOffsetMode pm = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            Dictionary<char, SolidBrush> brushes = new Dictionary<char, SolidBrush>();
+            PaintPixels(g, grid, 0, 0, x0, y0, u, th, brushes);
+            foreach (int left in big ? new[] { 10, 18 } : new[] { 7, 14 }) PaintPixels(g, eye, left + dx, top + dy, x0, y0, u, th, brushes);
+            if (mouth > 0) PaintPixels(g, (big ? MouthBig : MouthMid)[Math.Min(2, mouth)], big ? 13 : 10, big ? 24 : 18, x0, y0, u, th, brushes);
+            if (lit) PaintPixels(g, big ? BallBig : BallMid, big ? 22 : 17, 1, x0, y0, u, th, brushes);
+            foreach (SolidBrush b in brushes.Values) b.Dispose();
+            g.SmoothingMode = sm;
+            g.PixelOffsetMode = pm;
+        }
+
+        static readonly Dictionary<string, Bitmap> logos = new Dictionary<string, Bitmap>();
+
+        public static void Logo(Graphics g, Rectangle r, Theme th, int mood, int phase, bool blink)
+        {
+            int s = Math.Min(r.Width, r.Height);
+            if (s % 32 == 0) { Face(g, r, th, mood, phase, blink); return; }
+            int look = mood == FaceThinking ? (phase % 36 < 11 ? 0 : phase % 36 >= 18 && phase % 36 < 29 ? 18 : 12) : 0;
+            string key = s + "|" + mood + "|" + look + "|" + blink + "|" + th.Dark + "|" + th.HighContrast + "|" + th.Fore.ToArgb() + "|" + th.Back.ToArgb();
+            Bitmap b;
+            if (!logos.TryGetValue(key, out b))
+            {
+                if (logos.Count > 60) { foreach (Bitmap old in logos.Values) old.Dispose(); logos.Clear(); }
+                logos[key] = b = Scaled(s, th, mood, look, blink, false);
+            }
+            g.DrawImageUnscaled(b, r.X + (r.Width - s) / 2, r.Y + (r.Height - s) / 2);
+        }
+
+        static Bitmap Scaled(int s, Theme th, int mood, int phase, bool blink, bool full)
+        {
+            const int Fine = 256;
+            using (Bitmap big = new Bitmap(Fine, Fine, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics g = Graphics.FromImage(big)) { g.Clear(Color.Transparent); Face(g, new Rectangle(0, 0, Fine, Fine), th, mood, phase, blink); }
+                Bitmap b = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(b))
+                {
+                    g.Clear(Color.Transparent);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(big, new Rectangle(0, 0, s, s), full ? new Rectangle(16, 8, 232, 232) : new Rectangle(0, 0, Fine, Fine), GraphicsUnit.Pixel);
+                }
+                return b;
             }
         }
 
@@ -694,13 +380,14 @@ namespace MinGent
 
         static byte[] IconImage(int s, Theme th)
         {
-            using (Bitmap bm = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            using (Bitmap bm = s < 24 ? Scaled(s, th, FaceIdle, 0, false, true) : new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
-                using (Graphics g = Graphics.FromImage(bm))
-                {
-                    g.Clear(Color.Transparent);
-                    Face(g, new Rectangle(0, 0, s, s), th, FaceIdle, 0, false);
-                }
+                if (s >= 24)
+                    using (Graphics g = Graphics.FromImage(bm))
+                    {
+                        g.Clear(Color.Transparent);
+                        Face(g, new Rectangle(0, 0, s, s), th, FaceIdle, 0, false);
+                    }
                 int maskRow = (s + 31) / 32 * 4;
                 using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {
@@ -735,6 +422,14 @@ namespace MinGent
                     return ms.ToArray();
                 }
             }
+        }
+
+        public const int Still = 14;
+
+        public static void Lit(string name, Graphics g, Rectangle r, Color c, bool on, int phase, bool moving)
+        {
+            if (on && moving) c = Color.FromArgb((int)Math.Round(255 * (0.7 + 0.3 * Math.Cos(phase * Math.PI / 8))), c);
+            Draw(name, g, r, c);
         }
 
         public static void Spinner(Graphics g, Rectangle r, Color c, int phase)
@@ -1011,7 +706,7 @@ namespace MinGent
             Font = UI.Font;
             AccessibleRole = AccessibleRole.CheckButton;
             Cursor = Cursors.Hand;
-            knob = new Tween(0f, Invalidate);
+            knob = new Tween(this, 0f, Invalidate);
         }
 
         public bool On
@@ -1187,19 +882,16 @@ namespace MinGent
         public static void Prepare(ToolStripDropDown m)
         {
             Track(m);
+            new PopupSkin(m, delegate { ThemedRenderer r = m.Renderer as ThemedRenderer; return r != null ? r.Th : Theme.Light(Color.SteelBlue); });
             if (!(m is ThemedMenu)) m.Padding = new Padding(UI.S(2), UI.S(4), UI.S(2), UI.S(4));
             foreach (ToolStripItem it in m.Items) Pad(it);
             m.ItemAdded += delegate (object o, ToolStripItemEventArgs e) { Pad(e.Item); };
-            m.HandleCreated += delegate { Round(m); };
-            m.Opening += delegate { Round(m); };
-            Round(m);
         }
 
         public static void Round(ToolStripDropDown m)
         {
-            if (m == null || !m.IsHandleCreated) return;
             ThemedRenderer r = m.Renderer as ThemedRenderer;
-            Native.RoundPopup(m.Handle, r != null ? r.Th.Border : Color.Empty);
+            if (r != null) m.BackColor = r.Th.MenuBack;
         }
 
         static void Pad(ToolStripItem it)
@@ -1208,8 +900,9 @@ namespace MinGent
             MeterMenuItem meter = it as MeterMenuItem;
             if (note != null) it.Padding = new Padding(it.Padding.Left, note.Heading ? UI.S(6) : 0, it.Padding.Right, note.Heading ? UI.S(2) : UI.S(4));
             else if (meter != null) it.Padding = new Padding(it.Padding.Left, UI.S(4), it.Padding.Right, meter.Extra);
-            else if (it is ToolStripMenuItem) it.Padding = new Padding(it.Padding.Left, UI.S(4), it.Padding.Right, UI.S(4));
-            else if (it is ToolStripSeparator) it.Margin = new Padding(0, UI.S(2), 0, UI.S(2));
+            else if (it is ChoiceMenuItem) it.Padding = new Padding(it.Padding.Left, UI.S(7), it.Padding.Right, ((ChoiceMenuItem)it).Extra);
+            else if (it is ToolStripMenuItem) it.Padding = new Padding(it.Padding.Left, UI.S(6), it.Padding.Right, UI.S(6));
+            else if (it is ToolStripSeparator) it.Margin = new Padding(0, UI.S(3), 0, UI.S(3));
         }
 
         public static ToolStripMenuItem Item(string text, bool check, EventHandler click)
@@ -1223,6 +916,14 @@ namespace MinGent
         public static ToolStripMenuItem Detail(string text, string detail, bool check, EventHandler click)
         {
             DetailMenuItem mi = new DetailMenuItem(text, detail);
+            mi.Checked = check;
+            if (click != null) mi.Click += click;
+            return mi;
+        }
+
+        public static ToolStripMenuItem Choice(string text, string below, bool check, EventHandler click)
+        {
+            ChoiceMenuItem mi = new ChoiceMenuItem(text, below);
             mi.Checked = check;
             if (click != null) mi.Click += click;
             return mi;
@@ -1330,14 +1031,47 @@ namespace MinGent
 
     class ThemedMenu : ContextMenuStrip
     {
-        protected override Padding DefaultPadding
+        readonly Tween top, tall, seen;
+        ToolStripItem lit;
+
+        public ThemedMenu()
         {
-            get
-            {
-                Padding p = base.DefaultPadding;
-                return new Padding(p.Left, UI.S(4), p.Right, UI.S(4));
-            }
+            top = new Tween(this, 0, Invalidate);
+            tall = new Tween(this, 0, Invalidate);
+            seen = new Tween(this, 0, Invalidate);
         }
+
+        protected override Padding DefaultPadding { get { return new Padding(UI.S(6), UI.S(6), UI.S(6), UI.S(6)); } }
+
+        void Aim()
+        {
+            ToolStripItem on = null;
+            foreach (ToolStripItem it in Items) if (it.Selected && it.CanSelect && it is ToolStripMenuItem) on = it;
+            if (on == lit) return;
+            bool was = lit != null && seen.Target > 0;
+            lit = on;
+            ThemedRenderer r = Renderer as ThemedRenderer;
+            bool move = r == null || !r.Th.HighContrast;
+            if (on == null) { seen.To(0, 120, move); return; }
+            top.To(on.Bounds.Top, was ? 160 : 0, was && move);
+            tall.To(on.Bounds.Height, was ? 160 : 0, was && move);
+            seen.To(1, 90, move);
+        }
+
+        protected override void OnClosed(ToolStripDropDownClosedEventArgs e) { base.OnClosed(e); lit = null; seen.To(0, 0, false); }
+
+        protected override void OnPaint(PaintEventArgs e) { Aim(); base.OnPaint(e); }
+
+        public void Glow(Graphics g, Theme t)
+        {
+            if (seen.Value <= 0.01f || lit == null && seen.Target > 0) return;
+            Rectangle r = new Rectangle(UI.S(6), (int)Math.Round(top.Value), Width - UI.S(12), (int)Math.Round(tall.Value));
+            Color c = Theme.Blend(t.MenuBack, t.MenuHover, seen.Value);
+            if (lit != null && !lit.Enabled) Glyphs.DrawRound(g, t.HighContrast ? t.MenuFore : t.Border, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(9));
+            else Glyphs.FillRound(g, c, r, UI.S(9));
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) { top.Dispose(); tall.Dispose(); seen.Dispose(); } base.Dispose(disposing); }
     }
 
     static class Dialogs
@@ -1358,7 +1092,7 @@ namespace MinGent
 
         public static Label MakeLabel(string text, Theme t, bool dim)
         {
-            Label l = new Label();
+            Label l = new Words();
             l.Text = text;
             l.AutoSize = false;
             l.Font = UI.Font;
@@ -1372,196 +1106,6 @@ namespace MinGent
 
 namespace MinGent
 {
-    class AppShell : Control
-    {
-        public Sidebar Side;
-        public Control Center, Notes, Browser;
-        public bool LeftCollapsed, NotesOn, BrowserOn, AgentOn = true;
-        public int NotesWidth = 520, BrowserWidth = 620;
-        public int CenterMin = 360, NotesMin = 300, BrowserMin = 340;
-        bool autoRail;
-        Theme th = Theme.Light(Color.SteelBlue);
-        int drag = -1, dragStart, dragNotes, dragBrowser;
-        public event EventHandler WidthsChanged;
-
-        public AppShell()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            SetStyle(ControlStyles.Selectable, false);
-        }
-
-        public void SetTheme(Theme t) { th = t; BackColor = t.Back; Invalidate(); }
-
-        public bool RailShown { get { return LeftCollapsed || autoRail; } }
-
-        bool held;
-        Size sized;
-
-        public void InOneGo(Action act)
-        {
-            if (held || !IsHandleCreated || !Visible) { act(); return; }
-            held = true;
-            Native.HoldPainting(this, true);
-            try { act(); }
-            finally
-            {
-                held = false;
-                Native.HoldPainting(this, false);
-                Native.ShowAtOnce(this, BrowserShown ? Browser : null);
-            }
-        }
-
-        int Gap { get { return Math.Max(4, UI.S(5)); } }
-
-        bool NotesShown { get { return NotesOn && Notes != null; } }
-        bool BrowserShown { get { return BrowserOn && Browser != null; } }
-
-        protected override void OnLayout(LayoutEventArgs e)
-        {
-            base.OnLayout(e);
-            if (Center == null || Side == null) return;
-            int w = Width, h = Height, gap = Gap;
-            if (!AgentOn && (NotesShown || BrowserShown))
-            {
-                if (NotesShown && BrowserShown)
-                {
-                    int nb = Math.Max(Math.Min(BrowserMin, w / 2), Math.Min(BrowserWidth, w - gap - NotesMin));
-                    int nn = Math.Max(0, w - gap - nb);
-                    Notes.SetBounds(0, 0, nn, h);
-                    Browser.SetBounds(nn + gap, 0, nb, h);
-                }
-                else if (NotesShown) Notes.SetBounds(0, 0, w, h);
-                else Browser.SetBounds(0, 0, w, h);
-                Invalidate();
-                return;
-            }
-            int gaps = (NotesShown ? gap : 0) + (BrowserShown ? gap : 0);
-            int mins = (NotesShown ? NotesMin : 0) + (BrowserShown ? BrowserMin : 0);
-            bool auto = !LeftCollapsed && w - Sidebar.FullWidth - gaps - mins < CenterMin;
-            autoRail = auto;
-            bool rail = LeftCollapsed || auto;
-            int side = rail ? Sidebar.RailWidth : Sidebar.FullWidth;
-            int avail = Math.Max(0, w - side - gaps);
-            int nN = NotesShown ? NotesWidth : 0, nB = BrowserShown ? BrowserWidth : 0;
-            int need = nN + nB + CenterMin - avail;
-            if (need > 0 && nB > 0) { int cut = Math.Min(need, Math.Max(0, nB - BrowserMin)); nB -= cut; need -= cut; }
-            if (need > 0 && nN > 0) { int cut = Math.Min(need, Math.Max(0, nN - NotesMin)); nN -= cut; need -= cut; }
-            if (need > 0 && nN + nB > 0)
-            {
-                int allowed = Math.Max(0, avail - Math.Min(CenterMin, avail / 2));
-                int total = nN + nB;
-                if (total > allowed)
-                {
-                    int an = nB > 0 ? (int)((long)nN * allowed / total) : allowed;
-                    nB = nB > 0 ? allowed - an : 0;
-                    nN = nN > 0 ? an : 0;
-                    if (nN == 0 && NotesShown) nN = allowed - nB;
-                }
-            }
-            int cw = Math.Max(0, avail - nN - nB);
-            Action place = delegate
-            {
-                if (Side.Collapsed != rail) Side.Collapsed = rail;
-                Side.SetBounds(0, 0, side, h);
-                int x = side;
-                Center.SetBounds(x, 0, cw, h);
-                x += cw;
-                if (NotesShown) { x += gap; Notes.SetBounds(x, 0, nN, h); x += nN; }
-                if (BrowserShown) { x += gap; Browser.SetBounds(x, 0, nB, h); }
-                Invalidate();
-            };
-            bool moved = drag < 0 && sized == Size && (Center.Left != side || Center.Width != cw);
-            sized = Size;
-            if (moved) InOneGo(place); else place();
-        }
-
-        Rectangle SplitRect(int which)
-        {
-            if (which == 0 && !AgentOn) return Rectangle.Empty;
-            if (which == 0 && NotesShown) return new Rectangle(Notes.Left - Gap, 0, Gap, Height);
-            if (which == 1 && BrowserShown) return new Rectangle(Browser.Left - Gap, 0, Gap, Height);
-            return Rectangle.Empty;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            using (SolidBrush b = new SolidBrush(th.Back)) g.FillRectangle(b, ClientRectangle);
-            for (int i = 0; i < 2; i++)
-            {
-                Rectangle r = SplitRect(i);
-                if (r.IsEmpty) continue;
-                if (i == 1 && NotesShown) using (SolidBrush b = new SolidBrush(th.Pane)) g.FillRectangle(b, r);
-                int lw = drag == i ? Math.Max(2, UI.S(2)) : 1;
-                using (SolidBrush b = new SolidBrush(drag == i ? th.Accent : th.Border)) g.FillRectangle(b, r.Right - lw, 0, lw, Height);
-            }
-        }
-
-        int AvailForPanes { get { return Math.Max(0, Width - (RailShown ? Sidebar.RailWidth : Sidebar.FullWidth) - (NotesShown ? Gap : 0) - (BrowserShown ? Gap : 0) - CenterMin); } }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            if (drag >= 0)
-            {
-                int d = dragStart - e.X;
-                if (drag == 0)
-                {
-                    int max = AvailForPanes - (BrowserShown ? Browser.Width : 0);
-                    NotesWidth = Math.Max(NotesMin, Math.Min(Math.Max(NotesMin, max), dragNotes + d));
-                }
-                else if (!AgentOn)
-                {
-                    BrowserWidth = Math.Max(BrowserMin, Math.Min(Width - Gap - NotesMin, dragBrowser + d));
-                }
-                else if (NotesShown)
-                {
-                    int sum = dragNotes + dragBrowser;
-                    int nb = Math.Max(BrowserMin, Math.Min(sum - NotesMin, dragBrowser + d));
-                    BrowserWidth = nb;
-                    NotesWidth = Math.Max(NotesMin, sum - nb);
-                }
-                else
-                {
-                    BrowserWidth = Math.Max(BrowserMin, Math.Min(Math.Max(BrowserMin, AvailForPanes), dragBrowser + d));
-                }
-                PerformLayout();
-                Update();
-                return;
-            }
-            bool over = SplitRect(0).Contains(e.Location) || SplitRect(1).Contains(e.Location);
-            Cursor = over ? Cursors.VSplit : Cursors.Default;
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
-            for (int i = 0; i < 2; i++)
-            {
-                Rectangle r = SplitRect(i);
-                if (r.IsEmpty || !r.Contains(e.Location)) continue;
-                drag = i;
-                dragStart = e.X;
-                dragNotes = NotesShown ? Notes.Width : NotesWidth;
-                dragBrowser = BrowserShown ? Browser.Width : BrowserWidth;
-                Capture = true;
-                Invalidate();
-                return;
-            }
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
-            if (drag < 0) return;
-            drag = -1;
-            Capture = false;
-            Invalidate();
-            if (WidthsChanged != null) WidthsChanged(this, EventArgs.Empty);
-        }
-    }
-
     class ButtonBar : Control
     {
         readonly List<FlatButton> buttons = new List<FlatButton>();
@@ -1609,7 +1153,7 @@ namespace MinGent
             get
             {
                 int w = UI.S(10);
-                for (int i = 0; i < buttons.Count; i++) if (!hidden.Contains(buttons[i])) w += UI.S(28) + UI.S(2) + gaps[i];
+                for (int i = 0; i < buttons.Count; i++) if (!hidden.Contains(buttons[i])) w += UI.S(32) + UI.S(2) + gaps[i];
                 return w;
             }
         }
@@ -1618,7 +1162,7 @@ namespace MinGent
         {
             th = t;
             tip.Th = t;
-            BackColor = t.Chrome;
+            BackColor = t.Pane;
             foreach (FlatButton b in buttons) b.SetTheme(t);
             Invalidate();
         }
@@ -1626,7 +1170,7 @@ namespace MinGent
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            int b = UI.S(28), y = UI.S(5) + Math.Max(0, (Height - UI.S(5) - b) / 2);
+            int b = UI.S(32), y = Math.Max(0, (Height - b) / 2);
             int x = UI.S(4);
             for (int i = 0; i < buttons.Count; i++)
             {
@@ -1638,8 +1182,13 @@ namespace MinGent
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            using (SolidBrush br = new SolidBrush(th.Chrome)) e.Graphics.FillRectangle(br, ClientRectangle);
-            using (Pen p = new Pen(th.TabBorder)) e.Graphics.DrawLine(p, 0, Height - 1, Width, Height - 1);
+            Backdrop.Behind(e.Graphics, this, th);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (WindowFrame.Through(this, ref m, null)) return;
+            base.WndProc(ref m);
         }
     }
 

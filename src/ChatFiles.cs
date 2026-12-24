@@ -12,7 +12,10 @@ namespace MinGent
 {
     class OutFile
     {
-        public string Path, Name = "", Shot;
+        public string Path, Name = "", Shot, Kept, Title;
+        public int Beside;
+        public double Pan;
+        public bool Runs;
         public long Size = -1;
         public double Seconds;
         public bool Busy;
@@ -31,6 +34,15 @@ namespace MinGent
             }
         }
 
+        public string Note
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Title)) return Attachments.Meta(Tile);
+                return Name + (Beside > 0 ? " and " + Beside + (Beside == 1 ? " file" : " files") + " beside it" : "");
+            }
+        }
+
         public static List<object> ToJson(List<OutFile> list)
         {
             List<object> l = new List<object>();
@@ -38,7 +50,10 @@ namespace MinGent
             {
                 Dictionary<string, object> o = Json.O("p", Program.ToStored(f.Path) ?? f.Path, "n", f.Name, "s", (double)f.Size);
                 if (f.Shot != null) o["x"] = System.IO.Path.GetFileName(f.Shot);
+                if (f.Kept != null) o["k"] = System.IO.Path.GetFileName(f.Kept);
                 if (f.Seconds > 0) o["d"] = f.Seconds;
+                if (!string.IsNullOrEmpty(f.Title)) o["tt"] = f.Title;
+                if (f.Beside > 0) o["bs"] = f.Beside;
                 l.Add(o);
             }
             return l;
@@ -56,6 +71,9 @@ namespace MinGent
                 if (o == null || string.IsNullOrEmpty(p)) continue;
                 OutFile f = new OutFile { Path = p, Name = Json.Str(o, "n") ?? System.IO.Path.GetFileName(p), Size = (long)Json.Num(o, "s"), Seconds = Json.Num(o, "d") };
                 f.Shot = OutFiles.Kept(pictures, Json.Str(o, "x"));
+                f.Kept = OutFiles.Kept(pictures, Json.Str(o, "k"));
+                f.Title = Json.Str(o, "tt");
+                f.Beside = Json.Int(o, "bs");
                 r.Add(f);
             }
             return r.Count > 0 ? r : null;
@@ -65,6 +83,27 @@ namespace MinGent
     static class OutFiles
     {
         public const int Max = 8;
+
+        static readonly Regex TitleTag = new Regex(@"<title[^>]*>([^<]{1,300})</title>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static void Describe(OutFile f, ICollection<string> touched)
+        {
+            string ext = (System.IO.Path.GetExtension(f.Path ?? "") ?? "").ToLowerInvariant();
+            if (ext != ".html" && ext != ".htm") return;
+            try
+            {
+                string head = File.ReadAllText(f.Path);
+                Match m = TitleTag.Match(head.Length > 20000 ? head.Substring(0, 20000) : head);
+                if (m.Success) f.Title = Regex.Replace(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value), @"\s+", " ").Trim();
+                if (string.IsNullOrEmpty(f.Title)) f.Title = System.IO.Path.GetFileNameWithoutExtension(f.Path);
+                string dir = System.IO.Path.GetDirectoryName(f.Path) + "\\";
+                HashSet<string> beside = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string t in touched) if (t.StartsWith(dir, StringComparison.OrdinalIgnoreCase) && !string.Equals(t, f.Path, StringComparison.OrdinalIgnoreCase) && File.Exists(t)) beside.Add(t);
+                f.Beside = beside.Count;
+            }
+            catch (Exception) { }
+        }
+
         static readonly string[] ModelExts = { ".stl", ".3mf", ".step", ".stp", ".obj", ".glb", ".gltf" };
         static readonly Regex Picture = new Regex(@"!\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
         static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
@@ -107,15 +146,16 @@ namespace MinGent
             return l;
         }
 
-        static readonly string[] Pages = { ".html", ".htm", ".css", ".md" };
+        static readonly HashSet<string> Texts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".html", ".htm", ".css", ".js", ".mjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".php", ".md", ".svg", ".json", ".xml", ".xaml", ".cs", ".py", ".pyw", ".txt", ".tex" };
 
-        static string TextOf(ICollection<string> files)
+        static string TextOf(ICollection<string> files, bool pages)
         {
             StringBuilder sb = new StringBuilder();
             foreach (string f in files)
                 try
                 {
-                    if (Array.IndexOf(Pages, Ext(f)) < 0) continue;
+                    string e = Ext(f);
+                    if (!Texts.Contains(e) || pages && Array.IndexOf(new[] { ".html", ".htm", ".css", ".md" }, e) < 0) continue;
                     FileInfo fi = new FileInfo(f);
                     if (fi.Exists && fi.Length < 4 * 1024 * 1024) sb.Append(Encoding.UTF8.GetString(ToolKit.ReadShared(f))).Append('\n');
                 }
@@ -158,10 +198,10 @@ namespace MinGent
 
         static readonly string[] Skipped = { "node_modules", ".git", "obj", "__pycache__", ".venv", "venv", "site-packages", "packages", ".vs", ".next", ".cache" };
 
-        public static HashSet<string> Parts(ICollection<string> changed)
+        public static HashSet<string> Parts(ICollection<string> changed, RunChangeLog log)
         {
             HashSet<string> l = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string pages = TextOf(changed);
+            string pages = TextOf(changed, true);
             bool program = false;
             foreach (string f in changed) if (Ext(f) == ".exe" || Ext(f) == ".msi") program = true;
             foreach (string f in changed)
@@ -255,12 +295,84 @@ namespace MinGent
             catch (Exception) { return false; }
         }
 
+        const long Largest = 60L * 1024 * 1024;
+
+        static readonly string[] Programs = { ".exe", ".dll", ".msi", ".com" };
+
+        public static bool Keeps(string file) { return !ToolKit.IsImagePath(file) && Array.IndexOf(Programs, Ext(file)) < 0; }
+
+        public static string Earlier(string kept, string name, string now, string dir)
+        {
+            try
+            {
+                string stem = System.IO.Path.GetFileNameWithoutExtension(name), ext = System.IO.Path.GetExtension(name), to = System.IO.Path.Combine(System.IO.Path.Combine(dir, System.IO.Path.GetFileNameWithoutExtension(kept)), stem + " (earlier version)" + ext);
+                if (File.Exists(to)) return to;
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(to));
+                string low = ext.ToLowerInvariant();
+                if (now != null && (low == ".html" || low == ".htm"))
+                {
+                    string page = Encoding.UTF8.GetString(File.ReadAllBytes(kept)).TrimStart('\uFEFF'), self = new Uri(to).AbsoluteUri, at = "<base href=\"" + new Uri(System.IO.Path.GetDirectoryName(now) + "\\").AbsoluteUri + "\">";
+                    page = Regex.Replace(page, @"(\shref\s*=\s*[""'])#", delegate(Match m) { return m.Groups[1].Value + self + "#"; }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    Match head = Regex.Match(page, @"<head[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    File.WriteAllText(to, head.Success ? page.Insert(head.Index + head.Length, at) : at + page, new UTF8Encoding(true));
+                }
+                else File.Copy(kept, to);
+                File.SetAttributes(to, FileAttributes.ReadOnly);
+                return to;
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static void KeepVersion(string file, string dir, Action<string> done)
+        {
+            Thread t = new Thread(delegate() { done(KeepPicture(file, dir)); });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        public static string ModelOf(string shot)
+        {
+            foreach (string e in ModelExts) { string f = Stem(shot) + e; if (File.Exists(f)) return f; }
+            return null;
+        }
+
+        static void KeepBeside(string model, string shot)
+        {
+            string to = Stem(shot) + Ext(model);
+            if (!File.Exists(to) && new FileInfo(model).Length <= Largest) File.Copy(model, to);
+        }
+
+        public static bool SameContent(string a, string b)
+        {
+            try
+            {
+                if (Same(a, b)) return true;
+                using (FileStream x = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (FileStream y = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (x.Length != y.Length) return false;
+                    byte[] p = new byte[1 << 16], q = new byte[1 << 16];
+                    int n;
+                    while ((n = x.Read(p, 0, p.Length)) > 0)
+                    {
+                        int m = 0, k;
+                        while (m < n && (k = y.Read(q, m, n - m)) > 0) m += k;
+                        if (m < n) return false;
+                        for (int i = 0; i < n; i++) if (p[i] != q[i]) return false;
+                    }
+                    return true;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
         public static string KeepPicture(string file, string dir)
         {
             try
             {
                 FileInfo fi = new FileInfo(file);
-                if (!fi.Exists || fi.Length == 0 || fi.Length > 30L * 1024 * 1024) return null;
+                if (!fi.Exists || fi.Length == 0 || fi.Length > (Keeps(file) ? Largest : 30L * 1024 * 1024)) return null;
                 byte[] b = File.ReadAllBytes(file);
                 string name;
                 using (SHA256 sha = SHA256.Create()) name = Hex(sha.ComputeHash(b)) + Ext(file);
@@ -299,7 +411,7 @@ namespace MinGent
             try
             {
                 string name;
-                using (SHA256 sha = SHA256.Create()) name = Hex(sha.ComputeHash(png)) + ".png";
+                using (SHA256 sha = SHA256.Create()) name = Hex(sha.ComputeHash(png)) + (png.Length > 2 && png[0] == 0xFF && png[1] == 0xD8 ? ".jpg" : ".png");
                 string to = System.IO.Path.Combine(dir, name);
                 if (File.Exists(to)) return to;
                 Directory.CreateDirectory(dir);
@@ -344,7 +456,10 @@ namespace MinGent
                     {
                         string to = name == null ? null : System.IO.Path.Combine(dir, name);
                         if (to != null && ModelShot.CanDraw(model))
+                        {
                             made = File.Exists(to + ".png") ? to + ".png" : File.Exists(to + "-tint.png") ? to + "-tint.png" : ModelShot.Save(model, to, 720, 540);
+                            if (made != null) KeepBeside(model, made);
+                        }
                         if (made == null)
                         {
                             string helper = HelperPicture(model);

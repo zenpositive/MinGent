@@ -284,7 +284,7 @@ namespace MinGent
                         bool vision = Json.Bool(o, "capabilities", "vision") || type == "vlm";
                         object tu = Json.Get(o, "capabilities", "trained_for_tool_use");
                         string disp = Json.Str(o, "display_name") ?? key;
-                        string detail = Join(" \u00B7 ", Json.Str(o, "params_string"), Json.Str(o, "quantization", "name"), Size(Json.Long(o, "size_bytes")));
+                        string detail = Join(", ", Json.Str(o, "params_string"), Json.Str(o, "quantization", "name"), Size(Json.Long(o, "size_bytes")));
                         int maxCtx = Json.Int(o, "max_context_length");
                         if (inst != null && inst.Count > 0)
                         {
@@ -365,7 +365,7 @@ namespace MinGent
                 m.Id = lm.Path;
                 m.Path = lm.Path;
                 m.Display = lm.DisplayName;
-                m.Detail = Join(" \u00B7 ", lm.ParamsText, lm.Quant, Size(lm.TotalBytes), lm.SourceLabel);
+                m.Detail = Join(", ", lm.ParamsText, lm.Quant, Size(lm.TotalBytes), lm.SourceLabel);
                 m.Context = e.Running && string.Equals(e.ModelPath, lm.Path, StringComparison.OrdinalIgnoreCase) && e.Context > 0 ? e.Context
                           : Math.Min(k.EngineContext > 0 ? k.EngineContext : 32768, lm.TrainContext > 0 ? lm.TrainContext : int.MaxValue);
                 m.Loaded = e.Running && string.Equals(e.ModelPath, lm.Path, StringComparison.OrdinalIgnoreCase);

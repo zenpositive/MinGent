@@ -20,6 +20,7 @@ namespace MinGent
         public long ZipBytes;
         public ReleaseNote Note;
         public string Problem, Blocked;
+        public List<string> News = new List<string>();
     }
 
     static class Updater
@@ -29,6 +30,7 @@ namespace MinGent
         public const long MaxZip = 64L * 1024 * 1024;
         const string ExeName = "Mingent.exe", ResultFile = "result.txt", HealthyFile = "healthy.txt";
         const int MaxTried = 5;
+        public const string Building = "Building it on this PC", Testing = "Testing the new version";
         static readonly Regex DownloadUrl = new Regex("^https://github\\.com/" + Regex.Escape(Repo) + "/releases/download/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}\\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         public static string Current
@@ -100,6 +102,7 @@ namespace MinGent
             f = new UpdateOffer();
             f.Tag = Json.Str(best, "tag_name") ?? "";
             f.Page = SafePage(Json.Str(best, "html_url"));
+            f.News = UpdateWindow.Highlights(Json.Str(best, "body"));
             List<object> assets = Json.Get(best, "assets") as List<object>;
             if (assets != null)
             {
@@ -306,12 +309,12 @@ namespace MinGent
                 Directory.CreateDirectory(work);
                 foreach (string d in new string[] { staging, helper, Path.Combine(work, "backup") }) Remove(d);
                 zip = Path.Combine(work, Path.GetFileName(offer.ZipName) + ".part");
-                say("Downloading " + offer.ZipName + "\u2026", 0);
-                string err = Download(offer.ZipUrl, zip, offer.Note, delegate (long got, long total) { say("Downloading " + offer.ZipName + "\u2026", total > 0 ? (double)got / total : 0); }, ct);
+                say("Downloading", 0);
+                string err = Download(offer.ZipUrl, zip, offer.Note, delegate (long got, long total) { say("Downloading", total > 0 ? (double)got / total : 0); }, ct);
                 if (err != null) return err;
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
                 Directory.CreateDirectory(staging);
-                say("Unpacking\u2026", -1);
+                say("Checking the signatures", -1);
                 err = ReleaseZip.Extract(zip, staging);
                 if (err != null) return "The download was signed but " + err + ", so it was not installed.";
                 string keys = Path.Combine(Path.Combine(staging, "src"), "ReleaseKeys.cs");
@@ -323,12 +326,12 @@ namespace MinGent
                 if (!File.Exists(Path.Combine(staging, "Build-Mingent.bat"))) return "The new version has no Build-Mingent.bat, so it can't be built.";
                 if (File.Exists(Path.Combine(staging, ExeName))) File.Delete(Path.Combine(staging, ExeName));
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
-                say("Building Mingent " + offer.Version + " with the C# compiler in Windows\u2026", -1);
+                say(Building, -1);
                 err = build(staging, ct);
                 if (err != null) return err;
                 if (!File.Exists(Path.Combine(staging, ExeName))) return "The build finished without making Mingent.exe.";
                 if (ct != null && ct.IsCancelled) return "Cancelled.";
-                say("Checking the new version\u2026", -1);
+                say(Testing, -1);
                 string own = Path.Combine(work, "check" + NoteSuffix);
                 File.WriteAllText(own, offer.Note.Text(), new UTF8Encoding(false));
                 try { err = check(Path.Combine(staging, ExeName), own); }
@@ -860,154 +863,6 @@ namespace MinGent
             foreach (string l in text.Replace("\r", "").Split('\n')) if (l.Trim().Length > 0 && !l.Trim().StartsWith("=", StringComparison.Ordinal)) keep.Add(l.Trim());
             if (keep.Count > lines) keep = keep.GetRange(keep.Count - lines, lines);
             return string.Join("\n", keep.ToArray());
-        }
-    }
-
-    static class UpdateFlow
-    {
-        public static void Run(IWin32Window owner, Theme th, Action<string> ready)
-        {
-            string caption = "Check for updates";
-            UpdateOffer offer = null;
-            string err = null;
-            if (!BusyDialog.Run(owner, th, caption, "Asking GitHub for the newest Mingent release\u2026", delegate (CancelToken ct, Action<string, double> say)
-                {
-                    try { err = Updater.Check(ct, out offer); }
-                    catch (Exception ex) { err = ex.Message; offer = null; }
-                }))
-                return;
-            string current = ReleaseVersion.Display(Updater.Current);
-            if (err != null) { Alert.Show(owner, th, "Mingent could not check for updates.\n\n" + err, caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (offer == null) { Alert.Show(owner, th, "Mingent " + current + " is the newest release.", caption, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (offer.Problem != null)
-            {
-                Alert.Show(owner, th, "There is a newer release on GitHub, but Mingent could not verify that it comes from the developer: " + offer.Problem + ".\n\nDon't install it. If the developer made a mistake, a fixed release will show up here.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            if (offer.Blocked != null)
-            {
-                if (Alert.Choose(owner, th, "Mingent " + offer.Version + " is out and signed by the developer, but it can't be installed here: " + offer.Blocked + ".\n\nYou can also download it from the release page and build it yourself.",
-                        caption, MessageBoxIcon.Information, new string[] { "Open the release page", "Close" }, new DialogResult[] { DialogResult.Yes, DialogResult.Cancel }, 1, 1) == DialogResult.Yes)
-                    OpenPage(offer.Page);
-                return;
-            }
-            string text = "Install Mingent " + offer.Version + "?\n\n" +
-                          "Both of the developer's keys signed it. Mingent downloads it from GitHub (" + SizeText(offer.ZipBytes) + "), checks the signatures again and builds it with the compiler in Windows. " +
-                          "Then Mingent closes, puts the new version in place of this one and opens again.\n\n" +
-                          "Your chats, notes and settings stay as they are.";
-            string page = offer.Page;
-            DialogResult d = Alert.Choose(owner, th, text, caption, MessageBoxIcon.Information, new string[] { "Install", "What's new", "Not now" },
-                new DialogResult[] { DialogResult.Yes, DialogResult.Retry, DialogResult.Cancel }, 0, 2, new Action[] { null, delegate { OpenPage(page); }, null });
-            if (d != DialogResult.Yes) return;
-            err = null;
-            bool finished = BusyDialog.Run(owner, th, caption, "Starting\u2026", delegate (CancelToken ct, Action<string, double> say)
-            {
-                try { err = Updater.Prepare(offer, say, ct); }
-                catch (Exception ex) { err = ex.Message; }
-            });
-            if (!finished || err == "Cancelled.") { Alert.Show(owner, th, "The update was cancelled. Nothing changed.", caption, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (err != null) { Alert.Show(owner, th, "Mingent " + offer.Version + " was not installed.\n\n" + err + "\n\nThis version is unchanged.", caption, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (ready != null) ready(offer.Version);
-        }
-
-        static string SizeText(long bytes)
-        {
-            if (bytes < 1048576) return Math.Max(1, (bytes + 1023) / 1024).ToString(CultureInfo.InvariantCulture) + " KB";
-            return (bytes / 1048576.0).ToString(bytes < 10485760 ? "0.0" : "0", CultureInfo.InvariantCulture) + " MB";
-        }
-
-        static void OpenPage(string url)
-        {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-        }
-    }
-
-    class BusyDialog : ThemedForm
-    {
-        readonly Label line;
-        readonly Button cancel;
-        readonly CancelToken ct = new CancelToken();
-        double share = -1;
-        bool done;
-        int tick;
-        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-
-        BusyDialog(Theme t, string caption, string text) : base(t, caption, 460, 132)
-        {
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            ControlBox = false;
-            int pad = UI.S(24);
-            line = Dialogs.MakeLabel(text, Th, false);
-            line.ForeColor = Th.Fore;
-            line.SetBounds(pad, pad, ClientSize.Width - pad * 2, UI.S(40));
-            Controls.Add(line);
-            cancel = Dialogs.MakeButton("Cancel", Th, false);
-            cancel.Location = new Point(ClientSize.Width - pad - cancel.Width, ClientSize.Height - pad - cancel.Height + UI.S(8));
-            cancel.Click += delegate { ct.Cancel(); cancel.Enabled = false; };
-            Controls.Add(cancel);
-            CancelButton = cancel;
-            timer.Interval = 60;
-            timer.Tick += delegate { tick++; Invalidate(new Rectangle(0, BarTop - 2, ClientSize.Width, UI.S(8))); };
-            FormClosing += delegate (object o, FormClosingEventArgs e) { if (!done) { e.Cancel = true; ct.Cancel(); cancel.Enabled = false; } };
-        }
-
-        int BarTop { get { return UI.S(24) + UI.S(46); } }
-
-        void Say(string text, double part)
-        {
-            if (IsDisposed) return;
-            try
-            {
-                BeginInvoke(new Action(delegate
-                {
-                    if (IsDisposed) return;
-                    line.Text = text;
-                    share = part;
-                    Invalidate(new Rectangle(0, BarTop - 2, ClientSize.Width, UI.S(8)));
-                }));
-            }
-            catch { }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            int pad = UI.S(24), w = ClientSize.Width - pad * 2 - cancel.Width - UI.S(16), h = UI.S(4);
-            Rectangle track = new Rectangle(pad, BarTop, w, h);
-            using (SolidBrush b = new SolidBrush(Th.Track)) e.Graphics.FillRectangle(b, track);
-            using (SolidBrush b = new SolidBrush(Th.Accent))
-            {
-                if (share >= 0) e.Graphics.FillRectangle(b, new Rectangle(pad, BarTop, (int)(w * Math.Min(1, share)), h));
-                else
-                {
-                    int seg = w / 4, x = pad + (tick * UI.S(6)) % (w + seg) - seg;
-                    Rectangle r = Rectangle.Intersect(track, new Rectangle(x, BarTop, seg, h));
-                    if (r.Width > 0) e.Graphics.FillRectangle(b, r);
-                }
-            }
-        }
-
-        public static bool Run(IWin32Window owner, Theme t, string caption, string text, Action<CancelToken, Action<string, double>> work)
-        {
-            using (BusyDialog d = new BusyDialog(t, caption, text))
-            {
-                d.Shown += delegate
-                {
-                    d.timer.Start();
-                    Thread th = new Thread(delegate ()
-                    {
-                        try { work(d.ct, d.Say); }
-                        catch { }
-                        try { d.BeginInvoke(new Action(delegate { d.done = true; d.timer.Stop(); d.DialogResult = DialogResult.OK; d.Close(); })); } catch { }
-                    });
-                    th.IsBackground = true;
-                    th.Name = "Mingent update";
-                    th.Start();
-                };
-                d.ShowDialog(owner);
-                return !d.ct.IsCancelled;
-            }
         }
     }
 }

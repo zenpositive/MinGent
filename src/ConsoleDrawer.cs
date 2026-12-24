@@ -50,6 +50,7 @@ namespace MinGent
 
         public static Font MonoFont(float size)
         {
+            size *= UI.Grow;
             try
             {
                 Font f = new Font("Consolas", size);

@@ -11,9 +11,8 @@ namespace MinGent
 {
     class RowItem
     {
-        public string Title = "", Sub = "";
-        public List<KeyValuePair<string, int>> Badges = new List<KeyValuePair<string, int>>();
-        public List<string> Traits = new List<string>();
+        public string Title = "", Sub = "", Mark = "";
+        public bool[] Can;
         public List<string> Buttons = new List<string>();
         public object Tag;
         public int Progress = -1;
@@ -25,14 +24,15 @@ namespace MinGent
     {
         public readonly List<RowItem> Items = new List<RowItem>();
         public string EmptyText = "";
-        public int RowHeight = 58;
-        public bool QuietDownloads;
+        public int RowHeight = 58, Gutter;
+        public bool QuietDownloads, Bare;
+        public Color Ground = Color.Empty;
         Theme th = Theme.Light(Color.SteelBlue);
-        int scroll, hoverRow = -1, hoverBtn = -1, downRow = -1, downBtn = -1, dragOff;
-        bool sbDrag, sbHover;
-        readonly ToolTip tip = new ToolTip();
-        readonly List<KeyValuePair<Rectangle, string>> tipSpots = new List<KeyValuePair<Rectangle, string>>();
-        string tipShown;
+        int scroll, hoverRow = -1, hoverBtn = -1, downRow = -1, downBtn = -1;
+        readonly Glows glow;
+        readonly Grip bar;
+        Motion gliding;
+        int goal;
         public event Action<RowItem, string> ButtonClicked;
         public event Action<RowItem> RowClicked;
 
@@ -41,80 +41,73 @@ namespace MinGent
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
             Font = UI.Font;
+            glow = Glows.Hover(this);
+            bar = new Grip(this, delegate { int end = UI.S(Bare ? 0 : 8); return new Rectangle(Width - UI.S(10), end, UI.S(10), Math.Max(0, Height - 2 * end)); }, delegate { return MaxScroll; }, delegate { return Height; }, delegate { return scroll; }, delegate(int y) { Halt(); scroll = goal = y; });
         }
 
-        public void SetTheme(Theme t) { th = t; BackColor = t.Back; Invalidate(); }
+        public void SetTheme(Theme t) { th = t; BackColor = t.Back; tip.Th = t; bar.Slim = !Bare; Invalidate(); }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) tip.Dispose();
+            if (disposing) { tip.Dispose(); glow.Dispose(); bar.Dispose(); if (gliding != null) gliding.Stop(); }
             base.Dispose(disposing);
         }
-
-        public static string TraitName(string trait)
-        {
-            switch (trait)
-            {
-                case "tools": return "Tool use";
-                case "notools": return "No tool use";
-                case "vision": return "Vision";
-                case "thinking": return "Thinking";
-            }
-            return trait;
-        }
-
-        public static string TraitTip(string trait)
-        {
-            switch (trait)
-            {
-                case "tools": return "Tool use: this model can call tools. The agent needs this to read and change files, run commands and use the browser.";
-                case "notools": return "No tool use: this model's chat template has no tool calls, so the agent may not be able to work with it.";
-                case "vision": return "Vision: this model can see images, such as pictures you attach and screenshots of pages and programs.";
-                case "thinking": return "Thinking: this model can think before it answers. The Thinking chip under the message box sets how much.";
-            }
-            return null;
-        }
-
-        Color TraitColor(string trait)
-        {
-            if (trait == "notools") return th.Error;
-            if (th.HighContrast) return th.Fore;
-            if (trait == "tools") return th.Dark ? Color.FromArgb(0x86, 0xAE, 0xFF) : Color.FromArgb(0x23, 0x63, 0xC9);
-            if (trait == "vision") return th.Dark ? Color.FromArgb(0xE9, 0xB5, 0x4E) : Color.FromArgb(0x9A, 0x62, 0x00);
-            return th.Dark ? Color.FromArgb(0xB8, 0xA0, 0xFF) : Color.FromArgb(0x6E, 0x47, 0xC4);
-        }
-
-        static string TraitIcon(string trait) { return trait == "vision" ? "eye" : trait == "thinking" ? "bulb" : trait == "notools" ? "warning" : "tool"; }
 
         int RowH { get { return UI.S(RowHeight); } }
         int MaxScroll { get { return Math.Max(0, Items.Count * RowH - Height); } }
 
-        public void Changed() { scroll = Math.Max(0, Math.Min(scroll, MaxScroll)); Invalidate(); }
+        public void Changed() { Halt(); scroll = Math.Max(0, Math.Min(scroll, MaxScroll)); Invalidate(); }
 
-        public void ScrollToTop() { scroll = 0; Invalidate(); }
+        public void ScrollToTop() { Halt(); scroll = 0; Invalidate(); }
 
-        Rectangle Track() { return new Rectangle(Width - UI.S(10), 0, UI.S(10), Height); }
+        void Halt() { if (gliding != null) { gliding.Stop(); gliding = null; } goal = scroll; }
 
-        Rectangle Thumb()
+        void Glide(int to)
         {
-            int total = Items.Count * RowH;
-            if (total <= Height || Height <= 0) return Rectangle.Empty;
-            int len = Math.Max(UI.S(28), (int)((long)Height * Height / total));
-            int y = (int)((long)(Height - len) * scroll / Math.Max(1, MaxScroll));
-            return new Rectangle(Width - UI.S(10), y, UI.S(10), len);
+            goal = Math.Max(0, Math.Min(MaxScroll, to));
+            if (gliding != null) gliding.Stop();
+            gliding = null;
+            int from = scroll;
+            if (goal == from) return;
+            gliding = Motion.Run(this, 200, Curve.Out, delegate(double k) { scroll = from + (int)Math.Round((goal - from) * k); Point(); Invalidate(); }, delegate { gliding = null; });
         }
 
-        int RightEdge { get { return Width - (Thumb().IsEmpty ? 0 : UI.S(10)); } }
+        void Point()
+        {
+            int row, btn;
+            HitTest(PointToClient(Cursor.Position), out row, out btn);
+            Over(row, btn);
+        }
+
+        void Over(int row, int btn)
+        {
+            hoverRow = row;
+            hoverBtn = btn;
+            glow.To(row < 0 ? null : row.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        const string Dots = "\u2026";
+
+        static List<string> Shown(RowItem it)
+        {
+            if (it.Progress >= 0 || it.Buttons.Count < 2) return it.Buttons;
+            List<string> l = new List<string>();
+            if (MainAction(it.Buttons[0])) l.Add(it.Buttons[0]);
+            l.Add(Dots);
+            return l;
+        }
+
+        int Edge { get { return Width - (Bare ? Gutter : UI.S(6)); } }
 
         List<Rectangle> ButtonRects(int row, Graphics g)
         {
             List<Rectangle> l = new List<Rectangle>();
-            RowItem it = Items[row];
-            int x = RightEdge - UI.S(12) - UI.S(8);
+            List<string> names = Shown(Items[row]);
+            int x = Edge - UI.S(!Bare ? 12 : RowClicked == null ? 0 : 10);
             int y = row * RowH - scroll + (RowH - UI.S(30)) / 2;
-            for (int i = it.Buttons.Count - 1; i >= 0; i--)
+            for (int i = names.Count - 1; i >= 0; i--)
             {
-                int w = TextRenderer.MeasureText(it.Buttons[i], Font).Width + UI.S(24);
+                int w = names[i] == Dots ? UI.S(30) : TextRenderer.MeasureText(names[i], Font).Width + UI.S(24);
                 x -= w;
                 l.Insert(0, new Rectangle(x, y, w, UI.S(30)));
                 x -= UI.S(6);
@@ -125,14 +118,15 @@ namespace MinGent
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
+            g.Clear(!Ground.IsEmpty ? Ground : Parent != null ? Parent.BackColor : th.Chrome);
+            if (Bare) { PaintRows(g); return; }
             Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
-            Glyphs.FillRound(g, th.Back, box, UI.S(10));
+            Glyphs.FillRound(g, th.Dark && !th.HighContrast ? th.Card : th.Back, box, UI.S(10));
             using (System.Drawing.Drawing2D.GraphicsPath clip = Glyphs.Round(new Rectangle(1, 1, Width - 2, Height - 2), UI.S(9), true))
                 g.SetClip(clip);
             PaintRows(g);
             g.ResetClip();
-            Glyphs.DrawRound(g, th.CardBorder, box, UI.S(10));
+            if (!th.Dark || th.HighContrast) Glyphs.DrawRound(g, th.CardBorder, box, UI.S(10));
             if (Focused && ShowFocusCues && SelectedIndex < 0) Glyphs.Ring(g, th.Accent, new Rectangle(0, 0, Width, Height), UI.S(10), Glyphs.FocusWidth);
         }
 
@@ -153,6 +147,25 @@ namespace MinGent
             Invalidate();
         }
 
+        public static readonly string[] CanIcons = { "tool", "eye", "bulb" }, CanWords = { "Can use tools", "Can see images", "Thinks before it answers" };
+        static int CanStep { get { return UI.S(24); } }
+        readonly ThemedTip tip = new ThemedTip();
+        string told = "";
+
+        void Tell(Point p, int row)
+        {
+            string t = "";
+            if (row >= 0 && Items[row].Can != null)
+            {
+                bool[] can = Items[row].Can;
+                int n = p.X < Edge - UI.S(10) ? (Edge - UI.S(10) - p.X) / CanStep : -1;
+                for (int c = can.Length - 1; c >= 0 && n >= 0; c--) if (can[c] && n-- == 0) t = CanWords[c];
+            }
+            if (t == told) return;
+            told = t;
+            tip.SetToolTip(this, t);
+        }
+
         static bool MainAction(string b) { return b == "Use" || b == "Download"; }
 
         void ShowActions(int row, Point at)
@@ -164,13 +177,12 @@ namespace MinGent
             foreach (string b in it.Buttons)
             {
                 string name = b;
+                if (MainAction(b) && Shown(it).Contains(b)) continue;
                 ToolStripMenuItem mi = Menus.Item(name, false, delegate { if (ButtonClicked != null && Items.Contains(it) && it.Buttons.Contains(name)) ButtonClicked(it, name); });
                 mi.Enabled = name != "In use";
                 m.Items.Add(mi);
             }
-            List<string> traits = new List<string>();
-            foreach (string t in it.Traits) traits.Add(TraitName(t));
-            string text = string.Join("\r\n", new string[] { it.Title, string.Join(", ", traits.ToArray()), it.Sub, it.ProgressText }).Replace("\r\n\r\n", "\r\n").Trim();
+            string text = string.Join("\r\n", new string[] { it.Title, it.Sub, it.ProgressText }).Replace("\r\n\r\n", "\r\n").Trim();
             if (text.Length > 0)
             {
                 if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
@@ -182,88 +194,84 @@ namespace MinGent
 
         void PaintRows(Graphics g)
         {
-            tipSpots.Clear();
+            const TextFormatFlags line = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPadding;
             if (Items.Count == 0)
             {
-                TextRenderer.DrawText(g, EmptyText, Font, new Rectangle(UI.S(16), UI.S(16), Width - UI.S(32), Height - UI.S(32)), th.ChromeDim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+                int in0 = UI.S(!Bare ? 18 : RowClicked == null ? 2 : 14);
+                TextRenderer.DrawText(g, EmptyText, Font, new Rectangle(in0, UI.S(Bare ? 6 : 18), Width - 2 * in0, Height - UI.S(24)), th.ChromeDim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
                 return;
             }
-            int first = scroll / RowH;
-            int right = RightEdge;
-            for (int i = first; i < Items.Count; i++)
-            {
-                int y = i * RowH - scroll;
-                if (y > Height) break;
-                RowItem it = Items[i];
-                Rectangle row = new Rectangle(UI.S(6), y + UI.S(2), right - UI.S(12), RowH - UI.S(4));
-                if (it.Selected) Glyphs.FillRound(g, Theme.Blend(th.Back, th.Accent, th.Dark ? 0.22 : 0.10), row, UI.S(8));
-                else if (i == hoverRow) Glyphs.Hover(g, th, th.TabHover, row, UI.S(8));
-                if (it.Selected && Focused && ShowFocusCues) Glyphs.Ring(g, th.Accent, row, UI.S(8), Glyphs.FocusWidth);
-                List<Rectangle> btns = ButtonRects(i, g);
-                int textRight = btns.Count > 0 ? btns[0].Left - UI.S(10) : right - UI.S(20);
-                int x = UI.S(18);
-                int top = y + (RowH - UI.S(44)) / 2;
-                List<KeyValuePair<string, int>> badges = it.Badges.FindAll(delegate (KeyValuePair<string, int> k) { return k.Value == 2; });
-                int warnW = 0;
-                foreach (KeyValuePair<string, int> b in badges) warnW += TextRenderer.MeasureText(b.Key, Font).Width + UI.S(20);
-                badges.AddRange(it.Badges.FindAll(delegate (KeyValuePair<string, int> k) { return k.Value != 2; }));
-                int chip = UI.S(24), chipGap = UI.S(4);
-                int traitW = it.Traits.Count > 0 ? it.Traits.Count * (chip + chipGap) + UI.S(6) : 0;
-                int tw = Math.Min(TextRenderer.MeasureText(it.Title, Font).Width, Math.Max(UI.S(40), textRight - x - UI.S(18) - warnW - traitW));
-                using (Font bold = Fonts.Semibold(Font.Size))
-                    TextRenderer.DrawText(g, it.Title, bold, new Rectangle(x, top, tw + UI.S(14), UI.S(20)), th.Fore, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
-                int bx = x + tw + UI.S(18);
-                foreach (string t in it.Traits)
+            Color ground = !Ground.IsEmpty ? Ground : Bare ? (Parent != null ? Parent.BackColor : th.Chrome) : th.Dark && !th.HighContrast ? th.Card : th.Back;
+            int first = scroll / RowH, edge = UI.S(Bare ? 0 : 6);
+            using (Font semi = Fonts.Semibold(Font.Size))
+                for (int i = first; i < Items.Count; i++)
                 {
-                    Rectangle cr = new Rectangle(bx, top, chip, UI.S(20));
-                    if (cr.Right > textRight) break;
-                    Color c = TraitColor(t);
-                    Glyphs.FillRound(g, Theme.Blend(th.Back, c, th.Dark ? 0.20 : 0.12), cr, UI.S(6));
-                    Rectangle ir = new Rectangle(cr.X + (cr.Width - UI.S(14)) / 2, cr.Y + (cr.Height - UI.S(14)) / 2, UI.S(14), UI.S(14));
-                    Glyphs.Draw(TraitIcon(t), g, ir, c);
-                    tipSpots.Add(new KeyValuePair<Rectangle, string>(cr, TraitTip(t)));
-                    bx += chip + chipGap;
+                    int y = i * RowH - scroll;
+                    if (y > Height) break;
+                    RowItem it = Items[i];
+                    Rectangle row = new Rectangle(edge, y + UI.S(1), Edge - edge, RowH - UI.S(2));
+                    bool picked = it.Selected && RowClicked != null;
+                    if (picked) Glyphs.FillRound(g, th.HighContrast ? SystemColors.Highlight : Theme.Blend(ground, th.Fore, th.Dark ? 0.1 : 0.08), row, UI.S(10));
+                    else if (RowClicked != null) Glyphs.Hover(g, th, Theme.Blend(ground, th.Fore, th.Dark ? 0.055 : 0.045), row, UI.S(10), glow[i.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                    if (it.Selected && Focused && ShowFocusCues) Glyphs.Ring(g, th.Accent, row, UI.S(10), Glyphs.FocusWidth);
+                    Color fore = th.HighContrast && picked ? SystemColors.HighlightText : th.Fore, dim = th.HighContrast && picked ? SystemColors.HighlightText : th.ChromeDim;
+                    List<Rectangle> btns = ButtonRects(i, g);
+                    int x = row.X + UI.S(Bare && RowClicked == null ? 2 : 14), textRight = btns.Count > 0 ? btns[0].Left - UI.S(12) : row.Right - UI.S(Bare && RowClicked == null ? 0 : 12), th1 = Fonts.Height("Ag", semi, 1000), th2 = Fonts.Height("Ag", Font, 1000);
+                    bool two = it.Sub.Length > 0 || it.Progress >= 0;
+                    int top = y + (RowH - th1 - (two ? th2 + UI.S(1) : 0) - (it.Progress >= 0 ? UI.S(8) : 0)) / 2;
+                    if (it.Can != null)
+                    {
+                        int size = UI.S(16), at = row.Right - UI.S(14);
+                        for (int c = it.Can.Length - 1; c >= 0; c--)
+                        {
+                            if (!it.Can[c]) continue;
+                            Glyphs.Draw(CanIcons[c], g, new Rectangle(at - size, y + (RowH - size) / 2, size, size), dim);
+                            at -= CanStep;
+                        }
+                        textRight = at - UI.S(4);
+                    }
+                    if (it.Mark.Length > 0)
+                    {
+                        int mw = TextRenderer.MeasureText(it.Mark, Font, Size.Empty, line).Width;
+                        TextRenderer.DrawText(g, it.Mark, Font, new Rectangle(textRight - mw, y, mw + 1, RowH), th.HighContrast ? fore : th.Good, line | TextFormatFlags.VerticalCenter);
+                        textRight -= mw + UI.S(14);
+                    }
+                    TextRenderer.DrawText(g, it.Title, semi, new Rectangle(x, top, Math.Max(0, textRight - x), th1), fore, line);
+                    if (two) TextRenderer.DrawText(g, it.Progress >= 0 ? it.ProgressText : it.Sub, Font, new Rectangle(x, top + th1 + UI.S(1), Math.Max(0, textRight - x), th2), dim, line);
+                    if (it.Progress >= 0)
+                    {
+                        Rectangle way = new Rectangle(x, top + th1 + th2 + UI.S(5), Math.Max(UI.S(40), textRight - x), UI.S(4));
+                        Glyphs.FillRound(g, Theme.Blend(ground, th.Fore, 0.12), way, UI.S(2));
+                        Glyphs.FillRound(g, th.Accent, new Rectangle(way.X, way.Y, Math.Max(UI.S(4), (int)((long)way.Width * Math.Min(1000, it.Progress) / 1000)), way.Height), UI.S(2));
+                    }
+                    List<string> names = Shown(it);
+                    for (int b = 0; b < btns.Count; b++)
+                    {
+                        bool hot = i == hoverRow && b == hoverBtn, primary = b == 0 && MainAction(names[b]) && (names[b] == "Use" || !QuietDownloads || it.Selected);
+                        Rectangle r = btns[b];
+                        if (names[b] == Dots)
+                        {
+                            if (hot) Glyphs.FillRound(g, Theme.Blend(ground, th.Fore, 0.12), r, r.Height / 2);
+                            Glyphs.Draw("more", g, r, hot ? fore : dim);
+                            continue;
+                        }
+                        Color fill = primary ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, hot ? 0.1 : 0) : th.HighContrast ? th.Ctl : Theme.Blend(ground, th.Fore, hot ? 0.16 : 0.1);
+                        Glyphs.FillRound(g, fill, r, UI.S(9));
+                        if (th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(9));
+                        TextRenderer.DrawText(g, names[b], Font, r, primary ? th.OnAccent : th.Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+                    }
                 }
-                if (it.Traits.Count > 0) bx += UI.S(6);
-                foreach (KeyValuePair<string, int> b in badges)
-                {
-                    int bw = TextRenderer.MeasureText(b.Key, Font).Width + UI.S(14);
-                    if (bx + bw > textRight) break;
-                    Rectangle br = new Rectangle(bx, top, bw, UI.S(20));
-                    Color c = b.Value == 1 ? th.Accent : b.Value == 2 ? th.Error : b.Value == 3 ? (th.Dark ? Color.FromArgb(0x6C, 0xC2, 0x6C) : Color.FromArgb(0x2E, 0x7D, 0x32)) : th.ChromeDim;
-                    Glyphs.DrawRound(g, Theme.Blend(th.Back, c, 0.7), br, UI.S(10));
-                    TextRenderer.DrawText(g, b.Key, Font, br, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
-                    bx += bw + UI.S(6);
-                }
-                if (it.Progress >= 0)
-                {
-                    TextRenderer.DrawText(g, it.ProgressText, Font, new Rectangle(x, top + UI.S(21), Math.Max(0, textRight - x), UI.S(18)), th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
-                    Rectangle bar = new Rectangle(x, top + UI.S(40), Math.Max(UI.S(40), textRight - x), UI.S(4));
-                    Glyphs.Hover(g, th, th.ButtonHover, bar, UI.S(2));
-                    Glyphs.FillRound(g, th.Accent, new Rectangle(bar.X, bar.Y, Math.Max(UI.S(4), (int)((long)bar.Width * Math.Min(1000, it.Progress) / 1000)), bar.Height), UI.S(2));
-                }
-                else
-                    TextRenderer.DrawText(g, it.Sub, Font, new Rectangle(x, top + UI.S(23), Math.Max(0, textRight - x), UI.S(20)), th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
-                for (int b = 0; b < btns.Count; b++)
-                {
-                    bool hot = i == hoverRow && b == hoverBtn;
-                    bool primary = b == 0 && MainAction(it.Buttons[b]) && (it.Buttons[b] == "Use" || !QuietDownloads || it.Selected);
-                    Rectangle r = btns[b];
-                    Color fill = primary ? (hot ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.12) : th.Accent) : (hot ? th.ButtonHover : th.Back);
-                    Glyphs.FillRound(g, fill, r, UI.S(8));
-                    Glyphs.DrawRound(g, primary ? fill : th.InputBorder, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(8));
-                    TextRenderer.DrawText(g, it.Buttons[b], Font, r, primary ? (th.Dark ? Color.Black : Color.White) : th.Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
-                }
-            }
-            Rectangle tr = Thumb();
-            if (!tr.IsEmpty)
-            {
-                int inset = sbHover || sbDrag ? UI.S(2) : UI.S(3);
-                Glyphs.FillRound(g, sbHover || sbDrag ? th.ThumbHover : th.Thumb, new Rectangle(tr.X + inset, tr.Y + 2, tr.Width - inset * 2, tr.Height - 4), UI.S(4));
-            }
+            bar.Paint(g, th, true);
         }
 
         protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
+        static string Said(RowItem it)
+        {
+            string s = it.Title + "\n" + it.Sub + (it.ProgressText.Length > 0 ? "\n" + it.ProgressText : "");
+            if (it.Can != null) for (int c = 0; c < it.Can.Length; c++) if (it.Can[c]) s += "\n" + CanWords[c];
+            return s.Trim();
+        }
 
         List<AccPart> AccParts()
         {
@@ -273,11 +281,12 @@ namespace MinGent
                 {
                     int row = i;
                     RowItem it = Items[i];
-                    AccPart p = new AccPart(new Rectangle(0, i * RowH - scroll, RightEdge, RowH), (it.Title + "\n" + it.Sub + (it.ProgressText.Length > 0 ? "\n" + it.ProgressText : "")).Trim(), AccessibleRole.ListItem, delegate { Press(row, -1); });
+                    AccPart p = new AccPart(new Rectangle(0, i * RowH - scroll, Edge, RowH), Said(it), AccessibleRole.ListItem, delegate { Press(row, -1); });
                     p.State = AccessibleStates.Selectable | (it.Selected ? AccessibleStates.Selected : 0);
                     l.Add(p);
                     List<Rectangle> rs = ButtonRects(i, g);
-                    for (int k = 0; k < rs.Count && k < it.Buttons.Count; k++) { int btn = k; l.Add(new AccPart(rs[k], it.Buttons[k], AccessibleRole.PushButton, delegate { Press(row, btn); })); }
+                    List<string> names = Shown(it);
+                    for (int k = 0; k < rs.Count && k < names.Count; k++) { int btn = k; l.Add(new AccPart(rs[k], names[k] == Dots ? "More" : names[k], AccessibleRole.PushButton, delegate { Press(row, btn); })); }
                 }
             return l;
         }
@@ -285,7 +294,7 @@ namespace MinGent
         void HitTest(Point p, out int row, out int btn)
         {
             row = (p.Y + scroll) / RowH;
-            if (row >= Items.Count || p.Y < 0 || p.X >= RightEdge) row = -1;
+            if (row >= Items.Count || p.Y < 0 || p.X >= Edge) row = -1;
             btn = -1;
             if (row < 0) return;
             using (Graphics g = CreateGraphics())
@@ -298,28 +307,21 @@ namespace MinGent
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (sbDrag)
-            {
-                Rectangle t = Thumb();
-                int range = Math.Max(1, Height - t.Height);
-                scroll = Math.Max(0, Math.Min(MaxScroll, (int)((long)(e.Y - dragOff) * MaxScroll / range)));
-                Invalidate();
-                return;
-            }
-            bool sb = !Thumb().IsEmpty && Track().Contains(e.Location);
+            bool on = bar.Move(e);
+            if (bar.Held) return;
             int row, btn;
             HitTest(e.Location, out row, out btn);
-            if (row != hoverRow || btn != hoverBtn || sb != sbHover) { hoverRow = row; hoverBtn = btn; sbHover = sb; Cursor = !sb && (btn >= 0 || (row >= 0 && RowClicked != null)) ? Cursors.Hand : Cursors.Default; Invalidate(); }
-            string hint = null;
-            foreach (KeyValuePair<Rectangle, string> s in tipSpots) if (s.Key.Contains(e.Location)) { hint = s.Value; break; }
-            if (hint != tipShown) { tipShown = hint; tip.SetToolTip(this, hint); }
+            if (on) row = btn = -1;
+            Cursor = btn >= 0 || row >= 0 && RowClicked != null ? Cursors.Hand : Cursors.Default;
+            if (row != hoverRow || btn != hoverBtn) { Over(row, btn); Invalidate(); }
+            Tell(e.Location, row);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (tipShown != null) { tipShown = null; tip.SetToolTip(this, null); }
-            if (!sbDrag) { hoverRow = hoverBtn = -1; sbHover = false; Invalidate(); }
+            bar.Leave();
+            if (!bar.Held) { Over(-1, -1); Invalidate(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -328,23 +330,17 @@ namespace MinGent
             Focus();
             downRow = downBtn = -1;
             if (e.Button != MouseButtons.Left) return;
-            Rectangle t = Thumb();
-            if (!t.IsEmpty && Track().Contains(e.Location))
-            {
-                if (t.Contains(e.Location)) { sbDrag = true; dragOff = e.Y - t.Y; Capture = true; }
-                else { scroll = Math.Max(0, Math.Min(MaxScroll, scroll + (e.Y < t.Y ? -Height : Height))); Invalidate(); }
-                return;
-            }
+            if (bar.Down(e)) return;
             HitTest(e.Location, out downRow, out downBtn);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (sbDrag) { sbDrag = false; Capture = false; Invalidate(); return; }
+            if (bar.Up()) return;
             int row, btn;
             HitTest(e.Location, out row, out btn);
-            hoverRow = row; hoverBtn = btn;
+            Over(row, btn);
             if (e.Button == MouseButtons.Right)
             {
                 if (row >= 0 && Items[row].Buttons.Count > 0) { SelectRow(row); ShowActions(row, e.Location); }
@@ -359,7 +355,18 @@ namespace MinGent
             if (row >= Items.Count) return;
             RowItem it = Items[row];
             if (RowClicked == null) SelectRow(row);
-            if (btn >= 0 && btn < it.Buttons.Count) { if (ButtonClicked != null) ButtonClicked(it, it.Buttons[btn]); return; }
+            List<string> names = Shown(it);
+            if (btn >= 0 && btn < names.Count)
+            {
+                if (names[btn] == Dots)
+                {
+                    Rectangle at;
+                    using (Graphics g = CreateGraphics()) at = ButtonRects(row, g)[btn];
+                    ShowActions(row, new Point(at.Left, at.Bottom + UI.S(2)));
+                }
+                else if (ButtonClicked != null) ButtonClicked(it, names[btn]);
+                return;
+            }
             if (RowClicked != null) RowClicked(it);
         }
 
@@ -368,11 +375,7 @@ namespace MinGent
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            scroll = Math.Max(0, Math.Min(MaxScroll, scroll - wheel.Take(e.Delta, RowH)));
-            int row, btn;
-            HitTest(PointToClient(Cursor.Position), out row, out btn);
-            hoverRow = row; hoverBtn = btn;
-            Invalidate();
+            Glide((gliding != null ? goal : scroll) - wheel.Take(e.Delta, RowH));
         }
 
         protected override bool IsInputKey(Keys keyData)
@@ -433,25 +436,25 @@ namespace MinGent
         readonly Settings s;
         readonly Segmented tabs;
         readonly PillButton engineChip;
-        readonly Label hardware;
         readonly Panel banner = new Panel();
         readonly Label bannerText;
         readonly Button bannerButton, bannerSkip;
         readonly RowList local = new RowList();
         readonly Panel hubPanel = new Panel();
         readonly InputBox search;
-        readonly Button searchButton;
         readonly RowList repos = new RowList();
         readonly RowList reco = new RowList();
         readonly RowList variants = new RowList();
-        readonly Label variantsTitle, detailSub, detailDesc, recoHint, reposCaption;
+        readonly Label variantsTitle, detailSub, skills, reposCaption;
         readonly System.Windows.Forms.Timer typing = new System.Windows.Forms.Timer();
         CancelToken searchCt;
         readonly PillButton moreToggle, pageLink;
         bool showAll;
         int searchSeq;
         readonly Label footer;
-        readonly Button close, folderButton;
+        readonly Button folderButton;
+        Rectangle card;
+        bool chosen;
         HubRepo shownRepo;
         GgufShape shownShape;
         CancelToken variantsCt;
@@ -465,27 +468,23 @@ namespace MinGent
 
         public bool Busy { get { return installing; } }
 
-        public ModelLibraryDialog(Settings settings, Theme t) : base(t, "Model library", WindowW, WindowH)
+        public ModelLibraryDialog(Settings settings, Theme t) : base(t, "Models", WindowW, WindowH)
         {
             s = settings;
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimumSize = new Size(UI.S(640), UI.S(420));
-            ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterParent;
             tabs = new Segmented(Th, new string[] { "On this PC", "Download" }, 0);
             tabs.AccessibleName = "Model library view";
-            tabs.SelectedIndexChanged += delegate { ShowTab(); };
+            tabs.SelectedIndexChanged += delegate { chosen = true; Turn(); };
             engineChip = new PillButton("", Th, false);
             engineChip.Chevron = true;
             engineChip.Click += delegate { EngineMenu(); };
-            hardware = Dialogs.MakeLabel(HardwareText(), Th, true);
-            hardware.AutoEllipsis = true;
-            hardware.TextAlign = ContentAlignment.MiddleRight;
-            banner.BackColor = Theme.Blend(Th.Chrome, Th.Accent, Th.Dark ? 0.14 : 0.08);
+            banner.BackColor = Surface;
             banner.Paint += delegate (object o, PaintEventArgs pe)
             {
                 pe.Graphics.Clear(Th.Chrome);
-                Glyphs.FillRound(pe.Graphics, banner.BackColor, new Rectangle(0, 0, banner.Width - 1, banner.Height - 1), UI.S(10));
+                Relief.Fill(pe.Graphics, new Rectangle(0, 0, banner.Width, banner.Height), UI.S(14), Surface, Surface, Th.Dark && !Th.HighContrast ? Color.Empty : Th.Edge, Th.Shine);
             };
             bannerText = Dialogs.MakeLabel("", Th, false);
             bannerText.ForeColor = Th.Fore;
@@ -497,10 +496,12 @@ namespace MinGent
             banner.Controls.Add(bannerText);
             banner.Controls.Add(bannerSkip);
             banner.Controls.Add(bannerButton);
+            local.Bare = true;
             local.SetTheme(Th);
-            local.EmptyText = "No models on this PC yet.\n\nUse Download to get one, for example a Qwen 3 model. GGUF models you already have from LM Studio show up here too.";
+            foreach (RowList l in new[] { local, repos, variants }) l.Gutter = UI.S(14);
+            local.EmptyText = "No models on this PC yet.";
             local.ButtonClicked += OnLocalButton;
-            search = new InputBox("Search Hugging Face, for example qwen3");
+            search = new InputBox("Search models");
             search.Field = true;
             search.Glyph = "search";
             search.SetTheme(Th);
@@ -508,49 +509,56 @@ namespace MinGent
             typing.Interval = 400;
             typing.Tick += delegate { typing.Stop(); Search(); };
             search.Box.TextChanged += delegate { typing.Stop(); typing.Start(); };
-            searchButton = Dialogs.MakeButton("Search", Th, false);
-            searchButton.Click += delegate { typing.Stop(); Search(); };
             reposCaption = Dialogs.MakeLabel("", Th, true);
             reposCaption.AutoEllipsis = true;
             reposCaption.Visible = false;
+            repos.Bare = true;
             repos.SetTheme(Th);
-            repos.EmptyText = "Search Hugging Face for GGUF models, for example \"qwen\", \"gemma\" or \"coder\".";
             repos.RowClicked += delegate (RowItem it) { ShowVariants(it); };
             reco.SetTheme(Th);
-            reco.RowHeight = 64;
+            reco.RowHeight = 60;
+            reco.Bare = true;
+            reco.Ground = Surface;
             reco.EmptyText = "";
             reco.ButtonClicked += OnVariantButton;
+            variants.Bare = true;
             variants.SetTheme(Th);
             variants.QuietDownloads = true;
-            variants.EmptyText = "Pick a model on the left.";
+            variants.Ground = Surface;
+            variants.RowHeight = 54;
             variants.ButtonClicked += OnVariantButton;
             variantsTitle = Dialogs.MakeLabel("", Th, false);
             variantsTitle.ForeColor = Th.Fore;
-            variantsTitle.Font = Fonts.Semibold(UI.Font.Size * 1.25f);
+            variantsTitle.Font = Fonts.Semibold(UI.Font.Size * 1.5f);
             variantsTitle.AutoEllipsis = true;
             detailSub = Dialogs.MakeLabel("", Th, true);
             detailSub.AutoEllipsis = true;
-            detailDesc = Dialogs.MakeLabel("", Th, false);
-            detailDesc.ForeColor = Th.Fore;
-            detailDesc.AutoEllipsis = true;
-            recoHint = Dialogs.MakeLabel("", Th, true);
+            skills = Dialogs.MakeLabel("", Th, false);
+            skills.ForeColor = Th.Fore;
+            foreach (Label l in new[] { variantsTitle, detailSub, skills }) l.BackColor = Surface;
             moreToggle = new PillButton("Other sizes", Th, false);
             moreToggle.Chevron = true;
-            moreToggle.Click += delegate { showAll = !showAll; UpdateMore(); PerformLayout(); };
+            moreToggle.Click += delegate { Soft.Fade(hubPanel, card, 160, delegate { showAll = !showAll; UpdateMore(); PerformLayout(); }); };
             pageLink = new PillButton("Model page", Th, false);
             pageLink.Glyph = "external";
             pageLink.Click += delegate { if (shownRepo != null) BrowserPane.OpenExternally(Hub.Host + "/" + shownRepo.Id); };
-            hubPanel.Controls.AddRange(new Control[] { search, searchButton, reposCaption, repos, variantsTitle, detailSub, detailDesc, pageLink, recoHint, reco, moreToggle, variants });
+            hubPanel.Controls.AddRange(new Control[] { search, reposCaption, repos, variantsTitle, detailSub, pageLink, skills, reco, moreToggle, variants });
+            hubPanel.Paint += delegate(object o, PaintEventArgs pe)
+            {
+                pe.Graphics.Clear(Th.Chrome);
+                if (!card.IsEmpty) Relief.Fill(pe.Graphics, card, UI.S(16), Surface, Surface, Th.Dark && !Th.HighContrast ? Color.Empty : Th.Edge, Th.Shine);
+            };
+            moreToggle.Ground = pageLink.Ground = Surface;
             reco.Visible = moreToggle.Visible = pageLink.Visible = false;
             hubPanel.BackColor = Th.Chrome;
             footer = Dialogs.MakeLabel("", Th, true);
             UpdateFooter();
+            footer.AutoEllipsis = true;
+            footer.TextAlign = ContentAlignment.MiddleLeft;
             folderButton = Dialogs.MakeButton("Change folder...", Th, false);
             folderButton.Click += delegate { ChooseFolder(); };
-            close = Dialogs.MakeButton("Close", Th, false);
-            close.Click += delegate { Close(); };
-            CancelButton = close;
-            Controls.AddRange(new Control[] { tabs, engineChip, hardware, banner, local, hubPanel, footer, folderButton, close });
+            AddClose();
+            Controls.AddRange(new Control[] { tabs, engineChip, banner, local, hubPanel, footer, folderButton });
             ModelDownloads.Changed += OnJobChanged;
             EngineUpdates.Changed += OnUpdatesChanged;
             FormClosed += delegate { ModelDownloads.Changed -= OnJobChanged; EngineUpdates.Changed -= OnUpdatesChanged; };
@@ -560,99 +568,91 @@ namespace MinGent
             EngineUpdates.CheckSoon();
         }
 
-        static string Gb(long bytes)
-        {
-            double gb = bytes / (double)(1L << 30);
-            return (gb >= 10 ? Math.Round(gb).ToString("0", CultureInfo.InvariantCulture) : gb.ToString("0.#", CultureInfo.InvariantCulture)) + " GB";
-        }
+        Color Surface { get { return Th.HighContrast ? Th.Back : Th.Card; } }
 
-        static string HardwareText()
+        protected override bool ProcessDialogKey(Keys k)
         {
-            long ram = Hardware.RamBytes;
-            List<GpuInfo> used = Hardware.EngineGpus();
-            if (used.Count == 0 && Hardware.BestGpu != null) used.Add(Hardware.BestGpu);
-            long vram = Hardware.TotalVram(used);
-            string gpu = used.Count == 0 ? "No graphics card found" : Hardware.Names(used, true) + (vram > 0 ? " \u00B7 " + Gb(vram) + " VRAM" : "");
-            return gpu + (ram > 0 ? " \u00B7 " + Gb(ram) + " RAM" : "");
+            if (k == Keys.Escape) { Close(); return true; }
+            return base.ProcessDialogKey(k);
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (tabs == null || close == null) return;
-            int pad = UI.S(16), w = ClientSize.Width, h = ClientSize.Height;
-            tabs.SetBounds(pad, pad, tabs.PreferredWidth, UI.S(34));
-            int right = w - pad;
+            if (tabs == null || folderButton == null) return;
+            int pad = UI.S(24), w = ClientSize.Width, h = ClientSize.Height;
+            bool mine = tabs.SelectedIndex == 0;
+            tabs.SetBounds(pad, UI.S(14), tabs.PreferredWidth, UI.S(36));
             if (engineChip.Visible)
             {
                 int ew = engineChip.PreferredWidth;
-                engineChip.SetBounds(right - ew, pad + UI.S(1), ew, UI.S(32));
-                right = engineChip.Left - UI.S(14);
+                engineChip.SetBounds(w - UI.S(62) - ew, UI.S(15), ew, UI.S(34));
             }
-            hardware.SetBounds(tabs.Right + UI.S(16), pad, Math.Max(UI.S(10), right - tabs.Right - UI.S(16)), UI.S(34));
-            int y = pad + UI.S(48);
+            int y = UI.S(70);
             if (banner.Visible)
             {
-                int buttonsW = bannerButton.Width + (bannerSkip.Visible ? bannerSkip.Width + UI.S(8) : 0);
-                int textW = w - pad * 2 - buttonsW - UI.S(36);
-                banner.SetBounds(pad, y, w - pad * 2, Math.Max(UI.S(64), Fonts.Height(bannerText.Text, bannerText.Font, textW) + UI.S(24)));
+                PillButton go = bannerButton as PillButton;
+                if (go != null) go.Width = go.PreferredWidth;
+                int buttonsW = bannerButton.Width + (bannerSkip.Visible ? bannerSkip.Width + UI.S(8) : 0), textW = w - pad * 2 - buttonsW - UI.S(48);
+                banner.SetBounds(pad, y, w - pad * 2, Math.Max(UI.S(58), Fonts.Height(bannerText.Text, bannerText.Font, textW) + UI.S(24)));
                 bannerButton.Location = new Point(banner.Width - bannerButton.Width - UI.S(12), (banner.Height - bannerButton.Height) / 2);
                 if (bannerSkip.Visible) bannerSkip.Location = new Point(bannerButton.Left - UI.S(8) - bannerSkip.Width, bannerButton.Top);
                 int textRight = bannerSkip.Visible ? bannerSkip.Left : bannerButton.Left;
-                bannerText.SetBounds(UI.S(12), UI.S(6), Math.Max(10, textRight - UI.S(24)), banner.Height - UI.S(12));
+                bannerText.SetBounds(UI.S(18), UI.S(6), Math.Max(10, textRight - UI.S(32)), banner.Height - UI.S(12));
                 bannerText.TextAlign = ContentAlignment.MiddleLeft;
-                y += banner.Height + UI.S(10);
+                y += banner.Height + UI.S(18);
             }
-            int footW = Math.Max(UI.S(40), w - pad * 2 - close.Width - folderButton.Width - UI.S(24));
-            int footH = Math.Max(UI.S(40), Fonts.Height(footer.Text, footer.Font, footW) + UI.S(4));
-            int bottom = h - Math.Max(UI.S(52), footH + UI.S(12));
-            local.SetBounds(pad, y, w - pad * 2, bottom - y);
-            hubPanel.SetBounds(pad, y, w - pad * 2, bottom - y);
-            int hw = hubPanel.Width, hh = hubPanel.Height;
-            int half = Math.Max(UI.S(240), hw * 44 / 100);
-            searchButton.Location = new Point(half - searchButton.Width, 0);
-            search.SetBounds(0, 0, searchButton.Left - UI.S(8), UI.S(32));
-            int listTop = UI.S(44);
+            int foot = UI.S(36);
+            folderButton.Location = new Point(w - pad - folderButton.Width, h - pad - folderButton.Height);
+            footer.SetBounds(pad, h - pad - foot, Math.Max(UI.S(40), folderButton.Left - pad - UI.S(16)), foot);
+            local.SetBounds(pad - UI.S(2), y, w - pad * 2 + local.Gutter + UI.S(2), Math.Max(1, h - pad - foot - UI.S(12) - y));
+            hubPanel.SetBounds(pad, y, w - pad * 2, Math.Max(1, h - pad - y));
+            int hw = hubPanel.Width, hh = hubPanel.Height, half = Math.Max(UI.S(250), hw * 41 / 100);
+            search.SetBounds(0, 0, half, UI.S(38));
+            int top = UI.S(50);
             if (reposCaption.Visible)
             {
-                reposCaption.SetBounds(UI.S(2), listTop - UI.S(4), half - UI.S(2), UI.S(22));
+                reposCaption.SetBounds(UI.S(14), top, half - UI.S(14), UI.S(24));
                 reposCaption.TextAlign = ContentAlignment.MiddleLeft;
-                listTop += UI.S(22);
+                top += UI.S(28);
             }
-            repos.SetBounds(0, listTop, half, hh - listTop);
-            int rx = half + UI.S(18), rw = Math.Max(UI.S(120), hw - rx);
-            int pw = pageLink.PreferredWidth;
-            pageLink.SetBounds(rx + rw - pw, 0, pw, UI.S(30));
-            variantsTitle.SetBounds(rx, 0, Math.Max(UI.S(40), rw - (pageLink.Visible ? pw + UI.S(8) : 0)), UI.S(30));
+            repos.SetBounds(0, top, half + repos.Gutter, Math.Max(1, hh - top));
+            Rectangle was = card;
+            card = new Rectangle(half + UI.S(22), 0, Math.Max(UI.S(120), hw - half - UI.S(22)), hh);
+            if (card != was) hubPanel.Invalidate();
+            int inner = UI.S(22), rx = card.X + inner, rw = card.Width - 2 * inner, ry = UI.S(18);
+            variantsTitle.SetBounds(rx - UI.S(1), ry, rw, Fonts.Height("Ag", variantsTitle.Font, 1000) + UI.S(4));
             variantsTitle.TextAlign = ContentAlignment.MiddleLeft;
-            detailSub.SetBounds(rx, UI.S(30), rw, UI.S(22));
+            ry = variantsTitle.Bottom + UI.S(2);
+            detailSub.SetBounds(rx, ry, rw, UI.S(22));
             detailSub.TextAlign = ContentAlignment.MiddleLeft;
-            int ry = UI.S(60);
-            if (detailDesc.Text.Length > 0)
-            {
-                int dh = Math.Min(Fonts.Height(detailDesc.Text, detailDesc.Font, rw), UI.S(58));
-                detailDesc.SetBounds(rx, ry - UI.S(2), rw, dh);
-                ry += dh + UI.S(8);
-            }
-            else detailDesc.SetBounds(rx, ry, rw, 0);
+            ry += UI.S(22) + UI.S(12);
+            int sh = skills.Text.Length > 0 ? Fonts.Height(skills.Text, skills.Font, rw) : 0;
+            skills.SetBounds(rx, ry, rw, sh);
+            if (sh > 0) ry += sh + UI.S(16);
             if (reco.Visible)
             {
-                int hintH = Math.Max(UI.S(18), Fonts.Height(recoHint.Text, UI.Font, rw));
-                recoHint.SetBounds(rx, ry, rw, hintH);
-                ry += hintH + UI.S(6);
-                reco.SetBounds(rx, ry, rw, UI.S(64));
-                ry += UI.S(64) + UI.S(6);
+                reco.SetBounds(rx - UI.S(2), ry, rw + UI.S(2), UI.S(60));
+                ry += UI.S(60) + UI.S(12);
             }
-            else recoHint.SetBounds(rx, ry, rw, 0);
+            int bx = rx;
             if (moreToggle.Visible)
             {
-                moreToggle.SetBounds(rx, ry, moreToggle.PreferredWidth, UI.S(32));
-                ry += UI.S(40);
+                moreToggle.SetBounds(bx, ry, moreToggle.PreferredWidth, UI.S(32));
+                bx = moreToggle.Right + UI.S(8);
             }
-            variants.SetBounds(rx, ry, rw, Math.Max(0, hh - ry));
-            close.Location = new Point(w - pad - close.Width, h - UI.S(42));
-            folderButton.Location = new Point(close.Left - UI.S(8) - folderButton.Width, h - UI.S(42));
-            footer.SetBounds(pad, h - UI.S(6) - footH, folderButton.Left - pad - UI.S(12), footH);
+            if (pageLink.Visible) pageLink.SetBounds(bx, ry, pageLink.PreferredWidth, UI.S(32));
+            if (moreToggle.Visible || pageLink.Visible) ry += UI.S(44);
+            variants.SetBounds(rx - UI.S(2), ry, rw + variants.Gutter + UI.S(2), Math.Max(0, hh - ry - UI.S(12)));
+            engineChip.Visible = mine && Engine.Instance.Installed && !installing;
+            footer.Visible = folderButton.Visible = mine;
+        }
+
+        void Turn()
+        {
+            if (!Visible || !IsHandleCreated) { ShowTab(); return; }
+            Rectangle area = new Rectangle(0, UI.S(60), ClientSize.Width, Math.Max(1, ClientSize.Height - UI.S(60)));
+            PageTurn.Go(this, area, null, tabs.SelectedIndex == 1 ? 1 : -1, ShowTab);
         }
 
         void ShowTab()
@@ -703,10 +703,9 @@ namespace MinGent
         void UpdateBanner()
         {
             if (installing) return;
-            if (hardware != null) hardware.Text = HardwareText();
             Engine e = Engine.Instance;
             EngineBuild have = e.Installed ? Engine.BuildFor(e.InstalledBackend) : null;
-            engineChip.Visible = have != null;
+            engineChip.Visible = have != null && tabs.SelectedIndex == 0;
             if (have != null) engineChip.Text = "Engine: " + have.Title;
             bannerSkip.Visible = false;
             string why;
@@ -717,16 +716,15 @@ namespace MinGent
             {
                 bannerMode = "setup";
                 banner.Visible = true;
-                bannerText.Text = "The built-in engine runs models on this PC: llama.cpp " + Engine.BuildVersion + " from GitHub, checked against checksums built into Mingent.\nRecommended for this PC: " + (b != null ? b.Title + " (about " + ModelCatalog.Size(b.ApproxBytes) + ")" : rec) + ".";
-                bannerButton.Text = "Set up the engine";
+                bannerText.Text = "Models on this PC run with a small engine" + (b != null ? " (about " + ModelCatalog.Size(b.ApproxBytes) + ")." : ".");
+                bannerButton.Text = "Set it up";
                 bannerButton.Visible = true;
             }
             else if (justInstalled)
             {
                 bannerMode = "ready";
                 banner.Visible = true;
-                bannerText.Text = "The built-in engine is ready (" + e.InstalledText + ", " + have.Title + "). It only runs on this PC.\n" +
-                                  (local.Items.Count == 0 ? "Next, download a model, then pick it in the model menu under the message box." : "Pick a model below, or choose it in the model menu under the message box.");
+                bannerText.Text = local.Items.Count == 0 ? "The engine is ready. Now download a model." : "The engine is ready. Pick a model.";
                 bannerButton.Text = local.Items.Count == 0 ? "Find a model" : "OK";
                 bannerButton.Visible = true;
             }
@@ -734,8 +732,7 @@ namespace MinGent
             {
                 bannerMode = "tested";
                 banner.Visible = true;
-                bannerText.Text = "Mingent now uses llama.cpp " + Engine.BuildVersion + ", which runs newer models that " + e.InstalledText + " can't load.\n" +
-                                  "The update (about " + ModelCatalog.Size(have.ApproxBytes) + ") is checked against checksums built into Mingent.";
+                bannerText.Text = "An engine update (about " + ModelCatalog.Size(have.ApproxBytes) + ") runs newer models that yours can\u2019t load.";
                 bannerButton.Text = "Update";
                 bannerButton.Visible = true;
                 bannerSkip.Visible = true;
@@ -744,8 +741,7 @@ namespace MinGent
             {
                 bannerMode = "update";
                 banner.Visible = true;
-                bannerText.Text = "llama.cpp " + upd.Version + " is out. You have " + e.InstalledText + (e.OnTestedBuild ? ", the release Mingent was tested with" : "") + ".\n" +
-                                  "The update (" + ModelCatalog.Size(upd.Bytes) + ") is checked against the checksums GitHub lists for it. If it runs worse, go back from the Engine menu.";
+                bannerText.Text = "llama.cpp " + upd.Version + " is out (" + ModelCatalog.Size(upd.Bytes) + "). If it runs worse, go back from the Engine menu.";
                 bannerButton.Text = "Update";
                 bannerButton.Visible = true;
                 bannerSkip.Visible = true;
@@ -772,7 +768,7 @@ namespace MinGent
             foreach (EngineBuild b in Engine.Builds)
             {
                 EngineBuild build = b;
-                m.Items.Add(Menus.Item(b.Title + (b.Backend == rec ? " (recommended)" : "") + "  \u00B7  " + ModelCatalog.Size(b.ApproxBytes), false, delegate { Install(build.Backend); }));
+                m.Items.Add(Menus.Item(b.Title + (b.Backend == rec ? " (recommended)" : "") + ", " + ModelCatalog.Size(b.ApproxBytes), false, delegate { Install(build.Backend); }));
             }
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
             m.Show(bannerButton, new Point(0, bannerButton.Height));
@@ -786,11 +782,11 @@ namespace MinGent
             Engine e = Engine.Instance;
             string cur = e.InstalledBackend;
             ContextMenuStrip m = Menus.Create(Th);
-            m.Items.Add(Menus.Header((e.InstalledText ?? "llama.cpp") + "  \u00B7  " + why, Th));
+            m.Items.Add(Menus.Header((e.InstalledText ?? "llama.cpp") + ", " + why, Th));
             foreach (EngineBuild b in Engine.Builds)
             {
                 EngineBuild build = b;
-                m.Items.Add(Menus.Item(b.Title + (b.Backend == rec ? " (recommended)" : "") + "  \u00B7  " + ModelCatalog.Size(b.ApproxBytes), b.Backend == cur, delegate
+                m.Items.Add(Menus.Item(b.Title + (b.Backend == rec ? " (recommended)" : "") + ", " + ModelCatalog.Size(b.ApproxBytes), b.Backend == cur, delegate
                 {
                     if (build.Backend == Engine.Instance.InstalledBackend) return;
                     if (!StopFirst("Switching builds stops it.", "Switch and stop it")) return;
@@ -882,7 +878,7 @@ namespace MinGent
                         bannerButton.Text = "Try again";
                         bannerSkip.Visible = rel != null;
                         EngineBuild have = Engine.Instance.Installed ? Engine.BuildFor(Engine.Instance.InstalledBackend) : null;
-                        engineChip.Visible = have != null;
+                        engineChip.Visible = have != null && tabs.SelectedIndex == 0;
                         if (have != null) engineChip.Text = "Engine: " + have.Title;
                         PerformLayout();
                     }
@@ -962,14 +958,10 @@ namespace MinGent
 
         double KvPerElem { get { return Hub.KvBytesPerElem(s.EngineKv); } }
 
-        KeyValuePair<string, int> FitBadge(long bytes, GgufShape shape)
+        string FitWords(long bytes, GgufShape shape)
         {
             string f = Hub.Fit(bytes, shape, KvPerElem);
-            if (f == "fits") return new KeyValuePair<string, int>("Fits your GPU", 3);
-            if (f == "fitsram") return new KeyValuePair<string, int>("Fits in memory", 3);
-            if (f == "partial") return new KeyValuePair<string, int>("Partly in RAM, slower", 0);
-            if (f == "tight") return new KeyValuePair<string, int>("Tight on memory", 0);
-            return new KeyValuePair<string, int>("Too big for this PC", 2);
+            return f == "fits" ? "fits your graphics card" : f == "fitsram" ? "runs on the processor" : f == "partial" ? "bigger than the graphics memory, so slower" : f == "tight" ? "needs most of this PC\u2019s memory" : "too big for this PC";
         }
 
         void FillLocal(List<LocalModel> list, Dictionary<string, GgufShape> shapes, List<Leftover> left)
@@ -987,7 +979,7 @@ namespace MinGent
                 foreach (string f in u.Files) unfinished.Add(f);
                 RowItem lr = new RowItem();
                 lr.Title = u.Title;
-                lr.Badges.Add(new KeyValuePair<string, int>("Unfinished", 0));
+                lr.Mark = "Unfinished";
                 lr.Sub = LeftoverText(u);
                 if (u.CanContinue) lr.Buttons.Add("Continue");
                 lr.Buttons.Add("Delete");
@@ -998,7 +990,6 @@ namespace MinGent
             {
                 RowItem jr = new RowItem();
                 jr.Title = j.Title;
-                jr.Badges.Add(new KeyValuePair<string, int>(j.Paused ? "Paused" : "Downloading", j.Paused ? 0 : 1));
                 jr.Progress = j.Progress;
                 jr.ProgressText = j.Status;
                 jr.Buttons.Add(j.Paused ? "Resume" : "Pause");
@@ -1014,16 +1005,11 @@ namespace MinGent
                 it.Title = m.DisplayName;
                 GgufShape shape;
                 shapes.TryGetValue(m.Path, out shape);
-                it.Sub = ModelCatalog.Join("  \u00B7  ", m.ParamsText, m.Quant, ModelCatalog.Size(m.TotalBytes), Needs(Hub.Mem(m), shape), m.TrainContext > 0 ? "up to " + Tokens(m.TrainContext) + " context" : null,
-                                           m.SourceLabel, m.Modified > DateTime.MinValue ? "added " + Day(m.Modified) : null, m.Error);
+                it.Sub = ModelCatalog.Join(", ", ModelCatalog.Size(m.TotalBytes), m.Incomplete ? null : FitWords(Hub.Mem(m), shape), m.ToolTemplate ? null : "can\u2019t use tools", m.Error);
                 bool inUse = string.Equals(cur, "engine:" + m.Path, StringComparison.OrdinalIgnoreCase);
-                if (inUse) it.Badges.Add(new KeyValuePair<string, int>("In use", 1));
-                if (!m.Incomplete) it.Badges.Add(FitBadge(Hub.Mem(m), shape));
-                it.Traits.Add(m.ToolTemplate ? "tools" : "notools");
-                if (m.ProjectorPath != null) it.Traits.Add("vision");
-                if (m.Thinking) it.Traits.Add("thinking");
+                if (inUse) it.Mark = "In use";
                 if (!m.Incomplete && !inUse) it.Buttons.Add("Use");
-                it.Buttons.Add("Folder");
+                it.Buttons.Add("Show in folder");
                 if (m.OwnDownload) it.Buttons.Add("Delete");
                 it.Tag = m;
                 it.Selected = keep != null && string.Equals(keep, m.Path, StringComparison.OrdinalIgnoreCase);
@@ -1031,12 +1017,17 @@ namespace MinGent
             }
             local.Changed();
             PerformLayout();
+            if (!chosen)
+            {
+                chosen = true;
+                if (local.Items.Count == 0 && !Net.Offline && tabs.SelectedIndex == 0) tabs.SelectedIndex = 1;
+            }
         }
 
         static string LeftoverText(Leftover u)
         {
             if (u.Busy) return "Finding the files on Hugging Face...";
-            return ModelCatalog.Join("  \u00B7  ", ModelCatalog.Size(u.Bytes) + " downloaded so far", u.CanContinue ? null : "in an earlier model folder");
+            return ModelCatalog.Join(", ", ModelCatalog.Size(u.Bytes) + " downloaded so far", u.CanContinue ? null : "in an earlier model folder");
         }
 
         void LeftoverButton(RowItem it, Leftover u, string b)
@@ -1098,13 +1089,13 @@ namespace MinGent
             {
                 if (!Engine.Instance.Installed)
                 {
-                    Alert.Show(this, Th, "Set up the built-in engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Alert.Show(this, Th, "Set up the engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 if (ModelChosen != null) ModelChosen("engine:" + m.Path);
                 RefreshLocal(false);
             }
-            else if (b == "Folder")
+            else if (b == "Show in folder")
             {
                 try { Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + m.Path + "\""); } catch { }
             }
@@ -1177,31 +1168,86 @@ namespace MinGent
                     else repos.EmptyText = suggest ? "No suggestions right now. Search for a model by name, for example \"qwen\" or \"gemma\"." : "Nothing found. Try a shorter name.";
                     double lo, hi;
                     Hub.ParamRange(out lo, out hi);
-                    reposCaption.Text = fallback ? "Most downloaded on Hugging Face" : suggest ? "Popular now, sized for this PC (" + lo.ToString("0", CultureInfo.InvariantCulture) + "B to " + hi.ToString("0", CultureInfo.InvariantCulture) + "B)" : "";
+                    reposCaption.Text = fallback ? "Most downloaded" : suggest ? "Popular and right for this PC" : "";
                     reposCaption.Visible = (suggest || fallback) && res.Count > 0;
                     foreach (HubRepo r in res)
                     {
                         RowItem it = new RowItem();
-                        it.Title = r.Name;
-                        string published = r.Created > DateTime.MinValue ? "published " + Month(r.Created) : null;
-                        string updated = r.Modified > DateTime.MinValue && (r.Created == DateTime.MinValue || (r.Modified - r.Created).TotalDays >= 7) ? "updated " + Ago(r.Modified) : null;
-                        it.Sub = ModelCatalog.Join("  \u00B7  ", r.SizeText, "by " + r.Author, Count(r.Downloads) + " downloads", published, updated);
-                        if (r.GoodSize && !suggest) it.Badges.Add(new KeyValuePair<string, int>("Suits this PC", 3));
-                        string trust = r.TrustLabel;
-                        if (trust.Length > 0) it.Badges.Add(new KeyValuePair<string, int>(trust, trust == "Few downloads" ? 2 : 1));
-                        if (r.Gated) it.Badges.Add(new KeyValuePair<string, int>("Needs login", 2));
-                        if (r.TemplateKnown) it.Traits.Add(r.Tools ? "tools" : "notools");
-                        if (r.Vision) it.Traits.Add("vision");
-                        if (r.Thinking) it.Traits.Add("thinking");
+                        it.Title = Plain(r.Name);
+                        double size = Params(r);
+                        it.Sub = ModelCatalog.Join(", ", Maker(r.Author), size > 0 ? "about " + ModelCatalog.Size((long)(size * 0.62 * (1L << 30))) : null, size > hi * 1.15 ? "too big for this PC" : null, r.TemplateKnown && !r.Tools ? "can\u2019t use tools" : null,
+                                                   r.Gated ? "needs a login" : null, !r.Official && !r.Verified && r.Downloads < 1000 ? "few downloads" : null);
+                        it.Can = new[] { r.TemplateKnown && r.Tools, r.Vision, r.Thinking };
                         it.Tag = r;
                         repos.Items.Add(it);
                     }
                     repos.Changed();
                     PerformLayout();
+                    if (repos.Items.Count > 0) ShowVariants(repos.Items[0]);
+                    else Blank();
                 });
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        void Blank()
+        {
+            shownRepo = null;
+            variantsTitle.Text = detailSub.Text = skills.Text = variants.EmptyText = "";
+            reco.Items.Clear();
+            variants.Items.Clear();
+            reco.Visible = pageLink.Visible = false;
+            UpdateMore();
+            PerformLayout();
+        }
+
+        static readonly HashSet<string> Trims = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "it", "instruct", "qat", "imat", "bf16", "fp16", "f16", "hf", "unquantized", "ud", "text" };
+
+        static string Plain(string name)
+        {
+            List<string> l = new List<string>();
+            string[] w = name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < w.Length; i++)
+            {
+                if (i > 0 && (Trims.Contains(w[i]) || System.Text.RegularExpressions.Regex.IsMatch(w[i], "^i?q\\d$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))) { if (i + 1 < w.Length && w[i + 1] == "0") i++; continue; }
+                string s = w[i];
+                if (s.Length <= 3 && System.Text.RegularExpressions.Regex.IsMatch(s, "^[a-z]+$")) s = s.ToUpperInvariant();
+                else if (System.Text.RegularExpressions.Regex.IsMatch(s, "^\\d+(\\.\\d+)?b$")) s = s.ToUpperInvariant();
+                else if (char.IsLower(s[0]) && !char.IsDigit(s[0]) && i == 0) s = char.ToUpperInvariant(s[0]) + s.Substring(1);
+                l.Add(s);
+            }
+            return l.Count == 0 ? name : string.Join(" ", l.ToArray());
+        }
+
+        static readonly string[] Makers = { "NVIDIA", "OpenAI", "DeepSeek", "Mistral AI|mistralai", "Meta|meta-llama", "IBM|ibm-granite", "Hugging Face|HuggingFaceTB", "Liquid AI|LiquidAI", "LG AI|LGAI-EXAONE", "Moonshot AI|moonshotai", "Z.ai|zai-org", "MiniMax|MiniMaxAI", "Cohere|CohereLabs", "Ai2|allenai", "TII|tiiuae", "LM Studio|lmstudio-community" };
+
+        static string Maker(string author)
+        {
+            foreach (string m in Makers)
+            {
+                string[] p = m.Split('|');
+                if (string.Equals(p[p.Length - 1], author, StringComparison.OrdinalIgnoreCase)) return p[0];
+            }
+            return author.Length > 1 && char.IsLower(author[0]) ? char.ToUpperInvariant(author[0]) + author.Substring(1) : author;
+        }
+
+        static double Params(HubRepo r)
+        {
+            double n;
+            string s = r.SizeText ?? "";
+            int b = s.IndexOf('B');
+            return b > 0 && double.TryParse(s.Substring(0, b), NumberStyles.Float, CultureInfo.InvariantCulture, out n) ? n : r.Weights / 1e9;
+        }
+
+        static string Skills(HubRepo r)
+        {
+            List<string> l = new List<string>();
+            if (r.TemplateKnown && r.Tools) l.Add("use tools");
+            if (r.Vision) l.Add("see images");
+            if (r.Thinking) l.Add("think before it answers");
+            string can = l.Count == 0 ? "" : "Can " + (l.Count == 1 ? l[0] : string.Join(", ", l.GetRange(0, l.Count - 1).ToArray()) + " and " + l[l.Count - 1]) + ".";
+            return r.TemplateKnown && !r.Tools ? ("Can\u2019t use tools, so the agent can\u2019t do much with it. " + can).Trim() : can;
         }
 
         void UpdateMore()
@@ -1223,42 +1269,28 @@ namespace MinGent
 
         static string Month(DateTime utc) { return utc.ToLocalTime().ToString("MMM yyyy", CultureInfo.InvariantCulture); }
 
-        static string Day(DateTime utc) { return utc.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture); }
-
-        string Needs(long bytes, GgufShape shape)
-        {
-            if (shape == null || !shape.Known || bytes <= 0) return null;
-            int ctx = shape.Context > 0 ? Math.Min(32768, shape.Context) : 32768;
-            return "needs ~" + Gb(Hub.NeedBytes(bytes, shape, ctx, KvPerElem)) + " at " + Tokens(ctx);
-        }
-
-        static string Ago(DateTime utc)
-        {
-            TimeSpan d = DateTime.UtcNow - utc;
-            if (d.TotalDays < 1) return "today";
-            if (d.TotalDays < 2) return "yesterday";
-            if (d.TotalDays < 60) return (int)d.TotalDays + " days ago";
-            if (d.TotalDays < 730) return (int)(d.TotalDays / 30) + " months ago";
-            return (int)(d.TotalDays / 365) + " years ago";
-        }
-
         void ShowVariants(RowItem it)
         {
             foreach (RowItem r in repos.Items) r.Selected = r == it;
             repos.Invalidate();
+            if (it.Tag == shownRepo) return;
+            Soft.Fade(hubPanel, card, 150, delegate { Fill(it); });
+        }
+
+        void Fill(RowItem it)
+        {
             HubRepo repo = (HubRepo)it.Tag;
             shownRepo = repo;
             showAll = false;
-            variantsTitle.Text = repo.Name;
+            variantsTitle.Text = Plain(repo.Name);
+            skills.Text = Skills(repo);
             shownShape = null;
             detailSub.Text = DetailLine(repo, null);
-            detailDesc.Text = "";
             pageLink.Visible = true;
             reco.Items.Clear();
             reco.Visible = false;
-            recoHint.Text = "";
             variants.Items.Clear();
-            variants.EmptyText = "Loading the file list...";
+            variants.EmptyText = "Loading...";
             variants.Visible = true;
             if (variantsCt != null) variantsCt.Cancel();
             CancelToken ct = new CancelToken();
@@ -1282,20 +1314,14 @@ namespace MinGent
                     try { Hub.Measure(repo.Id, vs, ct); } catch { }
                 }
                 if (ct.IsCancelled) return;
-                Thread side = new Thread(delegate ()
-                {
-                    string desc = null;
-                    try { desc = Hub.Describe(repo.Id, repo.BaseModel, new CancelToken()); } catch { }
-                    if (desc != null) Post(delegate { if (shownRepo == repo) { detailDesc.Text = desc; PerformLayout(); } });
-                });
-                side.IsBackground = true;
-                side.Start();
                 double bpe = Hub.KvBytesPerElem(s.EngineKv);
                 int room;
                 HubVariant best = Hub.Recommend(vs, shape, bpe, s.EngineContext, out room);
                 Post(delegate
                 {
                     if (shownRepo != repo) return;
+                    Soft.Fade(hubPanel, card, 150, delegate
+                    {
                     shownShape = shape;
                     detailSub.Text = DetailLine(repo, shape);
                     reco.Items.Clear();
@@ -1307,20 +1333,11 @@ namespace MinGent
                         if (v == best) reco.Items.Add(r); else variants.Items.Add(r);
                     }
                     reco.Visible = reco.Items.Count > 0;
-                    if (best != null)
-                    {
-                        string fit = Hub.Fit(Hub.Mem(best), shape, bpe);
-                        string roomText = room <= 0 ? null : shape != null && shape.Context > 0 && room >= shape.Context ? "its full " + Tokens(shape.Context) + " context" : "about " + Tokens(room) + " tokens of chat";
-                        recoHint.Text = (fit == "fits" || fit == "fitsram") && roomText != null ? (fit == "fits" ? "Best for this PC: the highest quality that fits in your graphics memory, with room for " : "Best for this PC: a good balance of speed and quality on the processor, with room for ") + roomText + "." :
-                                        fit == "fits" || fit == "fitsram" ? "Recommended for this PC: the best quality that still leaves room for a long chat." :
-                                        fit == "partial" ? "This model is larger than your graphics memory, so part of it runs from system memory and it will be slower." :
-                                        fit == "tight" ? "This model needs most of this PC's memory, so it may be slow and leave little room for other apps." :
-                                        "Even the smallest size of this model is too big for this PC.";
-                    }
                     reco.Changed();
                     variants.Changed();
                     UpdateMore();
                     PerformLayout();
+                    });
                 });
             });
             t.IsBackground = true;
@@ -1329,28 +1346,19 @@ namespace MinGent
 
         static string DetailLine(HubRepo repo, GgufShape shape)
         {
-            return ModelCatalog.Join("  \u00B7  ", "by " + repo.Author, repo.TrustLabel.Length > 0 ? repo.TrustLabel : null, Count(repo.Downloads) + " downloads",
-                                     repo.Created > DateTime.MinValue ? "published " + Day(repo.Created) : null,
-                                     shape != null && shape.Context > 0 ? "up to " + Tokens(shape.Context) + " context" : null,
-                                     repo.License != null ? "license: " + repo.License : null);
-        }
-
-        static string Tokens(int n)
-        {
-            if (n >= 1024) return (n / 1024).ToString(CultureInfo.InvariantCulture) + "K";
-            return n.ToString(CultureInfo.InvariantCulture);
+            return ModelCatalog.Join(", ", "By " + Maker(repo.Author), repo.Created > DateTime.MinValue ? Month(repo.Created) : null, Count(repo.Downloads) + " downloads");
         }
 
         RowItem VariantRow(HubRepo repo, HubVariant v, List<LocalModel> have, bool recommended, GgufShape shape)
         {
             RowItem r = new RowItem();
-            r.Title = v.Name;
-            r.Sub = ModelCatalog.Join("  \u00B7  ", ModelCatalog.Size(v.TotalBytes), Needs(Hub.Mem(v), shape), QuantNote(v.Quant), v.Projector != null ? "can see images" : null);
-            if (recommended) r.Badges.Add(new KeyValuePair<string, int>("Best for this PC", 1));
-            r.Badges.Add(FitBadge(Hub.Mem(v), shape));
+            string words = FitWords(Hub.Mem(v), shape);
+            r.Title = ModelCatalog.Size(v.TotalBytes);
+            string fit = Hub.Fit(Hub.Mem(v), shape, KvPerElem);
+            r.Sub = recommended ? "Best size for this PC, " + words : ModelCatalog.Join(", ", QuantNote(v.Quant), fit == "fits" || fit == "fitsram" ? null : words, v.Quant);
             bool verified = true;
             foreach (HubFile f in v.Files) if (f.Sha256.Length == 0) verified = false;
-            if (!verified) r.Badges.Add(new KeyValuePair<string, int>("No checksum", 2));
+            if (!verified) r.Sub += ", no checksum";
             string localPath = ModelLibrary.LocalPathFor(repo.Id, v, have);
             r.Tag = new object[] { repo, v, localPath };
             DownloadJob job = ModelDownloads.Find(repo.Id, v);
@@ -1386,7 +1394,7 @@ namespace MinGent
                 return;
             }
             if (tag != null) tag[2] = job.LocalPath;
-            r.Sub = job.Text + (job.LocalPath != null ? "  \u00B7  " + job.LocalPath : "");
+            r.Sub = job.Text + (job.LocalPath != null ? ", " + job.LocalPath : "");
             r.Buttons.Add(job.LocalPath != null ? "Use" : "Download");
         }
 
@@ -1412,8 +1420,6 @@ namespace MinGent
                     shown = true;
                     r.Progress = job.Progress;
                     r.ProgressText = job.Status;
-                    r.Badges.Clear();
-                    r.Badges.Add(new KeyValuePair<string, int>(job.Paused ? "Paused" : "Downloading", job.Paused ? 0 : 1));
                     r.Buttons.Clear();
                     r.Buttons.Add(job.Paused ? "Resume" : "Pause");
                     r.Buttons.Add("Cancel");
@@ -1425,7 +1431,7 @@ namespace MinGent
 
         void UpdateFooter()
         {
-            footer.Text = "Downloads come from huggingface.co and are checked against its checksums when it lists them. New models are saved in " + ModelLibrary.OwnRoot + ".";
+            footer.Text = "New models are saved in " + ModelLibrary.OwnRoot;
         }
 
         void ChooseFolder()
@@ -1444,12 +1450,14 @@ namespace MinGent
         static string QuantNote(string q)
         {
             string u = (q ?? "").ToUpperInvariant();
-            if (u.StartsWith("Q4_K_M")) return "good balance";
-            if (u.StartsWith("Q5_K_M") || u.StartsWith("Q6_K")) return "higher quality";
-            if (u.StartsWith("Q8")) return "near-original quality";
-            if (u.StartsWith("Q3") || u.StartsWith("Q2") || u.StartsWith("IQ2") || u.StartsWith("IQ1")) return "smallest, lower quality";
-            if (u.StartsWith("BF16") || u.StartsWith("F16") || u.StartsWith("F32")) return "unquantized, very large";
-            return null;
+            if (u.StartsWith("UD-")) u = u.Substring(3);
+            if (u.StartsWith("I")) u = u.Substring(1);
+            if (u.Contains("F16") || u.Contains("F32")) return "Original quality";
+            if (u.StartsWith("Q8")) return "Almost original quality";
+            if (u.StartsWith("Q6") || u.StartsWith("Q5")) return "Higher quality";
+            if (u.StartsWith("Q4")) return "Good quality";
+            if (u.StartsWith("Q3")) return "Lower quality";
+            return u.StartsWith("Q2") || u.StartsWith("Q1") ? "Lowest quality" : null;
         }
 
         void OnVariantButton(RowItem it, string b)
@@ -1463,7 +1471,7 @@ namespace MinGent
                 if (path == null) return;
                 if (!Engine.Instance.Installed)
                 {
-                    Alert.Show(this, Th, "Set up the built-in engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Alert.Show(this, Th, "Set up the engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 if (ModelChosen != null) ModelChosen("engine:" + path);

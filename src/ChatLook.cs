@@ -1,0 +1,707 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Windows.Forms;
+
+namespace MinGent
+{
+    partial class ChatView
+    {
+        public static bool BigCards = true;
+
+        int LineRow { get { return Math.Max(UI.S(40), fonts.StatusH + UI.S(14)); } }
+        int StepRow { get { return Math.Max(UI.S(34), fonts.StepH + UI.S(14)); } }
+        int Seat { get { return UI.S(46); } }
+        int TextIn { get { return UI.S(28); } }
+        int IndentOf(ChatItem it) { return (it.Group != null ? Seat : 0) + (it.Under != null ? TextIn : 0); }
+        int CardPad { get { return UI.S(18); } }
+        int OptionGap { get { return UI.S(8); } }
+        int OptionRow { get { return Math.Max(UI.S(44), fonts.Body.Height + UI.S(22)); } }
+        int OptionIn { get { return UI.S(38); } }
+        int ButtonH { get { return Math.Max(UI.S(36), fonts.Body.Height + UI.S(14)); } }
+
+        Color CardBack { get { return th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x28, 0x2A, 0x28) : Color.FromArgb(0xF6, 0xF8, 0xF5); } }
+        Color RowBack(bool hot) { return RowBack(hot ? 1 : 0); }
+        Color RowBack(double heat) { return th.HighContrast ? (heat > 0.5 ? th.ButtonHover : th.Back) : th.Dark ? Theme.Blend(Color.FromArgb(0x35, 0x38, 0x35), Color.FromArgb(0x3D, 0x40, 0x3D), heat) : Theme.Blend(Color.White, Color.FromArgb(0xEC, 0xF0, 0xEA), heat); }
+
+        readonly Dictionary<string, Tween> heats = new Dictionary<string, Tween>();
+        string heatAt;
+
+        void Warm()
+        {
+            string key = hoverItem < 0 || hoverButton < 0 || hoverItem >= Items.Count ? null : hoverItem + ":" + hoverButton;
+            if (key == heatAt) return;
+            string was = heatAt;
+            heatAt = key;
+            if (was != null) Heat(was).To(0, 120, true, Curve.Ease);
+            if (key != null) Heat(key).To(1, 120, true, Curve.Ease);
+            if (heats.Count > 24) foreach (string k in new List<string>(heats.Keys)) if (k != key && !heats[k].Moving) { heats[k].Dispose(); heats.Remove(k); }
+        }
+
+        Tween Heat(string key)
+        {
+            Tween t;
+            if (heats.TryGetValue(key, out t)) return t;
+            int item = int.Parse(key.Substring(0, key.IndexOf(':')), CultureInfo.InvariantCulture);
+            return heats[key] = new Tween(this, 0, delegate { if (item < Items.Count) InvalidateItem(Items[item]); });
+        }
+
+        float HeatOf(int idx, int button) { Tween t; return heats.Count > 0 && heats.TryGetValue(idx + ":" + button, out t) ? t.Value : 0; }
+
+        void Push(Graphics g, Rectangle r, int idx, int button, Action paint) { Glows.Shrink(g, r, pressed && pressHit.Item == idx && pressHit.Button == button ? 1 : 0, paint); }
+
+        static readonly int[][] Looks = { new[] { -1, -1 }, new[] { 0, -2 }, new[] { 1, -1 }, new[] { 2, 0 }, new[] { 1, 1 }, new[] { 0, 0 } };
+
+        void PaintFace(Graphics g, ChatItem it, Rectangle r)
+        {
+            if (it.Running)
+            {
+                string step;
+                bool waits = FaceMood(it, out step) == Glyphs.FaceWaiting;
+                int[] look = Looks[moving ? phase / 7 % Looks.Length : 5];
+                Glyphs.Bot(g, r, th, waits ? 1 : look[0], waits ? 1 : look[1], Blink ? 1 : 0);
+                faceRect = r;
+            }
+            else Glyphs.Bot(g, r, th, 0, 0, it.JoyTill != 0 && unchecked(it.JoyTill - Environment.TickCount) > 0 ? 2 : 0);
+        }
+
+        string LineText(ChatItem it)
+        {
+            if (it.Label.Length > 0) return it.Label;
+            if (!it.Running)
+            {
+                string t = Phrases.Get(Lang, it.Stopped ? Phrases.Stopped : Phrases.Finished);
+                return char.ToUpper(t[0]) + t.Substring(1);
+            }
+            string step;
+            FaceMood(it, out step);
+            return step;
+        }
+
+        string LineTime(ChatItem it)
+        {
+            double s = it.Seconds + (it.Running ? (DateTime.UtcNow - it.Started).TotalSeconds : 0);
+            return s >= 1 ? Secs(s) : "";
+        }
+
+        List<string> Marks(ChatItem a)
+        {
+            List<string> l = new List<string>();
+            if (a.Members == null) return l;
+            foreach (ChatItem m in a.Members)
+            {
+                if (m.Kind != ChatKind.Tool || m.Status == 0) continue;
+                string icon = DrawnIcon(m.Icon);
+                if (icon != "dot" && icon != "checklist" && (l.Count == 0 || l[l.Count - 1] != icon)) l.Add(icon);
+            }
+            return l;
+        }
+
+        int MarkStep { get { return UI.S(26); } }
+
+        Rectangle MarkAt(int fromRight, int x, int y, int w) { return new Rectangle(x + w - UI.S(18) - fromRight * MarkStep, y, UI.S(18), LineRow); }
+
+        Color MarkInk { get { return Theme.Blend(th.ChromeDim, th.Fore, 0.55); } }
+
+        void PaintActivity(Graphics g, ChatItem it, int idx, int x, int y, int w)
+        {
+            bool can = it.Members != null && it.Members.Count > 0, hot = can && hoverItem == idx;
+            int h = LineRow, seat = UI.S(32);
+            PaintFace(g, it, new Rectangle(x, y + (h - seat) / 2, seat, seat));
+            List<string> marks = Marks(it);
+            string label = it.Said ?? LineText(it), time = LineTime(it);
+            int tx = x + Seat, tw = Wide(g, time, fonts.Time), full = Wide(g, label, fonts.Status) + UI.S(2);
+            int shown = Math.Min(marks.Count, Math.Max(0, Math.Min(8, (w - Seat - Math.Min(full, w / 2) - tw - UI.S(60)) / MarkStep)));
+            int lw = Math.Max(UI.S(20), Math.Min(full, w - Seat - shown * MarkStep - (tw > 0 ? tw + UI.S(10) : 0) - UI.S(26)));
+            TextRenderer.DrawText(g, label, fonts.Status, new Rectangle(tx, y, lw, h), it.Running || it.Expanded || hot || LastLine(it) ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, 0.6), OneLine);
+            int ex = tx + lw;
+            if (tw > 0)
+            {
+                TextRenderer.DrawText(g, time, fonts.Time, new Rectangle(ex + UI.S(10), y + UI.S(1), tw + UI.S(4), h), th.ChromeDim, OneLine);
+                ex += UI.S(10) + tw;
+            }
+            if (hot || (can && it.Expanded)) Glyphs.Draw(it.Expanded ? "down" : "right", g, new Rectangle(ex + UI.S(6), y, UI.S(14), h), th.ChromeDim);
+            for (int i = 0; i < shown; i++) Glyphs.Draw(marks[marks.Count - 1 - i], g, MarkAt(i, x, y, w), MarkInk);
+        }
+
+        bool LastLine(ChatItem it)
+        {
+            for (int i = Items.Count - 1; i >= 0; i--) if (Items[i].Kind == ChatKind.Activity) return Items[i] == it;
+            return false;
+        }
+
+        int StepText(Graphics g, string label, string note, string right, int x, int y, int w, Color ink, Color noteInk, bool chevron, bool open)
+        {
+            int h = StepRow, tx = x + TextIn, end = x + w;
+            if (right.Length > 0)
+            {
+                int rw = Wide(g, right, fonts.Tiny);
+                TextRenderer.DrawText(g, right, fonts.Tiny, new Rectangle(end - rw, y, rw + UI.S(2), h), th.ChromeDim, OneLine);
+                end -= rw + UI.S(14);
+            }
+            int room = Math.Max(UI.S(40), end - tx - UI.S(20)), nw = Wide(g, note, fonts.Tiny), full = Wide(g, label, fonts.Step) + UI.S(2);
+            int lw = nw == 0 ? Math.Min(full, room) : Math.Min(full, Math.Max(room * 3 / 5, room - nw - UI.S(10)));
+            TextRenderer.DrawText(g, label, fonts.Step, new Rectangle(tx, y, lw, h), ink, OneLine);
+            int ex = tx + lw, left = tx + room - ex - UI.S(10);
+            if (nw > 0 && left >= UI.S(50))
+            {
+                int shown = Math.Min(nw + UI.S(2), left);
+                TextRenderer.DrawText(g, note, fonts.Tiny, new Rectangle(ex + UI.S(10), y, shown, h), noteInk, OneLine);
+                ex += UI.S(10) + shown;
+            }
+            if (chevron) Glyphs.Draw(open ? "down" : "right", g, new Rectangle(ex + UI.S(4), y, UI.S(14), h), th.ChromeDim);
+            return ex;
+        }
+
+        void StepIcon(Graphics g, string name, int x, int y, Color c, bool live) { Glyphs.Lit(name, g, new Rectangle(x - UI.S(1), y, UI.S(18), StepRow), live ? th.Accent : c, live, phase, moving); }
+
+        void PaintThinking(Graphics g, ChatItem it, int idx, int x, int y, int w, Rectangle clip)
+        {
+            bool hot = hoverItem == idx && hoverButton == BtnExpand, has = it.Text.Trim().Length > 0;
+            double live = (DateTime.UtcNow - it.Started).TotalSeconds;
+            string about = ThoughtTitle(it.Text), took = it.Streaming ? (live >= 2 ? Secs(live) : "") : it.Seconds >= 1 ? Secs(it.Seconds) : "";
+            string label = about ?? (it.Streaming ? "Working" : Phrases.Get(Lang, Phrases.Briefly));
+            StepIcon(g, "thought", x, y, th.ChromeDim, it.Streaming);
+            StepText(g, label, "", took, x, y, w, hot ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, 0.75), th.ChromeDim, has && !it.Streaming && (hot || it.Expanded), it.Expanded);
+            if (it.Md != null) PaintMd(g, it, idx, x, y, x + TextIn, y + StepRow, clip, true, -1, -1);
+        }
+
+        void PaintTool(Graphics g, ChatItem it, int idx, int x, int y, int w)
+        {
+            bool hot = hoverItem == idx && hoverButton == BtnExpand, failed = it.Status == 2, live = it.Status == 0;
+            StepIcon(g, DrawnIcon(it.Icon), x, y, failed ? th.Error : th.ChromeFore, live);
+            string note = !live ? it.Summary ?? "" : it.Icon == "branch" ? LastLine(it.Live) : "";
+            int openW = it.Action != null && it.Status == 1 && !string.IsNullOrEmpty(it.ActionLabel) ? Wide(g, it.ActionLabel, fonts.Tiny) + UI.S(14) : 0;
+            StepText(g, it.Label, note, it.Seconds >= 1 && !live ? Secs(it.Seconds) : "", x, y, w - openW, it.Status == 3 ? th.ChromeDim : hot ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, 0.85), failed ? th.Error : th.ChromeDim, Expandable(it) && (hot || it.Expanded), it.Expanded);
+            if (openW > 0)
+            {
+                Rectangle r = new Rectangle(x + w - openW + UI.S(14), y, openW - UI.S(14), StepRow);
+                using (Font u = hoverItem == idx && hoverButton == BtnAction ? new Font(fonts.Tiny, FontStyle.Underline) : null) TextRenderer.DrawText(g, it.ActionLabel, u ?? fonts.Tiny, r, RoleLink(), OneLine);
+                SetButton(it, new Rectangle(r.X - UI.S(6), y + UI.S(3), r.Width + UI.S(8), StepRow - UI.S(6)), BtnAction, y);
+            }
+            if (it.Md == null) return;
+            int top = y + StepRow;
+            if (!live && it.Report.Length > 0)
+            {
+                Rectangle box = new Rectangle(x + TextIn, top + it.ReportTop, w - TextIn, it.ReportH + UI.S(24));
+                Relief.Fill(g, box, UI.S(10), CardBack, CardBack, th.HighContrast || !th.Dark ? th.Edge : Color.Empty, Color.Empty);
+                PaintMd(g, it, idx, x, y, x + TextIn, top, ClientRectangle, false, -1, -1);
+                return;
+            }
+            Rectangle code = new Rectangle(x + TextIn, top, w - TextIn, it.Md.Height);
+            Relief.Fill(g, code, UI.S(10), MdRenderer.CodeBack(th), MdRenderer.CodeBack(th), th.HighContrast || !th.Dark ? MdRenderer.CodeBorder(th) : Color.Empty, Color.Empty);
+            Region old = g.Clip;
+            g.SetClip(new Rectangle(code.X + UI.S(8), code.Y, code.Width - UI.S(16), code.Height), CombineMode.Intersect);
+            PaintMd(g, it, idx, x, y, code.X, code.Y, ClientRectangle, false, -1, -1);
+            g.Clip = old;
+            old.Dispose();
+        }
+
+        void PaintCard(Graphics g, Rectangle box, Color edge)
+        {
+            Relief.Shadow(g, box, UI.S(18), th, Relief.Card);
+            Relief.Fill(g, box, UI.S(18), CardBack, CardBack, !edge.IsEmpty ? edge : th.HighContrast ? th.Border : th.Edge, th.Shine);
+        }
+
+        const int CardWhole = 0, CardBare = 1;
+        int cardParts;
+
+        int MeasureQuestion(Graphics g, ChatItem it, int w)
+        {
+            UserQuestion q = it.Question;
+            if (it.Decision >= 0 || q == null) return StepRow;
+            int inner = w - 2 * CardPad, h = CardPad + TextRenderer.MeasureText(g, QTitle(q), fonts.Title, new Size(inner, 4000), Flow).Height;
+            if (q.Detail.Length > 0) h += UI.S(6) + TextRenderer.MeasureText(g, QDetail(q), fonts.Step, new Size(inner, 4000), Flow).Height;
+            h += UI.S(14);
+            if (q.Wait) return h + QuestionButtonRows(g, q, inner) * (ButtonH + UI.S(8)) - UI.S(8) + CardPad;
+            for (int i = 0; i < q.Options.Count; i++) h += OptionRowH(g, q.Options[i], inner) + OptionGap;
+            if (q.FreeText) { it.AnswerY = h; h += AnswerRowH; }
+            else if (q.Options.Count > 0) h -= OptionGap;
+            return h + CardPad;
+        }
+
+        int OptionTextW(int inner) { return Math.Max(UI.S(40), inner - OptionIn - UI.S(14)); }
+
+        int OptionRowH(Graphics g, string label, int inner)
+        {
+            return Math.Max(OptionRow, TextRenderer.MeasureText(g, QOption(label), fonts.Body, new Size(OptionTextW(inner), 2000), Flow).Height + UI.S(22));
+        }
+
+        void PaintPicked(Graphics g, string icon, string head, string answer, bool dim, int x, int y, int w)
+        {
+            StepIcon(g, icon, x, y, th.ChromeDim, false);
+            int tx = x + TextIn, room = w - TextIn, gap = UI.S(12);
+            if (head.Length == 0 || answer.Length == 0) { TextRenderer.DrawText(g, head.Length > 0 ? head : answer, fonts.Step, new Rectangle(tx, y, room, StepRow), th.ChromeDim, OneLine); return; }
+            int aw = Math.Min(room * 2 / 3, Wide(g, answer, fonts.Step) + UI.S(4)), hw = Math.Min(Math.Max(UI.S(40), room - aw - gap), Wide(g, head, fonts.Step) + UI.S(2));
+            TextRenderer.DrawText(g, head, fonts.Step, new Rectangle(tx, y, hw, StepRow), th.ChromeDim, OneLine);
+            TextRenderer.DrawText(g, answer, fonts.Step, new Rectangle(tx + hw + gap, y, Math.Max(0, room - hw - gap), StepRow), dim ? th.ChromeDim : th.Fore, OneLine);
+        }
+
+        void PaintOption(Graphics g, Rectangle r, string number, string text, double heat, bool chosen)
+        {
+            Color back = !chosen ? RowBack(heat) : th.HighContrast ? th.Accent : Theme.Blend(RowBack(heat), th.Accent, th.Dark ? 0.24 : 0.16), ink = chosen && th.HighContrast ? th.OnAccent : th.Fore;
+            Relief.Fill(g, r, UI.S(10), back, back, th.HighContrast ? (heat > 0.5 ? SystemColors.Highlight : th.Border) : th.Dark ? Color.Empty : th.Edge, chosen ? Color.Empty : th.Shine);
+            if (chosen)
+            {
+                int side = UI.S(18);
+                Glyphs.Draw("check", g, new Rectangle(r.X + UI.S(12), r.Y + (r.Height - side) / 2, side, side), th.HighContrast ? ink : th.Good);
+            }
+            int lw = Math.Max(UI.S(40), r.Width - OptionIn - UI.S(14));
+            Size s = TextRenderer.MeasureText(g, text, fonts.Body, new Size(lw, 2000), Flow);
+            int y = r.Y + (r.Height - s.Height) / 2;
+            if (number != null) TextRenderer.DrawText(g, number, fonts.Body, new Rectangle(r.X + UI.S(14), y, UI.S(20), s.Height + 2), chosen ? ink : th.ChromeDim, Bare);
+            TextRenderer.DrawText(g, text, fonts.Body, new Rectangle(r.X + OptionIn, y, lw, s.Height + 2), ink, Flow);
+        }
+
+        void PaintQuestion(Graphics g, ChatItem it, int idx, int x, int y, int w)
+        {
+            UserQuestion q = it.Question;
+            if (it.Decision >= 0 || q == null)
+            {
+                bool declined = it.Decision >= 2;
+                PaintPicked(g, declined ? "cross" : q != null && q.Wait ? "check" : "ask", q != null && !q.Wait ? QTitle(q).Replace('\n', ' ') : "", it.Text, declined, x, y, w);
+                return;
+            }
+            PaintCard(g, new Rectangle(x, y, w, it.H), Color.Empty);
+            int ix = x + CardPad, iy = y + CardPad, inner = w - 2 * CardPad;
+            Size ts = TextRenderer.MeasureText(g, QTitle(q), fonts.Title, new Size(inner, 4000), Flow);
+            TextRenderer.DrawText(g, QTitle(q), fonts.Title, new Rectangle(ix, iy, inner, ts.Height + 2), th.Fore, Flow);
+            iy += ts.Height;
+            if (q.Detail.Length > 0)
+            {
+                Size ds = TextRenderer.MeasureText(g, QDetail(q), fonts.Step, new Size(inner, 4000), Flow);
+                TextRenderer.DrawText(g, QDetail(q), fonts.Step, new Rectangle(ix, iy + UI.S(6), inner, ds.Height + 2), th.ChromeDim, Flow);
+                iy += UI.S(6) + ds.Height;
+            }
+            iy += UI.S(14);
+            if (q.Wait)
+            {
+                int bx = ix, first = iy;
+                for (int i = 0; i < q.Options.Count; i++)
+                {
+                    int bw = Math.Min(inner, TextRenderer.MeasureText(g, QOption(q.Options[i]), fonts.Body).Width + UI.S(30));
+                    if (bx + bw > ix + inner && bx > ix) { bx = ix; iy += ButtonH + UI.S(8); }
+                    CardButton(g, it, idx, new Rectangle(bx, iy, bw, ButtonH), QOption(q.Options[i]), BtnOption + i, i == 0, false, y);
+                    bx += bw + UI.S(8);
+                }
+                if (q.DoneWhen != null && iy == first)
+                {
+                    const string watch = "Watching the page";
+                    int ww = Wide(g, watch, fonts.Step), wx = ix + inner - ww - UI.S(26);
+                    if (wx > bx + UI.S(8))
+                    {
+                        Glyphs.Lit("globe", g, new Rectangle(wx, iy, UI.S(18), ButtonH), th.Accent, true, phase, moving);
+                        TextRenderer.DrawText(g, watch, fonts.Step, new Rectangle(wx + UI.S(26), iy, ww + UI.S(4), ButtonH), th.ChromeDim, OneLine);
+                    }
+                }
+                return;
+            }
+            for (int i = 0; i < q.Options.Count; i++)
+            {
+                Rectangle r = new Rectangle(ix, iy, inner, OptionRowH(g, q.Options[i], inner));
+                int n = i;
+                SetButton(it, r, BtnOption + i, y);
+                if (cardParts == CardWhole) Push(g, r, idx, BtnOption + i, delegate { PaintOption(g, r, (n + 1).ToString(CultureInfo.InvariantCulture), QOption(q.Options[n]), HeatOf(idx, BtnOption + n), false); });
+                iy += r.Height + OptionGap;
+            }
+            if (!q.FreeText) return;
+            Rectangle a = new Rectangle(ix, y + it.AnswerY, inner, AnswerRowH);
+            SetButton(it, a, BtnAnswer, y);
+            if (cardParts == CardWhole) PaintAnswerRow(g, it, idx, a, y);
+        }
+
+        void PaintAnswerRow(Graphics g, ChatItem it, int idx, Rectangle r, int y)
+        {
+            bool focused = answering == it && answerBox.Focused, ready = answering == it && answerBox.Text.Trim().Length > 0;
+            Color back = AnswerBack;
+            Relief.Fill(g, r, UI.S(10), back, back, focused ? Theme.Blend(back, th.Fore, 0.35) : th.HighContrast ? th.Border : th.Dark ? Color.Empty : th.Edge, th.Shine);
+            Glyphs.Draw("pencil", g, new Rectangle(r.X + UI.S(11), r.Y, UI.S(18), OptionRow), focused ? th.Fore : th.ChromeDim);
+            if (posing || answering != it) TextRenderer.DrawText(g, AnswerCue(it.Question), fonts.Body, new Rectangle(r.X + OptionIn, r.Y, r.Width - OptionIn - UI.S(50), OptionRow), th.ChromeDim, OneLine);
+            if (!ready) return;
+            int s = UI.S(30);
+            Rectangle b = new Rectangle(r.Right - UI.S(7) - s, r.Bottom - (OptionRow - s) / 2 - s, s, s);
+            SetButton(it, b, BtnAnswerSend, y);
+            Push(g, b, idx, BtnAnswerSend, delegate
+            {
+                Relief.Disc(g, b, th.Accent, th, HeatOf(idx, BtnAnswerSend), false);
+                Glyphs.Draw("send", g, b, th.OnAccent);
+            });
+        }
+
+        string AnswerCue(UserQuestion q) { return q.PlanApproval ? "Or type what to change in the plan" : q.Options.Count > 0 ? Phrases.Get(Lang, Phrases.OwnAnswer) : "Type your answer"; }
+
+        void CardButton(Graphics g, ChatItem it, int idx, Rectangle r, string text, int id, bool primary, bool danger, int y)
+        {
+            SetButton(it, r, id, y);
+            Push(g, r, idx, id, delegate { DrawButton(g, r, text, primary, HeatOf(idx, id), danger); });
+        }
+
+        static readonly string[] Answers = { "Allow", "Allow for this chat", "Deny" };
+        static readonly int[] AnswerIds = { BtnAllow, BtnAlways, BtnDeny };
+
+        List<Rectangle> PermissionButtons(Graphics g, PermissionAsk a, int inner)
+        {
+            List<Rectangle> l = new List<Rectangle>();
+            int x = 0, y = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                if (i == 1 && (!a.AllowRemember || string.IsNullOrEmpty(a.Key))) { l.Add(Rectangle.Empty); continue; }
+                int bw = Math.Min(inner, TextRenderer.MeasureText(g, Answers[i], fonts.Body).Width + UI.S(30));
+                if (x + bw > inner && x > 0) { x = 0; y += ButtonH + UI.S(8); }
+                l.Add(new Rectangle(x, y, bw, ButtonH));
+                x += bw + UI.S(8);
+            }
+            return l;
+        }
+
+        int MeasurePermission(Graphics g, ChatItem it, int w)
+        {
+            it.Md = null;
+            if (it.Decision >= 0) return StepRow;
+            PermissionAsk a = it.Ask;
+            int inner = w - 2 * CardPad, h = CardPad + fonts.Title.Height + UI.S(8);
+            foreach (string t in new[] { a.Summary, a.Reading }) if (!string.IsNullOrEmpty(t)) h += TextRenderer.MeasureText(g, t, fonts.Body, new Size(inner, 2000), Flow).Height + UI.S(8);
+            if (!string.IsNullOrEmpty(a.Detail))
+            {
+                it.Md = MdRenderer.PlainBox(g, a.Detail, inner, fonts, it.Expanded ? 600 : 14);
+                h += it.Md.Height + UI.S(8);
+                if (it.Md.Hidden > 0 || it.Expanded) h += fonts.SmallLineH + UI.S(8);
+            }
+            if (!string.IsNullOrEmpty(a.Where)) h += fonts.SmallLineH + UI.S(8);
+            if (!string.IsNullOrEmpty(a.Reason)) h += TextRenderer.MeasureText(g, a.Reason, fonts.Step, new Size(inner, 2000), Flow).Height + UI.S(8);
+            List<Rectangle> b = PermissionButtons(g, a, inner);
+            return h + UI.S(8) + b[2].Bottom + CardPad;
+        }
+
+        void PaintPermission(Graphics g, ChatItem it, int idx, int x, int y, int w)
+        {
+            PermissionAsk a = it.Ask;
+            if (it.Decision >= 0)
+            {
+                bool allowed = it.Decision != (int)PermissionDecision.Deny;
+                PaintPicked(g, allowed ? "check" : "cross", (allowed ? it.Decision == (int)PermissionDecision.AllowAlways ? "Allowed in this chat: " : "Allowed: " : "Denied: ") + a.Title, a.Summary ?? "", true, x, y, w);
+                return;
+            }
+            PaintCard(g, new Rectangle(x, y, w, it.H), a.High ? Theme.Blend(CardBack, th.Error, 0.55) : Color.Empty);
+            int ix = x + CardPad, iy = y + CardPad, inner = w - 2 * CardPad, lead = a.High ? UI.S(26) : 0;
+            if (a.High) Glyphs.Draw("warning", g, new Rectangle(ix, iy, UI.S(18), fonts.Title.Height), th.Error);
+            TextRenderer.DrawText(g, a.Title, fonts.Title, new Rectangle(ix + lead, iy, inner - lead, fonts.Title.Height), th.Fore, OneLine);
+            iy += fonts.Title.Height + UI.S(8);
+            foreach (string t in new[] { a.Summary, a.Reading })
+            {
+                if (string.IsNullOrEmpty(t)) continue;
+                Size s = TextRenderer.MeasureText(g, t, fonts.Body, new Size(inner, 2000), Flow);
+                TextRenderer.DrawText(g, t, fonts.Body, new Rectangle(ix, iy, inner, s.Height + 2), th.Fore, Flow);
+                iy += s.Height + UI.S(8);
+            }
+            if (it.Md != null)
+            {
+                PaintMd(g, it, idx, x, y, ix, iy, ClientRectangle, false, -1, -1);
+                iy += it.Md.Height + UI.S(8);
+                if (it.Md.Hidden > 0 || it.Expanded)
+                {
+                    string more = it.Expanded ? "Show less" : "Show all of it first";
+                    Rectangle mr = new Rectangle(ix, iy, Wide(g, more, fonts.Step), fonts.SmallLineH);
+                    using (Font u = hoverItem == idx && hoverButton == BtnExpand ? new Font(fonts.Step, FontStyle.Underline) : null) TextRenderer.DrawText(g, more, u ?? fonts.Step, mr.Location, RoleLink(), Bare);
+                    SetButton(it, mr, BtnExpand, y);
+                    iy += fonts.SmallLineH + UI.S(8);
+                }
+            }
+            if (!string.IsNullOrEmpty(a.Where))
+            {
+                TextRenderer.DrawText(g, a.Where, fonts.Step, new Rectangle(ix, iy, inner, fonts.SmallLineH), th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PathEllipsis | TextFormatFlags.NoPadding);
+                iy += fonts.SmallLineH + UI.S(8);
+            }
+            if (!string.IsNullOrEmpty(a.Reason))
+            {
+                Size s = TextRenderer.MeasureText(g, a.Reason, fonts.Step, new Size(inner, 2000), Flow);
+                TextRenderer.DrawText(g, a.Reason, fonts.Step, new Rectangle(ix, iy, inner, s.Height + 2), a.High ? th.Error : th.ChromeDim, Flow);
+                iy += s.Height + UI.S(8);
+            }
+            iy += UI.S(8);
+            List<Rectangle> b = PermissionButtons(g, a, inner);
+            for (int i = 0; i < 3; i++)
+            {
+                if (b[i].IsEmpty) continue;
+                Rectangle r = b[i];
+                r.Offset(ix, iy);
+                if (cardParts == CardWhole) CardButton(g, it, idx, r, Answers[i], AnswerIds[i], i == 0 && !a.High, i == 0 && a.High, y);
+                else SetButton(it, r, AnswerIds[i], y);
+            }
+        }
+
+        int QuestionButtonRows(Graphics g, UserQuestion q, int inner)
+        {
+            int rows = 1, x = 0;
+            foreach (string o in q.Options)
+            {
+                int bw = Math.Min(inner, TextRenderer.MeasureText(g, QOption(o), fonts.Body).Width + UI.S(30));
+                if (x + bw > inner && x > 0) { rows++; x = 0; }
+                x += bw + UI.S(8);
+            }
+            return rows;
+        }
+
+        void DrawButton(Graphics g, Rectangle r, string text, bool primary, bool hot) { DrawButton(g, r, text, primary, hot ? 1 : 0, false); }
+
+        void DrawButton(Graphics g, Rectangle r, string text, bool primary, double heat, bool danger)
+        {
+            const TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            if (primary)
+            {
+                Relief.Button(g, r, UI.S(10), th.Accent, th, heat, false);
+                TextRenderer.DrawText(g, text, fonts.Semi, r, th.OnAccent, mid);
+                return;
+            }
+            Color fill = Theme.Blend(th.Ctl, th.CtlHover, heat);
+            Relief.Fill(g, r, UI.S(10), fill, fill, danger ? Theme.Blend(th.CtlBorder, th.Error, 0.55) : th.HighContrast || !th.Dark ? th.CtlBorder : Color.Empty, th.Shine);
+            TextRenderer.DrawText(g, text, fonts.Body, r, danger ? th.Error : th.Fore, mid);
+        }
+
+        void PaintActs(Graphics g, ChatItem it, int idx, int x, int y, int w)
+        {
+            bool copied = copiedMsg == idx;
+            int top = y + it.H - UI.S(32), at = x - UI.S(10);
+            string copy = Phrases.Get(Lang, Phrases.Copy), done = Phrases.Get(Lang, Phrases.Copied);
+            at = Act(g, it, idx, copied ? "check" : "copy", copied ? done : copy, BtnCopyMsg, at, top, y, Math.Max(Wide(g, copy, fonts.Time), Wide(g, done, fonts.Time)));
+            if (RetryRequested != null && LastAnswer(it) && Changeable && editing == null) at = Act(g, it, idx, "reload", Phrases.Get(Lang, Phrases.Retry), BtnRetry, at + UI.S(2), top, y, 0);
+            if (it.Speed <= 0 || hoverItem != idx || at + UI.S(50) > x + w) return;
+            TextRenderer.DrawText(g, SpeedText(it), fonts.Time, new Rectangle(at + UI.S(10), top, x + w - at - UI.S(10), UI.S(32)), th.ChromeDim, OneLine);
+        }
+
+        int Act(Graphics g, ChatItem it, int idx, string icon, string text, int id, int x, int top, int y, int least)
+        {
+            float heat = HeatOf(idx, id);
+            Rectangle r = new Rectangle(x, top, Math.Max(least, Wide(g, text, fonts.Time)) + UI.S(44), UI.S(32));
+            SetButton(it, r, id, y);
+            Color ink = Theme.Blend(th.ChromeDim, th.Fore, heat);
+            Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8), heat);
+            Push(g, r, idx, id, delegate { Glyphs.Draw(icon, g, new Rectangle(r.X + UI.S(9), r.Y, UI.S(16), r.Height), ink); });
+            TextRenderer.DrawText(g, text, fonts.Time, new Rectangle(r.X + UI.S(33), r.Y, r.Width - UI.S(33), r.Height), ink, OneLine);
+            return r.Right;
+        }
+
+        static bool Card(OutFile f) { return f.Shot != null || f.Busy; }
+
+        int IconSize { get { return UI.S(36); } }
+        int FootH { get { return UI.S(60); } }
+        int TileGap { get { return UI.S(12); } }
+
+        static bool OnlyCard(ChatItem it) { int n = 0; foreach (OutFile f in it.Files) if (Card(f)) n++; return n == 1; }
+
+        bool Big(ChatItem it) { return BigCards && OnlyCard(it); }
+
+        static bool Page(OutFile f) { string x = Path.GetExtension(f.Path ?? "").ToLowerInvariant(); return x == ".html" || x == ".htm"; }
+
+        int ShotH(OutFile f, int w, bool big)
+        {
+            Size s = f.Shot != null ? ChatPictures.Measure(f.Shot) : Size.Empty;
+            if (!big) return (int)(w * 0.64);
+            if (s.IsEmpty) return UI.S(240);
+            double k = Page(f) || f.Video || f.Model ? w / (double)s.Width : Math.Min(1, w / (double)s.Width);
+            return Math.Max(UI.S(140), Math.Min(UI.S(430), (int)Math.Round(s.Height * k)));
+        }
+
+        int MeasureFiles(Graphics g, ChatItem it, int w)
+        {
+            it.Tiles = null;
+            it.TrayH = 0;
+            if (it.Undone || it.Files == null || it.Files.Count == 0) return 0;
+            List<Rectangle> tiles = new List<Rectangle>();
+            List<int> cards = new List<int>(), rest = new List<int>();
+            for (int i = 0; i < it.Files.Count; i++) { tiles.Add(Rectangle.Empty); (Card(it.Files[i]) ? cards : rest).Add(i); }
+            int y = 0;
+            if (Big(it))
+            {
+                int h = ShotH(it.Files[cards[0]], w, true) + FootH;
+                tiles[cards[0]] = new Rectangle(0, 0, w, h);
+                y = h + TileGap;
+            }
+            else if (cards.Count > 0)
+            {
+                int cols = Math.Max(1, Math.Min(cards.Count == 1 ? 1 : cards.Count == 2 || cards.Count == 4 ? 2 : 3, w / UI.S(220)));
+                int cw = cards.Count == 1 ? Math.Min(w, UI.S(360)) : (w - (cols - 1) * TileGap) / cols, ch = (int)(cw * 0.64) + FootH;
+                for (int k = 0; k < cards.Count; k++) tiles[cards[k]] = new Rectangle(k % cols * (cw + TileGap), y + k / cols * (ch + TileGap), cw, ch);
+                y += ((cards.Count + cols - 1) / cols) * (ch + TileGap);
+            }
+            int x = 0, rowH = UI.S(56);
+            foreach (int i in rest)
+            {
+                int tw = Math.Min(Math.Min(w, UI.S(380)), Math.Max(Wide(g, it.Files[i].Name, fonts.Semi), Wide(g, it.Files[i].Note, fonts.Tiny)) + UI.S(48 + 6 + 12 + 4) + 2 * IconSize);
+                if (x > 0 && x + tw > w) { x = 0; y += rowH + UI.S(8); }
+                tiles[i] = new Rectangle(x, y, tw, rowH);
+                x += tw + UI.S(8);
+            }
+            if (rest.Count > 0) y += rowH + UI.S(8);
+            if (it.MoreFiles > 0) y += fonts.SmallLineH + UI.S(4);
+            it.Tiles = tiles;
+            it.TrayH = y;
+            return y;
+        }
+
+        bool UndoInCard(ChatItem it) { return it.Files != null && it.Tiles != null && !it.Undone && it.Text.Length > 0 && Big(it) && it.Files.Count == 1; }
+
+        void PaintFiles(Graphics g, ChatItem it, int idx, int x, int y)
+        {
+            if (it.Tiles == null || it.Files == null) return;
+            bool big = Big(it);
+            for (int i = 0; i < it.Tiles.Count && i < it.Files.Count; i++)
+            {
+                OutFile f = it.Files[i];
+                if (it.Tiles[i].IsEmpty) continue;
+                Rectangle r = new Rectangle(x + it.Tiles[i].X, y + it.Tiles[i].Y, it.Tiles[i].Width, it.Tiles[i].Height), low = r;
+                SetButton(it, r, BtnFile + i, y);
+                bool card = Card(f), whole = big && card;
+                Color back = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x29, 0x2A, 0x29) : Color.White;
+                int rad = UI.S(card ? 16 : 14);
+                if (card)
+                {
+                    Relief.Shadow(g, r, rad, th, Relief.Card);
+                    Relief.Fill(g, r, rad, back, back, th.Edge, th.Shine);
+                    int sh = r.Height - FootH;
+                    PaintShot(g, f, new Rectangle(r.X, r.Y, r.Width, sh), rad, whole);
+                    f.At = new Rectangle(shotAt.X, shotAt.Y - y, shotAt.Width, shotAt.Height);
+                    Relief.Fill(g, r, rad, Color.Empty, Color.Empty, th.HighContrast ? th.Border : Color.FromArgb(th.Dark ? 22 : 26, th.Dark ? Color.White : Color.Black), Color.Empty);
+                    low = new Rectangle(r.X, r.Y + sh, r.Width, FootH);
+                }
+                else
+                {
+                    Relief.Fill(g, r, rad, back, back, th.Edge, th.Shine);
+                    Glyphs.Draw(Attachments.Glyph(f.Tile), g, new Rectangle(r.X + UI.S(16), r.Y, UI.S(20), r.Height), th.ChromeFore);
+                }
+                int bx = low.Right - UI.S(12), by = low.Y + (low.Height - IconSize) / 2;
+                if (whole)
+                {
+                    string open = Phrases.Get(Lang, Phrases.Open);
+                    int ow = Math.Max(UI.S(76), Wide(g, open, fonts.Semi) + UI.S(36));
+                    Rectangle o = new Rectangle(bx - ow, by, ow, IconSize);
+                    CardButton(g, it, idx, o, open, BtnFileOpen + i, true, false, y);
+                    bx = o.X - UI.S(4);
+                }
+                bx = CardIcon(g, it, idx, "download", BtnFileSave + i, bx, by, y);
+                bx = CardIcon(g, it, idx, "folder", BtnFileFolder + i, bx, by, y);
+                if (whole && UndoInCard(it) && it.Action != null) bx = CardIcon(g, it, idx, "undo", BtnUndo, bx, by, y);
+                int tx = low.X + (card ? UI.S(18) : UI.S(48)), tw = bx - tx - UI.S(6);
+                string title = !string.IsNullOrEmpty(f.Title) ? f.Title : f.Name, note = f.Note;
+                int nh = fonts.Semi.Height, mh = fonts.Tiny.Height, ty = low.Y + (low.Height - nh - mh - UI.S(1)) / 2;
+                TextRenderer.DrawText(g, Middle(g, title, fonts.Semi, tw), fonts.Semi, new Rectangle(tx, ty, tw, nh), th.Fore, OneLine);
+                TextRenderer.DrawText(g, note, fonts.Tiny, new Rectangle(tx, ty + nh + UI.S(1), tw, mh), th.ChromeDim, OneLine);
+            }
+            if (it.MoreFiles <= 0) return;
+            string more = Phrases.Get(Lang, Phrases.ShowAll) + " (" + (it.Files.Count + it.MoreFiles).ToString(CultureInfo.InvariantCulture) + ")";
+            Rectangle mr = new Rectangle(x, y + it.TrayH - fonts.SmallLineH - UI.S(4), Wide(g, more, fonts.Small), fonts.SmallLineH);
+            SetButton(it, mr, BtnFilesMore, y);
+            TextRenderer.DrawText(g, more, fonts.Small, mr.Location, RoleLink(), Bare);
+        }
+
+        static string Middle(Graphics g, string name, Font f, int room)
+        {
+            if (Wide(g, name, f) <= room || name.Length < 12) return name;
+            string end = name.Substring(name.Length - Math.Min(9, name.Length / 2));
+            int n = name.Length - end.Length;
+            while (n > 2 && Wide(g, name.Substring(0, n) + "\u2026" + end, f) > room) n--;
+            return name.Substring(0, n) + "\u2026" + end;
+        }
+
+        int CardIcon(Graphics g, ChatItem it, int idx, string icon, int id, int right, int top, int y)
+        {
+            Rectangle b = new Rectangle(right - IconSize, top, IconSize, IconSize);
+            SetButton(it, b, id, y);
+            Push(g, b, idx, id, delegate
+            {
+                Glyphs.Hover(g, th, th.ButtonHover, b, UI.S(9), HeatOf(idx, id));
+                Glyphs.Draw(icon, g, b, Theme.Blend(th.ChromeFore, th.Fore, HeatOf(idx, id)));
+            });
+            return b.X;
+        }
+
+        Rectangle shotAt;
+
+        static GraphicsPath TopRound(Rectangle r, float rad)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = 2 * rad;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+            p.CloseFigure();
+            return p;
+        }
+
+        void PaintShot(Graphics g, OutFile f, Rectangle r, int rad, bool big)
+        {
+            shotAt = r;
+            Size s = f.Shot != null ? ChatPictures.Measure(f.Shot) : Size.Empty;
+            SmoothingMode was = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath p = TopRound(r, rad))
+            {
+                if (s.IsEmpty)
+                {
+                    using (SolidBrush b = new SolidBrush(Theme.Blend(CardBack, th.Back, 0.6))) g.FillPath(b, p);
+                    g.SmoothingMode = was;
+                    int ic = UI.S(f.Busy ? 26 : 40);
+                    Rectangle mid = new Rectangle(r.X + (r.Width - ic) / 2, r.Y + (r.Height - ic) / 2, ic, ic);
+                    if (f.Busy) Glyphs.Spinner(g, mid, th.ChromeDim, phase); else Glyphs.Draw(Attachments.Glyph(f.Tile), g, mid, th.ChromeDim);
+                    return;
+                }
+                bool page = Page(f) || f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && s.Height > s.Width, fills = page || f.Model;
+                double k = page ? r.Width / (double)s.Width : f.Model ? Math.Max(r.Width / (double)s.Width, r.Height / (double)s.Height) : Math.Min(f.Video ? 9 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
+                Size want = new Size(Math.Max(1, (int)Math.Round(s.Width * k)), Math.Max(1, (int)Math.Round(s.Height * k)));
+                Image pic = ChatPictures.Get(f.Shot, want, th.Accent);
+                if (pic == null) { g.SmoothingMode = was; return; }
+                Point at = new Point(r.X + (r.Width - want.Width) / 2, page ? r.Y - (int)Math.Round(f.Pan * Math.Max(0, want.Height - r.Height)) : r.Y + (r.Height - want.Height) / 2);
+                if (!fills)
+                {
+                    using (SolidBrush b = new SolidBrush(th.Dark ? Color.FromArgb(0x1B, 0x1C, 0x1B) : Color.FromArgb(0xF0, 0xF2, 0xEF))) g.FillPath(b, p);
+                    shotAt = new Rectangle(at, want);
+                }
+                GraphicsState st = g.Save();
+                g.SetClip(new Rectangle(at.X, r.Y, want.Width, r.Height), CombineMode.Intersect);
+                using (TextureBrush tb = new TextureBrush(pic, WrapMode.Clamp)) { tb.TranslateTransform(at.X, at.Y); g.FillPath(tb, p); }
+                g.Restore(st);
+                if (page && want.Height > r.Height)
+                    using (LinearGradientBrush b = new LinearGradientBrush(new Rectangle(r.X, r.Bottom - UI.S(40) - 1, r.Width, UI.S(40) + 1), Color.FromArgb(0, 20, 20, 20), Color.FromArgb(89, 20, 20, 20), 90f))
+                        g.FillRectangle(b, r.X, r.Bottom - UI.S(40), r.Width, UI.S(40));
+                f.Runs = page && want.Height > r.Height;
+            }
+            g.SmoothingMode = was;
+            if (!f.Video || f == clipFile) return;
+            Rectangle v = shotAt;
+            VideoShots.Badge(g, v, Math.Min(UI.S(54), v.Height * 0.5f));
+            if (f.Seconds <= 0) return;
+            string time = VideoShots.Clock(f.Seconds);
+            Size ts = TextRenderer.MeasureText(g, time, fonts.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            Rectangle tr = new Rectangle(v.Right - ts.Width - UI.S(22), v.Bottom - ts.Height - UI.S(14), ts.Width + UI.S(12), ts.Height + UI.S(4));
+            Glyphs.FillRound(g, Color.FromArgb(24, 24, 24), tr, UI.S(6));
+            TextRenderer.DrawText(g, time, fonts.Small, tr, Color.FromArgb(240, 240, 240), Color.FromArgb(24, 24, 24), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        OutFile panned;
+        Motion panRun;
+
+        void PanTo(OutFile f)
+        {
+            if (f == panned) return;
+            OutFile was = panned;
+            panned = f;
+            if (panRun != null) { panRun.Stop(); panRun = null; }
+            if (was != null) Glide(was, 0, 700, Curve.Out);
+            if (f != null) Glide(f, 1, 7000, Curve.Drift);
+        }
+
+        void Glide(OutFile f, double to, int ms, Func<double, double> curve)
+        {
+            double from = f.Pan;
+            Motion m = Motion.Run(this, ms, curve, delegate(double t)
+            {
+                f.Pan = from + (to - from) * t;
+                foreach (ChatItem it in Items) if (it.Files != null && it.Files.Contains(f)) { Invalidate(new Rectangle(ItemX(it), it.Top - scrollY, ContentW, it.H)); break; }
+            }, null);
+            if (f == panned) panRun = m;
+        }
+    }
+}

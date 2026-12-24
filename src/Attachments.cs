@@ -380,21 +380,20 @@ namespace MinGent
         }
     }
 
-    class ImagePreview : Form
+    class ImagePreview : ThemedForm
     {
         readonly Image picture;
         readonly Theme th;
 
-        ImagePreview(Image picture, Theme th, string name)
+        protected override int DragH { get { return 0; } }
+
+        ImagePreview(Image picture, Theme th, string name) : base(th, name, 400, 300)
         {
             this.picture = picture;
             this.th = th;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            ShowInTaskbar = false;
             KeyPreview = true;
-            Text = name;
             AccessibleName = name;
             BackColor = th.Back;
         }
@@ -413,7 +412,7 @@ namespace MinGent
             ImagePreview p = new ImagePreview(img, th, string.IsNullOrEmpty(name) ? "Picture" : name);
             Rectangle area = owner != null ? owner.Bounds : Screen.PrimaryScreen.WorkingArea;
             Rectangle work = Screen.FromRectangle(area).WorkingArea;
-            int pad = UI.S(10);
+            int pad = UI.S(18);
             double sc = Math.Min(1.0, Math.Min((work.Width * 0.82 - pad * 2) / img.Width, (work.Height * 0.82 - pad * 2) / img.Height));
             int w = Math.Max(UI.S(160), (int)(img.Width * sc) + pad * 2), h = Math.Max(UI.S(120), (int)(img.Height * sc) + pad * 2);
             int x = Math.Max(work.Left, Math.Min(work.Right - w, area.X + (area.Width - w) / 2));
@@ -427,14 +426,13 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(th.Back);
-            int pad = UI.S(10);
+            int pad = UI.S(18);
             Rectangle room = new Rectangle(pad, pad, Math.Max(1, ClientSize.Width - pad * 2), Math.Max(1, ClientSize.Height - pad * 2));
             double sc = Math.Min(room.Width / (double)picture.Width, room.Height / (double)picture.Height);
             int w = Math.Max(1, (int)(picture.Width * sc)), h = Math.Max(1, (int)(picture.Height * sc));
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawImage(picture, new Rectangle(room.X + (room.Width - w) / 2, room.Y + (room.Height - h) / 2, w, h));
-            using (Pen p = new Pen(th.Border)) g.DrawRectangle(p, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

@@ -151,10 +151,59 @@ namespace MinGent
             lock (setup) return SpeechEngine.Voice.Start(SpeechModels.Voice(id), ct);
         }
 
+        static readonly RegexOptions Plain = RegexOptions.CultureInvariant;
+
+        static string Point(string lang)
+        {
+            switch (lang)
+            {
+                case "fi": return "pilkku";
+                case "sv": case "de": case "nl": case "da": case "nb": case "no": return "komma";
+                case "fr": return "virgule";
+                case "es": return "coma";
+                case "it": return "virgola";
+                case "pt": return "v\u00EDrgula";
+                case "pl": return "przecinek";
+                case "ja": return "\u70B9";
+                case "ko": return "\uC810";
+                case "zh": return "\u70B9";
+                default: return null;
+            }
+        }
+
+        internal static string Simple(string text, string lang)
+        {
+            bool en = lang == "en" || string.IsNullOrEmpty(lang);
+            string s = " " + (text ?? "").Normalize(NormalizationForm.FormC) + " ";
+            s = Regex.Replace(s, @"(?<=\p{L})[\u2019\u02BC](?=\p{L})", "'", Plain);
+            s = Regex.Replace(s, @"[""\u201C-\u201F\u2039\u203A\u00AB\u00BB\u2018\u2019\u201A\u300C-\u300F]|(?<!\p{L})'|'(?!\p{L})", " ", Plain);
+            s = Regex.Replace(s, @"(?<![\d:])(\d{1,2}):00(?![\d:])", "$1", Plain);
+            s = Regex.Replace(s, @"(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])", "$1 $2", Plain);
+            s = Regex.Replace(s, @"(?<=\d):(?=\d)", en ? " to " : " ", Plain);
+            s = Regex.Replace(s, @"\s*(?:\u2026|\.\s?\.)[.\u2026\s]*(?=(\S)?)", delegate(Match m) { string n = m.Groups[1].Value; return n == "," ? "" : n.Length > 0 && (char.IsLower(n[0]) || char.IsDigit(n[0])) ? ", " : ". "; }, Plain);
+            s = Regex.Replace(s, @"(?<=\d)\s?[\u2010-\u2015]\s?(?=\d)", en ? " to " : "-", Plain);
+            s = Regex.Replace(s, @"\s*[!?\uFF01\uFF1F\u061F]{2,}", delegate(Match m) { return m.Value.IndexOf('\u061F') >= 0 ? "\u061F " : m.Value.IndexOfAny(new char[] { '?', '\uFF1F' }) >= 0 ? "? " : "! "; }, Plain);
+            s = Regex.Replace(s, @"\s*[:;](?=\s)|\s+[-\u2010-\u2015]+(?=\s)|\s*[\u2013-\u2015]\s*|\s*[()\[\]{}|]\s*", ", ", Plain);
+            s = s.Replace('\uFF1A', '\uFF0C').Replace('\uFF1B', '\uFF0C').Replace('\u061B', '\u060C');
+            if (en) s = Regex.Replace(s, @"\s*&\s*", " and ", Plain);
+            string dot = en ? "point" : Point(lang);
+            if (dot != null) s = Regex.Replace(s, en || lang == "ja" || lang == "ko" || lang == "zh" ? @"(?<![\d.,])(\d+)\.(\d{1,4})(?![\d.,]*\d)" : @"(?<![\d.,])(\d+),(\d{1,4})(?![\d.,]*\d)", "$1 " + dot + " $2", Plain);
+            s = Regex.Replace(s, @"[^\p{L}\p{M}\p{Nd}\s.,!?%'\u00B0\u20AC$\u00A3\u3001\u3002\uFF0C\uFF01\uFF1F\u060C\u061F-]", " ", Plain);
+            s = Regex.Replace(s, @"\s+(?=[,.!?])", "", Plain);
+            s = Regex.Replace(s, @",(?:\s*,)+", ",", Plain);
+            s = Regex.Replace(s, @",+(?=[.!?])|(?<=[.!?]),+", "", Plain);
+            s = Regex.Replace(s, @"(?<=[\u3002\uFF01\uFF1F])\.+", "", Plain);
+            s = Regex.Replace(s, @"\s+", " ", Plain).Trim(' ', ',', '-');
+            if (!Regex.IsMatch(s, @"[\p{L}\p{Nd}]", Plain)) return "";
+            return ".!?\u3002\uFF01\uFF1F\u061F".IndexOf(s[s.Length - 1]) >= 0 ? s : s + ".";
+        }
+
         public static string Say(string id, string voice, string lang, string text, CancelToken ct, out short[] pcm, out int rate)
         {
             pcm = null;
             rate = 24000;
+            if (!Kokoro(id)) text = Simple(text, lang);
+            if (text.Length == 0) { pcm = new short[0]; return null; }
             string err = Warm(id, ct);
             if (err != null) return err;
             Dictionary<string, object> body = Json.O("input", text, "voice", voice, "response_format", "pcm16", "n_predict", 1000);

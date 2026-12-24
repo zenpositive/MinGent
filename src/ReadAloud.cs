@@ -140,7 +140,7 @@ namespace MinGent
         static readonly Regex Version = new Regex(@"(?<![\w.])(v)?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
         static readonly Regex VShort = new Regex(@"(?<![\w.-])v(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
         static readonly Regex MoneyBefore = new Regex(@"(?<![\w.$])([\u20AC$\u00A3\u00A5])\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(k|K|M|B|bn|thousand|million|billion)\b)?", O);
-        static readonly Regex MoneyAfter = new Regex(@"(?<![\w.,])(\d{1,3}(?:[ \u00A0,.]\d{3})+|\d+)([.,]\d{1,2})?\s?([\u20AC\u00A3])(?!\w)", O);
+        static readonly Regex MoneyAfter = new Regex(@"(?<![\w.,])(\d{1,3}(?:[ \u00A0,.]\d{3})+|\d+)([.,]\d{1,2})?\s?([\u20AC\u00A3$])(?!\w)", O);
         static readonly Regex MoneyCode = new Regex(@"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(EUR|USD|GBP)\b", O);
         static readonly Regex MoneyRange = new Regex(@"\b(euros?|dollars?|pounds?|cents?|pence|yen)\s?[\u2013-]\s?(?=[\d\u20AC$\u00A3])", O);
         static readonly Regex NumRange = new Regex(@"(?<![\w.,-])(\d+(?:[.,]\d+)?)(\s?%)?(\s?)(?:\u2013|-(?!-))(\s?)(\d+(?:[.,]\d+)?)(?![\w]|[.,]\d|-\d)", O);
@@ -1605,6 +1605,8 @@ namespace MinGent
             }
         }
 
+        public bool Playing { get { lock (gate) return h != IntPtr.Zero && Position() > 0; } }
+
         void Wait(int most, Func<bool> live)
         {
             while (true)
@@ -1772,6 +1774,7 @@ namespace MinGent
         static readonly List<Part> parts = new List<Part>();
         static int generation;
         static bool speaking, told, soft;
+        static volatile bool windows;
         static object owner;
         static PcmStream stream;
         static string model = VoiceModels.Default, voice = "", key = "";
@@ -1788,7 +1791,18 @@ namespace MinGent
                 PcmStream s;
                 lock (gate) { if (!speaking) return 0; s = stream; }
                 if (s != null) return s.Level;
+                if (!windows) return 0;
                 return 0.35 + 0.25 * Math.Sin(Environment.TickCount / 90.0) * Math.Sin(Environment.TickCount / 210.0);
+            }
+        }
+
+        public static bool Audible
+        {
+            get
+            {
+                PcmStream s;
+                lock (gate) { if (!speaking) return false; s = stream; }
+                return s != null ? s.Playing : windows;
             }
         }
 
@@ -1955,7 +1969,9 @@ namespace MinGent
                     if (!p.Cloud)
                     {
                         if (s != null) { s.Drain(live); lock (gate) stream = null; s.Dispose(); s = null; }
-                        err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live, Softened);
+                        windows = true;
+                        try { err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live, Softened); }
+                        finally { windows = false; }
                         Next(gen, p);
                         continue;
                     }

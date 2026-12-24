@@ -5196,9 +5196,9 @@ namespace MinGent
         {
             get
             {
-                return "Show the user your plan and wait for their OK before you change anything. Required when plan mode is on. Without plan mode, use it on your own for a big job " +
-                       "(many files or steps), a risky one (deleting or rewriting a lot, changing settings) or one that could be done in clearly different ways: look around first without changing anything, " +
-                       "then present the plan. Skip it for questions and for small or clear tasks. Write the plan in Markdown: one line saying what you will do, then numbered steps " +
+                return "Show the user your plan and wait for their OK before you change anything. Use it whenever the user asks to see a plan first, in whatever words, and on your own for a big job " +
+                       "(many files or steps), a risky one (deleting or rewriting a lot, changing settings) or one that could be done in clearly different ways, where a wrong guess would cost the user real time: " +
+                       "look around first without changing anything, then present the plan. Skip it for questions and for small or clear tasks, which you just do. Write the plan in Markdown: one line saying what you will do, then numbered steps " +
                        "(what you will change and how, with the files, commands or sites involved), then open questions or risks, if any. The user can approve it, approve it and turn on Auto, or ask you to keep planning.";
             }
         }

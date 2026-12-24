@@ -9,7 +9,7 @@ using MinGent.Workspace;
 
 namespace MinGent
 {
-    sealed class ModelViewer : Form
+    sealed class ModelViewer : ThemedForm
     {
         static readonly List<ModelViewer> open = new List<ModelViewer>();
 
@@ -32,22 +32,19 @@ namespace MinGent
         Point last;
         MouseButtons drag;
 
-        ModelViewer(Theme th, string path, string name, Action folder, Action save, Action other)
+        ModelViewer(Theme th, string path, string name, Action folder, Action save, Action other) : base(th, name, 900, 700)
         {
             this.th = th;
             this.path = path;
             actions = new Action[] { Reset, folder, save, other };
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Text = name;
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
             AccessibleName = "3D view of " + name;
-            Font = UI.Font;
             BackColor = th.Back;
             StartPosition = FormStartPosition.Manual;
-            ShowInTaskbar = false;
-            ShowIcon = false;
-            MinimizeBox = false;
             KeyPreview = true;
             MinimumSize = new Size(UI.S(360), UI.S(300));
+            AddClose();
             tip.Th = th;
             fade.Interval = 15;
             fade.Tick += delegate { Invalidate(); };
@@ -69,7 +66,6 @@ namespace MinGent
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Native.SetTitleBar(this, th);
             Thread t = new Thread(Work);
             t.IsBackground = true;
             t.Start();
@@ -213,7 +209,7 @@ namespace MinGent
         Rectangle IconRect(int i)
         {
             int s = UI.S(32);
-            return new Rectangle(ClientSize.Width - UI.S(12) - (Icons.Length - i) * (s + UI.S(2)), ClientSize.Height - s - UI.S(10), s, s);
+            return new Rectangle(ClientSize.Width - UI.S(14) - (Icons.Length - i) * (s + UI.S(2)), ClientSize.Height - s - UI.S(14), s, s);
         }
 
         int IconAt(Point p)
@@ -245,7 +241,8 @@ namespace MinGent
             }
             const TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
             if (shown == null || problem != null) TextRenderer.DrawText(g, problem ?? "Opening the model", Font, new Rectangle(UI.S(30), 0, Math.Max(1, ClientSize.Width - UI.S(60)), ClientSize.Height), th.ChromeDim, middle);
-            Rectangle row = new Rectangle(UI.S(16), IconRect(0).Y, Math.Max(1, IconRect(0).X - UI.S(24)), IconRect(0).Height);
+            TextRenderer.DrawText(g, Text, Fonts.Semi, new Rectangle(UI.S(24), UI.S(14), Math.Max(1, ClientSize.Width - UI.S(90)), UI.S(34)), th.Fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            Rectangle row = new Rectangle(UI.S(24), IconRect(0).Y, Math.Max(1, IconRect(0).X - UI.S(24)), IconRect(0).Height);
             string note = size.Length == 0 ? "" : moved ? size : size + "     Drag to spin, scroll to zoom, right-drag to move";
             using (SolidBrush shade = new SolidBrush(Color.FromArgb(200, th.Back)))
             {

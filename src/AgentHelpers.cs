@@ -804,7 +804,7 @@ namespace MinGent
                 sb.Append("- run_command uses ").Append(Shell.PowerShellName).Append(Shell.PowerShellName == "PowerShell 7" ? "" : ", which has no && or ||: separate commands with \";\"").Append(". Commands can't read keyboard input, so use non-interactive flags. Start servers with background=true and use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do, such as counting lines or looking for a word: those never wait for the user's OK.\n");
                 sb.Append("- Bash commands such as ls -la, rm -rf, grep, touch, export or cat <<EOF do not work: use PowerShell (Get-ChildItem, Select-String, New-Item, $env:NAME = \"value\") or set shell to \"cmd\".\n");
                 if (browser)
-                    sb.Append("- Web pages: open them with browser_navigate in Mingent's built-in browser (a local .html file opens directly, without a server) and check them with browser_read").Append(cfg.Vision ? " or browser_screenshot" : "")
+                    sb.Append("- Web pages: open them with browser_navigate in Mingent's built-in browser (a local .html file opens directly, without a server) and check them with browser_read").Append(cfg.Vision ? ", browser_screenshot" : "").Append(" or design, which checks phone and desktop size at once")
                       .Append(", clicking and typing like a user would. For a site that needs a server, open its address once the server runs, and stop the server with command_status (stop=true) when you are done.")
                       .Append(kind == "review" ? " As a reviewer you can only open pages on this PC or the local network there; read websites with web_fetch.\n" : "\n");
                 else

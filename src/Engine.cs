@@ -332,7 +332,7 @@ namespace MinGent
                 if (Starting) return "Loading a model...";
                 if (Running) return "Running " + Path.GetFileName(ModelPath);
                 EngineBuild eb = BuildFor(b);
-                return "Installed: " + InstalledText + " \u00B7 " + (eb != null ? eb.Title : b);
+                return "Installed: " + InstalledText + ", " + (eb != null ? eb.Title : b);
             }
         }
 

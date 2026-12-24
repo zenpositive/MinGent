@@ -8,9 +8,10 @@ namespace MinGent
     {
         public bool Toggle, Checked;
         public string Glyph;
-        public bool Lit, Outlined, Accent;
+        public bool Lit, Outlined;
+        Color badge;
         Theme th = Theme.Light(Color.SteelBlue);
-        bool hover, down;
+        readonly Glows glow, push;
 
         public FlatButton(string text, string glyph, bool toggle)
         {
@@ -22,9 +23,19 @@ namespace MinGent
             Toggle = toggle;
             Font = UI.Font;
             Cursor = Cursors.Hand;
+            glow = Glows.Hover(this);
+            push = Glows.Press(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { glow.Dispose(); push.Dispose(); }
+            base.Dispose(disposing);
         }
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
+
+        public Color Badge { set { if (badge == value) return; badge = value; Invalidate(); } }
 
         static string Says(string glyph)
         {
@@ -66,10 +77,10 @@ namespace MinGent
             public override void DoDefaultAction() { if (o.Enabled && o.IsHandleCreated) o.BeginInvoke(new Action(delegate { o.OnClick(EventArgs.Empty); })); }
         }
 
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; down = false; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); glow.On = push.On = false; }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) push.On = true; }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); push.On = false; }
 
         protected override void OnClick(EventArgs e)
         {
@@ -79,28 +90,31 @@ namespace MinGent
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            Backdrop.Behind(e.Graphics, this, th);
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
+            Glows.Shrink(g, ClientRectangle, push.Value, delegate { Draw(g); });
+        }
+
+        void Draw(Graphics g)
+        {
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
             bool on = Toggle && Checked;
-            Color bg = Color.Empty;
-            if (on) bg = th.ToggleOn;
-            else if (Lit) bg = th.ButtonHover;
-            if (down) bg = th.ButtonPressed;
-            else if (hover) bg = on ? Theme.Blend(th.ToggleOn, th.ButtonHover, 0.4) : Lit ? th.ButtonPressed : th.ButtonHover;
-            int rad = Outlined ? UI.S(8) : UI.S(4);
+            float heat = Enabled ? glow.Value : 0;
+            int rad = Math.Min(UI.S(9), Math.Max(UI.S(5), Height / 4 + UI.S(1)));
             if (th.HighContrast && !on)
             {
-                if (down || hover) Glyphs.DrawRound(g, SystemColors.Highlight, r, rad);
+                if (heat > 0.5f) Glyphs.DrawRound(g, SystemColors.Highlight, r, rad);
                 else if (Lit || Outlined) Glyphs.DrawRound(g, th.Fore, r, rad);
             }
             else
             {
-                if (bg != Color.Empty) Glyphs.FillRound(g, bg, r, rad);
-                if (Outlined && !on) Glyphs.DrawRound(g, hover && Enabled ? th.ChromeDim : th.WellBorder, r, rad);
+                if (on) Glyphs.FillRound(g, Theme.Blend(th.ToggleOn, th.ButtonHover, 0.4 * heat), r, rad);
+                else if (Lit) Glyphs.FillRound(g, Theme.Blend(th.ButtonHover, th.ButtonPressed, heat), r, rad);
+                else Glyphs.Hover(g, th, th.ButtonHover, r, rad, heat);
+                if (Outlined && !on) Glyphs.DrawRound(g, heat > 0.5f ? th.ChromeDim : th.WellBorder, r, rad);
             }
             if (on) Glyphs.DrawRound(g, th.Accent, r, rad);
-            Color fg = Enabled ? (Accent && !th.HighContrast ? th.Accent : th.ChromeFore) : th.MenuDisabled;
+            Color fg = Enabled ? th.ChromeFore : th.MenuDisabled;
             if (th.HighContrast && on) fg = SystemColors.HighlightText;
             switch (Glyph)
             {
@@ -123,16 +137,17 @@ namespace MinGent
                             g.DrawLines(p, new Point[] { new Point(cx - w, y - UI.S(3)), new Point(cx - w, y), new Point(cx + w, y), new Point(cx + w, y - UI.S(3)) });
                         break;
                     }
-                case "face":
-                    {
-                        int fs = Math.Min(Width, Height) - UI.S(8);
-                        Glyphs.Face(g, new Rectangle((Width - fs) / 2, (Height - fs) / 2, fs, fs), th, Glyphs.FaceIdle, 0, false);
-                        break;
-                    }
                 default:
                     if (Glyph != null && Glyphs.Draw(Glyph, g, ClientRectangle, fg)) break;
                     TextRenderer.DrawText(g, Text, Font, ClientRectangle, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                     break;
+            }
+            if (badge != Color.Empty)
+            {
+                int d = UI.S(8);
+                Rectangle at = new Rectangle(Width - d - UI.S(4), UI.S(5), d, d);
+                Glyphs.Dot(g, Rectangle.Inflate(at, UI.S(2), UI.S(2)), th.Pane, d + UI.S(4));
+                Glyphs.Dot(g, at, badge, d);
             }
         }
     }
@@ -169,10 +184,53 @@ namespace MinGent
             }
         }
 
+        bool changing, changed;
+
+        static bool Edits(int msg) { return msg == 0x0102 || msg == 0x00C2 || msg == 0x0302 || msg == 0x0300 || msg == 0x0303 || msg == 0x0304 || msg == 0x00C7; }
+
+        void AllAtOnce(ref Message m)
+        {
+            bool caret = Native.HideCaretNow();
+            changing = true;
+            changed = false;
+            Native.HoldPainting(this, true);
+            try { base.WndProc(ref m); }
+            finally
+            {
+                changing = false;
+                Native.HoldPainting(this, false);
+                Invalidate();
+            }
+            if (changed) OnTextChanged(EventArgs.Empty);
+            if (!IsDisposed) Update();
+            if (caret) Native.ShowCaretNow();
+        }
+
         protected override void OnTextChanged(EventArgs e)
         {
+            if (changing) { changed = true; return; }
             base.OnTextChanged(e);
             if (Multiline && TextLength <= 1) Invalidate();
+            Look();
+        }
+
+        public event Action Scrolled;
+        int seenFirst, seenLines;
+        readonly WheelAcc wheel = new WheelAcc();
+
+        public int LinesShown { get { return Math.Max(1, ClientSize.Height / Math.Max(1, Font.Height)); } }
+        public int LinesAll { get { return Multiline ? Native.LineCount(this) : 1; } }
+
+        public bool CanScroll(int delta) { return Multiline && (delta > 0 ? Native.FirstLine(this) > 0 : Native.FirstLine(this) + LinesShown < LinesAll); }
+
+        void Look()
+        {
+            if (Scrolled == null || !Multiline) return;
+            int first = Native.FirstLine(this), all = LinesAll;
+            if (first == seenFirst && all == seenLines) return;
+            seenFirst = first;
+            seenLines = all;
+            Scrolled();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -264,6 +322,13 @@ namespace MinGent
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x020A && Multiline && Scrolled != null)
+            {
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                if (CanScroll(delta)) Native.ScrollLines(this, -wheel.Take(delta, 3));
+                Look();
+                return;
+            }
             if (m.Msg == 0x007B && MenuTheme != null && !IsDisposed)
             {
                 ShowEditMenu(unchecked((int)(long)m.LParam));
@@ -275,35 +340,52 @@ namespace MinGent
                 return;
             }
             if (m.Msg == 0x0302 && !ReadOnly && Multiline && PasteLines()) return;
-            bool cue = m.Msg == 0x000F && Multiline && TextLength == 0;
-            Rectangle area = cue ? Native.UpdateArea(this) : Rectangle.Empty;
+            if (Multiline && m.Msg == 0x0014 && Environment.OSVersion.Platform == PlatformID.Win32NT) { m.Result = (IntPtr)1; return; }
+            if (Multiline && m.Msg == 0x000F && m.WParam == IntPtr.Zero && Native.PaintAtOnce(this, PrintInto, TextLength == 0 && Cue.Length > 0 ? DrawCue : (Action<Graphics>)null)) { m.Result = IntPtr.Zero; Look(); return; }
+            if (Multiline && !changing && !ReadOnly && Edits(m.Msg) && Visible && Environment.OSVersion.Platform == PlatformID.Win32NT) { AllAtOnce(ref m); return; }
             base.WndProc(ref m);
             if (m.Msg == 0x000C && Multiline && !setting && Created) OnTextChanged(EventArgs.Empty);
-            if (cue && !area.IsEmpty && Cue.Length > 0)
+        }
+
+        void PrintInto(IntPtr dc)
+        {
+            Message p = Message.Create(Handle, 0x0318, dc, (IntPtr)4);
+            DefWndProc(ref p);
+        }
+
+        void DrawCue(Graphics g)
+        {
+            Rectangle spot = CaretSpot;
+            TextRenderer.DrawText(g, Cue, Font, new Rectangle(spot.X, spot.Y, Math.Max(1, ClientSize.Width - spot.X), Math.Max(1, ClientSize.Height - spot.Y)), CueColor,
+                TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
+        }
+
+        public void Change(int at, int length, string text, int select, int selectLength)
+        {
+            bool held = Visible && IsHandleCreated;
+            if (held) Native.HoldPainting(this, true);
+            changing = true;
+            try
             {
-                bool hid = Focused && Native.HideCaretIn(this);
-                try
-                {
-                    using (Graphics g = CreateGraphics())
-                    {
-                        g.SetClip(area);
-                        Rectangle spot = CaretSpot;
-                        TextRenderer.DrawText(g, Cue, Font, new Rectangle(spot.X, spot.Y, Math.Max(1, ClientSize.Width - spot.X), Math.Max(1, ClientSize.Height - spot.Y)), CueColor,
-                            TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
-                    }
-                }
-                catch { }
-                finally { if (hid) Native.ShowCaretIn(this); }
+                Select(at, length);
+                Native.ReplaceSelection(this, text);
             }
+            finally
+            {
+                changing = false;
+                if (held) { Native.HoldPainting(this, false); Invalidate(); }
+            }
+            Select(select, selectLength);
+            OnTextChanged(EventArgs.Empty);
         }
     }
 
     class InputBox : Control, IThemed
     {
         public readonly TextBox Box = new CueTextBox();
-        readonly string cue;
+        string cue;
         Theme th = Theme.Light(Color.SteelBlue);
-        public bool Field, Pill;
+        public bool Field, Pill, Area;
         public string Glyph;
         bool hover;
 
@@ -318,6 +400,7 @@ namespace MinGent
             Box.Font = UI.Font;
             Controls.Add(Box);
             ((CueTextBox)Box).Cue = cue ?? "";
+            ((CueTextBox)Box).Scrolled += delegate { Invalidate(Track); };
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
             Box.MultilineChanged += delegate { PerformLayout(); };
@@ -326,10 +409,22 @@ namespace MinGent
             Box.HandleCreated += delegate { if (!string.IsNullOrEmpty(this.cue) && !Box.Multiline) Native.SetCueBanner(Box, this.cue); };
         }
 
+        public string Cue
+        {
+            get { return cue ?? ""; }
+            set
+            {
+                cue = value ?? "";
+                ((CueTextBox)Box).Cue = cue;
+                if (Box.IsHandleCreated && !Box.Multiline) Native.SetCueBanner(Box, cue);
+                Box.Invalidate();
+            }
+        }
+
         public void SetTheme(Theme t)
         {
             th = t;
-            Box.BackColor = Field ? t.Well : t.InputBack;
+            Box.BackColor = Area ? t.Card : Field ? t.Well : t.InputBack;
             Box.ForeColor = t.Fore;
             ((CueTextBox)Box).CueColor = t.ChromeDim;
             ((CueTextBox)Box).MenuTheme = t;
@@ -341,7 +436,7 @@ namespace MinGent
             base.OnLayout(e);
             if (Box.Multiline)
             {
-                int px = UI.S(10), py = UI.S(8);
+                int px = UI.S(Area ? 13 : 10), py = UI.S(Area ? 12 : 8);
                 Box.SetBounds(px, py, Math.Max(10, Width - px * 2), Math.Max(10, Height - py * 2));
                 return;
             }
@@ -352,11 +447,63 @@ namespace MinGent
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = Box.ClientRectangle.Contains(Box.PointToClient(Control.MousePosition)); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = Box.ClientRectangle.Contains(Box.PointToClient(Control.MousePosition)); onBar = false; Invalidate(); }
+
+        Rectangle Track { get { return new Rectangle(Width - UI.S(12), UI.S(6), UI.S(12), Math.Max(1, Height - UI.S(12))); } }
+
+        bool onBar, dragging;
+        int grab;
+
+        Rectangle Thumb()
+        {
+            if (!Box.Multiline) return Rectangle.Empty;
+            CueTextBox b = (CueTextBox)Box;
+            int all = b.LinesAll, shown = b.LinesShown;
+            if (all <= shown) return Rectangle.Empty;
+            Rectangle t = Track;
+            int len = Math.Max(UI.S(24), t.Height * shown / all);
+            return new Rectangle(t.X, t.Y + (t.Height - len) * Math.Min(all - shown, Native.FirstLine(b)) / (all - shown), t.Width, len);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Rectangle t = Thumb();
+            if (dragging && !t.IsEmpty)
+            {
+                CueTextBox b = (CueTextBox)Box;
+                int room = Math.Max(1, Track.Height - t.Height), over = b.LinesAll - b.LinesShown;
+                int want = Math.Max(0, Math.Min(over, (int)Math.Round((e.Y - grab - Track.Y) * (double)over / room)));
+                Native.ScrollLines(b, want - Native.FirstLine(b));
+                Invalidate(Track);
+                return;
+            }
+            bool on = !t.IsEmpty && Track.Contains(e.Location);
+            if (on == onBar) return;
+            onBar = on;
+            Cursor = on ? Cursors.Default : Cursors.IBeam;
+            Invalidate(Track);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!dragging) return;
+            dragging = Capture = false;
+            Invalidate(Track);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            Rectangle t = Thumb();
+            if (e.Button == MouseButtons.Left && !t.IsEmpty && Track.Contains(e.Location))
+            {
+                if (t.Contains(e.Location)) { dragging = Capture = true; grab = e.Y - t.Y; }
+                else Native.ScrollLines(Box, (e.Y < t.Y ? -1 : 1) * Math.Max(1, ((CueTextBox)Box).LinesShown - 1));
+                Invalidate(Track);
+                return;
+            }
             Box.Focus();
         }
 
@@ -366,17 +513,34 @@ namespace MinGent
             Box.Focus();
         }
 
+        Color Rim()
+        {
+            if (th.HighContrast) return Box.Focused ? SystemColors.Highlight : th.Fore;
+            return Box.Focused ? Theme.Blend(th.Accent, th.Fore, 0.12) : Theme.Blend(th.InputBorder, th.Fore, hover && Enabled ? 0.3 : 0.12);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
+            PaintField(g);
+            Rectangle t = Thumb();
+            if (t.IsEmpty) return;
+            int wide = UI.S(onBar || dragging ? 6 : 4);
+            Glyphs.FillRound(g, onBar || dragging ? th.ThumbHover : th.Thumb, new Rectangle(Width - UI.S(5) - wide, t.Y, wide, t.Height), wide / 2);
+        }
+
+        void PaintField(Graphics g)
+        {
+            Backdrop.Behind(g, this, th);
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (Area)
+            {
+                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Card.Radius, th.Card, th.Card, Rim(), Color.Empty);
+                return;
+            }
             if (Field)
             {
-                int fr = Pill ? Height / 2 : UI.S(8);
-                Glyphs.FillRound(g, th.Well, r, fr);
-                if (Box.Focused) Glyphs.Ring(g, th.Accent, new Rectangle(0, 0, Width, Height), fr, Glyphs.FocusWidth);
-                else Glyphs.DrawRound(g, hover && Enabled ? th.ChromeDim : th.WellBorder, r, fr);
+                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Pill ? Height / 2f : UI.S(9), th.Well, th.Well, Rim(), Color.Empty);
                 if (Glyph != null) Glyphs.Draw(Glyph, g, new Rectangle(UI.S(11), (Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeDim);
                 return;
             }
@@ -513,7 +677,7 @@ namespace MinGent
         {
             th = t;
             tip.Th = t;
-            BackColor = t.Chrome;
+            BackColor = t.Pane;
             FindIn.SetTheme(t);
             ReplIn.SetTheme(t);
             foreach (Control c in Controls)
@@ -559,7 +723,7 @@ namespace MinGent
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            using (SolidBrush b = new SolidBrush(th.Chrome)) g.FillRectangle(b, ClientRectangle);
+            using (SolidBrush b = new SolidBrush(th.Pane)) g.FillRectangle(b, ClientRectangle);
             using (Pen p = new Pen(th.Border)) g.DrawLine(p, 0, 0, Width, 0);
             if (info.Length > 0)
             {

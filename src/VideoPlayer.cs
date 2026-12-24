@@ -609,7 +609,7 @@ namespace MinGent
         }
     }
 
-    sealed class VideoViewer : Form
+    sealed class VideoViewer : ThemedForm
     {
         static readonly List<VideoViewer> open = new List<VideoViewer>();
 
@@ -617,21 +617,17 @@ namespace MinGent
         readonly string path;
         readonly VideoPane pane;
         Rectangle back;
-        FormWindowState state;
         bool full;
 
-        VideoViewer(Theme th, string path, string name, Action folder, Action save, Action other)
+        VideoViewer(Theme th, string path, string name, Action folder, Action save, Action other) : base(th, name, 900, 600)
         {
             this.th = th;
             this.path = path;
-            Text = name;
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
             AccessibleName = "Video " + name;
-            Font = UI.Font;
-            BackColor = Color.Black;
+            BackColor = th.Back;
+            Padding = new Padding(0, HeadH, 0, 0);
             StartPosition = FormStartPosition.Manual;
-            ShowInTaskbar = false;
-            ShowIcon = false;
-            MinimizeBox = false;
             KeyPreview = true;
             MinimumSize = new Size(UI.S(360), UI.S(260));
             pane = new VideoPane(th, path) { Floating = false, Dock = DockStyle.Fill };
@@ -642,6 +638,13 @@ namespace MinGent
             pane.Expand += Flip;
             pane.Failed += delegate { Close(); other(); };
             Controls.Add(pane);
+            AddClose();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (!full) TextRenderer.DrawText(e.Graphics, Text, Fonts.Semi, new Rectangle(UI.S(24), UI.S(14), Math.Max(1, ClientSize.Width - UI.S(90)), UI.S(34)), th.Fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         }
 
         public static void Show(Form owner, Theme th, string path, string name, double from, Size shape, Action folder, Action save, Action other)
@@ -651,19 +654,12 @@ namespace MinGent
             Rectangle area = owner != null ? owner.Bounds : System.Windows.Forms.Screen.PrimaryScreen.WorkingArea, work = System.Windows.Forms.Screen.FromRectangle(area).WorkingArea;
             if (shape.Width < 1 || shape.Height < 1) shape = new Size(16, 9);
             double k = Math.Min(Math.Min(UI.S(1100), work.Width * 0.85) / shape.Width, Math.Min(UI.S(760), work.Height * 0.85 - UI.S(80)) / shape.Height);
-            Size extra = v.Size - v.ClientSize;
-            int w = Math.Max(v.MinimumSize.Width, (int)(shape.Width * k) + extra.Width), h = Math.Max(v.MinimumSize.Height, (int)(shape.Height * k) + UI.S(38) + extra.Height);
+            int w = Math.Max(v.MinimumSize.Width, (int)(shape.Width * k)), h = Math.Max(v.MinimumSize.Height, (int)(shape.Height * k) + UI.S(38) + HeadH);
             v.Bounds = new Rectangle(Math.Max(work.Left, Math.Min(work.Right - w, area.X + (area.Width - w) / 2)), Math.Max(work.Top, Math.Min(work.Bottom - h, area.Y + (area.Height - h) / 2)), w, h);
             open.Add(v);
             if (owner != null) v.Show(owner); else v.Show();
             v.pane.Start(from);
             v.pane.Focus();
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Native.SetTitleBar(this, th);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -677,17 +673,18 @@ namespace MinGent
             full = !full;
             if (full)
             {
-                state = WindowState;
-                WindowState = FormWindowState.Normal;
                 back = Bounds;
-                FormBorderStyle = FormBorderStyle.None;
+                sheet.Bare = true;
+                Shut.Visible = false;
+                Padding = Padding.Empty;
                 Bounds = System.Windows.Forms.Screen.FromControl(this).Bounds;
             }
             else
             {
-                FormBorderStyle = FormBorderStyle.Sizable;
+                Padding = new Padding(0, HeadH, 0, 0);
+                Shut.Visible = true;
                 Bounds = back;
-                WindowState = state;
+                sheet.Bare = false;
             }
             pane.Floating = full;
             pane.PerformLayout();

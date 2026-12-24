@@ -532,12 +532,18 @@ namespace MinGent
         {
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            int pad = UI.S(20), w = ClientSize.Width - pad * 2;
+            int pad = UI.S(22), w = ClientSize.Width - pad * 2;
+            AddClose();
+            Label head = Dialogs.MakeLabel(Text, Th, false);
+            head.Font = Fonts.Title;
+            head.ForeColor = Th.Fore;
+            head.SetBounds(pad, UI.S(18), w - UI.S(50), Fonts.Title.Height + UI.S(4));
+            Controls.Add(head);
             string text = (Net.Offline ? "Offline mode is on, so Mingent makes no internet connections now. " : "") +
                           "Internet addresses Mingent connected to since it started, newest first. For the built-in browser, only the pages it opened are listed, not the files those pages load from other sites. Programs that you or the agent start aren't listed either.";
             Label note = Dialogs.MakeLabel(text, Th, true);
             int h = Fonts.Height(text, UI.Font, w);
-            note.SetBounds(pad, pad, w, h + UI.S(2));
+            note.SetBounds(pad, HeadH, w, h + UI.S(2));
             Controls.Add(note);
             Button close = Dialogs.MakeButton("Close", Th, true);
             PillButton clear = new PillButton("Clear", Th, false);

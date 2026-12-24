@@ -107,8 +107,14 @@ namespace MinGent
 
         public static void Hover(Graphics g, Theme th, Color fill, Rectangle r, int radius)
         {
+            Hover(g, th, fill, r, radius, 1);
+        }
+
+        public static void Hover(Graphics g, Theme th, Color fill, Rectangle r, int radius, float strength)
+        {
+            if (strength < 0.01f) return;
             if (th != null && th.HighContrast) DrawRound(g, SystemColors.Highlight, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), radius);
-            else FillRound(g, fill, r, radius);
+            else FillRound(g, strength >= 1 ? fill : Color.FromArgb((int)Math.Round(fill.A * strength), fill), r, radius);
         }
 
         public static void DrawRound(Graphics g, Color c, Rectangle r, int radius)
@@ -138,26 +144,33 @@ namespace MinGent
             Back.Enabled = Forward.Enabled = false;
         }
 
-        public void SetTheme(Theme t) { th = t; BackColor = t.Chrome; Back.SetTheme(t); Forward.SetTheme(t); Invalidate(); }
+        public void SetTheme(Theme t) { th = t; BackColor = t.Pane; Back.SetTheme(t); Forward.SetTheme(t); Invalidate(); }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (WindowFrame.Through(this, ref m, null)) return;
+            base.WndProc(ref m);
+        }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            int b = UI.S(26), y = UI.S(8);
-            Back.SetBounds(UI.S(6), y, b, b);
-            Forward.SetBounds(UI.S(6) + b + UI.S(1), y, b, b);
+            int b = UI.S(30), y = (Height - b) / 2;
+            Back.SetBounds(UI.S(8), y, b, b);
+            Forward.SetBounds(UI.S(8) + b, y, b, b);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            using (SolidBrush b = new SolidBrush(th.Chrome)) e.Graphics.FillRectangle(b, ClientRectangle);
-            using (Pen p = new Pen(th.TabBorder)) e.Graphics.DrawLine(p, 0, Height - 1, Width, Height - 1);
+            Backdrop.Behind(e.Graphics, this, th);
         }
     }
 
     class ThemedTip : ToolTip
     {
         public Theme Th;
+        const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromDC(IntPtr dc);
 
         public ThemedTip()
         {
@@ -166,16 +179,19 @@ namespace MinGent
             ReshowDelay = 100;
             Popup += delegate(object s, PopupEventArgs e)
             {
-                Size sz = TextRenderer.MeasureText(GetToolTip(e.AssociatedControl), UI.Font);
-                e.ToolTipSize = new Size(sz.Width + UI.S(16), sz.Height + UI.S(10));
+                Size sz = TextRenderer.MeasureText(GetToolTip(e.AssociatedControl), UI.Font, new Size(UI.S(420), 2000), Wrap);
+                e.ToolTipSize = new Size(sz.Width + UI.S(24), sz.Height + UI.S(14));
             };
             Draw += delegate(object s, DrawToolTipEventArgs e)
             {
                 Theme t = Th ?? Theme.Light(Color.SteelBlue);
                 using (SolidBrush b = new SolidBrush(t.MenuBack)) e.Graphics.FillRectangle(b, e.Bounds);
-                using (Pen p = new Pen(t.Border)) e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                TextRenderer.DrawText(e.Graphics, e.ToolTipText, UI.Font, new Rectangle(e.Bounds.X + UI.S(8), e.Bounds.Y, Math.Max(1, e.Bounds.Width - UI.S(16)), e.Bounds.Height), t.MenuFore,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                IntPtr dc = e.Graphics.GetHdc(), own = WindowFromDC(dc);
+                e.Graphics.ReleaseHdc(dc);
+                Rectangle r = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
+                if (own != IntPtr.Zero) Halo.Cut(own, r, UI.S(9));
+                Relief.Fill(e.Graphics, r, UI.S(9), t.MenuBack, t.MenuBack, t.HighContrast ? t.Border : t.EdgeTop, Color.Empty);
+                TextRenderer.DrawText(e.Graphics, e.ToolTipText, UI.Font, new Rectangle(UI.S(12), UI.S(7), Math.Max(1, r.Width - UI.S(24)), Math.Max(1, r.Height - UI.S(14))), t.MenuFore, Wrap);
             };
         }
     }
@@ -204,7 +220,7 @@ namespace MinGent
             TabStop = false;
             AccessibleName = "Tabs";
             AccessibleRole = AccessibleRole.PageTabList;
-            Height = UI.S(38);
+            Height = UI.S(52);
             Font = UI.Font;
         }
 
@@ -218,8 +234,14 @@ namespace MinGent
         {
             th = t;
             tip.Th = t;
-            BackColor = t.Chrome;
+            BackColor = t.Pane;
             Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (WindowFrame.Through(this, ref m, delegate(Point p) { return TabAt(p) >= 0 || PlusRect().Contains(p) || ListRect().Contains(p); })) return;
+            base.WndProc(ref m);
         }
 
         int BtnW { get { return UI.S(38); } }
@@ -243,21 +265,21 @@ namespace MinGent
         {
             Rectangle r = TabRect(i);
             int sz = UI.S(22);
-            return new Rectangle(r.Right - sz - UI.S(8), (Height - sz) / 2 + UI.S(2), sz, sz);
+            return new Rectangle(r.Right - sz - UI.S(7), (Height - sz) / 2, sz, sz);
         }
 
         Rectangle PlusRect()
         {
             int x = overflow ? visW : UI.S(4) + Docs.Count * tabW - scrollX;
             int sz = UI.S(28);
-            return new Rectangle(x + UI.S(4), (Height - sz) / 2 + UI.S(2), sz, sz);
+            return new Rectangle(x + UI.S(4), (Height - sz) / 2, sz, sz);
         }
 
         Rectangle ListRect()
         {
             if (!overflow) return Rectangle.Empty;
             int sz = UI.S(28);
-            return new Rectangle(Width - sz - UI.S(6), (Height - sz) / 2 + UI.S(2), sz, sz);
+            return new Rectangle(Width - sz - UI.S(6), (Height - sz) / 2, sz, sz);
         }
 
         int TabAt(Point p)
@@ -288,42 +310,26 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             Calc();
-            using (SolidBrush b = new SolidBrush(th.Chrome)) g.FillRectangle(b, ClientRectangle);
-            using (Pen p = new Pen(th.TabBorder)) g.DrawLine(p, 0, Height - 1, Width, Height - 1);
+            Backdrop.Behind(g, this, th);
             int n = Docs.Count;
-            int top = UI.S(6), radius = UI.S(7);
+            int tall = UI.S(34), top = (Height - tall) / 2, radius = UI.S(9);
             g.SetClip(new Rectangle(0, 0, visW, Height));
             for (int i = 0; i < n; i++)
             {
                 Rectangle r = TabRect(i);
                 if (r.Right < 0 || r.Left > visW) continue;
                 bool act = i == Active, hov = i == hover && !dragging;
-                Rectangle tr = new Rectangle(r.Left + UI.S(1), top, r.Width - UI.S(2), Height - top);
-                if (act)
-                {
-                    SmoothingMode old = g.SmoothingMode;
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (GraphicsPath path = Glyphs.Round(tr, radius, false))
-                    {
-                        using (SolidBrush b = new SolidBrush(th.Back)) g.FillPath(b, path);
-                        using (Pen p = new Pen(th.TabBorder)) g.DrawPath(p, path);
-                    }
-                    g.SmoothingMode = old;
-                    using (SolidBrush b = new SolidBrush(th.Back)) g.FillRectangle(b, tr.Left + 1, Height - 2, tr.Width - 1, 2);
-                    using (SolidBrush b = new SolidBrush(th.Accent))
-                        g.FillRectangle(b, tr.Left + radius, tr.Top, Math.Max(1, tr.Width - radius * 2), Math.Max(2, UI.S(2)));
-                }
-                else if (hov)
-                {
-                    Glyphs.Hover(g, th, th.TabHover, new Rectangle(tr.Left + UI.S(2), tr.Top + UI.S(2), tr.Width - UI.S(4), tr.Height - UI.S(6)), radius);
-                }
-                else if (i + 1 != Active && i != hover - 1)
+                Rectangle tr = new Rectangle(r.Left + UI.S(1), top, r.Width - UI.S(3), tall);
+                if (act && th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(tr.X, tr.Y, tr.Width - 1, tr.Height - 1), radius);
+                else if (act) Relief.Fill(g, tr, radius, th.ButtonHover, th.ButtonHover, Color.Empty, th.Shine);
+                else if (hov) Glyphs.Hover(g, th, th.TabHover, tr, radius);
+                else if (i + 1 != Active && i != hover - 1 && i + 1 < n)
                 {
                     using (Pen p = new Pen(th.TabBorder))
-                        g.DrawLine(p, r.Right - 1, top + UI.S(8), r.Right - 1, Height - UI.S(9));
+                        g.DrawLine(p, r.Right - 1, top + UI.S(9), r.Right - 1, top + tall - UI.S(9));
                 }
 
-                Rectangle textR = new Rectangle(tr.Left + UI.S(12), tr.Top, Math.Max(0, tr.Width - UI.S(12) - UI.S(34)), tr.Height - UI.S(2));
+                Rectangle textR = new Rectangle(tr.Left + UI.S(12), tr.Top, Math.Max(0, tr.Width - UI.S(12) - UI.S(32)), tr.Height);
                 TextRenderer.DrawText(g, Docs[i].DisplayName, Font, textR, act ? th.Fore : th.ChromeDim,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
 

@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.24.0.0")]
-[assembly: AssemblyFileVersion("1.24.0.0")]
-[assembly: AssemblyInformationalVersion("1.24.0")]
+[assembly: AssemblyVersion("1.25.0.0")]
+[assembly: AssemblyFileVersion("1.25.0.0")]
+[assembly: AssemblyInformationalVersion("1.25.0")]
 
 namespace MinGent
 {
@@ -118,6 +118,7 @@ namespace MinGent
                 FixNameCase(AppDir);
             }
             UI.Init();
+            Compositor.Warm();
             Primary = primary;
             MainWindow = new MainForm(args, primary);
             Application.Run(MainWindow);
@@ -257,7 +258,7 @@ namespace MinGent
 
         static string ErrorLog { get { return Path.Combine(DataDir, "error.log"); } }
 
-        static void LogError(Exception ex)
+        internal static void LogError(Exception ex)
         {
             if (ex == null || !KeepErrorLog || Erased) return;
             try
@@ -269,6 +270,34 @@ namespace MinGent
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + "  " + ex + "\r\n\r\n");
             }
             catch { }
+        }
+
+        public static string Told(Exception ex)
+        {
+            string at = null;
+            try
+            {
+                foreach (System.Diagnostics.StackFrame s in new System.Diagnostics.StackTrace(ex, false).GetFrames() ?? new System.Diagnostics.StackFrame[0])
+                {
+                    System.Reflection.MethodBase m = s.GetMethod();
+                    if (m == null || m.DeclaringType == null || !(m.DeclaringType.FullName ?? "").StartsWith("MinGent.", StringComparison.Ordinal)) continue;
+                    at = m.DeclaringType.Name + "." + m.Name.Replace("get_", "").Replace("set_", "");
+                    break;
+                }
+            }
+            catch (Exception) { }
+            return ex.Message + (at == null ? "" : " (" + at + ")");
+        }
+
+        static void Tell(string text)
+        {
+            MainForm w = MainWindow;
+            try
+            {
+                if (w != null && w.IsHandleCreated && !w.IsDisposed && !w.InvokeRequired && w.Look != null) { Alert.Show(w, w.Look, text, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            }
+            catch (Exception) { }
+            MessageBox.Show(text, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         static int reporting;
@@ -288,12 +317,11 @@ namespace MinGent
             if (Interlocked.Exchange(ref reporting, 1) == 1) return;
             try
             {
-                string msg = ex.Message;
+                string msg = Told(ex);
                 if (msg == lastMessage && (DateTime.UtcNow - lastReport).TotalSeconds < 60) return;
                 lastMessage = msg;
-                MessageBox.Show("Something went wrong, but your tabs are safe.\n\n" + msg +
-                    (KeepErrorLog ? "\n\nDetails were written to:\n" + ErrorLog : "\n\nTo keep the details for a bug report, turn on the error log in Settings > Privacy."),
-                    AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Tell("Something went wrong, but your chats and notes are safe.\n\n" + msg +
+                    (KeepErrorLog ? "\n\nDetails were written to:\n" + ErrorLog : "\n\nTo keep the details for a bug report, turn on the error log in Settings > Privacy."));
                 lastReport = DateTime.UtcNow;
             }
             finally { Interlocked.Exchange(ref reporting, 0); }
@@ -302,15 +330,31 @@ namespace MinGent
 
     static class UI
     {
-        public static float Scale = 1f;
+        public static float Scale = 1f, Grow = 1f;
         public static Font Font;
+
+        public static void Give(System.Windows.Forms.Control c, Font f)
+        {
+            if (ReferenceEquals(c.Font, f)) return;
+            c.Font = null;
+            c.Font = f;
+        }
 
         public static void Init()
         {
             try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Scale = Math.Max(1f, g.DpiX / 96f); }
             catch { Scale = 1f; }
-            try { Font = SystemFonts.MessageBoxFont; } catch { Font = null; }
-            if (Font == null) Font = new Font("Segoe UI", 9f);
+            try
+            {
+                using (Font m = SystemFonts.MessageBoxFont)
+                {
+                    float size = m.SizeInPoints * 7f / 6f;
+                    if (m.Name == "Segoe UI") try { using (Font v = new Font("Segoe UI Variable Text", size)) if (v.Name == "Segoe UI Variable Text") Font = new Font(v.Name, size); } catch { }
+                    if (Font == null) Font = new Font(m.FontFamily, size);
+                }
+            }
+            catch { Font = null; }
+            if (Font == null) Font = new Font("Segoe UI", 10.5f);
         }
 
         public static int S(int v) { return (int)Math.Round(v * Scale); }
@@ -364,6 +408,45 @@ namespace MinGent
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref RECT lParam);
         [DllImport("user32.dll")]
         static extern bool GetUpdateRect(IntPtr hWnd, ref RECT rect, bool erase);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PAINTSTRUCT
+        {
+            public IntPtr Dc;
+            public int Erase;
+            public RECT Paint;
+            public int Restore, IncUpdate;
+            public long R1, R2, R3, R4;
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT ps);
+        [DllImport("user32.dll")]
+        static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT ps);
+
+        public static bool PaintAtOnce(System.Windows.Forms.TextBoxBase box, Action<IntPtr> body, Action<Graphics> over)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT || !box.IsHandleCreated) return false;
+            PAINTSTRUCT ps;
+            IntPtr dc = BeginPaint(box.Handle, out ps);
+            if (dc == IntPtr.Zero) return false;
+            try
+            {
+                Rectangle all = box.ClientRectangle;
+                if (all.Width < 1 || all.Height < 1) return true;
+                using (BufferedGraphics b = BufferedGraphicsManager.Current.Allocate(dc, all))
+                {
+                    b.Graphics.Clear(box.BackColor);
+                    IntPtr to = b.Graphics.GetHdc();
+                    try { body(to); }
+                    finally { b.Graphics.ReleaseHdc(to); }
+                    if (over != null) over(b.Graphics);
+                    b.Render();
+                }
+            }
+            finally { EndPaint(box.Handle, ref ps); }
+            return true;
+        }
         [DllImport("user32.dll")]
         static extern bool HideCaret(IntPtr hWnd);
         [DllImport("user32.dll")]
@@ -475,7 +558,7 @@ namespace MinGent
             try
             {
                 Rectangle all = new Rectangle(Point.Empty, c.ClientSize);
-                IntPtr dc = c.IsHandleCreated && c.Visible && all.Width > 0 && all.Height > 0 ? GetDCEx(c.Handle, IntPtr.Zero, 0x2) : IntPtr.Zero;
+                IntPtr dc = c.IsHandleCreated && c.Visible && all.Width > 0 && all.Height > 0 ? GetDCEx(c.Handle, IntPtr.Zero, 0x12) : IntPtr.Zero;
                 if (dc != IntPtr.Zero)
                     try
                     {
@@ -496,8 +579,8 @@ namespace MinGent
 
         static void Print(Control c, Control live, IntPtr mem)
         {
-            SendMessage(c.Handle, 0x0317, mem, (IntPtr)(live == null ? 0x1E : 0x0E));
-            for (int i = live == null ? -1 : c.Controls.Count - 1; i >= 0; i--)
+            SendMessage(c.Handle, 0x0317, mem, (IntPtr)0x0E);
+            for (int i = c.Controls.Count - 1; i >= 0; i--)
             {
                 Control k = c.Controls[i];
                 if (k == live || !k.Visible || !k.IsHandleCreated) continue;
@@ -592,20 +675,8 @@ namespace MinGent
             catch { roundState = 2; return false; }
         }
 
-        public static bool Animations
-        {
-            get
-            {
-                try
-                {
-                    if (Environment.OSVersion.Platform != PlatformID.Win32NT) return true;
-                    int v = 1;
-                    if (SystemParametersInfo(0x1042, 0, ref v, 0)) return v != 0;
-                }
-                catch { }
-                return true;
-            }
-        }
+        public static bool Animations = true;
+
 
         public static void SetScrollbarTheme(Control c, Theme t)
         {
@@ -626,6 +697,17 @@ namespace MinGent
                 return (int)SendMessage(tb.Handle, 0x00BA, IntPtr.Zero, IntPtr.Zero);
             }
             catch { return 0; }
+        }
+
+        public static int FirstLine(TextBoxBase tb)
+        {
+            try { return tb != null && tb.IsHandleCreated && Environment.OSVersion.Platform == PlatformID.Win32NT ? (int)SendMessage(tb.Handle, 0x00CE, IntPtr.Zero, IntPtr.Zero) : 0; }
+            catch { return 0; }
+        }
+
+        public static void ScrollLines(TextBoxBase tb, int lines)
+        {
+            try { if (lines != 0 && tb.IsHandleCreated && Environment.OSVersion.Platform == PlatformID.Win32NT) SendMessage(tb.Handle, 0x00B6, IntPtr.Zero, (IntPtr)lines); } catch { }
         }
 
         public static void SetCueBanner(TextBox tb, string text)
@@ -657,6 +739,17 @@ namespace MinGent
         public static void ShowCaretIn(Control c)
         {
             try { ShowCaret(c.Handle); } catch { }
+        }
+
+        public static bool HideCaretNow()
+        {
+            try { return Environment.OSVersion.Platform == PlatformID.Win32NT && HideCaret(IntPtr.Zero); }
+            catch { return false; }
+        }
+
+        public static void ShowCaretNow()
+        {
+            try { ShowCaret(IntPtr.Zero); } catch { }
         }
 
         public static Rectangle UpdateArea(Control c)

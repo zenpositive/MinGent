@@ -27,18 +27,23 @@ namespace MinGent
         public Color Thumb, ThumbHover, Error;
         public Color Side, SideHover, SideSel, Pane;
         public Color Card, CardBorder, CardHover, Ctl, CtlHover, CtlBorder, Well, WellBorder, Track, OnAccent, Good;
+        public Color Ground, Lit, Edge, EdgeTop, Shine, InputTop, Said;
 
         public Color Caption, CaptionText, WindowBorder;
         public Color[] Syn = new Color[Tk.Count];
 
         void StatusLikeChrome()
         {
-            StatusBack = Chrome;
+            StatusBack = HighContrast ? Chrome : Pane;
             StatusFore = ChromeDim;
             StatusBorder = Border;
         }
 
         static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
+
+        static double Light(int v) { double c = v / 255.0; return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4); }
+
+        static Color OnTop(Color c) { return 1.05 / (0.2126 * Light(c.R) + 0.7152 * Light(c.G) + 0.0722 * Light(c.B) + 0.05) >= 3 ? C(0xFFFFFF) : C(0x0B0B0B); }
 
         public static Color Blend(Color a, Color b, double t)
         {
@@ -50,28 +55,29 @@ namespace MinGent
             Theme t = new Theme();
             t.Name = "light";
             t.Dark = false;
-            t.Back = C(0xFFFFFF); t.Fore = C(0x1F1F1F);
+            t.Back = C(0xFFFFFF); t.Fore = C(0x1C1E1C);
             t.LineNum = C(0x9A9A9A); t.LineNumActive = C(0x2B2B2B);
             t.CurLine = C(0xEFF3F9); t.Sel = C(0xADD6FF); t.SelInactive = C(0xCFDDEE); t.SelFore = Color.Empty;
             t.Caret = C(0x000000);
             t.FindHi = C(0xFFE28A); t.WordHi = C(0xD5ECCB);
             t.BraceBack = C(0xDCEFD9); t.BraceBorder = C(0x8E8E8E);
             t.ModUnsaved = C(0xF0A030); t.ModSaved = C(0x4CAF50);
-            t.Chrome = C(0xF3F3F3); t.ChromeFore = C(0x1F1F1F); t.ChromeDim = C(0x5F5F5F);
-            t.TabHover = C(0xE6E6E6); t.TabBorder = C(0xDDDDDD); t.Border = C(0xDADADA);
-            t.MenuBack = C(0xF9F9F9); t.MenuFore = C(0x1F1F1F); t.MenuHover = C(0xE3E3E3); t.MenuDisabled = C(0xA0A0A0);
-            t.InputBack = C(0xFFFFFF); t.InputBorder = C(0xC4C4C4); t.ButtonHover = C(0xE2E2E2); t.ButtonPressed = C(0xD2D2D2);
-            t.Thumb = C(0xC9C9C9); t.ThumbHover = C(0x9E9E9E); t.Error = C(0xC42B1C);
+            t.Chrome = C(0xF4F5F3); t.ChromeFore = C(0x1C1E1C); t.ChromeDim = C(0x5D615D);
+            t.TabHover = C(0xF0F1EF); t.TabBorder = C(0xE4E6E3); t.Border = C(0xE0E2DF);
+            t.MenuBack = C(0xFFFFFF); t.MenuFore = C(0x1C1E1C); t.MenuHover = C(0xEFF1EE); t.MenuDisabled = C(0x9DA19D);
+            t.InputBack = C(0xFFFFFF); t.InputTop = C(0xFFFFFF); t.InputBorder = C(0xD3D6D2); t.ButtonHover = C(0xEEF0ED); t.ButtonPressed = C(0xE2E5E1);
+            t.Thumb = C(0xCACDC9); t.ThumbHover = C(0x9EA29E); t.Error = C(0xC42B1C);
+            t.Ground = C(0xEFF1EE); t.Lit = C(0xFFFFFF); t.Edge = t.EdgeTop = C(0xDDE0DC); t.Shine = Color.Empty; t.Said = C(0xEEF1ED);
             t.Accent = accent;
             t.ToggleOn = Blend(accent, C(0xFFFFFF), 0.78);
             t.FindMark = C(0xE2A400);
-            t.StatusLikeChrome();
-            t.Side = C(0xF7F7F7); t.SideHover = C(0xEEEEEE); t.SideSel = C(0xE1E1E1); t.Pane = C(0xFFFFFF);
-            t.Card = C(0xFFFFFF); t.CardBorder = C(0xE4E4E4); t.CardHover = C(0xF5F5F5);
+            t.Side = t.Ground; t.SideHover = C(0xE6E8E5); t.SideSel = C(0xFFFFFF); t.Pane = C(0xFFFFFF);
+            t.Card = C(0xFFFFFF); t.CardBorder = C(0xE2E4E1); t.CardHover = C(0xF5F6F4);
             t.Ctl = C(0xFFFFFF); t.CtlHover = C(0xF3F3F3); t.CtlBorder = C(0xD0D0D0);
             t.Well = C(0xFBFBFB); t.WellBorder = C(0x8A8A8A); t.Track = C(0xE8E8E8);
-            t.OnAccent = C(0xFFFFFF); t.Good = C(0x16A34A);
-            t.Caption = t.Chrome; t.CaptionText = t.ChromeFore; t.WindowBorder = Color.Empty; t.FindBorder = Color.Empty;
+            t.OnAccent = OnTop(accent); t.Good = C(0x16A34A);
+            t.StatusLikeChrome();
+            t.Caption = t.Ground; t.CaptionText = t.ChromeFore; t.WindowBorder = Color.Empty; t.FindBorder = Color.Empty;
             int[] s = { 0x1F1F1F, 0x0000FF, 0x267F99, 0x098658, 0xA31515, 0x008000, 0xAF00DB,
                         0x795E26, 0x800000, 0xE50000, 0x001080, 0x0000FF, 0x0451A5, 0x1F1F1F };
             for (int i = 0; i < s.Length; i++) t.Syn[i] = C(s[i]);
@@ -83,28 +89,29 @@ namespace MinGent
             Theme t = new Theme();
             t.Name = "dark";
             t.Dark = true;
-            t.Back = C(0x1E1E1E); t.Fore = C(0xD4D4D4);
+            t.Back = C(0x1E1F1E); t.Fore = C(0xDCDEDB);
             t.LineNum = C(0x6E7681); t.LineNumActive = C(0xD0D0D0);
             t.CurLine = C(0x2A2A2A); t.Sel = C(0x264F78); t.SelInactive = C(0x3A4556); t.SelFore = Color.Empty;
             t.Caret = C(0xD8D8D8);
             t.FindHi = C(0x6B4E16); t.WordHi = C(0x36493A);
             t.BraceBack = C(0x2C3A2E); t.BraceBorder = C(0x8A8A8A);
             t.ModUnsaved = C(0xD99A33); t.ModSaved = C(0x57A64A);
-            t.Chrome = C(0x202020); t.ChromeFore = C(0xE4E4E4); t.ChromeDim = C(0x9D9D9D);
-            t.TabHover = C(0x2D2D2D); t.TabBorder = C(0x333333); t.Border = C(0x3A3A3A);
-            t.MenuBack = C(0x2B2B2B); t.MenuFore = C(0xE6E6E6); t.MenuHover = C(0x3D3D3D); t.MenuDisabled = C(0x7A7A7A);
-            t.InputBack = C(0x2B2B2B); t.InputBorder = C(0x4A4A4A); t.ButtonHover = C(0x383838); t.ButtonPressed = C(0x454545);
-            t.Thumb = C(0x4A4A4A); t.ThumbHover = C(0x6A6A6A); t.Error = C(0xF48771);
+            t.Chrome = C(0x222322); t.ChromeFore = C(0xE6E7E5); t.ChromeDim = C(0x9A9D99);
+            t.TabHover = C(0x282928); t.TabBorder = C(0x303230); t.Border = C(0x343634);
+            t.MenuBack = C(0x2C2D2C); t.MenuFore = C(0xE6E7E5); t.MenuHover = C(0x3B3D3B); t.MenuDisabled = C(0x777A77);
+            t.InputBack = C(0x2A2C2A); t.InputTop = C(0x2E302E); t.InputBorder = C(0x3B3E3B); t.ButtonHover = C(0x343634); t.ButtonPressed = C(0x404340);
+            t.Thumb = C(0x4A4C4A); t.ThumbHover = C(0x686B68); t.Error = C(0xF48771);
+            t.Ground = C(0x141514); t.Lit = C(0x222422); t.Edge = C(0x252725); t.EdgeTop = C(0x343734); t.Shine = Color.FromArgb(20, 255, 255, 255); t.Said = C(0x313431);
             t.Accent = accent;
             t.ToggleOn = Blend(accent, C(0x202020), 0.62);
             t.FindMark = C(0xC8963E);
+            t.Side = t.Ground; t.SideHover = C(0x202120); t.SideSel = C(0x282A28); t.Pane = C(0x1E1F1E);
+            t.Card = C(0x292A29); t.CardBorder = C(0x343634); t.CardHover = C(0x303230);
+            t.Ctl = C(0x353735); t.CtlHover = C(0x3E413E); t.CtlBorder = C(0x434643);
+            t.Well = C(0x1C1D1C); t.WellBorder = C(0x767976); t.Track = C(0x1A1B1A);
+            t.OnAccent = OnTop(accent); t.Good = C(0x3DDC84);
             t.StatusLikeChrome();
-            t.Side = C(0x181818); t.SideHover = C(0x222222); t.SideSel = C(0x313131); t.Pane = C(0x1E1E1E);
-            t.Card = C(0x2A2A2A); t.CardBorder = C(0x343434); t.CardHover = C(0x313131);
-            t.Ctl = C(0x363636); t.CtlHover = C(0x3E3E3E); t.CtlBorder = C(0x484848);
-            t.Well = C(0x1E1E1E); t.WellBorder = C(0x767676); t.Track = C(0x1C1C1C);
-            t.OnAccent = C(0x0B0B0B); t.Good = C(0x3DDC84);
-            t.Caption = t.Chrome; t.CaptionText = t.ChromeFore; t.WindowBorder = Color.Empty; t.FindBorder = Color.Empty;
+            t.Caption = t.Ground; t.CaptionText = t.ChromeFore; t.WindowBorder = Color.Empty; t.FindBorder = Color.Empty;
             int[] s = { 0xD4D4D4, 0x569CD6, 0x4EC9B0, 0xB5CEA8, 0xCE9178, 0x6A9955, 0xC586C0,
                         0xDCDCAA, 0x569CD6, 0x9CDCFE, 0x9CDCFE, 0x569CD6, 0x569CD6, 0xD4D4D4 };
             for (int i = 0; i < s.Length; i++) t.Syn[i] = C(s[i]);
@@ -142,6 +149,7 @@ namespace MinGent
             t.Ctl = SystemColors.ButtonFace; t.CtlHover = SystemColors.ButtonFace; t.CtlBorder = SystemColors.ControlText;
             t.Well = SystemColors.Window; t.WellBorder = SystemColors.WindowText; t.Track = SystemColors.Window;
             t.OnAccent = SystemColors.HighlightText; t.Good = SystemColors.WindowText;
+            t.Ground = SystemColors.Control; t.Lit = t.Back; t.Edge = t.EdgeTop = SystemColors.WindowText; t.Shine = Color.Empty; t.InputTop = t.InputBack; t.Said = SystemColors.Window;
             return t;
         }
 
@@ -253,6 +261,33 @@ namespace MinGent
         }
     }
 
+    class ChoiceMenuItem : ToolStripMenuItem
+    {
+        public readonly string Below;
+        public int TextLeft = -1;
+
+        public ChoiceMenuItem(string text, string below) : base(text)
+        {
+            Below = below ?? "";
+            AccessibleDescription = Below;
+            ShortcutKeyDisplayString = Below;
+            ShowShortcutKeys = Below.Length > 0;
+        }
+
+        public int Extra { get { return Fonts.Note.Height + UI.S(8); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            ThemedRenderer r = Owner != null ? Owner.Renderer as ThemedRenderer : null;
+            if (r == null || TextLeft < 0) return;
+            Theme t = r.Th;
+            Color c = !Enabled ? t.MenuDisabled : !t.HighContrast ? t.ChromeDim : Selected ? t.MenuHoverFore : t.MenuFore;
+            TextRenderer.DrawText(e.Graphics, Below, Fonts.Note, new Rectangle(TextLeft, Height - Padding.Bottom + UI.S(1), Math.Max(1, Width - TextLeft - UI.S(8)), Fonts.Note.Height + UI.S(2)), c,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        }
+    }
+
     class NoteMenuItem : DetailMenuItem
     {
         public readonly bool Heading;
@@ -340,10 +375,10 @@ namespace MinGent
         {
             ToolStripItem it = e.Item;
             if (!it.IsOnDropDown) { base.OnRenderMenuItemBackground(e); return; }
-            if (!it.Selected) return;
+            if (!it.Selected || it.Owner is ThemedMenu) return;
             Rectangle hr = new Rectangle(UI.S(3), 0, it.Width - UI.S(6), it.Height);
-            if (it.Enabled) Glyphs.FillRound(e.Graphics, t.MenuHover, hr, UI.S(5));
-            else Glyphs.DrawRound(e.Graphics, t.HighContrast ? t.MenuFore : t.Border, new Rectangle(hr.X, hr.Y, hr.Width - 1, hr.Height - 1), UI.S(5));
+            if (it.Enabled) Glyphs.FillRound(e.Graphics, t.MenuHover, hr, UI.S(9));
+            else Glyphs.DrawRound(e.Graphics, t.HighContrast ? t.MenuFore : t.Border, new Rectangle(hr.X, hr.Y, hr.Width - 1, hr.Height - 1), UI.S(9));
         }
 
         bool HoverFore(ToolStripItem item)
@@ -365,6 +400,8 @@ namespace MinGent
                 DetailMenuItem dm = it as DetailMenuItem;
                 NoteMenuItem note = it as NoteMenuItem;
                 MeterMenuItem meter = it as MeterMenuItem;
+                ChoiceMenuItem choice = it as ChoiceMenuItem;
+                if (choice != null && e.Text == choice.Below && e.Text != choice.Text) return;
                 bool detail = dm != null && dm.Detail.Length > 0 && e.Text == dm.Detail && e.Text != dm.Text;
                 Color c;
                 if (note != null) c = t.HighContrast ? t.MenuFore : t.ChromeDim;
@@ -379,6 +416,7 @@ namespace MinGent
                     if (detail) meter.TextRight = e.TextRectangle.Right - MeterMenuItem.Inset(font, fl, true);
                     else meter.TextLeft = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
                 }
+                if (choice != null) choice.TextLeft = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
                 TextRenderer.DrawText(e.Graphics, e.Text, font, Content(it, e.TextRectangle), c, fl);
                 return;
             }
@@ -422,8 +460,10 @@ namespace MinGent
             if (e.Vertical) { base.OnRenderSeparator(e); return; }
             int y = e.Item.Height / 2;
             using (Pen p = new Pen(t.Border))
-                e.Graphics.DrawLine(p, UI.S(10), y, e.Item.Width - UI.S(10), y);
+                e.Graphics.DrawLine(p, UI.S(8), y, e.Item.Width - UI.S(8), y);
         }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { if (!(e.ToolStrip is ThemedMenu)) base.OnRenderImageMargin(e); }
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
@@ -432,6 +472,8 @@ namespace MinGent
                 using (SolidBrush b = new SolidBrush(t.StatusBack)) e.Graphics.FillRectangle(b, e.AffectedBounds);
                 return;
             }
+            ThemedMenu menu = e.ToolStrip as ThemedMenu;
+            if (menu != null) { e.Graphics.Clear(t.MenuBack); menu.Glow(e.Graphics, t); return; }
             base.OnRenderToolStripBackground(e);
         }
 
@@ -439,7 +481,7 @@ namespace MinGent
         {
             if (e.ToolStrip is ToolStripDropDown)
             {
-                if (Native.PopupsRounded) return;
+                if (Halo.Possible) return;
                 using (Pen p = new Pen(t.Border))
                     e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
             }

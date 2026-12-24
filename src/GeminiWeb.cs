@@ -1551,7 +1551,7 @@ namespace MinGent
                 e.Provider = Provider;
                 e.Id = m.Id;
                 e.Display = m.Display;
-                e.Detail = (m.Tagline.Length > 0 ? m.Tagline + "  \u00B7  " : "") + room;
+                e.Detail = (m.Tagline.Length > 0 ? m.Tagline + ", " : "") + room;
                 e.Context = context;
                 e.MaxOutput = 8192;
                 e.Vision = true;

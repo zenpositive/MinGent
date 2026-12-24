@@ -5,136 +5,121 @@ using System.Windows.Forms;
 
 namespace MinGent
 {
-    class PageDialog : Form
+    class PageDialog : ThemedForm
     {
-        readonly Theme th;
         readonly InputBox input;
 
         public string Value { get { return input == null ? null : input.Box.Text; } }
 
         public PageDialog(Theme t, int kind, string origin, string message, string defaultText)
+            : base(t, kind == 3 ? "Leave this page?" : string.IsNullOrEmpty(origin) ? "This page says" : origin + " says", 460, 200)
         {
-            th = t ?? Theme.Light(Color.SteelBlue);
-            Text = kind == 3 ? "Leave this page?" : string.IsNullOrEmpty(origin) ? "This page says" : origin + " says";
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            Font = UI.Font;
-            AutoScaleMode = AutoScaleMode.None;
-            BackColor = th.Chrome;
-            ForeColor = th.ChromeFore;
-
-            int pad = UI.S(18), w = UI.S(460), inner = w - pad * 2;
+            int pad = UI.S(22), w = ClientSize.Width, inner = w - pad * 2, y = pad;
+            Label head = Dialogs.MakeLabel(Text, Th, false);
+            head.Font = Fonts.Heading;
+            head.ForeColor = Th.Fore;
+            head.AutoEllipsis = true;
+            head.SetBounds(pad, y, inner, Fonts.Heading.Height + UI.S(2));
+            Controls.Add(head);
+            y += head.Height + UI.S(10);
             string msg = kind == 3 ? "Changes you made on this page may not be saved." : (message ?? "");
             if (msg.Length > 6000) msg = msg.Substring(0, 6000) + "...";
-            msg = msg.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            Size need = TextRenderer.MeasureText(msg.Length == 0 ? " " : msg, UI.Font, new Size(inner, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            int textH = Math.Max(UI.S(22), Math.Min(UI.S(300), need.Height + UI.S(4)));
-
-            CueTextBox text = new CueTextBox();
-            text.MenuTheme = th;
-            text.Multiline = true;
-            text.ReadOnly = true;
-            text.BorderStyle = BorderStyle.None;
-            text.BackColor = th.Chrome;
-            text.ForeColor = th.ChromeFore;
-            text.Font = UI.Font;
-            text.TabStop = false;
-            text.Text = msg;
-            text.ScrollBars = need.Height + UI.S(4) > textH ? ScrollBars.Vertical : ScrollBars.None;
-            text.SetBounds(pad, pad, inner, textH);
-            text.HandleCreated += delegate { Native.SetScrollbarTheme(text, th); };
-            Controls.Add(text);
-
-            int y = pad + textH + UI.S(12);
-            if (kind == 2)
+            msg = msg.Replace("\r\n", "\n");
+            int need = Fonts.Height(msg.Length == 0 ? " " : msg, UI.Font, inner), most = UI.S(300);
+            if (need <= most)
             {
-                input = new InputBox("");
-                input.Field = true;
-                input.SetTheme(th);
-                input.Box.Text = defaultText ?? "";
-                input.SetBounds(pad, y, inner, UI.S(34));
-                Controls.Add(input);
-                y += UI.S(34) + UI.S(14);
-            }
-            else y += UI.S(4);
-
-            bool two = kind != 0;
-            Button ok = Dialogs.MakeButton(kind == 3 ? "Leave" : "OK", th, true);
-            ok.DialogResult = DialogResult.OK;
-            int bw = UI.S(92), bh = UI.S(32);
-            if (two)
-            {
-                Button cancel = Dialogs.MakeButton(kind == 3 ? "Stay" : "Cancel", th, false);
-                cancel.DialogResult = DialogResult.Cancel;
-                cancel.SetBounds(w - pad - bw, y, bw, bh);
-                ok.SetBounds(w - pad - bw * 2 - UI.S(8), y, bw, bh);
-                Controls.Add(cancel);
-                CancelButton = cancel;
+                Label l = Dialogs.MakeLabel(msg, Th, false);
+                l.ForeColor = Th.Fore;
+                l.SetBounds(pad, y, inner, need + UI.S(2));
+                Controls.Add(l);
+                y += need + UI.S(18);
             }
             else
             {
-                ok.SetBounds(w - pad - bw, y, bw, bh);
-                CancelButton = ok;
+                InputBox box = MakeField(msg.Replace("\n", "\r\n"), false, true);
+                box.Area = true;
+                box.Box.ReadOnly = true;
+                box.Box.BackColor = Th.Card;
+                box.SetBounds(pad, y, inner, most);
+                Controls.Add(box);
+                y += most + UI.S(18);
+            }
+            if (kind == 2)
+            {
+                input = MakeField(defaultText, false, false);
+                input.SetBounds(pad, y, inner, UI.S(34));
+                Controls.Add(input);
+                y += UI.S(34) + UI.S(18);
+            }
+            Button ok = Dialogs.MakeButton(kind == 3 ? "Leave" : "OK", Th, true);
+            ok.DialogResult = DialogResult.OK;
+            ok.Location = new Point(w - pad - ok.Width, y);
+            CancelButton = ok;
+            if (kind != 0)
+            {
+                Button cancel = Dialogs.MakeButton(kind == 3 ? "Stay" : "Cancel", Th, false);
+                cancel.DialogResult = DialogResult.Cancel;
+                cancel.Location = ok.Location = new Point(w - pad - cancel.Width, y);
+                ok.Location = new Point(cancel.Left - UI.S(8) - ok.Width, y);
+                Controls.Add(cancel);
+                CancelButton = cancel;
             }
             Controls.Add(ok);
             AcceptButton = ok;
-            ClientSize = new Size(w, y + bh + pad);
+            ClientSize = new Size(w, y + ok.Height + pad);
             Shown += delegate
             {
                 if (input != null) { input.Box.Focus(); input.Box.SelectAll(); }
                 else ok.Focus();
             };
         }
+    }
 
-        protected override void OnHandleCreated(EventArgs e)
+    sealed class HeadStrip : Control
+    {
+        public HeadStrip()
         {
-            base.OnHandleCreated(e);
-            Native.SetTitleBar(this, th);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84) { m.Result = (IntPtr)(-1); return; }
+            base.WndProc(ref m);
         }
     }
 
-    class BrowserPopup : Form
+    class BrowserPopup : ThemedForm
     {
         public readonly Panel Host = new Panel();
         public readonly List<object> Keep = new List<object>();
         public ICoreWebView2Controller2 Ctl;
         public ICoreWebView2_4 View;
         readonly Theme th;
-        readonly Control strip = new Control();
+        readonly HeadStrip strip = new HeadStrip();
         string url = "", title = "";
 
-        public BrowserPopup(Theme t, Rectangle bounds, Size client)
+        public BrowserPopup(Theme t, Rectangle bounds, Size client) : base(t, "Loading...", 600, 500)
         {
-            th = t ?? Theme.Light(Color.SteelBlue);
-            Text = "Loading...";
-            Font = UI.Font;
-            AutoScaleMode = AutoScaleMode.None;
-            BackColor = th.Chrome;
-            ForeColor = th.ChromeFore;
+            th = Th;
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
             ShowInTaskbar = true;
             MinimizeBox = true;
             StartPosition = FormStartPosition.Manual;
-            try { Icon = Glyphs.AppIcon(); } catch { }
             strip.Dock = DockStyle.Top;
-            strip.Height = UI.S(30);
+            strip.Height = HeadH;
             strip.Paint += PaintStrip;
             Host.Dock = DockStyle.Fill;
             Host.BackColor = th.Back;
             Controls.Add(Host);
             Controls.Add(strip);
+            AddClose();
             Location = bounds.Location;
             ClientSize = new Size(client.Width, client.Height + strip.Height);
             Host.Resize += delegate { Fit(); };
             Move += delegate { if (Ctl != null) { try { Ctl.NotifyParentWindowPositionChanged(); } catch { } } };
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Native.SetTitleBar(this, th);
         }
 
         public void Attach(ICoreWebView2Controller2 c, ICoreWebView2_4 v)
@@ -184,7 +169,6 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             using (SolidBrush b = new SolidBrush(th.Chrome)) g.FillRectangle(b, strip.ClientRectangle);
-            using (Pen p = new Pen(th.Border)) g.DrawLine(p, 0, strip.Height - 1, strip.Width, strip.Height - 1);
             Uri u;
             string scheme = "", host = "", rest = "";
             if (Uri.TryCreate(url, UriKind.Absolute, out u))
@@ -194,8 +178,8 @@ namespace MinGent
                 rest = u.PathAndQuery == "/" ? "" : u.PathAndQuery;
             }
             else rest = url;
-            int x = UI.S(10);
-            Rectangle r = new Rectangle(x, 0, strip.Width - x * 2, strip.Height);
+            int x = UI.S(24);
+            Rectangle r = new Rectangle(x, 0, strip.Width - x - UI.S(66), strip.Height - UI.S(2));
             const TextFormatFlags f = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
             if (scheme == "http")
             {
