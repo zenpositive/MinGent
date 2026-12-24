@@ -1,6 +1,55 @@
 Mingent - what changed
 ======================
 
+Version 1.25.0
+- New look. Everything on the screen is redrawn: one line to write in, the
+  chat list next to a work area that fills the window, round menus and
+  windows without a title bar, new icons and bigger text. Finished files show
+  a large picture.
+- Things move now. Your message flies from the box into the chat, steps
+  unfold, cards grow, words fade in, notes and the browser slide in, and the
+  chat list closes the gap when you delete a chat. Windows' own graphics
+  engine does it, so there is nothing new to install. Settings > General >
+  Animations switches it off.
+- Voice mode and dictation are drawn new: the robot listens, thinks and talks
+  in the message box, and the wave follows your voice.
+- Voice mode answers sooner after you stop talking, and small noises around
+  you no longer count as speech.
+- Send works while you dictate. The message goes out as soon as the last
+  words are written down.
+- The model browser is new: the models on the left, one of them on the right
+  with the size that suits your PC on top. Small icons show which models can
+  use tools, see pictures and think.
+- Updates have a window of their own that shows what is new and how far the
+  update is.
+- The settings are much shorter. The keyboard shortcuts have their own window
+  in the ... menu.
+- How much a model thinks has its own button next to the model's name. The
+  model menu is short: five models per provider, the rest under All models.
+- The settings no longer have sections for LM Studio and your own server. LM
+  Studio is still found by itself, and a server you already use keeps working.
+- Every scroll bar can be dragged.
+- Ask mode is now called Manual. It works the same way.
+- Planning is no longer a switch. The agent shows you a plan by itself when a
+  job is big or could go wrong, and whenever you ask for one.
+- Chat list: a green dot while a chat works, a blue one when it has finished
+  and you haven't opened it yet, an amber one when it waits for your answer.
+- Chats get short names that fit the list. Your own names stay as they are.
+- The status line shows one thing: what the agent is doing right now.
+- 3D design asks for sizes only you can know, or makes the part adjustable, and
+  says at the start which parts you would have to buy.
+- Fixed: a chat opened while another one was working could crash when the agent
+  asked a question.
+- Fixed: Open on a web page the agent made opens it in your web browser, not in
+  the text editor.
+- Fixed: older answers open their own version of a file. A 3D model, PDF,
+  document or page you had changed later used to open the newest one.
+- Fixed: dictation no longer flickers, jumps between lines or paints over your
+  text, in the message box and in voice mode.
+- Fixed: the LFM3-Audio voice reads symbols, times and lists normally.
+- When something in Mingent itself goes wrong, the message says what happened
+  and that your chats and notes are safe.
+
 Version 1.24.0
 - New license. Mingent stays free to use, at home and at work, and you can
   change it for yourself. Selling it, using its code in another product or

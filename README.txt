@@ -26,7 +26,7 @@ VAD, MIT license, in src\voice). The optional built-in engine is llama.cpp's
 prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards), downloaded when
 you set it up, and the built-in browser is Microsoft Edge WebView2.
 
-This is version 1.24.0. Report problems at
+This is version 1.25.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -68,14 +68,14 @@ themselves. Each of those is a way in: a hijacked maintainer account or a
 look-alike package runs its code on your PC, next to your files, keys and
 sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
-  of it is in "src": about 93,000 lines of C# you can read, and the
+  of it is in "src": about 149,000 lines of C# you can read, and the
   optional Gemini helper for your browser, about 300 lines of JavaScript.
 - No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
 - No automatic updates, plugins, extensions or telemetry. A new version
-  arrives only when you download and build it, or when you click Install:
+  arrives only when you download and build it, or when you click Update now:
   Mingent looks for a newer signed release when it starts and twice a day
-  while it runs, and shows "Update available" in the sidebar; "Check for
+  while it runs, and shows "Update to ..." in the chat list; "Check for
   updates" in Settings > General does the same on demand. "Look for updates
   when Mingent starts" there turns the automatic look off.
 - "Check for updates" installs a release only if both release keys pinned
@@ -99,7 +99,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.24.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.25.0.zip
 
 
 THE WINDOW
@@ -108,8 +108,8 @@ THE WINDOW
   with a search box (it finds chats by their titles and by what you and the
   agent wrote in them, and a chat you open from it shows where the words
   come up), New chat, Models (the model library) and Settings. The button at
-  the top folds the list into a narrow rail; it does that by itself when the
-  window gets too narrow.
+  the top hides the list. In a narrow window it is hidden by itself and opens
+  on top of the chat.
 - Each chat's "..." button has Rename, Archive and Delete. Archived chats
   leave the list but stay on your PC; "Archived chats" at the bottom of the
   list shows them, and opening one moves it back. Deleting a chat deletes
@@ -117,8 +117,9 @@ THE WINDOW
   Settings > Privacy deletes archived chats too.
 - Several chats can work at once. When you open another chat or start a new
   one while the agent works, the first chat keeps working in the background,
-  up to five chats at a time. Working chats show a spinner in the list, and a
-  dot when the agent waits for your OK or an answer. Each chat has its own
+  up to five chats at a time. In the list a working chat has a green dot, one
+  that waits for your OK or an answer an amber one, and one that has finished
+  while you were elsewhere a blue one. Each chat has its own
   browser. With a model on this PC (the built-in engine, LM Studio or your
   own server here) the chats take turns, one whole task at a time, since one
   model serves them all; with a cloud model they work side by side. Only one
@@ -189,11 +190,11 @@ CHATS
 - Bigger jobs get a plan, shown as a checklist above the message box. While
   the agent works, the step it is on shows next to its status; click the
   checklist to fold it away or open it again.
-- Plan first: choose it in the + menu of the message box (or press
-  Shift+Tab) and the agent only reads and researches, then shows you its plan
-  as a card. "Start" goes ahead, "Start in Auto" goes ahead without asking
-  about ordinary steps, and "Keep planning" lets you change the plan. Nothing
-  is changed before you approve it.
+- Plans: when a job is big or could go wrong, or when you ask for a plan, the
+  agent only reads and researches first, then shows you its plan as a card.
+  "Start" goes ahead, "Start in Auto" goes ahead without asking about
+  ordinary steps, and "Keep planning" lets you change the plan. Nothing is
+  changed before you approve it.
 - Attach files, folders and pictures with +, by dropping them anywhere on the
   chat, or with Ctrl+V (a screenshot, a picture copied from a browser, files
   copied in Explorer). They show as cards above the message box, pictures as
@@ -262,12 +263,10 @@ CHATS
   The 200 most recent chats are kept; archived chats are kept until you delete
   them.
 - Commands: type / in the message box and a list of them pops up - /compact,
-  /new (or /clear) for a new chat, /temp for a temporary chat, /plan to switch
-  plan first on or off, /skill to write a new skill, /schedule to set up a
-  task that runs by itself.
+  /new (or /clear) for a new chat, /temp for a temporary chat, /skill to write
+  a new skill, /schedule to set up a task that runs by itself.
   Your skills are in the same list (see Workspace). Pick one with the arrow
-  keys and Enter or Tab, or click it. Settings > General lists the commands
-  too.
+  keys and Enter or Tab, or click it.
 - Temporary chat: the dashed bubble at the top right of a new chat. It is not
   saved to your chats and memory stays off. It's gone as soon as you leave it
   (a new chat, another chat from the list, or closing Mingent), and the
@@ -278,12 +277,13 @@ CHATS
 
 KEYBOARD
 --------
+  (the same list is in the app: ... at the top right > Keyboard shortcuts)
+
   Ctrl+Shift+N         new chat
   Ctrl+Shift+A         jump to the message box (opens the agent if closed)
   Ctrl+Alt+Space       from any program: bring Mingent to the front with the
                        message box ready (off until you choose it, see below)
   Enter / Shift+Enter  send / new line
-  Shift+Tab            plan first on / off (in the message box)
   Esc                  stop the agent (in the chat or the message box)
   /                    in the message box: list the commands and skills
   Ctrl+Shift+E         show / hide Notes
@@ -427,17 +427,13 @@ models..." for the full list.
   plain JavaScript in src\helper, about 300 lines. To remove it, turn the
   switch off and remove "Mingent Gemini helper" on the browser's Extensions
   page.
-- Other model servers: if you already run one, Settings > Models > Other
-  model servers takes any OpenAI-compatible address (Ollama, vLLM, another
-  llama.cpp...). LM Studio is found by itself once its server runs (Developer
-  tab), and then shows up in the model menu: Mingent asks LM Studio to load
-  the model you pick, and "Use the model loaded in LM Studio" follows whatever
-  you load there.
+- LM Studio is found by itself once its server runs (Developer tab there), and
+  its models then show up in the model menu.
 - Every chat keeps its own model. Click the model's name under the message
   box to change it; a new chat starts with the model you chose last. The
   three OpenRouter models you used last are at the top of their list.
-- Thinking: models that can think have a Thinking row at the bottom of the
-  model menu to pick how much (off is fastest). A new level counts from your next
+- Thinking: next to the model's name you see how much it thinks. Click that to
+  change it (off is fastest). A new level counts from your next
   message, also in the middle of a chat. Local models that always think, such
   as DeepSeek R1 and QwQ, have no off: low is their fastest. The model's
   thinking can be shown in the chat.
@@ -586,7 +582,7 @@ Data, PDFs, pictures and programs
   WebP, HEIC, AVIF, JPEG XL and camera RAW files and saves HEIC.
 - Programs: for calculations and bigger jobs the agent writes a short C#
   program. Mingent builds it with the C# compiler that is part of Windows
-  and runs it in its own process with a time limit. In Ask mode it asks
+  and runs it in its own process with a time limit. In Manual mode it asks
   first and shows the program; Allow for this chat covers the agent's later
   programs in that chat. A program that starts other programs, calls
   Windows directly, changes the registry or deletes files always asks.
@@ -620,9 +616,9 @@ Data, PDFs, pictures and programs
   curves, integrate, convert units and work with matrices, and make and read
   QR codes and barcodes.
 - Pictures and charts the agent makes show up in its answer; click one to
-  open it. Below the answer are the finished files, what you asked for first;
-  a PDF shows its first page. A 3D model gets a picture that opens a viewer to
-  turn it. A video plays right in the chat: click it to play or pause,
+  open it. Below the answer are the finished files, what you asked for first.
+  Web pages, PDFs and programs the agent checked show a picture of
+  themselves. A 3D model gets a picture that opens a viewer to turn it. A video plays right in the chat: click it to play or pause,
   double-click to open it in a window, and press F there for full screen.
   Videos play with the codecs in Windows; one it can't play opens in your
   video program.
@@ -703,7 +699,7 @@ Scheduled tasks
   and Mingent either in the background or left alone for five minutes (one
   minute when the chat on screen is empty). A run that was missed while
   Mingent was closed is made up for once, the next time it is open.
-- A run works like a task you start yourself. In Ask mode it waits for your
+- A run works like a task you start yourself. In Manual mode it waits for your
   OK, and the taskbar button flashes to show that it is waiting.
 - A task works in its own folder, Files\Scheduled tasks\<task name>, which
   keeps what every run makes in one place, or in a folder you choose for it.
@@ -851,11 +847,11 @@ Programs on your PC
   in it (the same Settings > Safety row decides this in Auto mode).
 
 
-ASK, AUTO OR FULL AUTO
-----------------------
-- The Ask or Auto button under the message box decides how much it asks.
+MANUAL, AUTO OR FULL AUTO
+-------------------------
+- The Manual or Auto button under the message box decides how much it asks.
   Full auto is in Settings > Safety.
-  Ask: it asks before running a command, before using the
+  Manual: it asks before running a command, before using the
   internet, and before changing files outside the workspace. Each request is
   a card in the chat with Allow / Allow for this chat / Deny. Allow on a
   site in the browser covers the rest of that task, and so does Allow on
@@ -902,17 +898,17 @@ ASK, AUTO OR FULL AUTO
   and putting a site online with vercel, netlify, firebase or wrangler.
   Switching a row off stops those questions too.
 - Sending one of your saved API keys to a website or over the internet asks
-  first in Ask and Auto, and is refused in Full auto. The check looks for the
+  first in Manual and Auto, and is refused in Full auto. The check looks for the
   key as written, so a command or script can get past it.
 - A password, key or token the agent read in this chat (a line like
   "password: ..." in a file, a command's output or a program's window) asks
-  first in Ask and Auto before it goes into a web address, a web search or
+  first in Manual and Auto before it goes into a web address, a web search or
   a field on a website. Pages on this PC don't ask. The check looks for the
   value as written.
 - These checks read the command; they catch common mistakes and tricks, but
   they cannot see every possible command or what a script does once it runs.
   Auto is for work you trust and Full auto for work you can afford to lose;
-  use Ask when in doubt.
+  use Manual when in doubt.
 - Code the agent runs in a web page's console that only reads the page,
   as Mingent reads it, runs without asking in Auto; it can't send anything,
   change the page or read cookies, saved data or form fields. PowerShell
@@ -1119,7 +1115,7 @@ THE BROWSER
   refused automatically, just for that moment - the site can still ask you
   later. Downloads you start go to your Downloads folder as usual; downloads the
   agent starts (also ones that begin a moment after its click) go to the
-  workspace's downloads folder. Ask mode asks before every download. Auto
+  workspace's downloads folder. Manual mode asks before every download. Auto
   saves other files without asking; programs, scripts and archives ask first
   when "Downloading programs and archives in the browser" is on, or once the
   agent has read web content with the prompt-injection guard on, which is
@@ -1139,7 +1135,7 @@ THE BROWSER
   Websites can notice when their console is read, and some turn such
   browsers away, so Mingent reads a website's console only once you or the
   agent ask for it, and only for that site.
-- Running code in the console asks first in Ask mode, and in Auto mode while
+- Running code in the console asks first in Manual mode, and in Auto mode while
   "Running code in the browser console" in Settings > Safety is on (switching
   it off shows a warning). On a website the question is red: code there can
   do anything you can do on that site while signed in. Full auto doesn't ask.
@@ -1173,7 +1169,7 @@ THE BROWSER
   except the CAPTCHA ones: the agent's code can then click, type, submit forms,
   open pages and read what it needs, many steps at once, without the
   step-by-step view the other browser tools give. Whether Mingent asks before
-  code runs still follows Ask, Auto and Full auto.
+  code runs still follows Manual, Auto and Full auto.
 
 
 NOTES
@@ -1224,7 +1220,7 @@ chats, or for looking at the files the agent works on.
 LOOKS
 -----
 Dark with a green accent, and on Windows 11 a title bar and rounded menus that
-match. Settings > General > Appearance switches to Light, or to System to
+match. Settings > General > Theme switches to Light, or to System to
 follow Windows; Accent color > Windows uses the accent color you picked in
 Windows. Windows high-contrast mode always takes over while it is on, and
 "Animation effects" off in Windows turns off Mingent's small animations.
@@ -1449,8 +1445,8 @@ Mingent builds without those features.
 For the browser: Microsoft Edge WebView2 Runtime (included in Windows 11 and
 current Windows 10; free download from Microsoft otherwise).
 For the agent: the built-in engine (a graphics card with enough memory for the
-model helps a lot), an Anthropic / OpenAI / Gemini / OpenRouter API key, or a
-model server you already run, such as LM Studio or Ollama.
+model helps a lot), an Anthropic / OpenAI / Gemini / OpenRouter API key, or
+LM Studio.
 
 
 LICENSE AND YOUR OWN RISK
@@ -1468,5 +1464,5 @@ An AI agent makes mistakes. It can delete or change the wrong files, run
 commands that do harm, send things to websites and act on sites where you are
 signed in, and a web page can try to trick it. You decide what it may do, and
 you are responsible for what it does on your PC and your accounts. Keep
-backups, use Ask mode for anything you can't undo, check its work, and follow
+backups, use Manual mode for anything you can't undo, check its work, and follow
 the terms of the model providers and websites you use with it.

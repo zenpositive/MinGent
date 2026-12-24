@@ -38,6 +38,9 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `Program.cs` | Start-up, Mingent's folder and its Data and Files folders, single instance, Open with registration |
 | `MainForm.cs` | Main window, settings file, Notes tabs and session saving, erase flow |
 | `AiPanel.cs`, `MessageBar.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
+| `ChatLook.cs`, `ChatScene.cs`, `PanelScene.cs`, `ChatNames.cs` | How the chat looks, the movements inside it and on the way from the start page to a chat, the names of chats |
+| `Motion.cs`, `Stage.cs`, `Sheet.cs` | Movement: the frame clock, curves and scroll bars; pictures that Windows' DirectComposition moves; how windows, menus and small parts come and go |
+| `AppShell.cs`, `WindowFrame.cs`, `LineIcons.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, the robot and the wave of voice mode and dictation |
 | `Phrases.cs` | Labels next to answers and the lines read aloud, in 19 languages |
 | `ChatFiles.cs`, `ModelViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer |
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
@@ -84,5 +87,5 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
 | `SettingsDialog.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |
 | `Secret.cs` | API keys encrypted with Windows DPAPI |
-| `Updater.cs`, `Release.cs`, `ReleaseKeys.cs` | Updates: the release signature note and two of the pinned keys, download and build in a staging folder, then a copy of the running version replaces the files in place after Mingent closes |
+| `Updater.cs`, `UpdateWindow.cs`, `Release.cs`, `ReleaseKeys.cs` | Updates: the release signature note and two of the pinned keys, download and build in a staging folder, then a copy of the running version replaces the files in place after Mingent closes |
 | `tools/ReleaseSigner.cs` | The developer's signing tool: a TPM key, and a security key through Windows WebAuthn |

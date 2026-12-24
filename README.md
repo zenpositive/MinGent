@@ -12,7 +12,7 @@ Mingent downloads open models and runs them on your PC with llama.cpp, offline i
 
 Many agents bring hundreds of packages with them, and an attacker only needs to get into one. Mingent has none. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
 
-In Ask mode it asks before it runs a command or opens a website. In Auto mode it still asks before it installs software, unless you switch that off. The settings show every internet address it connects to, and there is an offline mode and a button that erases everything it stored.
+In Manual mode it asks before it runs a command or opens a website. In Auto mode it still asks before it installs software, unless you switch that off. The settings show every internet address it connects to, and there is an offline mode and a button that erases everything it stored.
 
 ## Get it
 
@@ -32,4 +32,4 @@ Mingent is free to use, at home and at work, and you can change it for your own 
 
 Selling Mingent, using any part of its code in another product or service, or publishing a changed version needs a separate license. To ask for one, write to zenpositivez@gmail.com. The full terms are in [LICENSE](LICENSE). Versions up to 1.23.0 were released under the MIT license.
 
-There is no warranty. An AI agent can delete files, run commands and act on websites. Use Ask mode for anything you can't undo.
+There is no warranty. An AI agent can delete files, run commands and act on websites. Use Manual mode for anything you can't undo.
