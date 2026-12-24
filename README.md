@@ -1,13 +1,18 @@
 # Mingent
 
-An AI agent for Windows that works with models on your own PC. It has no dependency tree: you compile it from the source in this repository with the C# compiler that is part of Windows.
+An AI agent for Windows that can run on models on your own PC. You build it yourself from the source in this repository, with the C# compiler that comes with Windows.
 
-- Works in your files, runs commands, searches the web and uses its own browser, and shows every step.
-- Runs models on your PC with its built-in llama.cpp engine. Claude, OpenAI, Gemini and OpenRouter work with your own key. Experimental: the models of your Gemini account work without a key, through a small helper extension in your own browser.
-- Supply chain resistant: no packages, no installer, no plugins, no telemetry. It updates only when you click Check for updates, and only to a release signed by two keys: one in the developer's TPM chip and a security key that has to be touched.
-- Asks before it installs software, also in Auto mode, unless you switch that off.
-- Offline mode, a list of the internet addresses it connects to, and one button that erases what it stored.
-- Easy to change: it's plain C#, so you can ask any AI to add what you need and build again. `AGENTS.md` tells it the rules.
+It works in your files, runs commands, searches the web and has its own browser, and you can follow every step. It also designs parts for your 3D printer: it calculates how much a part holds, tries out whether lids and hinges move, and tells you when something won't print.
+
+## Models
+
+Mingent downloads open models and runs them on your PC with llama.cpp, offline if you like. Claude, OpenAI, Gemini and OpenRouter work with your own key. There is also an experimental way to use the models of your Gemini account without a key, through a small helper extension in your own browser.
+
+## Security
+
+Many agents bring hundreds of packages with them, and an attacker only needs to get into one. Mingent has none. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
+
+In Ask mode it asks before it runs a command or opens a website. In Auto mode it still asks before it installs software, unless you switch that off. The settings show every internet address it connects to, and there is an offline mode and a button that erases everything it stored.
 
 ## Get it
 
@@ -15,8 +20,16 @@ An AI agent for Windows that works with models on your own PC. It has no depende
 2. Extract it and double-click `Build-Mingent.bat`.
 3. Start `Mingent.exe`.
 
-Needs Windows 10 or 11. `README.txt` explains the rest. Report problems in [Issues](https://github.com/zenpositive/Mingent/issues).
+It needs Windows 10 or 11. `README.txt` explains the rest, and [Issues](https://github.com/zenpositive/Mingent/issues) is the place for problems.
+
+## Changing it
+
+It's plain C#, so you can ask any AI to add what you need and build again. `AGENTS.md` tells it the rules.
 
 ## License
 
-MIT, with no warranty. An AI agent can delete files, run commands and act on websites. Use Ask mode for anything you can't undo.
+Mingent is free to use, at home and at work, and you can change it for your own use. You may use and sell what you make with it.
+
+Selling Mingent, using any part of its code in another product or service, or publishing a changed version needs a separate license. To ask for one, write to zenpositivez@gmail.com. The full terms are in [LICENSE](LICENSE). Versions up to 1.23.0 were released under the MIT license.
+
+There is no warranty. An AI agent can delete files, run commands and act on websites. Use Ask mode for anything you can't undo.

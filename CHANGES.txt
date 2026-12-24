@@ -1,6 +1,54 @@
 Mingent - what changed
 ======================
 
+Version 1.24.0
+- New license. Mingent stays free to use, at home and at work, and you can
+  change it for yourself. Selling it, using its code in another product or
+  publishing a changed version now needs permission (see LICENSE). Versions up
+  to 1.23.0 stay under the MIT license.
+- 3D design, much stronger. Mingent rounds and chamfers any edges of a
+  finished part exactly, inside corners and curved faces too, and makes
+  screws and threads, screw holes, gears, grip textures, reliefs, swept and
+  blended shapes. Models are cleaner, with far fewer triangles.
+- It tests its own 3D designs: how much weight a part holds, where it would
+  break and how far it bends, with a picture of the stress; whether a lid
+  opens, a drawer slides or a cap unscrews without hitting anything; the
+  exact gaps and overlaps between parts; and what a printer can't do, like
+  walls that are too thin, roofs without support and parts that would start
+  in mid-air.
+- A second designer proposes an idea before a part is modelled, and then
+  looks at the pictures of it the way a customer would. It is a separate
+  request to the same model.
+- A design is one piece when it can be. When it needs several, each part is
+  its own STL file, lying the way it prints best, and parts that are alike,
+  like seven lids, share one. When a part can't print the way it lies,
+  Mingent turns it over, or tells the agent what has to change.
+- Dictation on this PC: Cohere Transcribe 2 is new and the most accurate, and
+  its Nano version is light and fast (14 languages). Qwen3-ASR stays for 30
+  languages. Mingent now tells speech from noise, so typing or a door no
+  longer turns into words.
+- Voice mode keeps talking through small noises: a cough or the keyboard only
+  makes it quieter for a moment, and it stops when you speak.
+- Read aloud no longer reads the options under a question, or a question you
+  have already answered.
+- Saving the voice settings again leaves a running model download alone, and
+  an interrupted one continues where it stopped.
+- The start page of a new chat is clean: just the message box.
+- Settings: shorter texts, one row per model on the Voice page, and rows that
+  belong together are together.
+- While the agent works, one line says what it is doing right now: one task,
+  with the name of the file, website or program it works on. Opening another
+  chat no longer flickers.
+- Finished files: a program or document that a command made gets a card too,
+  and a PDF shows its first page.
+- Fewer questions in Auto mode: the agent's own pages and programs, and code
+  that only calculates, no longer make it ask before every command. Commands
+  that read your clipboard now ask first, and so do scripts that send keys or
+  clicks to whatever window is in front.
+- Screen readers can read the chat and press every button in it.
+- The model library's "Trusted publisher" badge now also needs the model
+  itself to come from a well-known maker.
+
 Version 1.23.0
 - Videos play in the chat. A video the agent makes or shows gets a card with
   a picture from it: click it to play it there, with a seek bar and sound, or

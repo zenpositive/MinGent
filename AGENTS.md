@@ -4,6 +4,7 @@ Mingent is a Windows desktop app: an AI agent with its own notepad and browser, 
 
 ## Rules
 
+- The license lets people change Mingent for their own use. Publishing a changed version, selling it, or using its code in another project needs the authors' permission (see `LICENSE`).
 - No dependencies. No NuGet, no npm, no downloaded DLLs, no code copied in from elsewhere. If a feature needs a library, write the part you need or leave the feature out. This is the point of the project.
 - C# 5 on .NET Framework 4.8. `Build-Mingent.bat` compiles with the csc.exe that ships with Windows, which stops at C# 5: no `$"..."`, `?.`, `nameof`, expression-bodied members, `out var`, tuples or local functions. Write anonymous functions as `delegate (...) { ... }` like the rest of the code.
 - A new `.cs` file must be added to `SOURCES` in `Build-Mingent.bat`, or the build will not see it.
@@ -23,7 +24,7 @@ Double-click `Build-Mingent.bat`, or run `Build-Mingent.bat /quiet` in a script.
 
 ## Releasing
 
-1. Commit, then make the release zip from the committed files: everything under a top folder `Mingent/`, named `MinGent-<version>.zip` (for example `MinGent-1.23.0.zip`), with the same version in `src/Program.cs`. Copies before 1.21.0 only accept that spelling; 1.21.0 and later also accept `Mingent-<version>.zip`.
+1. Commit, then make the release zip from the committed files: everything under a top folder `Mingent/`, named `MinGent-<version>.zip` (for example `MinGent-1.24.0.zip`), with the same version in `src/Program.cs`. Copies before 1.21.0 only accept that spelling; 1.21.0 and later also accept `Mingent-<version>.zip`.
 2. On the developer's laptop, build the signer with `src\tools\Build-Signer.bat`. It builds into `%LOCALAPPDATA%\MinGent signer`, outside the repo, so nothing in the repo folder can load into it. Rebuild it only after reading what changed in `src/tools` and `src/Release.cs` since the last build, because it runs with the signing keys. Then run `"%LOCALAPPDATA%\MinGent signer\ReleaseSigner.exe" sign MinGent-<version>.zip tpm:MingentRelease security-key` and touch the YubiKey when Windows asks. This writes `MinGent-<version>.zip.sig.txt` next to the zip.
 3. Check it against the keys the previous release pins: `ReleaseSigner.exe verify MinGent-<version>.zip <previous release zip>`.
 4. Upload the zip and the `.sig.txt` file to the GitHub release.
@@ -71,9 +72,15 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, and native charts in the files Mingent writes |
 | `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs`, `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
 | `MathLib.cs`, `Units.cs`, `Symbolic.cs`, `Codes.cs` | Math for programs (matrices, solving, optimisation, calculus, FFT), units, equations, QR codes and barcodes |
-| `Geometry.cs`, `Geometry2D.cs`, `Scad.cs`, `ScadShapes.cs`, `Smooth3D.cs`, `Render3D.cs`, `ModelShot.cs` | 3D models: solids and booleans, 2D shapes, the OpenSCAD-style language, the built-in rounded shapes (BOSL2 names), rounding every edge of a finished part, pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
+| `Geometry.cs`, `Geometry2D.cs`, `Outlines.cs`, `Surface.cs` | 3D models: solids that carry their named parts along, 2D shapes with their offsets, and the boolean engine on closed triangle surfaces |
+| `Scad.cs`, `ScadShapes.cs`, `ScadMore.cs`, `ScadForms.cs` | The OpenSCAD-style language, the built-in shapes (BOSL2 names), and threads, screws, gears, sweeps, textures and reliefs |
+| `EdgeWork.cs`, `RollingBall.cs`, `Smooth3D.cs` | Rounding and chamfering chosen edges of a finished part, the exact rolling-ball patch for difficult corners, and soft blends from a distance field |
+| `Strength.cs`, `Assembly.cs` | The strength check (finite elements on a grid, with finer zooms at the weakest spots), how parts fit, and whether a moving part hits anything |
+| `Render3D.cs`, `ModelShot.cs` | 3D pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
+| `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
 | `MediaFoundation.cs`, `MediaEdit.cs`, `MediaTool.cs` | The `edit_media` tool: decoding, composing and encoding video and sound with Windows Media Foundation |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
+| `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
 | `SettingsDialog.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |
 | `Secret.cs` | API keys encrypted with Windows DPAPI |

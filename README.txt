@@ -20,16 +20,17 @@ works on and downloaded models, stays in its own folder. Copy the folder to
 move Mingent; delete it to remove it.
 Mingent itself has no third-party code. You compile it yourself from the
 source in the "src" folder with the C# compiler that is part of Windows, so
-the program you run is the code you can read. The optional built-in engine
-is llama.cpp's prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards),
-downloaded when you set it up, and the built-in browser is Microsoft Edge
-WebView2.
+the program you run is the code you can read. One small data file comes from
+elsewhere: the trained numbers Mingent uses to tell speech from noise (Silero
+VAD, MIT license, in src\voice). The optional built-in engine is llama.cpp's
+prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards), downloaded when
+you set it up, and the built-in browser is Microsoft Edge WebView2.
 
-This is version 1.23.0. Report problems at
+This is version 1.24.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
-Mingent is free software under the MIT license and comes with no warranty.
-Read USE AT YOUR OWN RISK at the end of this file before you let it work on
+Mingent is free to use, at home and at work, and comes with no warranty. Read
+LICENSE AND YOUR OWN RISK at the end of this file before you let it work on
 anything you care about.
 
 
@@ -98,7 +99,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.23.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.24.0.zip
 
 
 THE WINDOW
@@ -357,40 +358,38 @@ models..." for the full list.
   first and say "Suits this PC". Pick one and Mingent shows a single Download
   button for the size that fits best: it reads the start of the model file to
   work out how much memory a long chat needs and which parts of the model the
-  engine keeps in system memory (such as Qwen4's large n-gram table), adds
-  the image file a model uses to see images, picks the highest quality that
-  still leaves room for 128K tokens of chat (or the model's longest, if
-  shorter), and says how many tokens fit. So a big card gets Q8, while a
-  card where Q8 would squeeze the chat gets a smaller size; only when
-  nothing leaves room for 128K does it settle for a shorter chat. "Other
-  sizes" lists the rest, each marked "Fits your GPU", "Partly in RAM, slower"
-  or "Too big for this PC" ("Fits in memory" or "Tight on memory" on a PC
-  that runs models from RAM). Results carry a badge: "Official" (a well-known
-  model maker publishing its own model), "Trusted publisher" (well-known
-  publishers and quantizers such as lmstudio-community, unsloth, bartowski),
+  engine keeps in system memory (such as Qwen4's large n-gram table), adds the
+  image file a model uses to see images, picks the highest quality that still
+  leaves room for 128K tokens of chat (or the model's longest, if shorter),
+  and says how many tokens fit. So a big card gets Q8, while a card where Q8
+  would squeeze the chat gets a smaller size; only when nothing leaves room
+  for 128K does it settle for a shorter chat. "Other sizes" lists the rest,
+  each marked "Fits your GPU", "Partly in RAM, slower" or "Too big for this
+  PC" ("Fits in memory" or "Tight on memory" on a PC that runs models from
+  RAM). Results carry a badge: "Official" (a well-known model maker publishing
+  its own model), "Trusted publisher" (a model from a well-known maker, packed
+  by a well-known publisher such as lmstudio-community, unsloth or bartowski),
   or "Few downloads". A name like "Qwen3.8-4B-..." from an unknown publisher
   is not from Qwen - check the publisher before the name. Icons next to the
-  name show what a model can do - a hammer for tool use, an eye for vision,
-  a bulb for thinking, and a red warning when its chat template has no tool
-  calls (the agent needs those); hover an icon to see what it means. The
-  same icons show under On this PC. Each model shows when it was published
-  and last updated, a short description from its model card, its longest
-  context, its license, and for every size how much memory it needs.
-  Several models can download at once, and downloads keep going when you
-  close the library; they show at the top of "On this PC". Pause one to let
-  another finish first, then Resume it; Cancel deletes what it downloaded.
-  A download that was still running when Mingent closed, or that stopped
-  with an error, shows there as Unfinished, with Continue and Delete.
-  Downloads also resume if interrupted, and are checked against the SHA-256
-  checksum Hugging Face lists for the file, when it lists one; a file that
-  does not match is deleted. Settings > Models > Model folder picks where
-  new models are saved.
-  Some repositories hold more than the model's sizes: a small draft model
-  for speculative decoding, or the model without its MTP layers or with
-  extra languages. Mingent leaves draft models out, lists the model's own
-  sizes first, and names the other files by how they differ ("Q8_0 · noMTP").
-  "Best for this PC" and the memory estimates use only the model's own
-  sizes.
+  name show what a model can do - a hammer for tool use, an eye for vision, a
+  bulb for thinking, and a red warning when its chat template has no tool
+  calls (the agent needs those); hover an icon to see what it means. The same
+  icons show under On this PC. Each model shows when it was published and last
+  updated, a short description from its model card, its longest context, its
+  license, and for every size how much memory it needs. Several models can
+  download at once, and downloads keep going when you close the library; they
+  show at the top of "On this PC". Pause one to let another finish first, then
+  Resume it; Cancel deletes what it downloaded. A download that was still
+  running when Mingent closed, or that stopped with an error, shows there as
+  Unfinished, with Continue and Delete. Downloads also resume if interrupted,
+  and are checked against the SHA-256 checksum Hugging Face lists for the
+  file, when it lists one; a file that does not match is deleted. Settings >
+  Models > Model folder picks where new models are saved. Some repositories
+  hold more than the model's sizes: a small draft model for speculative
+  decoding, or the model without its MTP layers or with extra languages.
+  Mingent leaves draft models out, lists the model's own sizes first, and
+  names the other files by how they differ ("Q8_0 · noMTP"). "Best for this
+  PC" and the memory estimates use only the model's own sizes.
 - Context length: "Auto" (the default) measures the free graphics memory when
   the model loads and picks the longest context that fits, up to the most the
   model supports. Hover the ring under the message box to see how much of it a
@@ -450,13 +449,17 @@ Dictation
   send right away and Mingent sends once the last words are in. A moving
   sound wave shows that the microphone hears you. You can type and paste
   while you dictate.
-- On this PC: Qwen3-ASR (1.7B, or 0.6B for older processors) runs in its own
-  llama.cpp engine on the processor only. It never uses the graphics card, so
-  the chat model keeps all of its memory. It downloads once: llama.cpp's CPU
-  build from github.com and the model from huggingface.co, both checked
-  against checksums built into Mingent. It stays loaded while Mingent is
-  open, so the microphone starts right away, and it uses the processor only
-  while you dictate. What you say stays on this PC.
+- On this PC, on the processor only: the model never uses the graphics card,
+  so the chat model keeps all of its memory. Cohere Transcribe 2 is the most
+  accurate one and knows 14 languages; its Nano version is light and fast.
+  Qwen3-ASR (1.7B, or 0.6B for older processors) knows 30 languages. The model
+  runs in its own llama.cpp engine and downloads once: llama.cpp's CPU build
+  from github.com and the model from huggingface.co, both checked against
+  checksums built into Mingent. It stays loaded while Mingent is open, so the
+  microphone starts right away, and it uses the processor only while you
+  dictate. What you say stays on this PC.
+- Mingent writes down speech, not noise: typing, a door or a fan is left out
+  before the model hears it.
 - OpenRouter: your voice goes to the speech model you pick there, with your
   OpenRouter key. MAI-Transcribe 2.5 is recommended: in Artificial Analysis'
   independent tests it makes the fewest mistakes of the speech models on
@@ -467,19 +470,19 @@ Dictation
 
 Read replies aloud
 - The speaker button under the message box switches it on: the agent's
-  answers, its questions and its permission requests are read aloud the way
-  a person would read them out. What it writes inside the steps while it
-  works is not. Prices, units, dates, version numbers, links, file names,
-  keyboard shortcuts and simple formulas are said in words, emoji are left
-  out, and tables, code, charts and pictures get a short line saying they
+  answers, its questions and its permission requests are read aloud the way a
+  person would read them out. The options under a question are not read, nor
+  is a question you have already answered or what the agent writes inside the
+  steps while it works. Prices, units, dates, version numbers, links, file
+  names, keyboard shortcuts and simple formulas are said in words, emoji are
+  left out, and tables, code, charts and pictures get a short line saying they
   are in the chat, in the language of the answer.
 - Settings > Voice picks the model and the voice, on this PC or on
   OpenRouter, and remembers your pick for each.
   On this PC, free and offline, on the processor only: Kokoro has natural
-  English voices (a 270 MB download), and LFM3-Audio speaks 19 languages,
-  Finnish, Swedish, German, French and Spanish among them (1.4 GB, for a
-  fast processor). They run in the same llama.cpp engine as dictation and
-  are checked against checksums built into Mingent.
+  English voices (a 270 MB download), and LFM3-Audio speaks 19 languages
+  (1.4 GB, for a fast processor). They run in the same llama.cpp engine as
+  dictation and are checked against checksums built into Mingent.
   With your OpenRouter key: Kokoro costs about $1 per million characters, a
   tenth of a cent for a typical reply, and Gemini, Voxtral and ElevenLabs
   voices are there too. Without a key or a connection the Windows voice
@@ -493,10 +496,12 @@ Voice mode
   open. Questions and permission prompts are read out and answered by voice,
   in the language of the chat (high-risk ones need a click). The wave moves
   with your voice only; it is grey while the agent speaks and the microphone
-  can't hear you. The speaker icon under the box moves with the agent's
-  voice. Say "stop" to stop the agent or the reading and "stop listening" to
-  end voice mode. The x next to the wave or Esc ends it too, and so do five
-  quiet minutes. It needs dictation switched on in Settings > Voice.
+  can't hear you. The speaker icon under the box moves with the agent's voice.
+  Talk over the agent and it stops; a cough, a door or the keyboard only makes
+  it speak more quietly for a moment. Say "stop" to stop the agent or the
+  reading and "stop listening" to end voice mode. The x next to the wave or
+  Esc ends it too, and so do five quiet minutes. It needs dictation switched
+  on in Settings > Voice.
 
 Tips for local models
 - Load models with a context of at least 32K tokens (64K-128K is better for
@@ -571,7 +576,7 @@ Data, PDFs, pictures and programs
 - Tables: the agent loads CSV, TSV, Excel and JSON files into a database and
   answers with SQL. Statistics are built in (median, percentiles, standard
   deviation, correlation, trend lines), and it reads numbers and dates
-  written the Finnish, European or US way. Charts are saved as PNG pictures.
+  written the European or US way. Charts are saved as PNG pictures.
 - PDFs: it looks at pages as pictures when the model can see pictures, so it
   can read drawings, charts and scans, and it reads scanned pages with
   Windows text recognition. It merges, splits, picks, rotates, stamps and
@@ -593,11 +598,21 @@ Data, PDFs, pictures and programs
   Decks can use a light, dark, warm or ocean theme with an accent color.
 - 3D models: it designs parts in an OpenSCAD-style language with BOSL2's
   common parts built in, and saves STL, 3MF or STEP (SVG or DXF for flat
-  shapes). It can round chosen edges or every edge of a finished part. It
-  looks at them from four sides, from any angle, up close, see-through and
-  in cut views, next to a photo or sketch you give it, and checks thin
-  walls, overhangs, the size of each named part and the gaps between parts
-  and to a model a part has to fit.
+  shapes). It rounds or chamfers any edges of a finished part exactly, inside
+  corners and curved faces too, and makes screws and threads, screw holes,
+  gears, grip textures, reliefs, swept and blended shapes. It looks at the
+  result from four sides, from any angle, up close, see-through and in cut
+  views, next to a photo or sketch you give it.
+  It tests what it designs: thin walls, overhangs and the best side to print
+  on, how the parts of an assembly fit and the gaps between them, whether a
+  lid opens, a drawer slides or a cap unscrews without hitting anything, and
+  how much weight a part holds: the weakest spot, how far it bends and how
+  many times the load it takes, for the material, walls and infill you print
+  with. The strength is an estimate; test a part before people or valuables
+  depend on it.
+  A second designer proposes an idea before the agent starts and looks at the
+  pictures afterwards the way a customer would (separate requests to the same
+  model).
 - Video and sound: it joins and trims clips, adds pictures, title cards,
   captions, sound effects and music with fades, and saves MP4, M4A, MP3 or
   WAV with Windows' own codecs. It looks at frames of the result to check it.
@@ -605,10 +620,12 @@ Data, PDFs, pictures and programs
   curves, integrate, convert units and work with matrices, and make and read
   QR codes and barcodes.
 - Pictures and charts the agent makes show up in its answer; click one to
-  open it. A 3D model gets a picture that opens a viewer to turn it. A video
-  plays right in the chat: click it to play or pause, double-click to open
-  it in a window, and press F there for full screen. Videos play with the
-  codecs in Windows; one it can't play opens in your video program.
+  open it. Below the answer are the finished files, what you asked for first;
+  a PDF shows its first page. A 3D model gets a picture that opens a viewer to
+  turn it. A video plays right in the chat: click it to play or pause,
+  double-click to open it in a window, and press F there for full screen.
+  Videos play with the codecs in Windows; one it can't play opens in your
+  video program.
 
 Helpers
 - For bigger jobs the agent can hand a focused task to a helper: an "explorer"
@@ -907,7 +924,9 @@ ASK, AUTO OR FULL AUTO
 - Prompt-injection guard (on by default): web pages can contain text written to
   trick an AI. A page from a file on this PC counts as web content only when
   it loads something from the web or the file is in Downloads or a temporary
-  folder, the same as reading the file. Once the agent has read web content
+  folder, the same as reading the file. A page on a server the agent started
+  in its work folder, and a program it built there, don't count either. Once
+  the agent has read web content
   in a chat, Auto mode asks
   again before commands that could change things or reach the internet,
   before writes outside the workspace, before
@@ -1352,7 +1371,9 @@ PRIVACY
 SECURITY / ATTACK SURFACE
 -------------------------
 - Uses only the .NET Framework that is part of Windows. Mingent itself has no
-  third-party code: every line is in the "src" folder for you to read. No
+  third-party code: every line is in the "src" folder for you to read (one
+  data file, src\voice\speech-detector.bin, holds the trained numbers of
+  Silero VAD, MIT license). No
   automatic updates, telemetry, plugins, macros or scripting engine, and it
   never needs administrator rights. The optional engine is llama.cpp's own
   build and the browser is Microsoft's WebView2.
@@ -1432,11 +1453,16 @@ model helps a lot), an Anthropic / OpenAI / Gemini / OpenRouter API key, or a
 model server you already run, such as LM Studio or Ollama.
 
 
-USE AT YOUR OWN RISK
---------------------
-Mingent is free software under the MIT license (see LICENSE). It is provided
-"as is", without warranty of any kind, and the authors are not liable for any
-damage or loss that comes from using it.
+LICENSE AND YOUR OWN RISK
+-------------------------
+You may use Mingent for free, at home and at work, and change it for your own
+use. You may use and sell what you make with it. Selling Mingent, using any
+part of its code in another product or service, or publishing a changed version
+needs a separate license: write to zenpositivez@gmail.com. The full terms are
+in LICENSE. Versions up to 1.23.0 were released under the MIT license.
+
+Mingent is provided "as is", without warranty of any kind, and the authors are
+not liable for any damage or loss that comes from using it.
 
 An AI agent makes mistakes. It can delete or change the wrong files, run
 commands that do harm, send things to websites and act on sites where you are
