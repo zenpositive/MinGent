@@ -911,7 +911,8 @@ namespace MinGent
     {
         readonly Theme th;
         readonly string path;
-        bool hover, armed;
+        bool armed;
+        readonly Glows glow;
         Point from;
 
         public FolderChip(Theme t, string label, string folder)
@@ -925,10 +926,12 @@ namespace MinGent
             Size = new Size(UI.S(44) + Fonts.Width(label, Font) + UI.S(16), UI.S(38));
             AccessibleRole = AccessibleRole.Graphic;
             AccessibleName = label + " folder, drag it onto the Extensions page";
+            glow = Glows.Hover(this);
         }
 
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+        protected override void Dispose(bool disposing) { if (disposing) glow.Dispose(); base.Dispose(disposing); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); glow.On = false; }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); armed = false; }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -955,8 +958,8 @@ namespace MinGent
             g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
             int rad = UI.S(8);
-            if (!th.HighContrast) Glyphs.FillRound(g, hover ? th.CardHover : th.Card, r, rad);
-            Glyphs.Ring(g, hover ? th.Accent : th.CardBorder, r, rad, Math.Max(1f, UI.Scale));
+            if (!th.HighContrast) Glyphs.FillRound(g, Theme.Blend(th.Card, th.CardHover, glow.Value), r, rad);
+            Glyphs.Ring(g, Theme.Blend(th.CardBorder, th.Accent, glow.Value), r, rad, Math.Max(1f, UI.Scale));
             Glyphs.Draw("folder", g, new Rectangle(UI.S(12), (Height - UI.S(18)) / 2, UI.S(18), UI.S(18)), th.Accent);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(UI.S(38), 0, Width - UI.S(44), Height), th.ChromeFore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }

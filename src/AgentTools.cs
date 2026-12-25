@@ -990,6 +990,7 @@ namespace MinGent
             ToolOutcome res = ToolOutcome.Ok(msg + (problems != null ? "\n" + problems : "") + (guide != null ? "\n\n" + guide : ""),
                 append && existed ? "+" + ToolKit.Lines(added) : (existed ? "replaced, " : "new file, ") + ToolKit.Lines(lines));
             res.Paths = new List<string>(new string[] { full });
+            res.Fresh = !existed;
             return res;
         }
     }
@@ -2409,7 +2410,8 @@ namespace MinGent
         public static string Host(string url)
         {
             Uri u;
-            return Uri.TryCreate(url ?? "", UriKind.Absolute, out u) ? u.Host + (u.AbsolutePath.Length > 1 ? (u.AbsolutePath.Length > 30 ? u.AbsolutePath.Substring(0, 30) + "\u2026" : u.AbsolutePath) : "") : (url ?? "");
+            if (Uri.TryCreate(url ?? "", UriKind.Absolute, out u) && u.IsFile) return Path.GetFileName(u.LocalPath.TrimEnd('\\', '/'));
+            return u != null ? u.Host + (u.AbsolutePath.Length > 1 ? (u.AbsolutePath.Length > 30 ? u.AbsolutePath.Substring(0, 30) + "\u2026" : u.AbsolutePath) : "") : (url ?? "");
         }
 
         public static string NormalizeUrl(string url)

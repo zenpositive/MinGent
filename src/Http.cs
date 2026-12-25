@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace MinGent
@@ -240,11 +242,55 @@ namespace MinGent
             object o = MinGent.Json.TryParse(body ?? "");
             System.Collections.Generic.List<object> arr = o as System.Collections.Generic.List<object>;
             if (arr != null && arr.Count > 0) o = arr[0];
-            string m = MinGent.Json.Str(o, "error", "message") ?? MinGent.Json.Str(o, "error") ?? MinGent.Json.Str(o, "message") ?? MinGent.Json.Str(o, "detail");
+            string m = Fuller(o, MinGent.Json.Str(o, "error", "message") ?? MinGent.Json.Str(o, "error") ?? MinGent.Json.Str(o, "message") ?? MinGent.Json.Str(o, "detail"));
             if (!string.IsNullOrEmpty(m)) return m;
-            string t = (body ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            string t = body ?? "";
+            if (t.TrimStart().StartsWith("<", StringComparison.Ordinal)) t = WebUtility.HtmlDecode(Regex.Replace(t, @"<(script|style|title)\b.*?</\1>|<[^>]*>", " ", RegexOptions.IgnoreCase | RegexOptions.Singleline));
+            t = Regex.Replace(t, @"\s+", " ").Trim();
             if (t.Length > 300) t = t.Substring(0, 300) + "...";
             return t.Length > 0 ? t : fallback;
+        }
+
+        static readonly Regex Vague = new Regex(@"^\s*(?:(?:upstream )?provider returned (?:an )?error|the server reported an error|internal server error|bad request|error)?\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string Fuller(object o, string m)
+        {
+            object raw = MinGent.Json.Get(o, "error", "metadata", "raw");
+            if (raw == null || !Vague.IsMatch(m ?? "")) return m;
+            string s = raw as string;
+            object inner = s != null ? MinGent.Json.TryParse(s) : raw;
+            string told = inner == null || inner is string ? s : MinGent.Json.Str(inner, "error", "message") ?? MinGent.Json.Str(inner, "message") ?? MinGent.Json.Str(inner, "error") ?? MinGent.Json.Str(inner, "detail") ?? s ?? MinGent.Json.Write(raw);
+            told = Regex.Replace(told ?? "", @"\s+", " ").Trim();
+            if (told.Length == 0 || told[0] == '<') return m;
+            if (told.Length > 300) told = told.Substring(0, 300) + "...";
+            string who = MinGent.Json.Str(o, "error", "metadata", "provider_name");
+            return string.IsNullOrEmpty(who) ? told : who + ": " + told;
+        }
+
+        static readonly Regex In = new Regex(@"(?:retry|try again|resets?) in (?:about )?(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?(?![a-z]))?\s*(?:(\d+(?:\.\d+)?)\s*(ms|s(?:ec(?:onds?)?)?)\b)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static DateTime Again(HttpResult r)
+        {
+            string v;
+            double n;
+            DateTime d, now = DateTime.UtcNow;
+            if (r.Headers.TryGetValue("Retry-After", out v))
+            {
+                if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out n)) return n >= 0 && n < 1e7 ? now.AddSeconds(n) : DateTime.MinValue;
+                if (DateTime.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out d)) return d;
+            }
+            if (r.Headers.TryGetValue("X-RateLimit-Reset", out v) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out n) && n > 0)
+            {
+                DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                d = n > 1e11 ? epoch.AddMilliseconds(n) : n > 1e8 ? epoch.AddSeconds(n) : now.AddSeconds(n);
+                if (d > now.AddMinutes(-1) && d < now.AddDays(40)) return d;
+            }
+            Match m = In.Match(r.Error ?? "");
+            if (!m.Success || m.Groups[1].Length + m.Groups[2].Length + m.Groups[3].Length == 0) return DateTime.MinValue;
+            double hours = m.Groups[1].Length > 0 ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0, minutes = m.Groups[2].Length > 0 ? double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+            double seconds = m.Groups[3].Length > 0 ? double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) / (m.Groups[4].Value.ToLowerInvariant() == "ms" ? 1000 : 1) : 0;
+            double all = hours * 3600 + minutes * 60 + seconds;
+            return all < 1e7 ? now.AddSeconds(all) : DateTime.MinValue;
         }
 
         public static bool IsConnectFailure(WebException wex)

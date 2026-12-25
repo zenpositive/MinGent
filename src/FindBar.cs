@@ -92,16 +92,17 @@ namespace MinGent
         {
             Backdrop.Behind(e.Graphics, this, th);
             Graphics g = e.Graphics;
-            Glows.Shrink(g, ClientRectangle, push.Value, delegate { Draw(g); });
+            Draw(g);
         }
 
         void Draw(Graphics g)
         {
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
             bool on = Toggle && Checked;
-            float heat = Enabled ? glow.Value : 0;
-            int rad = Math.Min(UI.S(9), Math.Max(UI.S(5), Height / 4 + UI.S(1)));
-            if (th.HighContrast && !on)
+            float heat = Enabled ? glow.Value : 0, down = Enabled ? push.Value : 0;
+            int rad = Math.Min(Relief.Round, Math.Max(UI.S(5), Height / 4 + UI.S(2)));
+            if (Outlined && !on && !th.HighContrast) PillButton.Face(g, new Rectangle(0, 0, Width, Height), th, false, heat, down);
+            else if (th.HighContrast && !on)
             {
                 if (heat > 0.5f) Glyphs.DrawRound(g, SystemColors.Highlight, r, rad);
                 else if (Lit || Outlined) Glyphs.DrawRound(g, th.Fore, r, rad);
@@ -110,8 +111,7 @@ namespace MinGent
             {
                 if (on) Glyphs.FillRound(g, Theme.Blend(th.ToggleOn, th.ButtonHover, 0.4 * heat), r, rad);
                 else if (Lit) Glyphs.FillRound(g, Theme.Blend(th.ButtonHover, th.ButtonPressed, heat), r, rad);
-                else Glyphs.Hover(g, th, th.ButtonHover, r, rad, heat);
-                if (Outlined && !on) Glyphs.DrawRound(g, heat > 0.5f ? th.ChromeDim : th.WellBorder, r, rad);
+                else Glyphs.Hover(g, th, th.ButtonHover, r, rad, heat, down);
             }
             if (on) Glyphs.DrawRound(g, th.Accent, r, rad);
             Color fg = Enabled ? th.ChromeFore : th.MenuDisabled;
@@ -270,7 +270,6 @@ namespace MinGent
             bool other = !ro && CanPasteOther != null && PasteOther != null && CanPasteOther();
             try { paste = other || (!ro && Clipboard.ContainsText()); } catch { }
             ContextMenuStrip m = Menus.Create(MenuTheme);
-            m.ShowCheckMargin = false;
             Add(m, "Undo", "Ctrl+Z", !ro && CanUndo, delegate { Undo(); });
             m.Items.Add(new ToolStripSeparator());
             Add(m, "Cut", "Ctrl+X", sel && !ro && !secret, delegate { Cut(); });
@@ -424,7 +423,7 @@ namespace MinGent
         public void SetTheme(Theme t)
         {
             th = t;
-            Box.BackColor = Area ? t.Card : Field ? t.Well : t.InputBack;
+            Box.BackColor = Area ? AreaBack(t) : Field ? t.Well : t.InputBack;
             Box.ForeColor = t.Fore;
             ((CueTextBox)Box).CueColor = t.ChromeDim;
             ((CueTextBox)Box).MenuTheme = t;
@@ -519,6 +518,8 @@ namespace MinGent
             return Box.Focused ? Theme.Blend(th.Accent, th.Fore, 0.12) : Theme.Blend(th.InputBorder, th.Fore, hover && Enabled ? 0.3 : 0.12);
         }
 
+        static Color AreaBack(Theme t) { return t.Dark && !t.HighContrast ? t.Well : t.Card; }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -535,12 +536,12 @@ namespace MinGent
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
             if (Area)
             {
-                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Card.Radius, th.Card, th.Card, Rim(), Color.Empty);
+                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Card.Radius, AreaBack(th), AreaBack(th), Rim(), Color.Empty);
                 return;
             }
             if (Field)
             {
-                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Pill ? Height / 2f : UI.S(9), th.Well, th.Well, Rim(), Color.Empty);
+                Relief.Fill(g, new Rectangle(0, 0, Width, Height), Pill ? Height / 2f : Relief.Round, th.Well, th.Well, Rim(), Color.Empty);
                 if (Glyph != null) Glyphs.Draw(Glyph, g, new Rectangle(UI.S(11), (Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeDim);
                 return;
             }
@@ -740,25 +741,14 @@ namespace MinGent
         readonly int max;
         public int Line;
 
-        public GoToDialog(Theme t, int current, int max) : base(t, "Go to line", 340, 164)
+        public GoToDialog(Theme t, int current, int max) : base(t, "Go to line, 1 to " + max, 340, 164)
         {
             this.max = max;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            Label lbl = Dialogs.MakeLabel("Line number (1-" + max + ")", Th, false);
-            lbl.ForeColor = Th.Fore;
-            lbl.SetBounds(UI.S(22), UI.S(18), ClientSize.Width - UI.S(44), UI.S(22));
             input = MakeField(current.ToString(), false, false);
-            input.SetBounds(UI.S(20), UI.S(46), ClientSize.Width - UI.S(40), UI.S(34));
-            Button ok = Dialogs.MakeButton("Go", Th, true);
-            Button cancel = Dialogs.MakeButton("Cancel", Th, false);
-            cancel.Location = new Point(ClientSize.Width - UI.S(20) - cancel.Width, ClientSize.Height - UI.S(18) - cancel.Height);
-            ok.Location = new Point(cancel.Left - UI.S(8) - ok.Width, cancel.Top);
-            ok.Click += delegate { Accept(); };
-            cancel.DialogResult = DialogResult.Cancel;
-            AcceptButton = ok;
-            CancelButton = cancel;
-            Controls.AddRange(new Control[] { lbl, input, ok, cancel });
+            input.Box.AccessibleName = "Line number, 1 to " + max;
+            Lay(input, "Go", Accept);
             Shown += delegate { input.Box.Focus(); input.Box.SelectAll(); };
         }
 

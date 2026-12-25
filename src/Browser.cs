@@ -302,7 +302,11 @@ namespace MinGent
             return null;
         }
 
-        public const string OfflineArgs = "--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<local>;10.0.0.0/8;172.16.0.0/12;192.168.0.0/16;169.254.0.0/16;fc00::/7;fe80::/10;*.local;*.lan;*.home.arpa;*.internal;*.localhost --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy";
+        public const string BasicArgs = "--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+        public const string OfflineArgs = BasicArgs + " --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<local>;10.0.0.0/8;172.16.0.0/12;192.168.0.0/16;169.254.0.0/16;fc00::/7;fe80::/10;*.local;*.lan;*.home.arpa;*.internal;*.localhost --webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy";
+
+        static string moving;
+        public static string Moving() { return moving ?? (moving = Native.Animations ? " --force-prefers-no-reduced-motion" : " --force-prefers-reduced-motion"); }
 
         public static string CreateEnvironment(string userDataFolder, string browserArgs, Action<int, ICoreWebView2Environment> done)
         {
@@ -381,6 +385,7 @@ namespace MinGent
         ICoreWebView2Controller2 ctl;
         ICoreWebView2_4 wv;
         volatile bool ready, creating;
+        bool unseen;
         volatile string failure;
         bool missing, pageBase;
         readonly List<object> keep = new List<object>();
@@ -475,9 +480,10 @@ namespace MinGent
             address.Box.KeyDown += delegate (object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; UserNavigate(address.Box.Text); }
-                else if (e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; address.Box.Text = currentUrl; if (wv != null) host.Focus(); }
+                else if (e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; address.Box.Text = Shown(currentUrl); if (wv != null) host.Focus(); }
             };
-            address.Box.GotFocus += delegate { userTouched = true; BeginInvoke(new Action(delegate { address.Box.SelectAll(); })); };
+            address.Box.LostFocus += delegate { if (address.Box.Text == Whole(currentUrl)) address.Box.Text = Shown(currentUrl); };
+            address.Box.GotFocus += delegate { userTouched = true; if (currentUrl.Length > 0 && address.Box.Text == Shown(currentUrl)) address.Box.Text = Whole(currentUrl); BeginInvoke(new Action(delegate { address.Box.SelectAll(); })); };
             host.GotFocus += delegate { if (ctl != null) { try { ctl.MoveFocus(0); } catch { } } };
         }
 
@@ -521,6 +527,21 @@ namespace MinGent
         public bool Available { get { return !missing && WebView2Runtime.Find() != null; } }
         public bool ViewReady { get { return ready; } }
         public string CurrentUrl { get { return currentUrl; } }
+
+        static string Whole(string url)
+        {
+            Uri u;
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(url, UriKind.Absolute, out u)) return url ?? "";
+            return u.Query.Length + u.Fragment.Length > 0 ? url : u.LocalPath;
+        }
+
+        static string Shown(string url)
+        {
+            Uri u;
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(url, UriKind.Absolute, out u)) return url ?? "";
+            string file = System.IO.Path.GetFileName(u.LocalPath), folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(u.LocalPath) ?? "");
+            return file.Length == 0 ? u.LocalPath : folder.Length > 0 && folder.Length <= 28 ? folder + " \u203A " + file : file;
+        }
         public string PageNote { get { return pageNote; } }
         public bool PageNeedsUser { get { return pageNeedsUser; } }
         public string PageTitle { get { return currentTitle; } }
@@ -628,22 +649,38 @@ namespace MinGent
 
         void PaintHost(object sender, PaintEventArgs e)
         {
-            if (ready && failure == null) return;
+            if (ready && failure == null && !unseen) return;
             Graphics g = e.Graphics;
             using (SolidBrush b = new SolidBrush(th.Back)) g.FillRectangle(b, host.ClientRectangle);
-            string msg;
+            string head = "", msg;
             if (missing || !Available)
-                msg = "The built-in browser uses the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and up-to-date Windows 10.\n\nIt was not found on this PC. Install it from Microsoft (free), then reopen the browser:\n" + WebView2Runtime.DownloadUrl;
-            else if (failure != null) msg = "The browser could not start: " + failure + "\n\nPress reload to try again.";
-            else msg = wiping ? "Wiping the browser's data..." : creating ? "Starting the browser..." : "";
-            Rectangle r = new Rectangle(UI.S(24), UI.S(24), Math.Max(10, host.Width - UI.S(48)), Math.Max(10, host.Height - UI.S(48)));
-            TextRenderer.DrawText(g, msg, UI.Font, r, th.ChromeDim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.Left | TextFormatFlags.Top);
+            {
+                head = "One part is missing";
+                msg = "The browser uses the Microsoft Edge WebView2 Runtime, which was not found on this PC. Install it from Microsoft (free), then reopen the browser:\n" + WebView2Runtime.DownloadUrl;
+            }
+            else if (failure != null) { head = "The browser could not start"; msg = char.ToUpper(failure[0]) + failure.Substring(1).TrimEnd('.') + ".\nPress reload to try again."; }
+            else if ((creating || unseen) && pendingUrl == null && currentUrl.Length == 0) { head = Welcome; msg = WelcomeMore; }
+            else msg = wiping ? "Wiping the browser\u2019s data..." : creating ? "Starting the browser..." : "";
+            using (Font big = new Font("Segoe UI", 16 * UI.Scale, GraphicsUnit.Pixel))
+            using (Font small = new Font("Segoe UI", 14 * UI.Scale, GraphicsUnit.Pixel))
+            {
+                int w = Math.Max(10, Math.Min(UI.S(360), host.Width - UI.S(48))), n = Fonts.Lines(msg, small, w), h1 = head.Length > 0 ? UI.S(30) : 0, hl = UI.S(21), narrow = w / 2, wide = w;
+                while (wide - narrow > 4) { int m = (wide + narrow) / 2; if (Fonts.Lines(msg, small, m) > n) narrow = m; else wide = m; }
+                int cat = UI.S(96), gap = UI.S(14), y = (int)(host.Height * 0.46) - (h1 + n * hl + (h1 > 0 ? cat + gap : 0)) / 2;
+                const TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                if (h1 > 0) { Cat.Draw(g, new Rectangle((host.Width - cat) / 2, y, cat, cat), th, head == Welcome ? Mood.Curious : Mood.Sorry); y += cat + gap; }
+                if (h1 > 0) TextRenderer.DrawText(g, head, big, new Rectangle(0, y, host.Width, UI.S(24)), th.Fore, middle);
+                y += h1;
+                foreach (string line in Fonts.Fold(msg, small, wide).Split('\n')) { TextRenderer.DrawText(g, line, small, new Rectangle(0, y, host.Width, hl), th.ChromeDim, middle); y += hl; }
+            }
         }
+
+        const string Welcome = "Type an address above", WelcomeMore = "Or ask the agent to look something up. Logins here stay separate from your other browsers.";
 
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (ctl != null) { try { ctl.SetIsVisible(Visible ? 1 : 0); } catch { } }
+            if (ctl != null) { try { ctl.SetIsVisible(Visible && !unseen ? 1 : 0); } catch { } }
             if (Visible && !ready && !creating && failure == null && IsHandleCreated) CreateView();
         }
 
@@ -681,7 +718,7 @@ namespace MinGent
             string folder = Path.Combine(Program.DataDir ?? Path.GetTempPath(), "Browser");
             IntPtr hwnd = host.Handle;
             envOffline = Net.Offline;
-            string err = WebView2Runtime.CreateEnvironment(folder, envOffline ? WebView2Runtime.OfflineArgs : "", delegate (int hr, ICoreWebView2Environment e)
+            string err = WebView2Runtime.CreateEnvironment(folder, (envOffline ? WebView2Runtime.OfflineArgs : WebView2Runtime.BasicArgs) + WebView2Runtime.Moving(), delegate (int hr, ICoreWebView2Environment e)
             {
                 if (hr < 0 || e == null) { Fail("the browser engine did not start (0x" + hr.ToString("X8") + ")"); return; }
                 env = e;
@@ -812,7 +849,8 @@ namespace MinGent
             wv.add_ProcessFailed(pf, out tok);
             ApplyBase();
             ResizeView();
-            ctl.SetIsVisible(Visible ? 1 : 0);
+            unseen = pendingUrl == null && currentUrl.Length == 0;
+            ctl.SetIsVisible(Visible && !unseen ? 1 : 0);
             creating = false;
             ready = true;
             host.Invalidate();
@@ -847,13 +885,24 @@ namespace MinGent
             if (f != null && f(key)) a.SetHandled(1);
         }
 
+        string Faces()
+        {
+            Pose[] all = { new Pose(Mood.Curious), new Pose(Mood.Curious) { Shut = true }, new Pose(Mood.Open, -2), new Pose(Mood.Open), new Pose(Mood.Open, 2) };
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < (Native.Animations ? all.Length : 1); i++) sb.Append("<img alt='' src='").Append(Cat.Url(all[i], th)).Append(i > 0 ? "' hidden>" : "'>");
+            if (Native.Animations)
+                sb.Append("<script>{const all=document.querySelectorAll('img');let face=0,rest;const show=n=>all.forEach((m,k)=>m.hidden=k!==n);")
+                  .Append("addEventListener('mousemove',e=>{const b=(all[face].getBoundingClientRect()),x=e.clientX-b.left-48;face=Math.abs(x)<60?3:x<0?2:4;show(face);clearTimeout(rest);rest=setTimeout(()=>{face=0;show(0)},2600)});")
+                  .Append("(function blink(){setTimeout(()=>{show(1);setTimeout(()=>{show(face);blink()},120)},2400+Math.random()*3600)})()}</script>");
+            return sb.ToString();
+        }
+
         string StartPage()
         {
             Func<Color, string> hex = delegate (Color c) { return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2"); };
             return "<!doctype html><html><head><meta charset='utf-8'><title>New tab</title><style>html,body{margin:0;height:100%;background:" + hex(th.Back) +
-                   ";color:" + hex(th.ChromeDim) + ";font:14px 'Segoe UI',system-ui,sans-serif}main{padding:40px 32px;max-width:520px}" +
-                   "p{line-height:1.5;margin:0 0 10px}</style></head><body><main><p>Type an address above, or ask the agent to look something up.</p>" +
-                   "<p>This browser keeps its own sign-ins and history, separate from your other browsers.</p></main></body></html>";
+                   ";color:" + hex(th.ChromeDim) + ";font:14px 'Segoe UI',system-ui,sans-serif}main{box-sizing:border-box;min-height:100%;padding:0 24px 8vh;display:grid;place-content:center;justify-items:center;text-align:center}" +
+                   "h1{font-size:16px;line-height:24px;font-weight:400;margin:0 0 6px;color:" + hex(th.Fore) + "}p{line-height:21px;margin:0;max-width:360px;text-wrap:balance}img{display:block;width:96px;height:96px;margin-bottom:14px;image-rendering:pixelated}[hidden]{display:none}</style></head><body><main>" + Faces() + "<h1>" + Welcome + "</h1><p>" + WelcomeMore + "</p></main></body></html>";
         }
 
         public static string HostOf(string url)
@@ -874,6 +923,7 @@ namespace MinGent
                 return;
             }
             Net.Record(uri, "Built-in browser");
+            if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) Unveil();
             if (!pageBase && !uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) { pageBase = true; ApplyBase(); }
             int redirected = 0;
             try { a.IsRedirected(out redirected); } catch { }
@@ -925,6 +975,7 @@ namespace MinGent
 
         void OnNavCompleted(ICoreWebView2NavigationCompletedEventArgs a)
         {
+            Unveil();
             ulong id;
             a.NavigationId(out id);
             int ok, status;
@@ -958,7 +1009,7 @@ namespace MinGent
 
         void CheckNotice()
         {
-            if (GoogleBlocked(currentUrl)) ShowNotice("Google doesn't allow signing in from apps' built-in browsers, including this one.");
+            if (GoogleBlocked(currentUrl)) ShowNotice("Google doesn\u2019t allow signing in from apps\u2019 built-in browsers, including this one.");
         }
 
         void OnSourceChanged()
@@ -968,7 +1019,7 @@ namespace MinGent
             {
                 string s = WebView2Runtime.Str(p);
                 currentUrl = s.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "" : s;
-                if (!address.Box.Focused) address.Box.Text = currentUrl;
+                if (!address.Box.Focused) address.Box.Text = Shown(currentUrl);
                 Uri su;
                 if (Uri.TryCreate(currentUrl, UriKind.Absolute, out su) && (su.Scheme == "http" || su.Scheme == "https") &&
                     !su.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)) lastSiteUrl = currentUrl;
@@ -1663,6 +1714,7 @@ namespace MinGent
             {
                 BeginInvoke(new Action(delegate
                 {
+                    if (resting) Rest(false);
                     try { start(p); }
                     catch (Exception ex) { p.Fail(ex.Message); }
                 }));
@@ -2538,6 +2590,26 @@ namespace MinGent
 
         string Prep(string refId, bool scroll, CancelToken ct, out Dictionary<string, object> info)
         {
+            string err = PrepNow(refId, scroll, ct, out info);
+            if (err != null || !scroll) return err;
+            int still = 0, back = 0;
+            for (DateTime until = DateTime.UtcNow.AddMilliseconds(1500); still < 2 && DateTime.UtcNow < until && ct.Sleep(50); )
+            {
+                Dictionary<string, object> now;
+                bool gone = !Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && back < 3;
+                if (gone) back++;
+                err = PrepNow(refId, gone, ct, out now);
+                if (err != null) return err;
+                bool same = true;
+                foreach (string k in new[] { "x", "y", "w", "h" }) if (Math.Abs(Json.Num(now, k) - Json.Num(info, k)) >= 1) same = false;
+                still = same && !gone ? still + 1 : 0;
+                info = now;
+            }
+            return null;
+        }
+
+        string PrepNow(string refId, bool scroll, CancelToken ct, out Dictionary<string, object> info)
+        {
             info = null;
             string r = NormRef(refId);
             if (!Regex.IsMatch(r, "^e\\d{1,9}$")) return "\"" + refId + "\" is not an element ref. Use a ref like e12 from browser_read.";
@@ -2816,6 +2888,54 @@ namespace MinGent
         }
 
         public void AllowFolder(string folder) { allowedFolder = folder; }
+
+        public Func<BrowserPane> BackstageWanted;
+
+        public BrowserPane Backstage
+        {
+            get
+            {
+                Func<BrowserPane> f = BackstageWanted;
+                BrowserPane b = null;
+                try { if (f != null) b = f(); } catch (Exception) { }
+                return b ?? this;
+            }
+        }
+
+        public void Present(string address)
+        {
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    try
+                    {
+                        Uri u = new Uri(address);
+                        if (u.IsFile) allowedFolder = Path.GetDirectoryName(u.LocalPath);
+                        ShowForAgent();
+                        if (wv != null) wv.Navigate(u.AbsoluteUri); else { pendingUrl = u.AbsoluteUri; if (Visible) CreateView(); }
+                    }
+                    catch (Exception) { }
+                }));
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        bool resting;
+
+        public void Rest(bool on)
+        {
+            if (on == resting || ctl == null) return;
+            resting = on;
+            try { ctl.SetIsVisible(on || !Visible || unseen ? 0 : 1); } catch (Exception) { }
+        }
+
+        void Unveil()
+        {
+            if (!unseen) return;
+            unseen = false;
+            try { if (ctl != null && Visible && !resting) ctl.SetIsVisible(1); } catch (Exception) { }
+        }
 
         public string Navigate(string url, CancelToken ct, out string summary)
         {
@@ -4000,6 +4120,15 @@ namespace MinGent
             }
         }
 
+        public const string NotDrawn = "Windows is not drawing pages right now, perhaps because the screen is off or the PC is locked, so there can be no picture. Reading, clicking and typing still work. Carry on with what needs no picture, and say in your answer that you could not check how it looks.";
+
+        string Frames(CancelToken ct)
+        {
+            object res;
+            string err = CdpCall("Runtime.evaluate", Json.O("expression", "new Promise(r=>{let n=0;const t=setInterval(()=>{if(++n>=30){clearInterval(t);r(0)}},100);requestAnimationFrame(()=>{clearInterval(t);r(1)})})", "awaitPromise", true, "returnByValue", true), 12000, ct, out res);
+            return err != null || Json.Get(res, "result", "value") == null || Json.Num(res, "result", "value") != 0 ? null : NotDrawn;
+        }
+
         public string Screenshot(CancelToken ct, out ImageData image, out int width, out int height)
         {
             image = null;
@@ -4016,6 +4145,8 @@ namespace MinGent
                     err = Js("(" + BrowserScripts.Probe + ")()", ct, out pv);
                     if (err != null) return err;
                     double cssW = Json.Num(pv, "w");
+                    err = Frames(ct);
+                    if (err != null) return err;
                     object res;
                     err = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 82), ct, out res);
                     if (err != null) return err;
@@ -4430,7 +4561,6 @@ namespace MinGent
         void ShowMoreMenu()
         {
             ContextMenuStrip m = Menus.Create(th);
-            m.ShowCheckMargin = true;
             m.Items.Add(Menus.Detail("Console", "Ctrl+Shift+J", drawerOpen, delegate { ShowConsole(!drawerOpen, true); }));
             ToolStripMenuItem dev = Menus.Detail("Developer tools", "F12", false, delegate { OpenDevTools(); });
             dev.Enabled = wv != null;

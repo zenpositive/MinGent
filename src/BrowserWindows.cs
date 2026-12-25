@@ -40,7 +40,7 @@ namespace MinGent
                 InputBox box = MakeField(msg.Replace("\n", "\r\n"), false, true);
                 box.Area = true;
                 box.Box.ReadOnly = true;
-                box.Box.BackColor = Th.Card;
+                box.SetTheme(Th);
                 box.SetBounds(pad, y, inner, most);
                 Controls.Add(box);
                 y += most + UI.S(18);

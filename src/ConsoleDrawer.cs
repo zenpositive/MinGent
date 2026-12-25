@@ -253,7 +253,7 @@ namespace MinGent
             Ensure();
             if (rows.Count == 0)
             {
-                TextRenderer.DrawText(g, EmptyText, Fonts.Small, new Rectangle(TextX, UI.S(8), Math.Max(10, Width - TextX - UI.S(12)), UI.S(40)), th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+                Fonts.Draw(g, EmptyText, Fonts.Small, new Rectangle(TextX, UI.S(8), Math.Max(10, Width - TextX - UI.S(12)), UI.S(40)), th.ChromeDim);
                 return;
             }
             int right = Width - (Thumb().IsEmpty ? 0 : SbW) - UI.S(10);
@@ -445,7 +445,6 @@ namespace MinGent
         void ShowMenu(Point at)
         {
             ContextMenuStrip m = Menus.Create(th);
-            m.ShowCheckMargin = false;
             ToolStripMenuItem copy = Menus.Detail("Copy", "Ctrl+C", false, delegate { Copy(false); });
             copy.Enabled = picked.Count > 0;
             m.Items.Add(copy);

@@ -44,6 +44,8 @@ namespace MinGent
         public int TopH { get { return UI.S(46); } }
         int Gap { get { return UI.S(7); } }
 
+        public bool Cramped { get { return AgentOn && Width < CenterMin + NotesMin + BrowserMin + 2 * Gap; } }
+
         bool NotesShown { get { return NotesOn && Notes != null; } }
         bool BrowserShown { get { return BrowserOn && Browser != null; } }
 
@@ -136,7 +138,7 @@ namespace MinGent
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (Center == null || Side == null) return;
+            if (Center == null || Side == null || Width < 1 || Height < 1) return;
             int gap = Gap, w = Math.Max(0, Width), h = Math.Max(0, Height);
             if (!AgentOn && (NotesShown || BrowserShown))
             {

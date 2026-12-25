@@ -439,17 +439,17 @@ namespace MinGent
         {
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            int pad = UI.S(24), x = pad + UI.S(52), w = ClientSize.Width - x - pad;
-            int y = pad + UI.S(2);
-            y = AddText(Head, Fonts.Semi, false, x, y, w) + UI.S(10);
+            int pad = UI.S(24), x = pad, w = ClientSize.Width - x - pad;
+            int y = pad - UI.S(4);
+            y = Write(Head, Fonts.Question, false, x, y, w) + UI.S(12);
             bool showOutputs = outputsDir != null && outputFiles > 0;
-            y = AddText(Body + (showOutputs ? "" : " " + OwnFilesStay) + (string.IsNullOrEmpty(unsaved) ? "" : " " + unsaved), UI.Font, false, x, y, w) + UI.S(16);
+            y = Write(Body + (showOutputs ? "" : " " + OwnFilesStay) + (string.IsNullOrEmpty(unsaved) ? "" : " " + unsaved), UI.Font, false, x, y, w) + UI.S(16);
             bool showDownloads = downloadBytes > 0 && downloadPlaces != null && downloadPlaces.Count > 0;
             if (showOutputs || showDownloads)
             {
                 Card c = new Card(Th);
                 if (showOutputs)
-                    outputs = c.Add(new SwitchRow(Th, "Erase the agent's saved files too", OutputsNote(outputsDir, outputFiles), true));
+                    outputs = c.Add(new SwitchRow(Th, "Erase the agent\u2019s saved files too", OutputsNote(outputsDir, outputFiles), true));
                 if (showDownloads)
                     downloads = c.Add(new SwitchRow(Th, "Delete the engine and models too", ModelCatalog.Size(downloadBytes) + " in " + Places(downloadPlaces) + ". Off: they stay where they are, for next time.", false));
                 Controls.Add(c);
@@ -457,7 +457,7 @@ namespace MinGent
                 c.Arrange(w);
                 y += c.Height + UI.S(14);
             }
-            y = AddText(SsdNote, UI.Font, true, x, y, w) + UI.S(14);
+            y = Write(SsdNote, UI.Font, true, x, y, w) + UI.S(14);
             Button erase = Dialogs.MakeButton("Erase", Th, false);
             PillButton pe = erase as PillButton;
             if (pe != null) pe.Danger = true;
@@ -479,7 +479,7 @@ namespace MinGent
         }
 
         public const string Head = "Erase everything Mingent stored on this PC?";
-        public const string Body = "Your chats, memory, saved API keys, the built-in browser's data and sign-ins, logs and backups of your notes tabs are overwritten with random data, then deleted. Mingent then closes and removes itself from its folder. This can't be undone.";
+        public const string Body = "Your chats, memory, saved API keys, the built-in browser\u2019s data and sign-ins, logs and backups of your notes tabs are overwritten with random data, then deleted. Mingent then closes and removes itself from its folder. This can\u2019t be undone.";
         public const string OwnFilesStay = "Files in your own folders stay.";
         public const string SsdNote = "On an SSD, no program can guarantee that old copies are physically gone. Device encryption (BitLocker) keeps any leftovers unreadable.";
 
@@ -497,28 +497,11 @@ namespace MinGent
             return string.Join(", ", places.GetRange(0, places.Count - 1).ToArray()) + " and " + places[places.Count - 1];
         }
 
-        int AddText(string text, Font f, bool dim, int x, int y, int w)
-        {
-            Label l = Dialogs.MakeLabel(text, Th, dim);
-            l.Font = f;
-            if (!dim) l.ForeColor = Th.Fore;
-            int h = Fonts.Height(text, f, w);
-            l.SetBounds(x, y, w, h + UI.S(2));
-            Controls.Add(l);
-            return y + h;
-        }
-
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
             cancel.Focus();
             try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Alert.PaintIcon(e.Graphics, Th, MessageBoxIcon.Warning);
         }
     }
 
@@ -527,47 +510,39 @@ namespace MinGent
         readonly RowList list = new RowList();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         long shown = -1;
+        Control empty;
 
         public ConnectionsDialog(Theme t) : base(t, "Connections", 620, 520)
         {
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            int pad = UI.S(22), w = ClientSize.Width - pad * 2;
+            int pad = UI.S(24), w = ClientSize.Width - pad * 2;
             AddClose();
             Label head = Dialogs.MakeLabel(Text, Th, false);
             head.Font = Fonts.Title;
             head.ForeColor = Th.Fore;
-            head.SetBounds(pad, UI.S(18), w - UI.S(50), Fonts.Title.Height + UI.S(4));
+            head.Bounds = TitleLine(pad - UI.S(1), w / 2);
             Controls.Add(head);
-            string text = (Net.Offline ? "Offline mode is on, so Mingent makes no internet connections now. " : "") +
-                          "Internet addresses Mingent connected to since it started, newest first. For the built-in browser, only the pages it opened are listed, not the files those pages load from other sites. Programs that you or the agent start aren't listed either.";
-            Label note = Dialogs.MakeLabel(text, Th, true);
-            int h = Fonts.Height(text, UI.Font, w);
-            note.SetBounds(pad, HeadH, w, h + UI.S(2));
-            Controls.Add(note);
-            Button close = Dialogs.MakeButton("Close", Th, true);
+            int y = Write((Net.Offline ? "Offline mode is on, so nothing connects now. " : "") + "Newest first, since Mingent started. What web pages load by themselves and what the agent\u2019s programs connect to isn\u2019t listed.", UI.Font, true, pad, HeadH, w);
             PillButton clear = new PillButton("Clear", Th, false);
-            int footY = ClientSize.Height - pad - close.Height;
-            close.Location = new Point(ClientSize.Width - pad - close.Width, footY);
-            clear.Location = new Point(pad, footY);
-            close.DialogResult = DialogResult.OK;
-            AcceptButton = close;
+            clear.Location = new Point(Shut.Left - UI.S(8) - clear.Width, Shut.Top + (Shut.Height - clear.Height) / 2);
+            Button close = new Button();
+            close.Click += delegate { Close(); };
             CancelButton = close;
             clear.Click += delegate
             {
                 bool file = File.Exists(Net.LogFile);
-                if (file && !Alert.Confirm(this, Th, "Clear the list and delete connections.log?", Text, "Clear", true)) return;
+                if (file && !Alert.Confirm(this, Th, "Clear the list?\n\nThe file connections.log is deleted with it.", Text, "Clear", true)) return;
                 Net.ClearLog();
                 Fill();
             };
+            empty = clear;
             list.SetTheme(Th);
             list.RowHeight = 50;
-            list.EmptyText = "No internet connections yet.";
-            int top = note.Bottom + UI.S(12);
-            list.SetBounds(pad, top, w, footY - UI.S(16) - top);
+            list.EmptyText = "Nothing yet";
+            list.SetBounds(pad, y + UI.S(14), w, ClientSize.Height - pad - y - UI.S(14));
             Controls.Add(list);
             Controls.Add(clear);
-            Controls.Add(close);
             timer.Interval = 1500;
             timer.Tick += delegate { Fill(); };
             Fill();
@@ -586,10 +561,11 @@ namespace MinGent
             {
                 RowItem it = new RowItem();
                 it.Title = e.Host;
-                it.Sub = e.What + "  ·  " + (e.Count == 1 ? "once" : e.Count.ToString("N0", Program.Regional) + " times") + "  ·  last at " + e.Last.ToString("HH:mm:ss", Program.Regional);
+                it.Sub = e.What + ", " + (e.Count == 1 ? "once" : e.Count.ToString("N0", Program.Regional) + " times, last") + " at " + e.Last.ToString("HH:mm:ss", Program.Regional);
                 list.Items.Add(it);
             }
             list.Changed();
+            empty.Visible = all.Count > 0;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

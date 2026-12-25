@@ -158,6 +158,7 @@ namespace MinGent
         public string Error;
         public int Status;
         public bool ConnectFailed, Unauthorized, Retryable, ContextOverflow, Cancelled, Interrupted, SawEnd, EngineGone, ParseFailure, UsedWeb, NoCredit, Filtered, CreditHeld;
+        public DateTime Again;
         public int InputTokens, OutputTokens, HiddenReasoningTokens;
         public int CachedTokens = -1;
         public string ServedBy, ServedNote, ServedFor;
@@ -225,6 +226,8 @@ namespace MinGent
             return true;
         }
 
+        static readonly Regex Passing = new Regex(@"stream (?:ended|error|closed|was|reset)|terminal (?:response )?event|upstream|timed? ?out|(?:internal|server) (?:server )?error|provider returned error|unavailable|connection (?:reset|closed|error|lost)|bad gateway|econnreset", RegexOptions.CultureInvariant);
+
         protected static void Classify(LlmResult r)
         {
             if (r.Error == null) return;
@@ -235,6 +238,7 @@ namespace MinGent
             if (r.Status == 429 || r.Status == 500 || r.Status == 502 || r.Status == 503 || r.Status == 504 || r.Status == 529 ||
                 low.Contains("overloaded") || low.Contains("rate limit") || low.Contains("temporarily") || low.Contains("try again"))
                 r.Retryable = true;
+            else if ((r.Status == 0 || r.Status == 200 || r.Status > 504) && Passing.IsMatch(low)) r.Retryable = r.Interrupted = true;
             if (low.Contains("content exists risk") || low.Contains("content management policy") || low.Contains("data_inspection_failed") || low.Contains("inappropriate content") || low.Contains("considered high risk"))
             {
                 r.Filtered = true;
@@ -326,6 +330,7 @@ namespace MinGent
                     Http.ReadError(hr, wex);
                     r.Status = hr.Status;
                     r.Error = hr.Error;
+                    r.Again = Http.Again(hr);
                     r.ConnectFailed = hr.ConnectFailed && r.Text.Length == 0;
                     if (hr.Status == 0 && !hr.ConnectFailed) r.Retryable = true;
                 }
@@ -1047,7 +1052,13 @@ namespace MinGent
                 return;
             }
             string err = ErrorOf(o);
-            if (err != null) { r.Error = err; return; }
+            if (err != null)
+            {
+                r.Error = err;
+                int code = Json.Int(o, "error", "code");
+                if (OpenRouter && code >= 400 && code < 600) r.Status = code;
+                return;
+            }
             Usage(o, r);
             object pp = Json.Get(o, "prompt_progress");
             if (pp != null && sink != null)
@@ -1122,7 +1133,7 @@ namespace MinGent
             if (e == null) return null;
             string s = e as string;
             if (s != null) return s.Length > 0 ? s : null;
-            string m = Json.Str(e, "message");
+            string m = Http.Fuller(o, Json.Str(e, "message"));
             return string.IsNullOrEmpty(m) ? "The server reported an error." : m;
         }
     }

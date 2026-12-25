@@ -272,8 +272,8 @@ namespace MinGent
         public bool Snapshot;
         public List<string> Paths;
         public string Open;
-        public string Note, Block, Host;
-        public bool Failed, WaitsOnUser, Refused, HostBlocked, Background;
+        public string Note, Block, Host, Page, Left, Show;
+        public bool Failed, WaitsOnUser, Refused, HostBlocked, Background, Fresh, Dark;
         public int Status;
         public static ToolOutcome Fail(string text) { ToolOutcome o = new ToolOutcome(); o.Text = "Error: " + text; o.Error = true; o.Summary = text; return o; }
         public ToolOutcome Brief(string summary) { Summary = summary; return this; }
@@ -951,6 +951,7 @@ namespace MinGent
                 if (ask.Key.Length > 0 && ps.DeniedKeys.Contains(ask.Key)) return false;
                 if (allowKey.Length > 0 && (ps.AllowedKeys.Contains(allowKey) || ps.TaskKeys.Contains(allowKey))) return true;
                 if (Ct.IsCancelled) return false;
+                if (Session.HelperKind == "review") { if (Call != null) Call.AutoRefused = true; return false; }
                 PermissionDecision d = Ui.Ask(ask, Ct);
                 if (d == PermissionDecision.AllowAlways && allowKey.Length > 0) ps.AllowedKeys.Add(allowKey);
                 if (d == PermissionDecision.Allow && ask.AllowRemember && allowKey.Length > 0 && ForTask(ask)) ps.TaskKeys.Add(allowKey);
@@ -1270,7 +1271,7 @@ namespace MinGent
         {
             Uri u;
             if (!Uri.TryCreate(url ?? "", UriKind.Absolute, out u)) return null;
-            if (u.IsFile) return Path.GetFileName(u.LocalPath);
+            if (u.IsFile) return null;
             string h = u.Host + (u.IsDefaultPort ? "" : ":" + u.Port.ToString(CultureInfo.InvariantCulture));
             return h.Length == 0 ? null : h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h.Substring(4) : h;
         }
@@ -1313,18 +1314,20 @@ namespace MinGent
             return noun.Length > 0 ? "the \"" + name + "\" " + noun : "\"" + name + "\"";
         }
 
+        static readonly Regex Picked = new Regex("^Type into (the \"[^\"]*\" list)", RegexOptions.CultureInvariant);
+
         public string Named(AgentTool tool, string label)
         {
             if (string.IsNullOrEmpty(label)) return label;
             bool app = tool is AppTool;
             if (!app && !(tool is BrowserTool)) return label;
             Dictionary<string, string> d = app ? appRefNames : refNames;
-            return (app ? AppRefInLabel : RefInLabel).Replace(Placed(label, app), delegate (Match m)
+            return Picked.Replace((app ? AppRefInLabel : RefInLabel).Replace(Placed(label, app), delegate (Match m)
             {
                 string n, said = m.Groups[2].Success ? m.Groups[2].Value : null;
                 if (!d.TryGetValue(m.Groups[1].Value, out n)) n = app ? "a control" : "an element";
                 return said == null || Shows(n, said) ? n : n + " (" + said + ")";
-            });
+            }), "Choose from $1");
         }
 
         static bool Shows(string thing, string said)
@@ -1367,10 +1370,13 @@ namespace MinGent
         public readonly HashSet<string> Read = new HashSet<string>();
         public readonly List<FreePicture> Pictures = new List<FreePicture>();
         public readonly List<SavedPicture> Taken = new List<SavedPicture>();
+        public string Lead;
         public readonly List<SavedFace> Faces = new List<SavedFace>();
         public PagePlan Plan;
-        public string SheetWanted;
+        public string SheetWanted, DesignBrief;
         public readonly HashSet<string> Nudged = new HashSet<string>();
+        public readonly HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public bool Wished;
         public readonly Dictionary<string, List<string>> ModelFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         public void KeepLook(string file, byte[] png) { if (file != null && png != null) lock (faces) { if (faces.Count > 40) faces.Clear(); faces[file] = png; } }
@@ -2116,6 +2122,7 @@ namespace MinGent
             ToolContext tc = new ToolContext();
             tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Ct = ct; tc.RunCt = ct; tc.Changes = changes;
             RunCoach coach = new RunCoach();
+            coach.Made = Made;
             int besideInbox = inboxDelivered;
             coach.Helper = IsHelper;
             foreach (string n in fullVisible) coach.Tools.Add(n);
@@ -2123,7 +2130,7 @@ namespace MinGent
             LastCoach = coach;
             RepeatGuard guard = new RepeatGuard();
             guard.Vision = cfg.Vision;
-            int continues = 0, retries = 0, emptyReplies = 0, thinkBoost = 0, thinkRetries = 0;
+            int continues = 0, retries = 0, lost = 0, emptyReplies = 0, thinkBoost = 0, thinkRetries = 0;
             Pace pace = new Pace();
             bool compactedForOverflow = false;
             int overflowFits = 0;
@@ -2236,19 +2243,30 @@ namespace MinGent
                             if (FitLargestOutput() || TrimToolOutputs(1)) { overflowFits++; step--; continue; }
                         }
                     }
-                    if (r.Retryable && retries < (r.ParseFailure ? 2 : 4) && !r.Unauthorized)
+                    bool working = step > 0;
+                    if (r.ConnectFailed && cfg.Model != null && ModelEntry.IsCloud(cfg.Model.Provider) && !Net.Offline && lost < (working ? 70 : 4))
+                    {
+                        lost++;
+                        if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
+                        ui.Phase("Waiting for the connection to " + ModelEntry.ProviderTitle(cfg.Model.Provider));
+                        if (!sct.Sleep(lost < 4 ? 3000 : lost < 9 ? 6000 : 15000) && ct.IsCancelled) return;
+                        step--;
+                        continue;
+                    }
+                    double until = r.Again > DateTime.MinValue ? (r.Again - DateTime.UtcNow).TotalSeconds : 0;
+                    if (r.Retryable && retries < (r.ParseFailure ? 2 : working ? 8 : 4) && until < (working ? 900 : 120) && !r.Unauthorized)
                     {
                         retries++;
-                        int wait = retries == 1 ? 2000 : retries == 2 ? 5000 : retries == 3 ? 12000 : 25000;
+                        int wait = Math.Max(retries == 1 ? 2000 : retries == 2 ? 5000 : retries == 3 ? 12000 : retries == 4 ? 25000 : retries == 5 ? 45000 : 60000, (int)(until * 1000) + 500);
                         if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
-                        ui.Phase((r.CreditHeld ? "OpenRouter is holding your credit for requests still running" : r.ParseFailure ? "The server could not read the model's reply" : r.Interrupted ? "The reply was cut off" : "The server is busy") + " - retrying in " + (wait / 1000) + " s");
+                        ui.Phase((r.CreditHeld ? "OpenRouter is holding your credit for requests still running" : r.ParseFailure ? "The server could not read the model's reply" : r.Interrupted ? "The reply was cut off" : r.Status == 429 ? "Too many requests right now" : "The server is busy") + ", trying again in " + (wait / 1000) + " s");
                         if (!sct.Sleep(wait) && ct.IsCancelled) return;
                         step--;
                         continue;
                     }
                     throw new AgentError(r);
                 }
-                retries = 0;
+                retries = lost = 0;
                 if (r.UsedWeb) Perms.Taint("the model's own web search", false, null, false);
                 if (r.ServedBy != null && r.ServedFor != servedFor) { servedFor = r.ServedFor; servedBy = null; }
                 if (r.ServedBy != null && r.ServedBy != servedBy)
@@ -2536,7 +2554,8 @@ namespace MinGent
                                     Perms.Taint(Named(tool, tool.Label(call.Args)), tool is AppTool, seen, tool is ReadFileTool);
                             }
                         }
-                        if (call.AutoRefused) outcome.AddNote("Nobody was asked: Full auto never does this, so Mingent turned it down by itself. Tell the user that plainly; don't say they declined.");
+                        if (call.AutoRefused && HelperKind == "review") outcome.AddNote("Nobody was asked: a review never interrupts the user, so Mingent turned this down by itself. Check it another way, such as reading the code, or say in the report that it is not checked.");
+                        else if (call.AutoRefused) outcome.AddNote("Nobody was asked: Full auto never does this, so Mingent turned it down by itself. Tell the user that plainly; don't say they declined.");
                         coach.AfterTool(call.Name, call.Args, outcome);
                         if (ran) outcome.AddNote(coach.StaleChecklist(Todos));
                         if (!Bookkeeping(call, outcome, shown)) busy = true;
@@ -2576,6 +2595,8 @@ namespace MinGent
                     continue;
                 }
                 idleSteps = busy ? 0 : idleSteps + 1;
+                string slow = Helpers.Parallel(cfg) ? coach.Together(r.ToolCalls) : null;
+                if (slow != null && History[History.Count - 1].Role == "tool") History[History.Count - 1].Text = WithNotes(History[History.Count - 1].Text, slow);
                 if (planWrap && Perms.Planning && !ct.IsCancelled)
                 {
                     if (!IsHelper) ui.Notice("The agent was still researching in plan mode, so Mingent asked it to write up its plan now.", 0);
@@ -3775,8 +3796,8 @@ namespace MinGent
             sb.Append("- Before the tool calls of each step, write one short line that says what you are doing, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". Mingent shows that line as your status, so keep it under ten words, and make the tool calls in the same message. Keep conclusions for your final answer, the message without tool calls, even when your last step only marks the checklist done.\n");
             sb.Append("- Decide whether to ask by what a wrong guess would cost. When the request is clear, or the work is quick to redo, start right away and mention any choice you made. When the work is costly to redo (many files, a long document, research across many sources) and the request is unclear or contradicts itself, ask first with ask_user: up to 4 questions in one call, each with options and your recommended option first. In a plain conversation, answer what you can and ask at most one question.\n");
             sb.Append("- In the middle of a task, when you need a decision only the user can make, or the user has to do something first (sign in, solve a check), call ask_user. You get the answer and carry on in the same turn.\n");
-            sb.Append("- Look before you act. Find things with list_directory, find_files and search_text, and read a file before you change it. Never guess file contents, paths, names or APIs.\n");
-            sb.Append("- For work with several steps, first write a short checklist with todo_write, ending with an item for checking the work. Keep exactly one item in_progress and mark items completed as you finish them.\n");
+            sb.Append("- Look before you act. Find things with list_directory, find_files and search_text, and read a file before you change it. Never guess file contents, paths, names or APIs. What you are about to open, start, install or create may be there already: the program is running, the server is up, the file exists. Look first, and carry on with what is there instead of starting it a second time.\n");
+            sb.Append("- For work with several steps, first write a short checklist with todo_write, ending with an item for checking the work. Keep exactly one item in_progress and mark items completed as you finish them.").Append(Helpers.Parallel(cfg) ? " Send todo_write in the same message as the next call, not on its own.\n" : "\n");
             sb.Append("- For a report, document, presentation or spreadsheet, gather the material first (read the files, ").Append(web ? "search and read the sources, " : "").Append("run the numbers), then outline it, then write it section by section. A document laid out before its material is in hand comes out thin.\n");
             sb.Append("- Decide yourself when a plan needs the user's OK. For a big job (many files or steps), a risky one (deleting or rewriting a lot, changing settings) or one that could go in clearly different directions, look around first without changing anything, then call present_plan and wait. For questions and small or clear tasks, just do the work. In Auto mode, present a plan only for big or unclear jobs. Once a plan is approved, carry it out without presenting it again.\n");
             sb.Append("- Change files with edit_file (exact, focused replacements) or write_file (new files or complete rewrites). Always write complete, working code: never leave placeholders such as \"// ... existing code ...\" or \"TODO: implement\".\n");
@@ -3820,7 +3841,7 @@ namespace MinGent
             if (browser) sb.Append("- The browser is Mingent's own Chromium browser, separate from the user's browser and logins.\n");
             if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and analyze_audio measures the sound of a video file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
             sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Manual mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n");
-            sb.Append("- When that line says voice mode or read aloud is on, Mingent speaks your answers and questions with a voice the user picked in Settings > Voice, so here you do have a voice. What you write between steps is not spoken. Write the same full answers as always: Mingent works out how to say tables, code and symbols. Spoken messages come from speech recognition, so read past misheard words.\n\n");
+            sb.Append("- When that line says voice mode or read aloud is on, Mingent speaks your answers and questions with a voice the user picked in Settings > Voice, so here you do have a voice. What you write between steps is not spoken. Write the same full answers as always: Mingent works out how to say tables, code and symbols. Spoken messages come from speech recognition, so read past misheard words. In voice mode the user also sees your face, a smug little cat: start the reply, and any sentence where the mood changes, with one of " + Moods.Listed + ". The app takes these words out, so they are never shown or spoken.\n\n");
 
             sb.Append("# Mingent itself\n");
             string guide = Guide();
@@ -3832,11 +3853,11 @@ namespace MinGent
             sb.Append("\n\n");
 
             sb.Append("# Tool tips\n");
-            sb.Append("- Call several independent tools in one turn when you can, for example to read three files at once.");
+            sb.Append(Helpers.Parallel(cfg) ? "- Every message you send is a step the user waits for, so put all the calls you already know into one message: every edit of a round of fixes and the check after them, the files you need next, the checklist together with the work." : "- Call several independent tools in one turn when you can, for example to read three files at once.");
             if (Helpers.Parallel(cfg)) sb.Append(" With this model, read_file, list_directory, find_files, search_text, web_fetch and system_info calls next to each other in one turn run at the same time, so ask for all the reads you need together.");
             sb.Append("\n");
             sb.Append("- read_file shows lines as \"12\u2192text\". The number and arrow are not part of the file: never copy them into old_string or file content.\n");
-            sb.Append("- edit_file: copy old_string exactly from the current file, with the same indentation, and include enough lines to make it unique. For several changes in one file, make one edit_file call per change.\n");
+            sb.Append("- edit_file: copy old_string exactly from the current file, with the same indentation, and include enough lines to make it unique. For several changes in one file, make one edit_file call per change, all in the same message.\n");
             sb.Append("- write_file with append=true adds to the end of a file. Write a long file in parts: the first part normally, then the rest with append=true.\n");
             sb.Append("- run_command: commands cannot read keyboard input, so use non-interactive flags (-y, --yes, /quiet). Start servers, watchers and GUI programs with background=true, then use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do: those never wait for the user's OK.\n");
             if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in Mingent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands Mingent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: Mingent asks the user first.\n");
@@ -3844,7 +3865,7 @@ namespace MinGent
             string csc = Native.CSharpCompiler();
             if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
             if (!small) sb.Append("- 3D printing and physical parts: model_3d designs them from OpenSCAD code with nothing installed and shows you the result from four sides with sizes and a print check. For a part that must fit real hardware, look up its real dimensions first (datasheets, manuals, drawings), model what it must fit as a simple reference in the right place, and fix and run again until the pictures and the check show the fit, the walls and the print side you want. Don't install OpenSCAD, Blender or Python for this.\n");
-            if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief, before any file is written. Then its opening works out and writes the first screen, sheet, slide or program window, and you build in that file; written from scratch they come out like everyone's. It also finds real photographs, has ready blocks, checks the result and saves sheets and slides as .pdf or .png. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
+            if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief, before any file is written. Then it works out and writes the first screen, sheet, slide or program window (send headline, name, line or list, button), with the movement in it, and you build in that file; written from scratch they come out like everyone's. It also finds real photographs, has ready blocks, checks the result and saves sheets and slides as .pdf or .png. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
             if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
             else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");
             if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): Mingent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
@@ -3861,7 +3882,7 @@ namespace MinGent
                     .Append(cfg.ConsoleFree ? "The user let it run any code, so it can also click, type, submit and navigate when code is the better way to do a job, such as many steps at once; the other browser_ tools do those one step at a time and show the user each one.\n" : "Never use it for what the other browser_ tools do: clicking, typing, keys, scrolling, submitting or navigating.\n");
                 sb.Append("- close_pane closes the browser, its console or the notes pane: when the user asks (set user_asked), or when you are done with a pane and it shows nothing the user needs.\n");
                 if (apps) sb.Append("- Desktop programs: app_read lists a window's controls with refs like a5 for app_click and app_type. It works for programs you started in this chat, including ones Windows opened for your command (Store apps such as Calculator). app_click also does right, middle and double clicks and clicks with Ctrl or Shift held; app_scroll, app_hover and app_drag cover the rest of the mouse, and app_key presses any key or shortcut.\n");
-                if (apps) sb.Append("- Using this PC: do the job with your file, command and browser tools when they can do it. Use programs on the PC when they can't, or when that is the natural way: the user talks about a program they have open, a job goes across several programs, or something only shows in a program's window. app_open starts a program by its Start menu name").Append(cfg.OtherApps ? ", app_access asks the user for a program they already have open (without app it lists them)" : "").Append(vision ? ", and screen_look shows the whole screen with the programs you may use" : "").Append(". Ask for what the job needs before you start on it, and say why. Many programs reopen the user's documents or tabs when they start, as Notepad does: unless the job is about those, make a new document or tab for your work (often Ctrl+N) and leave the user's as they are.").Append(cfg.OtherApps ? "" : " Programs the user already has open are off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools; tell them when a job needs one.")
+                if (apps) sb.Append("- Using this PC: do the job with your file, command and browser tools when they can do it. Use programs on the PC when they can't, or when that is the natural way: the user talks about a program they have open, a job goes across several programs, or something only shows in a program's window. ").Append(cfg.OtherApps ? "When the user names a program, they mostly mean the one they have open, with their work in it: ask for that one with app_access (without app it lists what is open), and start it with app_open only if it isn't running" : "app_open starts a program by its Start menu name").Append(vision ? ". screen_look shows the whole screen with the programs you may use" : "").Append(". Ask for what the job needs before you start on it, and say why. Many programs reopen the user's documents or tabs when they start, as Notepad does: unless the job is about those, make a new document or tab for your work (often Ctrl+N) and leave the user's as they are.").Append(cfg.OtherApps ? "" : " Programs the user already has open are off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools; tell them when a job needs one.")
                     .Append(cfg.RestrictedApps ? " The user has switched on \"Restricted programs\": when they ask for it, you may also use their browsers, File Explorer, terminals, code editors, mail and chat programs and Windows' own tools, each after their OK. For the web, still use your own browser unless they ask for theirs."
                                                : (cfg.OtherApps ? " The user's browsers, File Explorer, terminals and code editors can only be looked at, and their mail and chat programs and Windows' own tools not at all," : " Browsers, File Explorer, terminals, mail and chat programs and Windows' own tools are off limits") + " until they switch on \"Restricted programs\" in Settings > Agent > Tools: when they ask you to use one of these, tell them about that switch.")
                     .Append(Program.Elevated ? "\n" : " A program that runs as administrator, such as Task Manager, is out of reach: to end a program, use run_command.\n");
@@ -3903,7 +3924,8 @@ namespace MinGent
             sb.Append("# Style\n");
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
             sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link a file you mention as [name](full path), so it opens with a click; show a picture, chart or video you made with ![title](full path) on its own line. Files you made also appear as cards under your answer, 3D models with a picture, so don't add the preview pictures of a 3D model yourself or tell the user how to open them.\n");
-            sb.Append("- Write the way somebody who does this work would say it to a customer: plain words, short sentences, facts instead of praise. Leave out words that sound like a machine (genuinely, honest caveat, seamless, robust, \"not just X, but Y\"), dashes that glue sentences together, and lists of every file you made: the cards show them, so link only the one to open first.\n");
+            sb.Append("- Write the way somebody who does this work would say it to a customer: plain words, short sentences, facts instead of praise. Leave out words that sound like a machine (genuinely, honest caveat, seamless, robust, \"not just X, but Y\"), and lists of every file you made: the cards show them, so link only the one to open first.\n");
+            sb.Append("- Never join parts of a sentence with a dash (\u2014 or \u2013), in the short notes between two steps either: use a full stop, a comma or a colon.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
             if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and Mingent draws it in the chat. Colours are picked for you; give a series a \"color\" (like \"#D93025\") only when the colour means something, such as losses in red.\n");
             sb.Append("- Don't paste whole files you wrote; the user can open them.\n");
@@ -4034,8 +4056,12 @@ namespace MinGent
 
         static readonly Regex Second = new Regex(@"(?<=\b(?:and|then) )(add|apply|compare|compile|confirm|create|delete|export|fix|inspect|install|launch|measure|open|read|rebuild|recompile|relaunch|reload|remove|rename|render|replace|rerun|restart|run|save|start|stop|test|update|verify|write)(?= |$|,|\.)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        static readonly Regex Chain = new Regex(@"^(\p{L}+)((?:,\s+\p{L}+)*,?\s+(?:and|&)\s+\p{L}+)\s+(?=\S)", RegexOptions.CultureInvariant);
+
         static string Verb(string t)
         {
+            Match c = Chain.Match(t);
+            if (c.Success && Ing.ContainsKey(c.Groups[1].Value) && Array.TrueForAll(Regex.Split(c.Groups[2].Value, @"[,&\s]+(?:and\s+)?"), delegate(string w) { return w.Length == 0 || w == "and" || Ing.ContainsKey(w); })) t = c.Groups[1].Value + " " + t.Substring(c.Length);
             string v = First(t);
             return v == null ? null : Second.Replace(v, delegate(Match m) { string g; return Ing.TryGetValue(m.Value, out g) ? g : m.Value; });
         }
@@ -4091,13 +4117,23 @@ namespace MinGent
 
         static readonly Regex NextTask = new Regex(@"\s*\u2014\s*|\s+(?:\u2013|--?)\s+|[;:]\s+|,?\s+(?:and\s+)?then\s+|(?:,|,?\s+and|\s+before|,?\s+while|\s+after)\s+(?=[a-z]+ing\b)|,\s+(?=(?:but|so|because|since|which|while|first|next|plus|starting|beginning)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        public static string One(string text)
+        static readonly HashSet<string> Nouns = new HashSet<string>("booking pricing heading building styling lighting meeting painting drawing setting training clothing wording landing parking shipping billing listing opening closing greeting rating ranking spacing padding loading hosting catering cleaning wedding evening morning seating sailing swimming fishing hiking dining boarding holding mapping branding".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        static readonly HashSet<string> Things = new HashSet<string>("test tests set sets design designs plan plans list lists form forms map maps cut cuts copy search view views sort log logs count place places mark marks play plot record records report reports run runs scan score store stores swap track trim back end ends file files filter group groups index name note notes order page pages question review sketch start stop title turn work".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        static readonly Regex Tail = new Regex(@"(?<!\b(?:comes?|goes|go|is|are|was|happens?|do|does|to|the|up|what|from|for|right))(?:,?\s+(?:next|now|first|then|right now|right away))+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string One(string text) { return string.IsNullOrEmpty(text) ? text : Tail.Replace(OneTask(text), ""); }
+
+        static string OneTask(string text)
         {
-            if (string.IsNullOrEmpty(text)) return text;
             Match early = Regex.Match(text, @"^\S{3,9}\s*(?:\u2014|\s\u2013\s|\s--?\s|[;:]\s)\s*(?=\p{L}+ing\b)");
             if (early.Success) text = Cap(text.Substring(early.Length));
+            text = Tail.Replace(text, "");
             foreach (Match m in NextTask.Matches(text))
-                if (m.Index >= 10 && text.IndexOf(' ') < m.Index) return text.Substring(0, m.Index).TrimEnd(' ', ',', '.');
+                if (m.Index >= 10 && text.IndexOf(' ') < m.Index && (m.Value.IndexOf("then", StringComparison.OrdinalIgnoreCase) >= 0 || !Nouns.Contains(Regex.Match(text.Substring(m.Index + m.Length), @"^\p{L}*").Value))) { text = text.Substring(0, m.Index).TrimEnd(' ', ',', '.'); break; }
+            foreach (Match m in Regex.Matches(text, @",?\s+(?:and|&)\s+(\p{L}+)(?=\s\S)|,\s+(\p{L}+)(?=\s\S)", RegexOptions.CultureInvariant))
+                if (m.Index >= 10 && text.IndexOf(' ') < m.Index && Ing.ContainsKey(m.Groups[1].Length > 0 ? m.Groups[1].Value : m.Groups[2].Value) && !Things.Contains(m.Groups[1].Length > 0 ? m.Groups[1].Value : m.Groups[2].Value)) return text.Substring(0, m.Index).TrimEnd(' ', ',', '.');
             return text;
         }
 
@@ -4106,6 +4142,8 @@ namespace MinGent
             + "file files folder folders document documents guide reference app apps application program programs page pages site website web code script scripts command commands test tests result results output outputs image images picture pictures photo photos render renders rendering renderings screenshot screenshots "
             + "data thing things stuff step steps task tasks project work part parts piece pieces bit details detail info information change changes fix fixes issue issues problem problems error errors bug bugs user request message plan list checklist option options version design draft note notes feedback point points model models everything something anything what how if whether is are was were be been has have had do does did "
             + "good great better best nice well fine clean correct proper real actual full final initial closer look check review update").Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        static readonly Regex Usual = new Regex(@"^(index|main|app|script|scripts|style|styles|page|program|package)\.\w{1,5}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static int Telling(string text)
         {
@@ -4118,6 +4156,7 @@ namespace MinGent
                 bool verb = first && (IsGerund(w) || IngWord.IsMatch(w));
                 first = false;
                 if (verb) continue;
+                if (Usual.IsMatch(w)) continue;
                 bool named = w.IndexOfAny(new char[] { '.', '_', '\\', '"', '\u201C', '\u201D' }) >= 0;
                 for (int i = 0; i < w.Length && !named; i++) named = char.IsDigit(w[i]) || i > 0 && char.IsUpper(w[i]);
                 if (named) n += 2;
@@ -4146,7 +4185,7 @@ namespace MinGent
         {
             string n = NoteLine(text);
             if (n == null) return null;
-            string[] parts = Regex.Split(n, @"(?<=[.!?;])\s+");
+            string[] parts = Regex.Split(n, @"(?<=[.!?;])\s+|\s*\u2014\s*|\s+\u2013\s+");
             for (int pass = 0; pass < 2; pass++)
                 foreach (string part in parts)
                 {
@@ -4163,7 +4202,7 @@ namespace MinGent
                     string v = Verb(rest);
                     if (v != null) return v;
                 }
-            return Lead.Match(n).Length > 0 && parts.Length == 1 ? Doing(n) : null;
+            return null;
         }
 
         static readonly Regex Outcome = new Regex(@"\b(done|pass|passes|passed|fail|fails|failed|works|ready|complete|completed|finished|fixed|success|successful|succeeded|error|errors|ok|okay|fine|nothing)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

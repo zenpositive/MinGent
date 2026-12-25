@@ -11,16 +11,17 @@ namespace MinGent
         {
             new[] { "base", "colours, type and sizes as variables, reset, button, focus, reduced motion. Start with it", @"<style>
 :root {
-  --ground: #f4f5f2; --ink: #171a16; --accent: #b3261e; --on-accent: #fff;
-  --text: 400 clamp(1.0625rem, 1rem + .2vw, 1.1875rem)/1.6 ""Text face"", sans-serif; --head: 700 1em/1 ""Headline face"", sans-serif; --track: -.015em; --lead: 1.08;
+  --ground: #fff; --ink: #000; --accent: #000; --on-accent: #fff;
+  --t: clamp(1rem, .875rem + .42vw, 1.125rem); --s: calc(var(--t) / 1.2); --l: calc(var(--t) * 1.5);
+  --text: 400 var(--t)/1.6 ""Text face"", sans-serif; --head: 700 1em/1 ""Headline face"", sans-serif; --track: -.015em; --lead: 1.08;
   --raised: color-mix(in oklch, var(--ground), #fff 60%); --soft: color-mix(in oklch, var(--ink) 74%, var(--ground)); --line: color-mix(in oklch, var(--ink) 20%, transparent); --mark: var(--accent); --dark: var(--ink); --field: var(--raised); --field-ink: var(--ink);
   --radius: .5rem; --edge: clamp(1.25rem, 4.4vw, 6rem); --gap: clamp(1.5rem, 4vw, 5rem); --rest: clamp(5rem, 11vw, 11rem); --mid: calc((100% - var(--gap)) * .38 + var(--gap));
   --columns: minmax(0, .38fr) minmax(0, .62fr); --turned: minmax(0, .62fr) minmax(0, .38fr);
-  --h2: clamp(2.2rem, 1.7rem + 1.9vw, 3.9rem); --h3: clamp(1.35rem, 1.2rem + .7vw, 1.9rem);
+  --h2: clamp(var(--t) * 2.25, .7rem + 5.16vw, var(--t) * 3.375); --h3: var(--l);
   --out: cubic-bezier(.22, 1, .36, 1); --move: cubic-bezier(.77, 0, .18, 1);
 }
 *, ::before, ::after { box-sizing: border-box; margin: 0; }
-html { -webkit-text-size-adjust: 100%; accent-color: var(--accent); interpolate-size: allow-keywords; }
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; accent-color: var(--accent); interpolate-size: allow-keywords; }
 body { background: var(--ground); color: var(--ink); font: var(--text); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, .big { font: var(--head); letter-spacing: var(--track); text-wrap: balance; font-stretch: var(--stretch, 100%); }
 h1 { font-size: clamp(2.8rem, 1rem + 7vw, 7rem); line-height: 1; }
@@ -29,16 +30,24 @@ h3 { font-size: var(--h3); line-height: 1.15; letter-spacing: calc(var(--track) 
 p, li, dd { max-width: 60ch; text-wrap: pretty; overflow-wrap: break-word; }
 ul, ol, dl { padding: 0; list-style: none; }
 img, svg, video { display: block; max-width: 100%; height: auto; }
-small { font-size: .84rem; line-height: 1.45; }
+small { font-size: var(--s); line-height: 1.45; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; }
+a, button, input, label, summary { touch-action: manipulation; }
+sup, sub { line-height: 0; }
 [id] { scroll-margin-top: 2rem; }
 ::selection { background: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.button { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: .4rem 1.5rem; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; transition: background-color .15s, scale .16s var(--out); }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: .4rem 1.5rem; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; transition: background-color .15s, box-shadow .15s, scale .16s var(--out); }
+@supports (text-box: trim-both cap alphabetic) {
+  .button { display: inline-block; align-content: center; text-align: center; text-box: trim-both cap alphabetic; }
+  .button > svg { display: inline-block; vertical-align: calc((1cap - 1.25em) / 2); width: 1.25em; height: 1.25em; }
+  .button:not([aria-label]) > svg { margin-right: .5em; }
+}
 .button:active { scale: .97; }
 .button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 34rem) { p, li, dd { hyphens: auto; hyphenate-limit-chars: 9 4 4; } }
 @media (hover: hover) { .button:hover { background: color-mix(in oklch, var(--accent), var(--ink) 14%); } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
@@ -67,18 +76,54 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 .section { display: grid; grid-template-columns: var(--columns); gap: 2rem var(--gap); padding-inline: var(--edge); align-items: start; }
 .section > * { grid-column: 2; min-width: 0; }
 .section > h2, .section > .aside { grid-column: 1; }
-.section > h2 + p, .words > p:first-child { max-width: 34ch; font-size: clamp(1.4rem, 1.1rem + 1.1vw, 2rem); line-height: 1.35; }
+.section > h2 + p, .words > p:first-child { max-width: 34ch; font-size: var(--l); line-height: 1.35; }
 .section > p + p { margin-top: -.75rem; }
+.section:has(> .form, > .book, > .hours) { grid-template-rows: auto 1fr; }
 @media (max-width: 52rem) {
   .section { grid-template-columns: minmax(0, 1fr); }
   .section > *, .section > h2, .section > .aside { grid-column: 1; }
 }
-.end { --ground: var(--accent); --ink: var(--on-accent); --soft: var(--on-accent); --line: color-mix(in oklch, var(--on-accent) 34%, transparent); --mark: var(--on-accent); --field: color-mix(in oklch, var(--accent) 9%, #fff); --field-ink: var(--dark); display: grid; gap: clamp(3.5rem, 8vw, 8rem); padding-block: clamp(3.5rem, 7vw, 7rem) 1.75rem; background: var(--ground); color: var(--ink); }
+.end { --ground: var(--accent); --ink: var(--on-accent); --soft: var(--on-accent); --line: color-mix(in oklch, var(--on-accent) 34%, transparent); --mark: var(--on-accent); --field: #fff; --field-ink: var(--dark); display: grid; gap: clamp(3.5rem, 8vw, 8rem); padding-block: clamp(3.5rem, 7vw, 7rem) 1.75rem; background: var(--ground); color: var(--ink); }
 .end .button { background: var(--on-accent); color: var(--accent); }
-.print { display: grid; grid-template-columns: var(--columns); gap: .35rem var(--gap); padding-inline: var(--edge); font-size: .95rem; line-height: 1.5; }
+@media (hover: hover) { .end .button:not(.quiet):hover { background: var(--on-accent); box-shadow: 0 0 0 .25rem color-mix(in oklch, var(--on-accent) 36%, transparent); } }
+@media (min-width: 52.01rem) { .end .section > h2 { font-size: var(--h2-end, var(--h2)); hyphens: auto; overflow-wrap: break-word; } }
+.field { display: grid; gap: .4rem; align-content: start; }
+.field label { font-weight: 600; }
+.field input, .field select, .field textarea { width: 100%; min-height: 3.25rem; padding: .7rem .9rem; border: 1px solid color-mix(in oklch, var(--ink) 48%, transparent); border-radius: min(var(--radius), .6rem); background: var(--field); color: var(--field-ink); font-size: max(var(--t), 16px); transition: border-color .15s, box-shadow .15s; }
+.field textarea { min-height: 8rem; resize: vertical; }
+.field :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 45%, transparent); }
+.field .help { color: var(--soft); font-size: var(--s); }
+.field .help:empty, .done:empty { display: none; }
+.field.wrong :is(input, select, textarea) { border-color: color-mix(in oklch, #e02424 72%, var(--ink)); }
+.field.wrong .help { color: color-mix(in oklch, #e02424 72%, var(--ink)); }
+.end .field.wrong .help { color: inherit; font-weight: 600; }
+.field input[type=number] { appearance: textfield; }
+.field input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+@supports (appearance: base-select) {
+  .field select, .field ::picker(select) { appearance: base-select; }
+  .field select { display: flex; align-items: center; justify-content: space-between; gap: 1rem; text-align: left; cursor: pointer; }
+  .field select::picker-icon { content: """"; flex: none; width: .55rem; height: .55rem; margin: -.3rem .15rem 0 0; border: solid currentColor; border-width: 0 1.8px 1.8px 0; rotate: 45deg; }
+  .field ::picker(select) { margin-block: .4rem; padding: .35rem; border: 0; border-radius: min(var(--radius), .75rem); background: var(--field); color: var(--field-ink); box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 .75rem 2.5rem rgb(0 0 0 / .22); }
+  .field option { display: flex; gap: 1rem; padding: .6rem .7rem; border-radius: min(var(--radius), .45rem); }
+  .field option::checkmark { order: 1; margin-left: auto; }
+  .field option:is(:hover, :focus-visible) { outline: 0; background: color-mix(in oklch, var(--field-ink) 9%, transparent); }
+  .field option:disabled { display: none; }
+}
+.print { display: grid; grid-template-columns: var(--columns); gap: .35rem var(--gap); padding-inline: var(--edge); font-size: var(--s); line-height: 1.5; }
 @media (max-width: 52rem) { .print { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  @supports (animation-timeline: view()) {
+    .split > img, .wide img { --reach: calc(var(--tall) * .07); clip-path: inset(var(--reach) 0); animation: pan linear both; animation-timeline: view(); }
+    @keyframes pan { from { translate: 0 calc(-1 * var(--reach)); clip-path: inset(calc(2 * var(--reach)) 0 0); } to { translate: 0 var(--reach); clip-path: inset(0 0 calc(2 * var(--reach))); } }
+    .end { overflow: clip; }
+    .end > * { animation: uncover linear both; animation-timeline: --end; animation-range: entry 0% entry 100%; }
+    .end { view-timeline: --end; }
+    @keyframes uncover { from { translate: 0 -9rem; } }
+  }
+}
 </style>" },
-            new[] { "prices", "a price list or menu, set large like a printed one", @"<section class=""prices"" id=""prices"">
+            new[] { "prices", "a price list or menu, set large like a printed one; pointing at one row lets the others step back", @"<section class=""prices"" id=""prices"">
   <h2>Prices</h2>
   <ul>
     <li><h3>[Service]</h3><p>[What it includes, how long it takes]</p><b>[price]</b></li>
@@ -92,6 +137,11 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 .prices li > p { grid-area: 1 / 2; padding-right: 9rem; }
 .prices li > b { grid-area: 1 / 2; justify-self: end; font: var(--head); font-size: var(--h3); line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .prices .note { margin: 1rem 0 0 var(--mid); color: var(--soft); }
+@media (hover: hover) {
+  .prices li > * { transition: opacity .25s, translate .45s var(--out); }
+  .prices ul:hover li:not(:hover) > * { opacity: .38; }
+  .prices li:hover > h3 { translate: .5rem 0; }
+}
 @media (max-width: 52rem) {
   .prices li { grid-template-columns: minmax(0, 1fr) auto; }
   .prices li > p { grid-area: 2 / 1; padding-right: 0; }
@@ -120,7 +170,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 .steps li::before { content: counter(step); grid-row: 1 / 3; font: var(--head); font-size: var(--h3); line-height: 1.15; color: var(--mark); font-variant-numeric: tabular-nums; }
 .steps li > * { grid-column: 2; }
 </style>" },
-            new[] { "split", "a picture that runs off one side, text beside it. class=\"split turned\" puts it on the left", @"<section class=""split"" id=""about"">
+            new[] { "split", "a picture that runs off one side and drifts while the page scrolls, text beside it. class=\"split turned\" puts it on the left", @"<section class=""split"" id=""about"">
   <img src=""[picture]"" alt=""[what it shows]"" width=""1600"" height=""1200"" loading=""lazy"">
   <div>
     <h2>[What people should know here]</h2>
@@ -129,25 +179,26 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 </section>
 <style>
 .split { display: grid; grid-template-columns: var(--columns); column-gap: var(--gap); padding-inline: var(--edge); }
-.split > img { grid-area: 1 / 2; width: calc(100% + var(--edge)); max-width: none; height: clamp(26rem, 84svh, 54rem); object-fit: cover; }
+.split > img { --tall: clamp(26rem, 84svh, 54rem); grid-area: 1 / 2; width: calc(100% + var(--edge)); max-width: none; height: calc(var(--tall) + 2 * var(--reach, 0px)); margin-block: calc(-1 * var(--reach, 0px)); object-fit: cover; }
 .split > div { grid-area: 1 / 1; align-self: end; display: grid; gap: 1.25rem; }
 .split.turned { grid-template-columns: var(--turned); }
 .split.turned > img { grid-column: 1; margin-left: calc(-1 * var(--edge)); }
 .split.turned > div { grid-column: 2; }
 @media (max-width: 52rem) {
   .split, .split.turned { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; padding: 0; }
-  .split > img, .split.turned > img { grid-area: auto; width: 100%; height: auto; margin: 0; aspect-ratio: 1 / 1; }
+  .split > img, .split.turned > img { --tall: 100vw; grid-area: auto; width: 100%; margin-inline: 0; }
   .split > div, .split.turned > div { grid-area: auto; padding-inline: var(--edge); }
 }
 </style>" },
-            new[] { "wide", "one picture over the whole width with a caption", @"<figure class=""wide"">
+            new[] { "wide", "one picture over the whole width that drifts while the page scrolls, with a caption", @"<figure class=""wide"">
   <img src=""[picture]"" alt=""[what it shows]"" width=""1920"" height=""1200"" loading=""lazy"">
   <figcaption>[What it shows, when, where]</figcaption>
 </figure>
 <style>
-.wide img { width: 100%; height: clamp(22rem, 78svh, 56rem); object-fit: cover; }
-.wide figcaption { padding: .8rem var(--edge) 0; color: var(--soft); font-size: .95rem; }
-@media (max-width: 52rem) { .wide img { height: auto; aspect-ratio: 4 / 5; } }
+.wide { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wide img { --tall: clamp(22rem, 78svh, 56rem); width: 100%; height: calc(var(--tall) + 2 * var(--reach, 0px)); margin-block: calc(-1 * var(--reach, 0px)); object-fit: cover; }
+.wide figcaption { padding: .8rem var(--edge) 0; color: var(--soft); font-size: var(--s); }
+@media (max-width: 52rem) { .wide img { --tall: 125vw; } }
 </style>" },
             new[] { "catalogue", "things with a picture each: rooms, dishes, works, products", @"<section class=""catalogue"" id=""rooms"">
   <h2>[What these are]</h2>
@@ -164,6 +215,10 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 .catalogue li:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .catalogue img { grid-column: 1 / -1; width: 100%; height: clamp(18rem, 36vw, 38rem); margin-bottom: .75rem; object-fit: cover; }
 .catalogue li:last-child:nth-child(odd) img { height: clamp(20rem, 48vw, 46rem); }
+@media (hover: hover) {
+  .catalogue img { clip-path: inset(0); transition: scale .8s var(--out), clip-path .8s var(--out); }
+  .catalogue li:hover img { scale: 1.035; clip-path: inset(1.691%); }
+}
 .catalogue li > p { grid-column: 1; }
 .catalogue li > b { grid-area: 2 / 2; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 52rem) {
@@ -174,7 +229,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 </style>" },
             new[] { "hours", "opening hours that say whether it is open right now, or any short list of pairs", @"<section class=""section"" id=""hours"">
   <h2>Opening hours</h2>
-  <p class=""now"" role=""status"" data-open=""[Open now, until {time}]"" data-shut=""[Closed now. We open {day} at {time}]"" data-days=""[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]"" data-zone=""[Europe/Helsinki]"" hidden></p>
+  <p class=""now"" role=""status"" data-open=""[Open now, until {time}]"" data-shut=""[Closed now. We open {day} at {time}]"" data-days=""[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]"" data-zone=""[Europe/Helsinki]"" data-season=""[05-01 09-30, or empty for the whole year]"" data-rest=""[Closed for the season. We open again on {date}]"" hidden></p>
   <dl class=""hours"">
     <div data-on=""1-5""><dt>[Monday to Friday]</dt><dd>[7.00 to 16.00]</dd></div>
     <div data-on=""6""><dt>[Saturday]</dt><dd>[10.00 to 14.00]</dd></div>
@@ -182,13 +237,12 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
   </dl>
 </section>
 <style>
-#hours { grid-template-rows: auto 1fr; }
 .section > .now { grid-column: 1; max-width: 16ch; font: var(--head); font-size: var(--h3); font-stretch: var(--stretch, 100%); letter-spacing: calc(var(--track) / 2); line-height: 1.25; }
 .section > .now + .hours { grid-row: 1 / 3; grid-column: 2; }
 .hours { display: grid; align-content: start; }
 .hours .today { font-weight: 700; }
-.hours > div { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5rem; padding-block: .8rem; border-top: 1px solid var(--line); font-size: clamp(1.2rem, 1rem + .7vw, 1.6rem); line-height: 1.3; }
-.hours dd { font-variant-numeric: tabular-nums; text-align: right; }
+.hours > div { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5rem; padding-block: .8rem; border-top: 1px solid var(--line); font-size: var(--l); line-height: 1.3; }
+.hours dd { flex: none; max-width: 62%; font-variant-numeric: tabular-nums; text-align: right; }
 @media (max-width: 52rem) { .section > .now, .section > .now + .hours { grid-area: auto; } }
 </style>
 <script>
@@ -204,7 +258,9 @@ document.querySelectorAll('.now').forEach(now => {
     const day = here.getDay() || 7, time = here.getHours() * 60 + here.getMinutes(), write = m => `${Math.floor(m / 60)}.${String(m % 60).padStart(2, '0')}`, on = week[day];
     rows.forEach(r => r.classList.toggle('today', r === on?.row));
     let text = '';
-    if (on?.shut && time >= on.open && time < on.shut) text = now.dataset.open.replace('{time}', write(on.shut));
+    const [from, to] = (/[[\]]/.test(now.dataset.season || '') ? '' : now.dataset.season || '').split(/[\s,]+/), key = `${String(here.getMonth() + 1).padStart(2, '0')}-${String(here.getDate()).padStart(2, '0')}`;
+    if (to && (from <= to ? key < from || key > to : key < from && key > to)) text = now.dataset.rest.replace('{date}', new Date(2024, from.slice(0, 2) - 1, from.slice(3)).toLocaleDateString(document.documentElement.lang === 'en' && !/^America/.test(now.dataset.zone) ? 'en-GB' : document.documentElement.lang || 'en', { day: 'numeric', month: 'long' }));
+    else if (on?.shut && time >= on.open && time < on.shut) text = now.dataset.open.replace('{time}', write(on.shut));
     else for (let k = 0; k < 8 && !text; k++) {
       const d = (day - 1 + k) % 7 + 1, next = week[d];
       if (next?.shut && (k || time < next.open)) text = now.dataset.shut.replace('{day}', names[d - 1]).replace('{time}', write(next.open));
@@ -216,52 +272,56 @@ document.querySelectorAll('.now').forEach(now => {
   setInterval(tell, 60000);
 });
 </script>" },
-            new[] { "contact", "the phone number very large, email, address, and if wanted a form that works without a server", @"<section class=""section"" id=""contact"">
+            new[] { "contact", "the phone number very large, email, address, and if wanted a form that turns into its own confirmation", @"<section class=""section"" id=""contact"">
   <h2>[Book a walk]</h2>
   <div class=""aside reach"">
     <a class=""big"" href=""tel:[number]"">[phone]</a>
     <a href=""mailto:[address]"">[email]</a>
     <p>[When someone answers, how fast]</p>
   </div>
-  <form class=""form"" action=""mailto:[address]"" data-done=""[Your mail program opens with the message. Press send there.]"" data-failed=""[That did not go through. Write to us at address instead.]"" novalidate>
-    <div class=""field""><label for=""name"">[Your name]</label><input id=""name"" name=""name"" autocomplete=""name"" required data-wrong=""[Write your name]""><p class=""help""></p></div>
-    <div class=""field""><label for=""mail"">[Phone or email]</label><input id=""mail"" name=""mail"" autocomplete=""email"" required data-wrong=""[Write how we can reach you]""><p class=""help""></p></div>
-    <div class=""field all""><label for=""message"">[What should we know?]</label><textarea id=""message"" name=""message"" rows=""4""></textarea></div>
+  <form class=""form"" action=""mailto:[address]"" data-wait=""[Sending]"" data-done=""[Your mail program opens with the message. Press send there.]"" data-failed=""[That did not go through. Write to us at address instead.]"" data-unset=""[Nothing was sent: this page has no address for messages yet.]"" novalidate>
+    <div class=""field""><label for=""name"">[Your name]</label><input id=""name"" placeholder="" "" name=""name"" autocomplete=""name"" required data-wrong=""[Write your name]""><p class=""help""></p></div>
+    <div class=""field""><label for=""mail"">[Phone or email]</label><input id=""mail"" placeholder="" "" name=""mail"" autocomplete=""email"" required data-wrong=""[Write how we can reach you]""><p class=""help""></p></div>
+    <div class=""field all""><label for=""message"">[What should we know?]</label><textarea id=""message"" placeholder="" "" name=""message"" rows=""4""></textarea></div>
     <button class=""button"">[Send]</button>
     <p class=""done"" role=""status""></p>
   </form>
 </section>
 <style>
-#contact { grid-template-rows: auto 1fr; }
 .reach { display: grid; justify-items: start; container-type: inline-size; }
-#contact:not(:has(.form)) .reach { grid-column: 1 / -1; }
+.section:not(:has(.form)) > .reach { grid-column: 1 / -1; }
 .reach a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .reach .big { font: var(--head); font-stretch: var(--stretch, 100%); letter-spacing: var(--track); font-size: clamp(var(--h3), 10cqi, 8.5rem); line-height: 1.1; text-decoration: none; }
 .form { grid-row: 1 / 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1.5rem; }
 .form > .all, .form > .done { grid-column: 1 / -1; }
 .form > .button { justify-self: start; }
-.field { display: grid; gap: .4rem; align-content: start; }
-.field label { font-weight: 600; }
-.field input, .field select, .field textarea { width: 100%; min-height: 3.25rem; padding: .7rem .9rem; border: 1px solid color-mix(in oklch, var(--ink) 48%, transparent); border-radius: min(var(--radius), .6rem); background: var(--field); color: var(--field-ink); font-size: max(1em, 16px); transition: border-color .15s, box-shadow .15s; }
-.field textarea { min-height: 8rem; resize: vertical; }
-.field :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 45%, transparent); }
-.field .help { color: var(--soft); font-size: .92em; }
-.field .help:empty, .done:empty { display: none; }
-.field.wrong :is(input, select, textarea) { border-color: color-mix(in oklch, #e02424 72%, var(--ink)); }
-.field.wrong .help { color: color-mix(in oklch, #e02424 72%, var(--ink)); }
-.end .field.wrong .help { color: inherit; font-weight: 600; }
 @media (max-width: 52rem) { .form { grid-row: auto; } }
+.form .button { transition: background-color .15s, scale .16s var(--out), padding .5s var(--out), border-radius .5s var(--out); }
+.form .button svg { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
+.form.sent :is(input, select, textarea) { padding-inline: 0; border-color: transparent; background: transparent; color: var(--ink); resize: none; transition: padding .5s var(--out), border-color .4s, background-color .4s, color .4s; }
+.form.sent .field { transition: opacity .3s; }
+.form.sent .field:has(:is(input, textarea):placeholder-shown) { display: none; }
+.form.sent textarea { min-height: 0; field-sizing: content; transition: min-height .5s var(--out), padding .5s var(--out), border-color .4s, background-color .4s, color .4s; }
+.form.sent > .done { display: grid; align-content: center; min-height: 3rem; margin: -4.25rem 0 0 4rem; font: var(--head); font-size: var(--h3); font-stretch: var(--stretch, 100%); line-height: 1.2; animation: said .7s .25s var(--out) both; }
+.form.sent > .button { width: 3rem; padding: 0; border-radius: 50%; opacity: 1; pointer-events: none; }
+.form.sent > .button svg { animation: drawn .45s .2s var(--out) both; }
+@keyframes said { from { opacity: 0; translate: 0 1rem; } }
+@keyframes drawn { from { stroke-dashoffset: 1; } }
 @media (max-width: 34rem) { .form { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <script>
 document.querySelectorAll('.form').forEach(form => {
+  const done = form.querySelector('.done'), say = text => { if (done) done.textContent = text || ''; };
   const check = input => {
     const field = input.closest('.field'), help = field?.querySelector('.help');
     if (!field) return true;
     const good = input.checkValidity();
     field.classList.toggle('wrong', !good);
     input.setAttribute('aria-invalid', String(!good));
-    if (help) help.textContent = good ? '' : input.dataset.wrong || input.validationMessage;
+    if (help) {
+      help.dataset.hint ??= help.textContent;
+      help.textContent = good ? help.dataset.hint : input.dataset.wrong || input.validationMessage;
+    }
     return good;
   };
   form.addEventListener('focusout', e => { if (e.target.value) check(e.target); });
@@ -270,23 +330,321 @@ document.querySelectorAll('.form').forEach(form => {
     e.preventDefault();
     const bad = [...form.elements].filter(x => x.willValidate && !check(x));
     if (bad.length) return bad[0].focus();
-    const to = form.getAttribute('action'), done = form.querySelector('.done'), button = form.querySelector('.button'), data = new FormData(form);
+    const to = form.getAttribute('action'), button = form.querySelector('.button'), data = new FormData(form);
+    if (to === null) return form.dispatchEvent(new CustomEvent('ready', { detail: Object.fromEntries(data) }));
+    if (!to || to.includes('[')) return say(form.dataset.unset);
     if (to.startsWith('mailto:')) {
       const name = x => form.querySelector(`label[for=""${form.elements[x].id}""]`)?.textContent || x;
       location.href = `${to}?subject=${encodeURIComponent(document.title)}&body=${encodeURIComponent([...data].filter(x => x[1]).map(([k, v]) => `${name(k)}: ${v}`).join('\n'))}`;
-      done.textContent = form.dataset.done;
+      return say(form.dataset.done);
+    }
+    const word = button.textContent;
+    button.disabled = true;
+    button.style.minWidth = button.offsetWidth + 'px';
+    if (form.dataset.wait) button.textContent = form.dataset.wait;
+    fetch(to, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
+      .then(r => {
+        if (!r.ok) throw r;
+        for (const x of form.elements) if (x !== button) x.readOnly = true;
+        button.style.minWidth = '';
+        button.innerHTML = '<svg viewBox=""0 0 24 24"" aria-hidden=""true""><path pathLength=""1"" d=""m5 12.5 4.5 4.5L19 7""/></svg>';
+        button.setAttribute('aria-label', form.dataset.done || '');
+        say(form.dataset.done);
+        form.classList.add('sent');
+      })
+      .catch(() => { button.textContent = word; say(form.dataset.failed); })
+      .finally(() => { button.disabled = form.matches('.sent'); });
+  });
+});
+</script>" },
+            new[] { "booking", "a calendar with the free days, the times, how many of what and the sum; it turns into the ticket. For everything that has a day: seats, tables, rooms, rentals, courses, appointments", @"<section class=""section"" id=""booking"">
+  <h2>[Book a seat]</h2>
+  <div class=""aside""><p>[Where to come, what to bring, how people pay]</p></div>
+  <form class=""book"" action=""mailto:[address]"" data-season=""[05-01 09-30, or empty for the whole year]"" data-days=""[1-7, Monday is 1]"" data-closed=""[2027-06-25, or empty]"" data-times=""[10.30 14.00, or 10.00-16.00/60 for every hour, or empty if only the day is chosen]"" data-notice=""[minutes before a start when booking ends]"" data-zone=""[Europe/Helsinki]"" data-sum=""[# €]"" data-choose=""[Choose a day]"" data-wrong=""[Choose a day first]"" data-wait=""[Sending]"" data-done=""[Booked. See you at the harbour]"" data-mail=""[Your mail program opens with the booking. Press send there to finish.]"" data-unset=""[Nothing was sent: this page has no address for bookings yet.]"" data-failed=""[That did not go through. Call us instead.]"" novalidate>
+    <div class=""plan"">
+      <div class=""day""></div>
+      <div class=""pick"">
+        <fieldset class=""time""><legend>[Leaves at]</legend></fieldset>
+        <ul class=""what"">
+          <li data-each=""[68]"">[Adult]</li>
+          <li data-each=""[30]"">[Child under 15]</li>
+        </ul>
+      </div>
+    </div>
+    <div class=""who"">
+      <div class=""field""><label for=""name"">[Your name]</label><input id=""name"" placeholder="" "" name=""name"" autocomplete=""name"" required data-wrong=""[Write your name]""><p class=""help""></p></div>
+      <div class=""field""><label for=""mail"">[Phone or email]</label><input id=""mail"" placeholder="" "" name=""mail"" autocomplete=""email"" required data-wrong=""[Write how we can reach you]""><p class=""help""></p></div>
+    </div>
+    <p class=""sum""><span></span><output></output></p>
+    <button class=""button"">[Book]</button>
+    <p class=""done"" role=""status""></p>
+  </form>
+</section>
+<style>
+.book { grid-row: 1 / 3; container-type: inline-size; display: grid; gap: 1.75rem; }
+.book > .button { justify-self: start; }
+.plan, .who { display: grid; gap: 1.75rem clamp(1.5rem, 6cqi, 4rem); align-items: start; }
+@media (max-width: 52rem) { .book { grid-row: auto; } }
+@container (min-width: 40rem) { .plan, .who { grid-template-columns: 20rem minmax(0, 1fr); } }
+.day { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .25rem; }
+.day > b { font: var(--head); font-size: var(--h3); font-stretch: var(--stretch, 100%); line-height: 1.2; }
+.day > b::first-letter { text-transform: uppercase; }
+.day > button, .step button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: var(--radius); transition: background-color .15s, scale .16s var(--out), opacity .15s; }
+.day > button svg, .step svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.day > button:last-of-type { margin-right: -.8rem; }
+:is(.day, .step) button:active { scale: .92; }
+:is(.day, .step) button:disabled { opacity: .28; cursor: default; }
+.week, .days { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.week { color: var(--soft); font-size: var(--s); }
+.days { position: relative; grid-template-rows: repeat(6, 2.75rem); font-variant-numeric: tabular-nums; }
+.days button { position: relative; z-index: 1; border-radius: var(--radius); transition: background-color .15s, color .2s; }
+.days button:disabled { opacity: .3; }
+.days button[aria-current] { text-decoration: underline; text-underline-offset: .3em; }
+.days button[aria-pressed=true] { color: var(--ground); font-weight: 700; }
+.days > i { position: absolute; inset: 0 auto auto 0; width: calc(100% / 7); height: 2.75rem; border-radius: var(--radius); background: var(--mark); translate: calc(var(--x) * 100%) calc(var(--y) * 100%); transition: translate .32s var(--move), opacity .15s, scale .2s var(--out); }
+.days > i[hidden] { display: block; opacity: 0; scale: .6; }
+.day.wrong { animation: no .36s; }
+.pick { display: grid; gap: 1.5rem; }
+.time { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; padding: 0; border: 0; }
+.time legend { display: flex; align-items: center; min-height: 2.75rem; padding: 0; font-weight: 600; }
+.time label { position: relative; display: grid; place-items: center; min-height: 2.75rem; padding-inline: 1rem; border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, color .15s; }
+.time input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.time label:has(:checked) { border-color: transparent; background: var(--mark); color: var(--ground); font-weight: 700; }
+.time label:has(:disabled) { opacity: .3; }
+.time label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
+.time[hidden], .what[hidden] { display: none; }
+.time.one:not([hidden]) { display: block; }
+.time.one legend { float: left; margin-right: .5em; }
+.time.one label { display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; }
+.what li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .25rem 1.25rem; max-width: none; padding-block: .5rem; border-top: 1px solid var(--line); }
+.what li:last-child { border-bottom: 1px solid var(--line); }
+.what li > span { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step { display: grid; grid-template-columns: 2.75rem 1.75rem 2.75rem; align-items: center; margin-right: -.8rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.what label { display: contents; cursor: pointer; }
+.what input { width: 1.35rem; height: 1.35rem; margin: .7rem 0; accent-color: var(--mark); }
+@media (hover: hover) { .day > button:enabled:hover, .step button:enabled:hover, .days button:enabled:not([aria-pressed=true]):hover, .time label:not(:has(:checked), :has(:disabled)):hover { background: color-mix(in oklch, var(--ink) 9%, transparent); } }
+.sum { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5rem; max-width: none; font: var(--head); font-size: var(--l); font-stretch: var(--stretch, 100%); line-height: 1.25; }
+.sum > span::first-letter { text-transform: uppercase; }
+.sum.open > span { color: var(--soft); font: var(--text); font-size: var(--l); line-height: 1.25; }
+.sum output { font-size: var(--h3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.book > .done { font-weight: 600; }
+.ticket { position: relative; overflow: clip; display: grid; gap: .3rem; justify-self: start; width: min(100%, 27rem); padding: 1.5rem 1.75rem 1.6rem; border-radius: .7rem; background: var(--mark); color: var(--ground); line-height: 1.4; }
+.ticket p { max-width: none; }
+.ticket .big { font-size: var(--h2); line-height: 1.05; }
+.ticket .big::first-letter { text-transform: uppercase; }
+.ticket .big + p { font: var(--head); font-size: var(--h3); font-stretch: var(--stretch, 100%); line-height: 1.3; font-variant-numeric: tabular-nums; }
+.ticket hr { position: relative; width: calc(100% + 3.5rem); height: 1.5rem; margin: .5rem -1.75rem; border: 0; background: radial-gradient(circle at 50%, var(--ground) 1.5px, transparent 2px) 0 50% / 10px 4px repeat-x; }
+.ticket hr::before, .ticket hr::after { content: """"; position: absolute; top: 0; left: -.75rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--ground); }
+.ticket hr::after { left: auto; right: -.75rem; }
+.ticket li { display: flex; gap: .6rem; max-width: none; font-variant-numeric: tabular-nums; }
+.ticket li > span:empty { display: none; }
+.ticket li > span:first-child { min-width: 1.1em; }
+.ticket li > span:nth-child(2) { flex: 1; }
+.ticket li:last-child { margin-top: .3rem; font-weight: 700; }
+.slot { overflow: clip; overflow-clip-margin: 2px; }
+.slot > .ticket { animation: print 1.5s both; }
+.book.sent > :not(.slot, .done) { display: none; }
+.book.sent > .done { order: -1; font: var(--head); font-size: var(--h3); font-stretch: var(--stretch, 100%); line-height: 1.25; }
+@keyframes print { from { translate: 0 -101%; } to { translate: 0; } }
+@supports (animation-timing-function: linear(0, 1)) { .slot > .ticket { animation-timing-function: linear(0, .16 9%, .18 14%, .37 26%, .39 31%, .6 46%, .62 51%, .82 68%, .84 73%, 1); } }
+@keyframes no { 20%, 60% { translate: -.35rem; } 40%, 80% { translate: .35rem; } }
+</style>
+<script>
+document.querySelectorAll('.book').forEach(form => {
+  const set = form.dataset, said = document.documentElement.lang || 'en', lang = said === 'en' && !/^America/.test(set.zone) ? 'en-GB' : said, $ = s => form.querySelector(s), two = n => String(n).padStart(2, '0');
+  const day = $('.day'), time = $('.time'), what = $('.what'), sum = $('.sum'), done = $('.done'), button = $('.button');
+  const here = () => { try { return new Date(new Date().toLocaleString('en-US', { timeZone: set.zone })); } catch { return new Date(); } };
+  const iso = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, inside = (v, a, b) => a <= b ? v >= a && v <= b : v >= a || v <= b;
+  const at = t => { const [h, m] = t.split(/[.:]/).map(Number); return h * 60 + (m || 0); }, dot = /\d(\D)\d/.exec(set.times)?.[1] === ':' ? ':' : '.';
+  const list = s => (/[[\]]/.test(s || '') ? '' : s || '').split(/[\s,]+/).filter(Boolean);
+  const times = list(set.times).flatMap(t => {
+    const [from, to, step] = t.split(/[-/]/);
+    if (!to) return [t];
+    const all = [];
+    for (let m = at(from); m <= at(to); m += +step || 60) all.push(Math.floor(m / 60) + dot + two(m % 60));
+    return all;
+  });
+  const week = new Set(list(set.days).flatMap(d => { const [a, b = a] = d.split('-').map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); })), closed = list(set.closed), [from = '01-01', to = '12-31'] = list(set.season), notice = parseInt(set.notice) || 0;
+  const left = (d, t) => iso(d) > iso(here()) || iso(d) === iso(here()) && at(t) - notice > here().getHours() * 60 + here().getMinutes();
+  const free = d => inside(iso(d).slice(5), from, to) && (!week.size || week.has(d.getDay() || 7)) && !closed.includes(iso(d)) && (times.length ? times.some(t => left(d, t)) : iso(d) >= iso(here()));
+  const say = (d, o) => d.toLocaleDateString(lang, o), plus = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const money = n => (set.sum || '#').replace('#', n.toLocaleString(lang, { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }));
+  const sign = d => `<svg viewBox=""0 0 24 24"" aria-hidden=""true""><path d=""${d}""/></svg>`;
+  let first = 1;
+  try { const l = new Intl.Locale(lang); first = (l.getWeekInfo?.() || l.weekInfo)?.firstDay || 1; } catch {}
+
+  let picked = null, focus = here();
+  for (let k = 0; k < 400 && !free(focus); k++) focus = plus(focus, 1);
+  const last = plus(here(), 400);
+  let month = new Date(focus.getFullYear(), focus.getMonth(), 1);
+  day.innerHTML = `<b aria-live=""polite""></b><button type=""button"">${sign('m14.5 6-6 6 6 6')}</button><button type=""button"">${sign('m9.5 6 6 6-6 6')}</button><div class=""week"" aria-hidden=""true"">${Array.from({ length: 7 }, (_, i) => `<span>${say(new Date(2024, 0, first + i), { weekday: 'short' })}</span>`).join('')}</div><div class=""days"" role=""group""></div>`;
+  const [back, on] = day.querySelectorAll('button'), grid = day.querySelector('.days'), spot = document.createElement('i');
+  const months = n => new Date(month.getFullYear(), month.getMonth() + n, 1);
+  back.setAttribute('aria-label', say(months(-1), { month: 'long' }));
+
+  const draw = way => {
+    day.firstChild.textContent = say(month, { month: 'long', year: 'numeric' });
+    grid.setAttribute('aria-label', day.firstChild.textContent);
+    back.disabled = iso(month) <= iso(here()).slice(0, 8) + '01';
+    on.disabled = months(1) > last;
+    back.setAttribute('aria-label', say(months(-1), { month: 'long', year: 'numeric' }));
+    on.setAttribute('aria-label', say(months(1), { month: 'long', year: 'numeric' }));
+    const start = (month.getDay() - first % 7 + 7) % 7, days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    grid.innerHTML = Array.from({ length: days }, (_, i) => {
+      const d = plus(month, i), ok = free(d);
+      return `<button type=""button"" data-d=""${iso(d)}"" aria-label=""${say(d, { weekday: 'long', day: 'numeric', month: 'long' })}"" aria-pressed=""${iso(d) === picked}""${iso(d) === iso(here()) ? ' aria-current=""date""' : ''} tabindex=""-1""${i ? '' : ` style=""grid-column: ${start + 1}""`}${ok ? '' : ' disabled'}>${i + 1}</button>`;
+    }).join('');
+    grid.prepend(spot);
+    const tab = grid.querySelector('[aria-pressed=true]') || grid.querySelector(`[data-d=""${iso(focus)}""]:enabled`) || grid.querySelector('button:enabled');
+    if (tab) tab.tabIndex = 0;
+    mark(true);
+    if (way && matchMedia('(prefers-reduced-motion: no-preference)').matches) grid.animate([{ opacity: 0, translate: `${way * 1.5}rem` }, {}], { duration: 240, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  };
+  const mark = still => {
+    const b = grid.querySelector('[aria-pressed=true]'), d = b && +b.textContent - 1, start = (month.getDay() - first % 7 + 7) % 7;
+    const fresh = spot.hidden;
+    spot.hidden = !b;
+    if (!b) return;
+    if (still || fresh) spot.style.transition = 'opacity .15s, scale .2s';
+    spot.style.setProperty('--x', (start + d) % 7);
+    spot.style.setProperty('--y', Math.floor((start + d) / 7));
+    spot.offsetWidth;
+    spot.style.transition = '';
+  };
+  spot.hidden = true;
+
+  time.insertAdjacentHTML('beforeend', times.map(t => `<label><input type=""radio"" name=""time"" value=""${t}"">${t}</label>`).join(''));
+  time.hidden = !times.length;
+  time.classList.toggle('one', times.length === 1);
+  const clocks = [...time.querySelectorAll('input')];
+  if (times.length === 1) clocks[0].checked = true;
+
+  const single = what.hasAttribute('data-one'), items = [...what.children].map((li, n) => {
+    const name = li.textContent.trim(), each = parseFloat((li.dataset.each || '').replace(',', '.')) || 0, it = { name, each, n: n ? 0 : 1 };
+    if (single) {
+      li.innerHTML = `<label>${name}<span>${money(each)}</span><input type=""radio"" name=""what""${n ? '' : ' checked'}></label>`;
+      li.querySelector('input').addEventListener('change', () => { items.forEach(x => { x.n = x === it ? 1 : 0; }); tell(); });
+      return it;
+    }
+    li.innerHTML = `${name}<span>${money(each)}</span><div class=""step"" role=""group"" aria-label=""${name}""><button type=""button"" aria-label=""&minus; ${name}"">${sign('M6 12h12')}</button><output>${it.n}</output><button type=""button"" aria-label=""+ ${name}"">${sign('M6 12h12M12 6v12')}</button></div>`;
+    const [less, more] = li.querySelectorAll('button'), out = li.querySelector('output');
+    const go = by => {
+      it.n = Math.max(0, Math.min(+set.most || 99, it.n + by));
+      out.textContent = it.n;
+      if (matchMedia('(prefers-reduced-motion: no-preference)').matches) out.animate([{ opacity: 0, translate: `0 ${by * .45}em` }, {}], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      tell();
+    };
+    less.addEventListener('click', () => go(-1));
+    more.addEventListener('click', () => go(1));
+    it.less = less;
+    return it;
+  });
+
+  what.hidden = single && items.length < 2;
+
+  const total = () => items.reduce((a, i) => a + i.n * i.each, 0), clock = () => clocks.find(c => c.checked)?.value || '', date = o => say(new Date(picked + 'T00:00'), o);
+  const tell = () => {
+    const some = items.reduce((a, i) => a + i.n, 0);
+    items.forEach(i => { if (i.less) i.less.disabled = !i.n || some < 2; });
+    if (picked) {
+      clocks.forEach(c => { c.disabled = !left(new Date(picked + 'T00:00'), c.value); if (c.disabled) c.checked = false; });
+      if (!clock() && clocks.length) (clocks.find(c => !c.disabled) || {}).checked = true;
+    }
+    sum.classList.toggle('open', !picked);
+    sum.firstChild.textContent = picked ? date({ weekday: 'long', day: 'numeric', month: 'long' }) + (clock() ? ', ' + clock() : '') : set.choose || '';
+    const out = sum.querySelector('output'), now = money(total());
+    if (out.textContent && out.textContent !== now && matchMedia('(prefers-reduced-motion: no-preference)').matches) out.animate([{ opacity: 0, translate: '0 .3em' }, {}], { duration: 200, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    out.textContent = now;
+    done.textContent = '';
+  };
+  const choose = d => {
+    picked = d;
+    grid.querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.d === d)); b.tabIndex = b.dataset.d === d ? 0 : -1; });
+    mark();
+    tell();
+  };
+  back.addEventListener('click', () => { month = months(-1); draw(-1); });
+  on.addEventListener('click', () => { month = months(1); draw(1); });
+  grid.addEventListener('click', e => { const b = e.target.closest('button'); if (b) choose(b.dataset.d); });
+  grid.addEventListener('keydown', e => {
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    let d = plus(new Date(e.target.dataset.d + 'T00:00'), by);
+    for (let k = 0; k < 60 && !free(d); k++) d = plus(d, by);
+    if (!free(d) || d > last) return;
+    if (d.getMonth() !== month.getMonth()) { month = new Date(d.getFullYear(), d.getMonth(), 1); focus = d; draw(Math.sign(by)); }
+    grid.querySelector(`[data-d=""${iso(d)}""]`).focus();
+  });
+  time.addEventListener('change', tell);
+  draw(0);
+  tell();
+
+  const check = input => {
+    const field = input.closest('.field'), help = field?.querySelector('.help');
+    if (!field) return true;
+    const good = input.checkValidity();
+    field.classList.toggle('wrong', !good);
+    input.setAttribute('aria-invalid', String(!good));
+    if (help) {
+      help.dataset.hint ??= help.textContent;
+      help.textContent = good ? help.dataset.hint : input.dataset.wrong || input.validationMessage;
+    }
+    return good;
+  };
+  form.addEventListener('focusout', e => { if (e.target.value && e.target.closest('.field')) check(e.target); });
+  form.addEventListener('input', e => { if (e.target.closest('.wrong')) check(e.target); });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (!picked) {
+      done.textContent = set.wrong || '';
+      day.classList.remove('wrong');
+      day.offsetWidth;
+      day.classList.add('wrong');
+      return (grid.querySelector('[tabindex=""0""]') || on).focus();
+    }
+    const bad = [...form.elements].filter(x => x.closest('.field') && x.willValidate && !check(x));
+    if (bad.length) return bad[0].focus();
+    const to = form.getAttribute('action') || '', lines = items.filter(i => i.n).map(i => [single ? '' : i.n, i.name, money(i.n * i.each)]), data = new FormData();
+    const label = x => form.querySelector(`label[for=""${x.id}""]`)?.textContent || x.name;
+    data.set('day', picked);
+    data.set('time', clock());
+    data.set('what', lines.map(l => `${l[0]} ${l[1]}`.trim()).join(', '));
+    data.set('total', money(total()));
+    form.querySelectorAll('.field :is(input, select, textarea)').forEach(x => data.set(x.name, x.value));
+    if (!to || to.includes('[')) { done.textContent = set.unset || ''; return; }
+    if (to.startsWith('mailto:')) {
+      const head = `${date({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${clock() ? ', ' + clock() : ''}`;
+      location.href = `${to}?subject=${encodeURIComponent(head)}&body=${encodeURIComponent([head, ...lines.map(l => `${l[0]} ${l[1]}: ${l[2]}`.trim()), money(total()), '', ...[...form.querySelectorAll('.field :is(input, select, textarea)')].filter(x => x.value).map(x => `${label(x)}: ${x.value}`)].join('\n'))}`;
+      done.textContent = set.mail || '';
       return;
     }
+    const word = button.textContent;
     button.disabled = true;
-    fetch(to, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
-      .then(r => { if (!r.ok) throw r; form.reset(); done.textContent = form.dataset.done; })
-      .catch(() => { done.textContent = form.dataset.failed; })
-      .finally(() => { button.disabled = false; });
+    button.style.minWidth = button.offsetWidth + 'px';
+    if (set.wait) button.textContent = set.wait;
+    fetch(to, { method: 'POST', body: data, headers: { Accept: 'application/json' } }).then(r => {
+      if (!r.ok) throw r;
+      const slot = document.createElement('div'), row = all => { const li = document.createElement('li'); li.append(...all.map(t => Object.assign(document.createElement('span'), { textContent: t }))); return li; };
+      slot.className = 'slot';
+      slot.innerHTML = '<div class=""ticket"" tabindex=""-1""><p></p><p class=""big""></p><p></p><hr><ul></ul></div>';
+      const [name, big, small] = slot.querySelectorAll('p'), ul = slot.querySelector('ul');
+      name.textContent = document.querySelector('.bar .name')?.textContent || document.title.split(':')[0];
+      big.textContent = date({ day: 'numeric', month: 'long' });
+      small.textContent = date({ weekday: 'long' }) + (clock() ? ', ' + clock() : '');
+      ul.append(...lines.map(row), row(['', form.elements.name?.value || '', money(total())]));
+      form.classList.add('sent');
+      form.append(slot);
+      done.textContent = set.done || '';
+      slot.firstChild.focus({ preventScroll: true });
+      form.closest('section').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }).catch(() => { button.textContent = word; done.textContent = set.failed || ''; }).finally(() => { button.disabled = false; });
   });
 });
 </script>" },
             new[] { "lines", "a headline that rises line by line", @"<h1 data-lines>One sentence that carries the whole page</h1>
 <style>
+[data-lines]:has(> .line) { display: grid; }
 [data-lines] .line { display: block; overflow: clip; padding-block: .1em .2em; margin-block: -.1em -.2em; }
 [data-lines] .line > span { display: inline-block; animation: rise .95s var(--out) both; animation-delay: calc(var(--n) * 85ms); }
 @keyframes rise { from { translate: 0 118%; } }
@@ -349,10 +707,11 @@ document.fonts.ready.then(() => document.querySelectorAll('.fit').forEach(title 
 </figure>
 <style>
 @property --r { syntax: ""<length>""; inherits: true; initial-value: 0px; }
-.lens { --x: 64%; --y: 42%; --r: 15vmin; position: relative; overflow: clip; touch-action: pan-y; transition: --r .5s var(--out); }
+.lens { --x: 64%; --y: 42%; --r: 17vmin; position: relative; overflow: clip; touch-action: pan-y; transition: --r .5s var(--out); }
 .lens img { width: 100%; height: 100%; object-fit: cover; }
-.lens img + img { position: absolute; inset: 0; mask-image: radial-gradient(circle var(--r) at var(--x) var(--y), #000 82%, transparent); }
-.lens.near { --r: 24vmin; }
+.lens img + img { position: absolute; inset: 0; mask-image: radial-gradient(circle var(--r) at var(--x) var(--y), #000 calc(100% - 1px), transparent); }
+.lens::after { content: """"; position: absolute; left: var(--x); top: var(--y); width: calc(2 * var(--r)); height: calc(2 * var(--r)); border-radius: 50%; box-shadow: 0 0 0 3px #fff, 0 .75rem 2.5rem rgb(0 0 0 / .45); translate: -50% -50%; pointer-events: none; }
+.lens.near { --r: 26vmin; }
 </style>
 <script>
 document.querySelectorAll('.lens').forEach(lens => {
@@ -429,6 +788,227 @@ document.querySelectorAll('.ribbed').forEach(box => {
   };
   picture.onload = () => { box.prepend(glass); new ResizeObserver(draw).observe(box); };
   picture.src = getComputedStyle(box).getPropertyValue('--picture').trim().slice(4, -1).replace(/[""']/g, '');
+});
+</script>" },
+            new[] { "divider", "before and after under one line that is dragged", @"<figure class=""divider"">
+  <img src=""[picture before]"" alt=""[what it looked like]"" width=""1600"" height=""1000"">
+  <img src=""[picture after]"" alt=""[what it looks like now]"" width=""1600"" height=""1000"">
+  <input type=""range"" min=""0"" max=""100"" value=""50"" step=""1"" aria-label=""[Before and after]"">
+</figure>
+<style>
+@property --at { syntax: ""<number>""; inherits: true; initial-value: 50; }
+.divider { position: relative; height: clamp(20rem, 80svh, 56rem); overflow: clip; cursor: ew-resize; touch-action: pan-y; user-select: none; }
+.divider.free { transition: --at .45s var(--out); }
+.divider img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.divider img + img { clip-path: inset(0 0 0 calc(var(--at) * 1%)); }
+.divider::before, .divider::after { content: """"; position: absolute; z-index: 1; left: calc(var(--at) * 1%); pointer-events: none; }
+.divider::before { inset-block: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 10px rgb(0 0 0 / .4); }
+.divider::after { top: 50%; width: 3.25rem; height: 3.25rem; margin: -1.625rem; border-radius: 50%; background: #fff url(""data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 52'%3E%3Cpath d='m20 19-7 7 7 7M32 19l7 7-7 7' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E""); box-shadow: 0 2px 12px rgb(0 0 0 / .35); transition: scale .2s var(--out); }
+.divider:active::after { scale: .92; }
+.divider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.divider:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
+</style>
+<script>
+document.querySelectorAll('.divider').forEach(box => {
+  const knob = box.querySelector('input'), set = v => { knob.value = v; box.style.setProperty('--at', v); };
+  const aim = e => { const r = box.getBoundingClientRect(); set(Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100))); };
+  let held = false;
+  box.classList.add('free');
+  knob.addEventListener('input', () => set(knob.value));
+  box.addEventListener('pointerdown', e => { held = true; box.setPointerCapture(e.pointerId); aim(e); knob.focus({ preventScroll: true, focusVisible: false }); });
+  box.addEventListener('pointermove', e => { if (held) { box.classList.remove('free'); aim(e); } });
+  for (const end of ['pointerup', 'pointercancel']) box.addEventListener(end, () => { held = false; box.classList.add('free'); });
+  if (matchMedia('(prefers-reduced-motion: no-preference)').matches) new IntersectionObserver((list, me) => {
+    if (!list[0].isIntersecting) return;
+    me.disconnect();
+    if (!held) box.animate([{ '--at': 50 }, { '--at': 78, offset: .3 }, { '--at': 30, offset: .7 }, { '--at': 50 }], { duration: 1900, easing: 'ease-in-out' });
+  }, { threshold: .6 }).observe(box);
+});
+</script>" },
+            new[] { "fan", "three to six tall pictures, the one pointed at opens wide", @"<ul class=""fan"">
+  <li tabindex=""0""><img src=""[picture]"" alt=""[what it shows]"" width=""1200"" height=""1200"" loading=""lazy""><div><h3>[Name]</h3><p>[One line with facts]</p></div></li>
+</ul>
+<style>
+.fan { display: flex; gap: .4rem; height: clamp(26rem, 80svh, 52rem); }
+.fan li { position: relative; flex: 1 1 0; min-width: 0; max-width: none; overflow: clip; color: #fff; cursor: pointer; transition: flex-grow .7s var(--out); }
+.fan .on { flex-grow: 5; cursor: default; }
+.fan img { position: absolute; left: 50%; width: min(68vw, 78rem); max-width: none; height: 100%; object-fit: cover; translate: -50% 0; }
+.fan li::after { content: """"; position: absolute; inset: 45% 0 0; background: linear-gradient(to top, rgb(0 0 0 / .8), rgb(0 0 0 / .68) 25%, rgb(0 0 0 / .38) 55%, rgb(0 0 0 / .1) 82%, transparent); opacity: 0; transition: opacity .3s; }
+.fan div { position: absolute; z-index: 1; left: clamp(1.25rem, 2.4vw, 2.5rem); bottom: clamp(1.1rem, 2.2vw, 2.2rem); width: min(26rem, 68vw); opacity: 0; translate: 0 1rem; transition: opacity .15s, translate .2s; }
+.fan .on::after { opacity: 1; }
+.fan .on div { opacity: 1; translate: 0 0; transition: opacity .35s .22s, translate .6s .22s var(--out); }
+.fan li:focus-visible { outline-offset: -5px; outline-color: #fff; }
+@media (max-width: 52rem) {
+  .fan { flex-direction: column; height: min(46rem, 118svh); }
+  .fan img { left: 0; top: 50%; width: 100%; height: 30rem; translate: 0 -50%; }
+}
+</style>
+<script>
+document.querySelectorAll('.fan').forEach(fan => {
+  const open = li => { if (li) [...fan.children].forEach(x => x.classList.toggle('on', x === li)); };
+  open(fan.firstElementChild);
+  for (const kind of ['pointerover', 'focusin', 'click']) fan.addEventListener(kind, e => open(e.target.closest('li')));
+});
+</script>" },
+            new[] { "follow", "a list of names, and the picture of each follows the pointer", @"<section class=""follow"" id=""works"">
+  <h2>[What these are]</h2>
+  <ul>
+    <li><a href=""[where it leads]""><h3>[Name]</h3><span>[One fact]</span><img src=""[picture]"" alt=""[what it shows]"" width=""900"" height=""1100"" loading=""lazy""></a></li>
+  </ul>
+</section>
+<style>
+.follow { padding-inline: var(--edge); }
+.follow h2 { margin-bottom: 1.75rem; }
+.follow li { max-width: none; border-top: 1px solid var(--line); }
+.follow a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .1rem 1.5rem; padding-block: 1.1rem; text-decoration: none; }
+.follow h3 { font-size: var(--h2); line-height: 1.1; }
+.follow img { grid-area: 1 / 2 / 3; width: 5.5rem; aspect-ratio: 4 / 5; object-fit: cover; }
+@media (hover: hover) and (min-width: 52rem) {
+  .follow a { align-items: baseline; }
+  .follow li :is(h3, span) { transition: opacity .25s, translate .45s var(--out); }
+  .follow ul:has(.on) li:not(.on) :is(h3, span) { opacity: .32; }
+  .follow .on h3 { translate: 1rem 0; }
+  .follow img { position: fixed; z-index: 5; left: 0; top: 0; width: clamp(13rem, 21vw, 22rem); translate: var(--x) var(--y); clip-path: inset(100% 0 0); pointer-events: none; transition: clip-path .5s var(--out); }
+  .follow .on img { z-index: 6; clip-path: inset(0); }
+}
+</style>
+<script>
+document.querySelectorAll('.follow ul').forEach(list => {
+  const rows = [...list.children], calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let to = [0, 0], at = null, on = 0;
+  const step = () => {
+    at = at && !calm ? at.map((v, i) => v + (to[i] - v) * .14) : [...to];
+    list.style.setProperty('--x', at[0].toFixed(1) + 'px');
+    list.style.setProperty('--y', at[1].toFixed(1) + 'px');
+    on = Math.hypot(to[0] - at[0], to[1] - at[1]) > .4 ? requestAnimationFrame(step) : 0;
+  };
+  const edge = (s, side) => Math[side === 'right' ? 'max' : 'min'](...rows.map(r => { const at = document.createRange(); at.selectNodeContents(r.querySelector(s)); return at.getBoundingClientRect()[side]; }));
+  const aim = (x, y) => {
+    const box = rows[0].querySelector('img').getBoundingClientRect(), w = box.width, h = box.height, left = edge('h3', 'right') + 40, room = Math.max(0, edge('span', 'left') - 40 - w - left);
+    to = [Math.min(left, innerWidth - w - 12) + room * Math.max(0, Math.min(1, x / innerWidth)), Math.max(12, Math.min(innerHeight - h - 12, y - h / 2))];
+    if (!on) on = requestAnimationFrame(step);
+  };
+  const show = row => rows.forEach(r => r.classList.toggle('on', r === row));
+  list.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; show(e.target.closest('li')); aim(e.clientX, e.clientY); });
+  list.addEventListener('pointerleave', () => { show(null); at = null; });
+  list.addEventListener('focusin', e => { if (!e.target.matches(':focus-visible')) return; const row = e.target.closest('li'), r = row.getBoundingClientRect(); show(row); aim(r.left + r.width * .6, r.top + r.height / 2); });
+  list.addEventListener('focusout', () => show(null));
+  addEventListener('scroll', () => { if (at) show(null); }, { passive: true });
+});
+</script>" },
+            new[] { "zoom", "pictures of any shape in even rows; a click carries one on an arc into the middle", @"<ul class=""zoom"">
+  <li><button><img src=""[picture]"" alt=""[what it shows]"" width=""1600"" height=""1100"" loading=""lazy""></button><p>[Name or what it is]</p></li>
+</ul>
+<style>
+.zoom { display: flex; flex-wrap: wrap; gap: 1.5rem .75rem; padding-inline: var(--edge); }
+.zoom::after { content: """"; flex-grow: 9999; }
+.zoom li { flex: var(--wide, 1.4) 1 calc(var(--wide, 1.4) * clamp(9rem, 21vw, 21rem)); max-width: none; }
+@media (max-width: 34rem) { .zoom li { flex-basis: 100%; } }
+.zoom button { display: block; width: 100%; padding: 0; cursor: zoom-in; }
+.zoom img { width: 100%; }
+.zoom p { padding-top: .5rem; }
+.zoomed { display: grid; place-items: center; align-content: center; gap: 1rem; width: 100%; max-width: none; height: 100%; max-height: none; padding: 1.25rem; border: 0; background: none; color: var(--ink); cursor: zoom-out; }
+.zoomed:not([open]) { display: none; }
+.zoomed::backdrop { background: var(--ground); opacity: 0; transition: opacity .4s; }
+.zoomed.shown::backdrop { opacity: 1; }
+.zoomed img { box-shadow: none; will-change: translate, scale; }
+.zoomed p { max-width: 60ch; opacity: 0; transition: opacity .25s; }
+.zoomed.shown p { opacity: 1; transition-delay: .25s; }
+</style>
+<script>
+document.querySelectorAll('.zoom').forEach(list => {
+  const all = [...list.querySelectorAll('button')], box = document.createElement('dialog'), big = new Image(), said = document.createElement('p'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let one = -1, busy = false;
+  box.className = 'zoomed';
+  box.append(big, said);
+  list.after(box);
+  for (const b of all) { const i = b.firstElementChild; b.closest('li').style.setProperty('--wide', i.getAttribute('width') / i.getAttribute('height')); }
+  const put = n => {
+    if (one >= 0) all[one].style.visibility = '';
+    const i = all[one = n].firstElementChild, wide = i.getAttribute('width') / i.getAttribute('height');
+    big.src = i.currentSrc || i.src;
+    big.alt = i.alt;
+    big.style.width = Math.min(innerWidth - 40, (innerHeight - 110) * wide) + 'px';
+    big.style.aspectRatio = wide;
+    said.textContent = all[n].parentElement.querySelector('p')?.textContent || '';
+    all[n].style.visibility = 'hidden';
+  };
+  const fly = back => {
+    const a = all[one].getBoundingClientRect(), b = big.getBoundingClientRect(), way = { duration: calm ? 1 : 560, fill: 'both', direction: back ? 'reverse' : 'normal' };
+    const x = a.left + a.width / 2 - b.left - b.width / 2, y = a.top + a.height / 2 - b.top - b.height / 2;
+    big.animate([{ translate: x + 'px 0' }, { translate: '0 0' }], { ...way, easing: 'cubic-bezier(.5, 0, .2, 1)' });
+    big.animate([{ translate: '0 ' + y + 'px' }, { translate: '0 0' }], { ...way, easing: 'cubic-bezier(.12, .8, .2, 1)', composite: 'add' });
+    return big.animate([{ scale: a.width / b.width }, { scale: 1 }], { ...way, easing: 'cubic-bezier(.4, 0, .1, 1)' }).finished.then(() => big.getAnimations().forEach(m => m.cancel()));
+  };
+  const shut = () => {
+    if (busy || !box.open) return;
+    busy = true;
+    box.classList.remove('shown');
+    fly(true).then(() => { box.close(); all[one].style.visibility = ''; all[one].focus({ preventScroll: true }); one = -1; busy = false; });
+  };
+  const turn = by => {
+    if (busy || all.length < 2) return;
+    put((one + by + all.length) % all.length);
+    if (!calm) big.animate([{ opacity: 0, translate: by * 60 + 'px 0' }, { opacity: 1, translate: '0 0' }], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  };
+  all.forEach((b, n) => b.addEventListener('click', () => { put(n); box.showModal(); box.offsetWidth; box.classList.add('shown'); busy = true; big.decode().catch(() => {}).then(() => fly(false)).then(() => { busy = false; }); }));
+  box.addEventListener('click', shut);
+  box.addEventListener('cancel', e => { e.preventDefault(); shut(); });
+  box.addEventListener('keydown', e => { if (e.key === 'ArrowRight') turn(1); if (e.key === 'ArrowLeft') turn(-1); });
+});
+</script>" },
+            new[] { "flap", "a split-flap board: departures, a programme, prices of the day", @"<table class=""flap"">
+  <caption>[What the board shows]</caption>
+  <tr><td>[10:05]</td><td>[Name]</td><td>[Pier 2]</td></tr>
+  <tr><td>[11:20]</td><td>[Name]</td><td>[Pier 1]</td></tr>
+</table>
+<style>
+.flap { display: grid; gap: .3em; width: fit-content; max-width: 100%; margin-inline: auto; padding: 1em 1.1em 1.2em; border-radius: var(--radius); background: #000; color: #fff; font-size: min(4rem, calc((100vw - 2 * var(--edge)) / var(--letters, 26) / .78)); line-height: 1; }
+.flap caption { display: block; margin-bottom: .9rem; font-size: var(--t); text-align: left; }
+.flap tbody { display: grid; gap: .22em; }
+.flap tr { display: flex; gap: .7em; }
+.flap td { display: flex; gap: .05em; padding: 0; }
+.flap i { position: relative; width: .72em; height: 1.24em; font: var(--text); font-size: 1em; font-weight: 600; font-style: normal; line-height: 1.24; text-align: center; letter-spacing: 0; perspective: 5em; }
+.flap i::before, .flap i::after, .flap b::before, .flap b::after { position: absolute; inset: 0; border-radius: .08em; background: #1d1d1f; font-weight: inherit; }
+.flap i::before, .flap b::before { clip-path: inset(0 0 calc(50% + .5px)); }
+.flap i::after, .flap b::after { clip-path: inset(calc(50% + .5px) 0 0); background: #242427; }
+.flap i::before { content: attr(data-next); }
+.flap i::after, .flap b::before { content: attr(data-now); }
+.flap b { position: absolute; inset: 0; font-weight: inherit; perspective: 5em; }
+.flap b::after { content: attr(data-next); rotate: x 90deg; }
+.flap .read { position: absolute; width: 1px; height: 1px; overflow: clip; clip-path: inset(50%); }
+</style>
+<script>
+const flap = (cell, text) => {
+  const LETTERS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ\u00c5\u00c4\u00d60123456789:.,-', calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let i = cell.children[0], read = cell.querySelector('.read');
+  if (!read) { cell.textContent = ''; read = document.createElement('span'); read.className = 'read'; cell.append(read); }
+  read.textContent = text;
+  const letters = [...text.toUpperCase().padEnd(+cell.dataset.long || text.length)], plates = [...cell.querySelectorAll('i')];
+  while (plates.length < letters.length) { i = document.createElement('i'); i.ariaHidden = 'true'; i.innerHTML = '<b></b>'; i.dataset.now = i.dataset.next = i.firstChild.dataset.now = i.firstChild.dataset.next = ' '; cell.append(i); plates.push(i); }
+  plates.forEach(async (plate, n) => {
+    const to = letters[n] ?? ' ', leaf = plate.firstChild, a = LETTERS.indexOf(plate.dataset.now), b = LETTERS.indexOf(to), way = [];
+    if (plate.dataset.now === to) return;
+    if (!calm && b >= 0) for (let k = Math.max(1, (b - a + LETTERS.length) % LETTERS.length - 7); (a + k) % LETTERS.length !== b; k++) way.push(LETTERS[(a + k) % LETTERS.length]);
+    way.push(to);
+    if (!calm) await new Promise(on => setTimeout(on, n * 45 + Math.random() * 60));
+    for (const [k, letter] of way.entries()) {
+      plate.dataset.next = leaf.dataset.next = letter;
+      if (!calm) {
+        const time = k === way.length - 1 ? 110 : 42;
+        await leaf.animate([{ rotate: 'x 0deg' }, { rotate: 'x -90deg' }], { pseudoElement: '::before', duration: time, easing: 'ease-in', fill: 'forwards' }).finished;
+        await leaf.animate([{ rotate: 'x 90deg' }, { rotate: 'x 0deg' }], { pseudoElement: '::after', duration: time, easing: 'ease-out', fill: 'forwards' }).finished;
+      }
+      plate.dataset.now = leaf.dataset.now = letter;
+      leaf.getAnimations({ subtree: true }).forEach(m => m.cancel());
+    }
+  });
+};
+document.querySelectorAll('.flap').forEach(board => {
+  const rows = [...board.rows].map(r => [...r.cells]), long = rows[0].map((c, k) => Math.max(...rows.map(r => r[k].textContent.trim().length)));
+  board.style.setProperty('--letters', long.reduce((a, n) => a + n, 0) + long.length * 1.6 + 2);
+  const texts = rows.map(r => r.map((c, k) => { const text = c.textContent.trim(); c.dataset.long = long[k]; flap(c, ' '); return text; }));
+  new IntersectionObserver((list, me) => { if (!list[0].isIntersecting) return; me.disconnect(); rows.forEach((r, n) => setTimeout(() => r.forEach((c, k) => flap(c, texts[n][k])), n * 160)); }, { threshold: .5 }).observe(board);
 });
 </script>" },
             new[] { "stage", "a picture that stays and changes while the text scrolls", @"<section class=""stage"">
@@ -514,6 +1094,12 @@ if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
 .gallery li { flex: 0 0 min(78%, 24rem); scroll-snap-align: start; }
 .gallery figure > img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--radius); }
 .gallery figcaption { padding-top: .75rem; }
+.gallery figure > img { cursor: zoom-in; }
+.large { width: 100vw; max-width: none; height: 100dvh; max-height: none; padding: 0; border: 0; background: none; overflow: hidden; cursor: zoom-out; outline: 0; }
+.large[open] { display: grid; place-items: center; }
+.large img { max-width: 94vw; max-height: 92dvh; border-radius: var(--radius); }
+.large::backdrop { background: var(--ground); opacity: 0; transition: opacity .32s, display .32s allow-discrete, overlay .32s allow-discrete; }
+.large.up::backdrop { opacity: .94; }
 .gallery .steps { display: flex; gap: .5rem; margin-top: 1rem; }
 .gallery .steps button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 0; border-radius: 50%; background: color-mix(in oklch, var(--ink) 8%, transparent); cursor: pointer; transition: background-color .15s, opacity .2s, scale .16s var(--out); }
 .gallery .steps button::before { content: """"; width: .6rem; height: .6rem; border: solid currentColor; border-width: 2px 2px 0 0; rotate: 45deg; translate: -2px; }
@@ -534,6 +1120,55 @@ document.querySelectorAll('.gallery').forEach(gallery => {
   on.onclick = () => step(1);
   strip.addEventListener('scroll', state, { passive: true });
   new ResizeObserver(state).observe(strip);
+  const pictures = [...strip.querySelectorAll('figure > img')], large = document.createElement('dialog'), whole = new Image(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let at = -1;
+  large.className = 'large';
+  large.append(whole);
+  gallery.append(large);
+  const travel = way => {
+    const a = pictures[at].getBoundingClientRect(), b = whole.getBoundingClientRect(), k = Math.max(a.width / b.width, a.height / b.height);
+    const x = a.left + a.width / 2 - b.left - b.width / 2, y = a.top + a.height / 2 - b.top - b.height / 2, cut = `inset(${(1 - a.height / b.height / k) * 50}% ${(1 - a.width / b.width / k) * 50}% round 1rem)`;
+    const how = { duration: calm ? 1 : way ? 460 : 320, direction: way ? 'normal' : 'reverse', fill: 'both' };
+    whole.animate([{ transform: `translateX(${x}px)` }, { transform: 'translateX(0)' }], { ...how, easing: 'cubic-bezier(.3, 0, .2, 1)' });
+    whole.animate([{ transform: `translateY(${y}px)` }, { transform: 'translateY(0)' }], { ...how, easing: 'cubic-bezier(.1, .8, .3, 1)', composite: 'add' });
+    return whole.animate([{ scale: k, clipPath: cut }, { scale: 1, clipPath: 'inset(0% 0% round 1rem)' }], { ...how, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished;
+  };
+  const show = async i => {
+    at = i;
+    whole.src = pictures[i].currentSrc || pictures[i].src;
+    whole.alt = pictures[i].alt;
+    await whole.decode().catch(() => {});
+    if (large.open) return;
+    large.showModal();
+    large.classList.add('up');
+    pictures[i].style.visibility = 'hidden';
+    await travel(1);
+    whole.getAnimations().forEach(a => a.cancel());
+  };
+  const leave = async () => {
+    if (!large.open || !large.classList.contains('up')) return;
+    large.classList.remove('up');
+    pictures.forEach((p, i) => { p.style.visibility = i === at ? 'hidden' : ''; });
+    await travel(0);
+    large.close();
+    pictures[at].style.visibility = '';
+    whole.getAnimations().forEach(a => a.cancel());
+  };
+  pictures.forEach((p, i) => {
+    p.tabIndex = 0;
+    p.setAttribute('role', 'button');
+    p.onclick = () => show(i);
+    p.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(i); } };
+  });
+  large.onclick = leave;
+  large.addEventListener('cancel', e => { e.preventDefault(); leave(); });
+  large.addEventListener('keydown', e => {
+    const to = at + (e.key === 'ArrowRight') - (e.key === 'ArrowLeft');
+    if (to === at || !pictures[to]) return;
+    pictures[at].style.visibility = '';
+    pictures[to].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    show(to);
+  });
 });
 </script>" },
             new[] { "header", "a header with a phone menu", @"<header class=""top"">
@@ -559,7 +1194,7 @@ document.querySelectorAll('.gallery').forEach(gallery => {
   .top nav { position: fixed; inset: 0 0 auto; display: none; flex-direction: column; gap: 0; width: 100%; padding: 4.25rem var(--edge, 1.25rem) 1.5rem; background: var(--raised); box-shadow: 0 24px 48px -16px rgb(0 0 0 / .35); translate: 0 -1rem; opacity: 0; transition: opacity .2s, translate .3s var(--out), display .3s allow-discrete, overlay .3s allow-discrete; }
   .top nav:popover-open { display: flex; opacity: 1; translate: 0 0; }
   @starting-style { .top nav:popover-open { opacity: 0; translate: 0 -1rem; } }
-  .top nav a { min-height: 3.5rem; border-bottom: 1px solid var(--line); font-size: 1.35rem; }
+  .top nav a { min-height: 3.5rem; border-bottom: 1px solid var(--line); font-size: var(--t); }
 }
 </style>
 <script>
@@ -740,10 +1375,11 @@ function toast(text, action, act) {
     box.append(b);
   }
   let timer;
-  const leave = () => { clearTimeout(timer); box.classList.add('leaves'); setTimeout(() => box.remove(), 200); };
-  const wait = () => { timer = setTimeout(leave, action ? 7000 : 4000); };
+  const leave = () => { clearTimeout(timer); document.removeEventListener('visibilitychange', wait); box.classList.add('leaves'); setTimeout(() => box.remove(), 200); };
+  const wait = () => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(leave, action ? 7000 : 4000); };
   box.onpointerenter = () => clearTimeout(timer);
   box.onpointerleave = wait;
+  document.addEventListener('visibilitychange', wait);
   document.querySelector('.toasts').append(box);
   wait();
 }
@@ -761,15 +1397,16 @@ function toast(text, action, act) {
 .form > button { justify-self: start; }
 .field { display: grid; gap: .4rem; }
 .field label { font-weight: 600; }
-.field input, .field select, .field textarea { width: 100%; min-height: 2.75rem; padding: .55rem .8rem; border: 1px solid color-mix(in oklch, var(--ink) 45%, transparent); border-radius: var(--radius); background: var(--raised); font-size: max(1rem, 16px); transition: border-color .15s, box-shadow .15s; }
+.field input, .field select, .field textarea { width: 100%; min-height: 2.75rem; padding: .55rem .8rem; border: 1px solid color-mix(in oklch, var(--ink) 45%, transparent); border-radius: var(--radius); background: var(--raised); font-size: max(var(--t), 16px); transition: border-color .15s, box-shadow .15s; }
 .field textarea { min-height: 7rem; resize: vertical; }
 .field :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 30%, transparent); }
-.field .help { color: var(--soft); font-size: .9em; }
+.field .help { color: var(--soft); font-size: var(--s); }
 .field.wrong :is(input, select, textarea) { border-color: color-mix(in oklch, #e02424 72%, var(--ink)); }
 .field.wrong .help { color: color-mix(in oklch, #e02424 72%, var(--ink)); }
 </style>
 <script>
 document.querySelectorAll('.form').forEach(form => {
+  const done = form.querySelector('.done'), say = text => { if (done) done.textContent = text || ''; };
   const check = input => {
     const field = input.closest('.field'), help = field?.querySelector('.help');
     if (!field) return true;
@@ -788,7 +1425,30 @@ document.querySelectorAll('.form').forEach(form => {
     e.preventDefault();
     const bad = [...form.elements].filter(x => x.willValidate && !check(x));
     if (bad.length) return bad[0].focus();
-    form.dispatchEvent(new CustomEvent('ready', { detail: Object.fromEntries(new FormData(form)) }));
+    const to = form.getAttribute('action'), button = form.querySelector('.button'), data = new FormData(form);
+    if (to === null) return form.dispatchEvent(new CustomEvent('ready', { detail: Object.fromEntries(data) }));
+    if (!to || to.includes('[')) return say(form.dataset.unset);
+    if (to.startsWith('mailto:')) {
+      const name = x => form.querySelector(`label[for=""${form.elements[x].id}""]`)?.textContent || x;
+      location.href = `${to}?subject=${encodeURIComponent(document.title)}&body=${encodeURIComponent([...data].filter(x => x[1]).map(([k, v]) => `${name(k)}: ${v}`).join('\n'))}`;
+      return say(form.dataset.done);
+    }
+    const word = button.textContent;
+    button.disabled = true;
+    button.style.minWidth = button.offsetWidth + 'px';
+    if (form.dataset.wait) button.textContent = form.dataset.wait;
+    fetch(to, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
+      .then(r => {
+        if (!r.ok) throw r;
+        for (const x of form.elements) if (x !== button) x.readOnly = true;
+        button.style.minWidth = '';
+        button.innerHTML = '<svg viewBox=""0 0 24 24"" aria-hidden=""true""><path pathLength=""1"" d=""m5 12.5 4.5 4.5L19 7""/></svg>';
+        button.setAttribute('aria-label', form.dataset.done || '');
+        say(form.dataset.done);
+        form.classList.add('sent');
+      })
+      .catch(() => { button.textContent = word; say(form.dataset.failed); })
+      .finally(() => { button.disabled = form.matches('.sent'); });
   });
 });
 </script>" },
@@ -801,8 +1461,8 @@ document.querySelectorAll('.form').forEach(form => {
 <style>
 .code { display: grid; gap: .75rem; justify-items: center; text-align: center; }
 .tiles { --w: clamp(2.5rem, 11vw, 3.25rem); position: relative; display: block; margin-top: .75rem; }
-.tiles input { width: calc(var(--w) * 6.6); height: calc(var(--w) * 1.15); border: 0; outline: 0; background: none; color: transparent; caret-color: transparent; font-size: 1rem; }
-.tiles span { position: absolute; top: 0; left: calc(var(--i) * var(--w) * 1.12); display: grid; place-items: center; width: var(--w); height: 100%; border-radius: var(--radius); background: var(--raised); box-shadow: 0 0 0 1px var(--line); font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; transition: box-shadow .15s; }
+.tiles input { width: calc(var(--w) * 6.6); height: calc(var(--w) * 1.15); border: 0; outline: 0; background: none; color: transparent; caret-color: transparent; font-size: var(--t); }
+.tiles span { position: absolute; top: 0; left: calc(var(--i) * var(--w) * 1.12); display: grid; place-items: center; width: var(--w); height: 100%; border-radius: var(--radius); background: var(--raised); box-shadow: 0 0 0 1px var(--line); font-size: var(--l); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; transition: box-shadow .15s; }
 .tiles span b { animation: land .18s var(--out); }
 .tiles:focus-within span.next { box-shadow: 0 0 0 2px var(--accent); }
 .said { min-height: 1.6em; }
@@ -890,13 +1550,13 @@ document.querySelectorAll('.data').forEach(table => {
 .chart { position: relative; font-variant-numeric: tabular-nums; }
 .chart svg { width: 100%; height: auto; overflow: visible; }
 .chart .grid { stroke: var(--line); }
-.chart text { fill: var(--soft); font-size: 13px; }
+.chart text { fill: var(--soft); font-size: var(--s); }
 .chart .line { fill: none; stroke: var(--c); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
 .chart .last { fill: var(--c); font-weight: 600; }
 .chart .bar { fill: var(--c); }
 .chart .spot { fill: var(--c); stroke: var(--ground); stroke-width: 2; }
 .chart .read { stroke: var(--soft); stroke-dasharray: 2 3; }
-.chart output { position: absolute; top: 0; left: 0; padding: .4rem .65rem; border-radius: var(--radius); background: var(--ink); color: var(--ground); font-size: .85rem; line-height: 1.4; white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s; }
+.chart output { position: absolute; top: 0; left: 0; padding: .4rem .65rem; border-radius: var(--radius); background: var(--ink); color: var(--ground); font-size: var(--s); line-height: 1.4; white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s; }
 </style>
 <script>
 function chart(box, { labels, series, unit = '', bars = false, colours = ['var(--accent)', 'var(--soft)'] }) {
@@ -1057,7 +1717,7 @@ body { background: #fff; color: var(--ink); font-size: 10.5pt; line-height: 1.5;
 <style>
 @page { size: 1280px 720px; margin: 0; }
 *, ::before, ::after { box-sizing: border-box; margin: 0; }
-html, body { background: #17181b; }
+html, body { background: #000; }
 html { scroll-snap-type: y mandatory; }
 .slide { zoom: var(--fit, 1); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 32px 56px; width: 1280px; height: 720px; margin-inline: auto; padding: 58px 64px 60px; overflow: hidden; scroll-snap-align: center; break-after: page; background: var(--ground); color: var(--ink); font: var(--text, 400 1em/1.4 sans-serif); font-size: 26px; line-height: 1.4; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .slide ul, .slide ol { padding: 0; list-style: none; }
@@ -1152,7 +1812,7 @@ addEventListener('keydown', e => {
   <Grid Margin=""28""/>
 </Window>
 
-C#, called once before the window is shown. Put your own colours in, light and dark:
+C#, called once before the window is shown. As it stands it is black, white and plain greys. Give Accent and OnAccent one strong colour from the subject, the same in light and dark:
 static class Look
 {
     [DllImport(""dwmapi.dll"")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
@@ -1160,22 +1820,22 @@ static class Look
     public static void Apply(Window w)
     {
         string[] names = { ""Ground"", ""Raised"", ""Ink"", ""Soft"", ""Line"", ""Chosen"", ""Accent"", ""OnAccent"" };
-        string[] light = { ""#EEF1EC"", ""#FFFFFF"", ""#16211B"", ""#55645C"", ""#C9D2CB"", ""#D5E3D9"", ""#0F6B45"", ""#FFFFFF"" };
-        string[] dark = { ""#141B17"", ""#1F2923"", ""#E9F0EB"", ""#9DB0A5"", ""#3A4740"", ""#27392F"", ""#5FC796"", ""#08150E"" };
+        string[] light = { ""#FFFFFF"", ""#F1F1F1"", ""#000000"", ""#595959"", ""#D2D2D2"", ""#E2E2E2"", ""#000000"", ""#FFFFFF"" };
+        string[] dark = { ""#141414"", ""#232323"", ""#FFFFFF"", ""#ADADAD"", ""#3D3D3D"", ""#363636"", ""#FFFFFF"", ""#000000"" };
         for (int i = 0; i < names.Length; i++) w.Resources[names[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString((Dark ? dark : light)[i]));
         w.SourceInitialized += delegate { int on = Dark ? 1 : 0; DwmSetWindowAttribute(new WindowInteropHelper(w).Handle, 20, ref on, 4); };
     }
 }
 In the program's manifest (or by SetProcessDpiAwarenessContext(new IntPtr(-4)) before the first window) say that it is per-monitor DPI aware, or Windows blurs it." },
-            new[] { "winforms", "the same for Windows Forms", @"C#. Call Look.Start() first in Main, then Look.Apply(form) before showing it. Put your own colours in, light and dark:
+            new[] { "winforms", "a program with Windows Forms: light and dark, buttons, fields", @"C#. Call Look.Start() first in Main, then Look.Apply(form) before showing it. As it stands it is black, white and plain greys. Give Accent and OnAccent one strong colour from the subject, the same in light and dark:
 static class Look
 {
     [DllImport(""dwmapi.dll"")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
     [DllImport(""uxtheme.dll"", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr window, string app, string list);
     [DllImport(""user32.dll"")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     public static bool Dark = Equals(Registry.GetValue(@""HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"", ""AppsUseLightTheme"", 1), 0);
-    public static Color Ground = Dark ? Hex(""#141B17"") : Hex(""#EEF1EC""), Raised = Dark ? Hex(""#1F2923"") : Color.White, Ink = Dark ? Hex(""#E9F0EB"") : Hex(""#16211B""), Soft = Dark ? Hex(""#9DB0A5"") : Hex(""#55645C""),
-        Line = Dark ? Hex(""#3A4740"") : Hex(""#C9D2CB""), Accent = Dark ? Hex(""#5FC796"") : Hex(""#0F6B45""), OnAccent = Dark ? Hex(""#08150E"") : Color.White;
+    public static Color Ground = Dark ? Hex(""#141414"") : Color.White, Raised = Dark ? Hex(""#232323"") : Hex(""#F1F1F1""), Ink = Dark ? Color.White : Color.Black, Soft = Dark ? Hex(""#ADADAD"") : Hex(""#595959""),
+        Line = Dark ? Hex(""#3D3D3D"") : Hex(""#D2D2D2""), Accent = Dark ? Color.White : Color.Black, OnAccent = Dark ? Color.Black : Color.White;
     static Color Hex(string s) { return ColorTranslator.FromHtml(s); }
     public static void Start() { try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { } Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); }
     public static Font Text(float size, bool bold) { return new Font(new FontFamily(Array.Exists(FontFamily.Families, f => f.Name == ""Segoe UI Variable Text"") ? ""Segoe UI Variable Text"" : ""Segoe UI""), size, bold ? FontStyle.Bold : FontStyle.Regular); }
@@ -1219,7 +1879,7 @@ sealed class SoftButton : Button
     static GraphicsPath Round(RectangleF b, float r) { GraphicsPath p = new GraphicsPath(); float d = r * 2; p.AddArc(b.X, b.Y, d, d, 180, 90); p.AddArc(b.Right - d, b.Y, d, d, 270, 90); p.AddArc(b.Right - d, b.Bottom - d, d, d, 0, 90); p.AddArc(b.X, b.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p; }
 }
 Lay the window out with TableLayoutPanel and FlowLayoutPanel (AutoSize, percent columns), not with fixed positions, so it survives 150 % scaling and long words." },
-            new[] { "tkinter", "the same for Python with tkinter", @"import ctypes, tkinter as tk, winreg
+            new[] { "tkinter", "a Python program with tkinter: light and dark, buttons, fields", @"import ctypes, tkinter as tk, winreg
 from tkinter import ttk
 
 def dark():
@@ -1230,8 +1890,8 @@ def dark():
         return False
 
 DARK = dark()
-C = dict(ground=""#141B17"", raised=""#1F2923"", ink=""#E9F0EB"", soft=""#9DB0A5"", line=""#3A4740"", chosen=""#27392F"", accent=""#5FC796"", press=""#7BD6AB"", on=""#08150E"") if DARK else \
-    dict(ground=""#EEF1EC"", raised=""#FFFFFF"", ink=""#16211B"", soft=""#55645C"", line=""#C9D2CB"", chosen=""#D5E3D9"", accent=""#0F6B45"", press=""#0B5436"", on=""#FFFFFF"")
+C = dict(ground=""#141414"", raised=""#232323"", ink=""#FFFFFF"", soft=""#ADADAD"", line=""#3D3D3D"", chosen=""#363636"", accent=""#FFFFFF"", press=""#D9D9D9"", on=""#000000"") if DARK else \
+    dict(ground=""#FFFFFF"", raised=""#F1F1F1"", ink=""#000000"", soft=""#595959"", line=""#D2D2D2"", chosen=""#E2E2E2"", accent=""#000000"", press=""#333333"", on=""#FFFFFF"")
 
 ctypes.windll.shcore.SetProcessDpiAwareness(1)
 root = tk.Tk()
@@ -1270,7 +1930,9 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
 
         const string Contract = "Ready blocks. They read variables that stand at the top of base: set --ground, --ink, --accent, --on-accent, --text and --head there to the colours and typefaces of this design, the rest follows from them. Keep how the blocks behave; change sizes, shapes, words and order so the design stays its own.";
 
-        static readonly string[] Sections = { "prices", "words", "steps", "split", "wide", "catalogue", "hours", "contact" };
+        static readonly string[] Sections = { "prices", "words", "steps", "split", "wide", "catalogue", "hours", "contact", "booking" };
+
+        static readonly Dictionary<string, string> Also = new Dictionary<string, string> { { "answers", "accordion" }, { "faq", "accordion" }, { "questions", "accordion" }, { "form", "contact" }, { "reservation", "booking" }, { "reservations", "booking" }, { "calendar", "booking" }, { "appointment", "booking" }, { "tickets", "booking" }, { "pricing", "prices" }, { "opening", "hours" }, { "text", "words" } };
 
         static readonly string[] Alone = { "base", "sheet", "report", "slides", "wpf", "winforms", "tkinter" };
 
@@ -1302,6 +1964,8 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
             {
                 string name = raw.Trim().Trim('"', '\'').ToLowerInvariant();
                 if (name.Length == 0 || name == "and") continue;
+                string known;
+                if (Also.TryGetValue(name, out known)) name = known;
                 string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name || x[0] == name + "s" || x[0] + "s" == name; });
                 if (p == null) unknown.Add(name);
                 else if (!got.Contains(p[0])) got.Add(p[0]);

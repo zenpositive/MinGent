@@ -24,6 +24,7 @@ namespace MinGent
         void ShowSettings();
         void ShowSettings(string page);
         void ShowModelLibrary();
+        void UpdateEngine();
         void ShowBrowser();
         void OpenLink(string target);
         void RevealAssistant();
@@ -143,7 +144,8 @@ namespace MinGent
             chat.TypeAhead += delegate (char c) { composer.FocusInput(); composer.Box.SelectedText = c.ToString(); };
             chat.PasteAhead += composer.Paste;
             chat.EmptyChanged += delegate { PerformLayout(); Invalidate(); };
-            composer.Box.TextChanged += delegate { chat.LookDown(); };
+            composer.Box.TextChanged += delegate { chat.Typed(composer.Box.Text); };
+            chat.Greeting = Greet;
             chat.CanChange = delegate { return !running; };
             chat.EditSubmit = delegate (ChatItem it, string text) { return it.Queued ? SaveQueued(it, text) : EditTurn(it, text); };
             chat.EditCancelled += QueuedEditCancelled;
@@ -190,6 +192,7 @@ namespace MinGent
             composer.Refused += delegate (string why) { Notice(why, 1); };
             chat.AttachmentClicked += OpenAttachment;
             level = settings.AiMode == "auto" ? "auto" : "manual";
+            composer.AutoLevel = settings.AutoLevel;
             composer.Level = level;
             session.Perms.Mode = level;
             session.Perms.WebGuard = settings.AiWebGuard;
@@ -198,6 +201,7 @@ namespace MinGent
             pump.Interval = 40;
             pump.Tick += delegate { Drain(); };
             pump.Start();
+            if (catalog == null) catalog = ModelCatalog.Recall(GetKeys());
             UpdateEmptyState();
             UpdateModelChip();
             if (!Fresh) LoadLastChat();
@@ -372,7 +376,8 @@ namespace MinGent
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item("Read replies aloud", settings.ReadAloud, delegate { SetReadAloud(!settings.ReadAloud); }));
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(composer, composer.AttachAnchor, ToolStripDropDownDirection.AboveRight);
+            bool down = chat.Items.Count == 0;
+            m.Show(composer, down ? composer.AttachBelow : composer.AttachAnchor, down ? ToolStripDropDownDirection.BelowRight : ToolStripDropDownDirection.AboveRight);
         }
 
         void SetReadAloud(bool on)
@@ -386,7 +391,7 @@ namespace MinGent
 
         bool StartHandsFree()
         {
-            handsFree = true;
+            handsFree = talked = true;
             Swell(delegate { composer.HandsFree = true; composer.Dictating = true; composer.MicState = 1; });
             ReadAloud.Prepare();
             talkActive = DateTime.UtcNow;
@@ -624,7 +629,7 @@ namespace MinGent
         void Say(ChatItem x, object about)
         {
             x.Spoken = true;
-            ReadAloud.Speak(x.Text, this, true, about);
+            ReadAloud.Speak(x.Raw ?? x.Text, this, true, about);
         }
 
         string Lang
@@ -671,7 +676,7 @@ namespace MinGent
             dictAfter = t.Substring(at + len);
             dictShown = null;
             dictSend = false;
-            d.TextChanged += delegate (string text) { OnUiThread(delegate { if (dictation == d) { if (!string.IsNullOrEmpty(text)) wasDictated = true; ShowDictated(text); } }); };
+            d.TextChanged += delegate (string text) { OnUiThread(delegate { if (dictation == d) { if (!string.IsNullOrEmpty(text)) { wasDictated = true; if (handsFree) composer.Sound.React(Moods.Heard(text)); } ShowDictated(text); } }); };
             d.Ended += delegate (string error) { OnUiThread(delegate { if (dictation == d) EndDictation(error); }); };
             d.Changed += delegate { OnUiThread(delegate { if (dictation == d) UpdateMic(); }); };
             d.SpeechNoticed += delegate { OnUiThread(delegate { if (dictation == d) GiveWay(); }); };
@@ -824,6 +829,7 @@ namespace MinGent
 
         public TextBox InputTextBox { get { return composer.Box; } }
         public bool Running { get { return running; } }
+        public bool OnEngine { get { return running && LocalModelPicked(); } }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         struct LastInput { public uint Size, Time; }
@@ -886,7 +892,7 @@ namespace MinGent
             {
                 NewChatFile(t.Name);
                 titleSet = true;
-                Notice("Scheduled task \"" + t.Name + "\" did not run, because Mingent can't work in its folder " + ShortPath(folder) + " right now. Settings > Scheduled has the folder.", 1);
+                Notice("Scheduled task \"" + t.Name + "\" did not run, because Mingent can\u2019t work in its folder " + ShortPath(folder) + " right now. Settings > Scheduled has the folder.", 1);
                 SaveChat();
                 Changed();
                 Attention(FindForm());
@@ -1063,14 +1069,17 @@ namespace MinGent
 
         void PlaceSlash()
         {
+            composer.Down = chat.Items.Count == 0;
             if (!slash.Visible) return;
             int sh = slash.PreferredHeight;
             int sw = Math.Min(composer.Width - UI.S(16), slash.PreferredWidth);
             int sy = composer.Top - sh - UI.S(6);
-            if (sy < HeaderH) sy = composer.Bottom + UI.S(6);
+            if (SlashBelow) sy = composer.Bottom + UI.S(6);
             slash.SetBounds(composer.Left + UI.S(8), sy, Math.Max(UI.S(120), sw), sh);
             slash.BringToFront();
         }
+
+        bool SlashBelow { get { int sh = slash.PreferredHeight; return composer.Top - sh - UI.S(6) < HeaderH || chat.Items.Count == 0 && composer.Bottom + UI.S(6) + sh < Height - UI.S(12); } }
 
         void UpdateSlash()
         {
@@ -1088,6 +1097,7 @@ namespace MinGent
                 it.Detail = c.Detail;
                 if (c.Name == "/compact" && (running || session.UserTurns() < 2)) it.Note = running ? "after the agent finishes" : "nothing to summarize yet";
                 if (c.Name == "/temp" && temporary && chat.Items.Count == 0) it.Note = "this chat is already temporary";
+                if (t.Length == 1 && (it.Note != null || c.Name == "/clear")) continue;
                 slash.Items.Add(it);
             }
             foreach (Skill sk in SlashSkills())
@@ -1107,7 +1117,7 @@ namespace MinGent
             if (sel < 0) sel = 0;
             slash.Selected = sel;
             if (slash.Visible) { PlaceSlash(); slash.Invalidate(); return; }
-            Soft.Rise(this, delegate { return slash.Bounds; }, UI.S(8), 170, delegate { slash.Visible = true; PerformLayout(); PlaceSlash(); });
+            Soft.Rise(this, delegate { return slash.Bounds; }, SlashBelow ? -UI.S(8) : UI.S(8), 170, delegate { slash.Visible = true; PerformLayout(); PlaceSlash(); });
         }
 
         void HideSlash()
@@ -1301,7 +1311,7 @@ namespace MinGent
             chat.EmptyActions.Clear();
             if (!HasAnyModel())
             {
-                chat.EmptyTitle = "Let's get you a model";
+                chat.EmptyTitle = "Let\u2019s get you a model";
                 chat.EmptyActions.Add(new KeyValuePair<string, Action>("Download a free model", delegate { host.ShowModelLibrary(); }));
                 chat.EmptyActions.Add(new KeyValuePair<string, Action>("Use a cloud model", delegate { host.ShowSettings("Cloud models"); }));
                 chat.EmptyText = "Models from the library run on this PC, so nothing leaves it. With an API key, models from Claude, OpenAI, Gemini or OpenRouter work too.";
@@ -1312,10 +1322,10 @@ namespace MinGent
                     chat.EmptyActions.Clear();
                     chat.EmptyActions.Add(new KeyValuePair<string, Action>("Check the key", delegate { host.ShowSettings("Cloud models"); }));
                     chat.EmptyActions.Add(new KeyValuePair<string, Action>("Download a free model", delegate { host.ShowModelLibrary(); }));
-                    chat.EmptyText = refused + " rejected the saved API key, so its models can't be used. A key stops working when it is deleted, runs out or expires.";
+                    chat.EmptyText = refused + " rejected the saved API key, so its models can\u2019t be used. A key stops working when it is deleted, runs out or expires.";
                 }
             }
-            else chat.EmptyText = temporary ? "Not saved to your chats, and memory stays off. It's gone, with the files it makes in its folder, when you start a new chat or close Mingent." : "";
+            else chat.EmptyText = temporary ? "Not saved to your chats, and memory stays off. It\u2019s gone, with the files it makes in its folder, when you start a new chat or close Mingent." : "";
             chat.Invalidate();
         }
 
@@ -1425,7 +1435,7 @@ namespace MinGent
             return to;
         }
 
-        static readonly System.Text.RegularExpressions.Regex BareDone = new System.Text.RegularExpressions.Regex(@"^(?:(?:the|task|work|it|its|it's|is|has|been|all|now|fully|everything|i|i'm|am|done|finished|complete|completed|set|that's|that|ok|okay|great|here|you|go|let|me|know|if|need|anything|else|any|more|changes|want|help|and|of|with|further|questions)\b[\s.!,]*)+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        static readonly System.Text.RegularExpressions.Regex BareDone = new System.Text.RegularExpressions.Regex(@"^(?:(?:the|task|work|it|its|it’s|is|has|been|all|now|fully|everything|i|i’m|am|done|finished|complete|completed|set|that’s|that|ok|okay|great|here|you|go|let|me|know|if|need|anything|else|any|more|changes|want|help|and|of|with|further|questions)\b[\s.!,]*)+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         static bool Bare(string text)
         {
@@ -1523,28 +1533,54 @@ namespace MinGent
             refreshing = true;
             lastRefresh = DateTime.UtcNow;
             ProviderKeys k = GetKeys();
+            CatalogSnapshot before = catalog;
             Thread t = new Thread(delegate ()
             {
                 CatalogSnapshot snap = null;
-                try { snap = ModelCatalog.Refresh(k, true, new CancelToken()); } catch { }
-                try
-                {
-                    BeginInvoke(new Action(delegate
-                    {
-                        refreshing = false;
-                        if (snap != null) catalog = snap;
-                        UpdateModelChip();
-                        if (modelMenu != null && !modelMenu.IsDisposed && modelMenu.Visible)
-                        {
-                            FillModelMenu(modelMenu);
-                            modelMenu.Show(modelChip, new Point(modelChip.Width, -UI.S(4)), ToolStripDropDownDirection.AboveLeft);
-                        }
-                    }));
-                }
-                catch { refreshing = false; }
+                try { snap = ModelCatalog.Refresh(k, true, null, before, delegate(CatalogSnapshot s) { Post(s, false); }, new CancelToken()); } catch { }
+                Post(snap, true);
+                if (snap != null) ModelCatalog.Remember(snap);
             });
             t.IsBackground = true;
+            t.Name = "Model lists";
             t.Start();
+        }
+
+        void Post(CatalogSnapshot s, bool last)
+        {
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (last) refreshing = false;
+                    if (s != null) catalog = s;
+                    UpdateModelChip();
+                    if (modelMenu == null || modelMenu.IsDisposed || !modelMenu.Visible || menuSign == MenuSign()) return;
+                    FillModelMenu(modelMenu);
+                    Menus.Open(modelMenu, modelChip, UI.S(4), chat.Items.Count == 0);
+                }));
+            }
+            catch { refreshing = false; }
+        }
+
+        string menuSign;
+        static readonly string[] MenuOrder = { "engine", "lmstudio", "anthropic", "openai", "gemini", "openrouter", GeminiWeb.Provider, "custom" };
+
+        string MenuSign()
+        {
+            if (catalog == null) return "";
+            StringBuilder sb = new StringBuilder(ModelRef());
+            EngineRelease upd = EngineUpdates.Available;
+            sb.Append(upd == null ? "" : upd.Version);
+            foreach (string p in MenuOrder)
+            {
+                ProviderState st = catalog.State(p);
+                sb.Append('\n').Append(p).Append(st.Status).Append(st.Configured).Append(st.Reachable).Append(st.NeedsKey);
+                int n = 0;
+                foreach (ModelEntry m in catalog.Models) if (m.Provider == p && (++n < 8 || m.Loaded)) sb.Append('|').Append(m.Id).Append(m.Display).Append(m.Loaded);
+                sb.Append(n);
+            }
+            return sb.ToString();
         }
 
         ProviderKeys GetKeys()
@@ -1610,6 +1646,8 @@ namespace MinGent
             return catalog.Find(r);
         }
 
+        string missing;
+
         void UpdateModelChip()
         {
             string r = ModelRef();
@@ -1636,9 +1674,10 @@ namespace MinGent
             {
                 int c = r.IndexOf(':');
                 string id = c >= 0 ? r.Substring(c + 1) : r;
-                name = provider == "engine" ? Path.GetFileNameWithoutExtension(id) : id;
-                state = catalog == null ? 0 : 2;
+                name = provider == "engine" ? Path.GetFileNameWithoutExtension(id) : ModelCatalog.Spoken(id);
+                state = catalog == null || catalog.When == DateTime.MinValue || refreshing && missing != r ? 0 : 2;
             }
+            missing = state == 2 ? r : null;
             modelChip.Set(name, EffortLabel(), state);
             ShowGeminiUsage();
             composer.PerformLayout();
@@ -1745,7 +1784,7 @@ namespace MinGent
                 m.Items.Add(Menus.Choice(o == "off" || o == "none" ? "Off" : o == "on" ? "On" : EffortLevels.Name(o), LevelNote(o), o == cur, delegate { settings.AiEffort = level; settings.Save(); UpdateModelChip(); }));
             }
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(modelChip, new Point(modelChip.Width, -UI.S(4)), ToolStripDropDownDirection.AboveLeft);
+            Menus.Open(m, modelChip, UI.S(4), chat.Items.Count == 0);
         }
 
         void ShowModelMenu()
@@ -1755,7 +1794,7 @@ namespace MinGent
             FillModelMenu(m);
             modelMenu = m;
             m.Closed += delegate { BeginInvoke(new Action(delegate { if (modelMenu == m) modelMenu = null; m.Dispose(); })); };
-            m.Show(modelChip, new Point(modelChip.Width, -UI.S(4)), ToolStripDropDownDirection.AboveLeft);
+            Menus.Open(m, modelChip, UI.S(4), chat.Items.Count == 0);
         }
 
         static string ProviderTitle(string p)
@@ -1779,13 +1818,14 @@ namespace MinGent
         {
             m.SuspendLayout();
             m.Items.Clear();
+            menuSign = MenuSign();
             Rectangle wa = Screen.FromControl(this).WorkingArea;
             if (catalog == null) m.Items.Add(Menus.Header("Looking for models...", th));
             else
             {
                 string cur = ModelRef();
                 List<string> shown = new List<string>();
-                foreach (string p in new string[] { "engine", "lmstudio", "anthropic", "openai", "gemini", "openrouter", GeminiWeb.Provider, "custom" })
+                foreach (string p in MenuOrder)
                 {
                     string provider = p;
                     if (catalog.Models.Exists(delegate(ModelEntry x) { return x.Provider == provider; }) || (ModelEntry.IsCloud(p) || p == "custom") && catalog.State(p).Configured) shown.Add(p);
@@ -1795,7 +1835,7 @@ namespace MinGent
             }
             m.Items.Add(new ToolStripSeparator());
             EngineRelease upd = EngineUpdates.Available;
-            if (upd != null) m.Items.Add(Menus.Item("Update llama.cpp to " + upd.Version + "...", false, delegate { host.ShowModelLibrary(); }));
+            if (upd != null) m.Items.Add(Menus.Item("Update llama.cpp to " + upd.Version + "...", false, delegate { host.UpdateEngine(); }));
             m.Items.Add(Menus.Item("Models for this PC...", false, delegate { host.ShowModelLibrary(); }));
             m.Items.Add(Menus.Item("API keys...", false, delegate { host.ShowSettings("Cloud models"); }));
             if (modelChip.Level.IsEmpty) AddThinking(m);
@@ -1852,7 +1892,7 @@ namespace MinGent
                 if (ModelEntry.IsCloud(provider))
                     m.Items.Add(Menus.Item(ps.NeedsKey ? "Check the API key..." : ps.Configured ? "API key settings..." : "Add an API key...", false, delegate { host.ShowSettings("Cloud models"); }));
                 else if (provider == "engine")
-                    m.Items.Add(Menus.Item(Engine.Instance.Installed ? "Download a model..." : "Set up the built-in engine...", false, delegate { host.ShowModelLibrary(); }));
+                    m.Items.Add(Menus.Item("Download a model...", false, delegate { host.ShowModelLibrary(); }));
             }
         }
 
@@ -1926,7 +1966,7 @@ namespace MinGent
             p.Closed += delegate { BeginInvoke(new Action(delegate { p.Dispose(); })); };
             Rectangle wa = Screen.FromControl(this).WorkingArea;
             p.LimitHeight(Math.Min(UI.S(520), wa.Height - UI.S(120)));
-            p.Show(modelChip, new Point(modelChip.Width, -UI.S(4)), ToolStripDropDownDirection.AboveLeft);
+            Menus.Open(p, modelChip, UI.S(4), chat.Items.Count == 0);
         }
 
         void Choose(string modelRef)
@@ -1973,10 +2013,15 @@ namespace MinGent
             }
             string provider = r.Substring(0, r.IndexOf(':') > 0 ? r.IndexOf(':') : r.Length);
             bool cloud = ModelEntry.IsCloud(provider);
-            if (snap == null || (DateTime.UtcNow - snap.When).TotalSeconds > 8 || provider == "lmstudio" || provider == "engine")
+            bool ready = cloud && provider != GeminiWeb.Provider && snap != null && snap.Find(r) != null;
+            if (ready)
+            {
+                if ((DateTime.UtcNow - snap.When).TotalMinutes > 20) try { BeginInvoke(new Action(delegate { RefreshConnection(true); })); } catch { }
+            }
+            else
             {
                 progress("Connecting to " + ModelEntry.ProviderTitle(provider));
-                snap = ModelCatalog.Refresh(k, cloud || provider == "custom", ct);
+                snap = ModelCatalog.Refresh(k, cloud || provider == "custom", provider, snap ?? new CatalogSnapshot(), null, ct);
                 CatalogSnapshot s2 = snap;
                 try { BeginInvoke(new Action(delegate { catalog = s2; UpdateModelChip(); })); } catch { }
             }
@@ -1988,7 +2033,7 @@ namespace MinGent
                 if (snap.Find(r) == null || !snap.State(provider).Reachable)
                 {
                     progress("Asking Gemini which models your account has");
-                    snap = ModelCatalog.Refresh(k, true, ct);
+                    snap = ModelCatalog.Refresh(k, true, provider, snap, null, ct);
                     CatalogSnapshot s4 = snap;
                     try { BeginInvoke(new Action(delegate { catalog = s4; UpdateModelChip(); })); } catch { }
                     if (ct.IsCancelled) return "stopped";
@@ -2007,7 +2052,7 @@ namespace MinGent
             if (provider == "lmstudio")
             {
                 if (!ps.Reachable)
-                    return "LM Studio's server isn't running. Start it in LM Studio's Developer tab, or pick another model.";
+                    return "LM Studio\u2019s server isn\u2019t running. Start it in LM Studio\u2019s Developer tab, or pick another model.";
                 if (ps.NeedsKey) return "LM Studio asks for an API token. Turn that off in LM Studio\u2019s server settings, or pick another model.";
                 ModelEntry m = snap.Find(r);
                 if (m == null && r == "lmstudio:")
@@ -2029,7 +2074,7 @@ namespace MinGent
                     string inst;
                     string err = ModelCatalog.LoadLmStudioModel(k, ps.BaseUrl, m.Path, settings.LmContext, settings.LmUnloadOthers, ct, out inst);
                     if (err != null) return "LM Studio could not load " + m.Display + ": " + err;
-                    snap = ModelCatalog.Refresh(k, false, ct);
+                    snap = ModelCatalog.Refresh(k, false, provider, snap, null, ct);
                     CatalogSnapshot s3 = snap;
                     try { BeginInvoke(new Action(delegate { catalog = s3; UpdateModelChip(); })); } catch { }
                     ModelEntry again = snap.Find("lmstudio:" + (inst ?? m.Id));
@@ -2048,7 +2093,7 @@ namespace MinGent
                 LocalModel lm = null;
                 foreach (LocalModel x in ModelLibrary.Scan(false)) if (string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase)) { lm = x; break; }
                 if (lm == null) return "The model file was not found: " + path + ". Choose another model.";
-                if (!Engine.Instance.Installed) return "The built-in engine is not set up yet. Open the model library to install it (one small download).";
+                if (!Engine.Instance.Installed) return "The engine this model runs with is missing. Open Models and press Use on the model, then Mingent gets it.";
                 ModelEntry m = snap.Find(r);
                 if (m == null) { m = new ModelEntry(); m.Provider = "engine"; m.Id = path; m.Path = path; m.Display = lm.DisplayName; }
                 int wantCtx = EngineContextFor(lm);
@@ -2060,6 +2105,7 @@ namespace MinGent
                 }
                 m.Context = Engine.Instance.Context > 0 ? Engine.Instance.Context : EngineContextFor(lm);
                 m.Loaded = true;
+                m.Vision = lm.ProjectorPath != null && !Engine.Instance.Blind;
                 model = m;
                 be = ModelCatalog.CreateBackend(m, k, null);
                 return null;
@@ -2278,7 +2324,7 @@ namespace MinGent
             OutFile card = CardOf(chat.Clicked, FileNameOf(u));
             string then = card == null ? null : Then(card, full);
             if (then != null) { OpenVersion(then, card.Name, full); return; }
-            if (full == null) { chat.ShowTip("Mingent can't find " + FileNameOf(u) + ". It may have been moved or deleted."); return; }
+            if (full == null) { chat.ShowTip("Mingent can\u2019t find " + FileNameOf(u) + ". It may have been moved or deleted."); return; }
             OpenPath(full, line);
         }
 
@@ -2360,7 +2406,7 @@ namespace MinGent
             }
             else img = ToolKit.LoadImage(file, out err);
             if (img != null) ImagePreview.Show(FindForm(), th, img, title);
-            else chat.ShowTip("Mingent can't open " + title + ".");
+            else chat.ShowTip("Mingent can\u2019t open " + title + ".");
         }
 
         static string PictureTitle(string url, string file)
@@ -2388,7 +2434,7 @@ namespace MinGent
                 SaveCopy(froms, names);
             };
             if (act == ChatView.FileSave) { save(); return; }
-            if (shown == null) { chat.ShowTip("Mingent can't find " + f.Name + ". It may have been moved or deleted."); return; }
+            if (shown == null) { chat.ShowTip("Mingent can\u2019t find " + f.Name + ". It may have been moved or deleted."); return; }
             if (act == ChatView.FileFolder) ShowInFolder(full);
             else if (f.Video && f.Shot != null) chat.PlayHere(it, f, shown, delegate(double at) { ShowVideo(shown, f.Name, full, at, f.At.Size); }, delegate { if (!OpenInDefaultApp(shown)) ShowInFolder(shown); });
             else if (f.Model && Workspace.ModelShot.CanDraw(shown)) ShowModel(shown, f.Name, full, save);
@@ -2413,7 +2459,7 @@ namespace MinGent
 
         void SaveCopy(List<string> froms, List<string> names)
         {
-            if (froms[0] == null) { chat.ShowTip("Mingent can't find " + names[0] + ". It may have been moved or deleted."); return; }
+            if (froms[0] == null) { chat.ShowTip("Mingent can\u2019t find " + names[0] + ". It may have been moved or deleted."); return; }
             using (SaveFileDialog d = new SaveFileDialog())
             {
                 StringBuilder kinds = new StringBuilder();
@@ -3075,7 +3121,7 @@ namespace MinGent
                     string gone = chatFolder;
                     chatFolder = ownFolder;
                     UpdateEmptyState();
-                    Notice("The folder " + ShortPath(gone) + " can't be found, so this chat works in its own folder again.", 1);
+                    Notice("The folder " + ShortPath(gone) + " can\u2019t be found, so this chat works in its own folder again.", 1);
                 }
             }
             ChatItem user = reuse ?? new ChatItem();
@@ -3169,6 +3215,8 @@ namespace MinGent
             curActivity.Started = DateTime.UtcNow;
             curActivity.Running = true;
             curActivity.Stopped = false;
+            curActivity.Rest = -1;
+            curActivity.JoyTill = 0;
             curActivity.Phase = "Reading your message";
             curActivity.Note = null;
             curActivity.LastDoing = null;
@@ -3217,6 +3265,8 @@ namespace MinGent
                     string err = PrepareModel(ct, delegate (string p) { ui.Phase(p); }, out m, out be);
                     if (ct.IsCancelled) return;
                     if (err != null) { error = err; return; }
+                    string heard = localModel ? Engine.Instance.News() : null;
+                    if (heard != null) ui.Notice(heard, 1);
                     AgentConfig cfg = new AgentConfig();
                     cfg.Backend = be;
                     cfg.Model = m;
@@ -3272,7 +3322,7 @@ namespace MinGent
                     if (cfg.ContextTokens < 16000 && m.Provider == "lmstudio") ui.Notice("This model is loaded with a small context (" + (cfg.ContextTokens / 1024) + "K tokens), so the agent keeps little of the chat in mind and the browser tools are off. Load it with 32K or more for agent work (Settings > Models).", 1);
                     ui.Model(m);
                     if (!cfg.Vision && msg.Images != null && msg.Images.Count > 0)
-                        ui.Notice(m.Display + " can't see pictures, so " + (msg.Images.Count == 1 ? "the picture" : "the pictures") + " in your message did not reach it. Pick a model that can (marked with an eye in the model list), or describe what it shows.", 1);
+                        ui.Notice(m.Display + " can\u2019t see pictures, so " + (msg.Images.Count == 1 ? "the picture" : "the pictures") + " in your message did not reach it. Pick a model that can (marked with an eye in the model list), or describe what it shows.", 1);
                     sess.Run(msg, cfg, tools, ui, host.Editor, browserOk ? browser : null, ct, log, system);
                 }
                 catch (AgentError ae) { agentError = ae; }
@@ -3312,6 +3362,11 @@ namespace MinGent
             if (pq != null) chat.AnswerQuestion(pq, UserAnswer.None());
         }
 
+        static List<TodoItem> Open(List<TodoItem> all)
+        {
+            return all.Exists(delegate(TodoItem t) { return t.Status != "completed"; }) ? new List<TodoItem>(all) : new List<TodoItem>();
+        }
+
         void EndRun(int run, string error, AgentError ae, Msg msg)
         {
             try { AgentSession.UnstickIfFree(); } catch { }
@@ -3339,11 +3394,13 @@ namespace MinGent
             composer.Prompt = afterRunHint;
             afterRunHint = null;
             foreach (ChatItem it in toolItems.Values) if (it.Status == 0) { it.Status = 3; it.Summary = "stopped"; chat.Changed(it); }
-            bool stopped = cancel != null && cancel.IsCancelled;
-            if (curActivity != null)
+            bool stopped = cancel != null && cancel.IsCancelled, told = curActivity != null;
+            double took = 0;
+            if (told)
             {
                 curActivity.Running = false;
                 curActivity.Seconds += Math.Max(0, (DateTime.UtcNow - curActivity.Started).TotalSeconds);
+                took = curActivity.Seconds;
                 curActivity.Stopped = stopped;
                 chat.Changed(curActivity);
             }
@@ -3352,6 +3409,8 @@ namespace MinGent
             DetachQueue();
             if (ae != null) error = Friendly(ae.Result, ModelRef().StartsWith("lmstudio:", StringComparison.Ordinal));
             bool failed = error != null && error != "stopped";
+            EndedAs = stopped ? Mood.Smug : failed ? Mood.Sorry : took >= Moods.Long ? Mood.Cool : Mood.Happy;
+            settings.CatNotes = DateTime.Now.Ticks + "|" + (stopped ? 0 : (int)took) + "|" + (failed ? 1 : 0) + "|" + CatNote(3);
             if (failed)
             {
                 ChatItem err = new ChatItem();
@@ -3361,7 +3420,7 @@ namespace MinGent
                 bool settingsFix = error.IndexOf("Settings", StringComparison.Ordinal) >= 0 || error.IndexOf("API key", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool modelFix = error.IndexOf("model menu", StringComparison.OrdinalIgnoreCase) >= 0 || error.IndexOf("Choose", StringComparison.Ordinal) >= 0;
                 bool freshFix = error.IndexOf("start a new chat", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (libraryFix) { err.ActionLabel = "Open the model library"; err.Action = delegate { host.ShowModelLibrary(); }; }
+                if (libraryFix) { err.ActionLabel = error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0 ? "Update the engine" : "Open the model library"; err.Action = delegate { if (error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0) host.UpdateEngine(); else host.ShowModelLibrary(); }; }
                 else if (freshFix) { err.ActionLabel = "New chat"; err.Action = delegate { if (!running) NewChat(); }; }
                 else if (settingsFix)
                 {
@@ -3396,7 +3455,7 @@ namespace MinGent
                 }
                 chat.Add(err);
             }
-            else if (stopped) Notice("Stopped.", 0);
+            else if (stopped && !told) Notice("Stopped.", 0);
             if (!failed && !stopped) OutFiles.Tidy(runLog, LastText());
             if (runLog != null) runLog.Seal();
             List<string> touched = host.RunFiles(run, runLog);
@@ -3421,7 +3480,7 @@ namespace MinGent
             if (!failed && !stopped && queued.Count == 0 && composer.Plan && !planAsked) OfferPlan();
             planLater = !failed && !stopped && queued.Count > 0 && composer.Plan && !planAsked;
             SaveChat();
-            if (session.Todos.Count > 0) { todo.SetItems(session.Todos); }
+            if (session.Todos.Count > 0) todo.SetItems(Open(session.Todos));
             PerformLayout();
             Form f = FindForm();
             if (f != null && Form.ActiveForm != f) FlashTaskbar(f);
@@ -3441,7 +3500,7 @@ namespace MinGent
                 return;
             }
             Msg cont = new Msg("user", "[MinGent] The previous attempt stopped because of an error: " + Clip(why, 300) +
-                "\nContinue the task from where it stopped. Steps that already succeeded are done; don't repeat them.");
+                "\nContinue the task from where it stopped. Steps that already succeeded are done; don\u2019t repeat them.");
             cont.Hidden = true;
             Begin(cont);
         }
@@ -3450,13 +3509,26 @@ namespace MinGent
         {
             if (r == null) return "The model did not answer.";
             if (r.EngineGone) return r.Error;
-            if (r.Unauthorized) return "The API key was rejected (" + r.Error + "). Check it in Settings.";
-            if (r.ConnectFailed) return "Could not reach the model server. " + (r.Error ?? "") + (lmStudio ? "\nMake sure LM Studio's server is running (Developer tab)." : "");
-            if (r.ContextOverflow) return "The conversation is too long for this model's context window, even after summarizing. Start a new chat, or load the model with a larger context.";
-            if (r.Filtered) return "The provider's content filter refused this request (" + r.Error + "). Something in this chat set it off, perhaps a page or file the agent read: start a new chat, or ask in other words.";
-            if (r.NoCredit) return "The provider says this account is out of credit (" + r.Error + "). Add credit on its website, then try again, or switch to another model.";
-            if (r.Status == 429) return "The provider is rate-limiting requests (HTTP 429). Wait a moment and try again.";
-            if (r.Status >= 500) return "The model server had a problem (HTTP " + r.Status + "): " + r.Error;
+            string low = (r.Error ?? "").ToLowerInvariant(), said = " (" + (r.Error ?? "").TrimEnd('.', ' ') + ")";
+            if (r.Unauthorized) return "The API key was rejected" + said + ". Check it in Settings.";
+            if (r.ConnectFailed) return lmStudio ? "Could not reach the model server. " + (r.Error ?? "") + "\nMake sure LM Studio\u2019s server is running (Developer tab)." : "No connection to the model. Check that this PC is online, then try again" + said + ".";
+            if (r.ContextOverflow) return "The conversation is too long for this model\u2019s context window, even after summarizing. Start a new chat, or load the model with a larger context.";
+            if (r.Filtered) return "The provider\u2019s content filter refused this request" + said + ". Something in this chat set it off, perhaps a page or file the agent read: start a new chat, or ask in other words.";
+            if (r.NoCredit) return "The provider says this account is out of credit" + said + ". Add credit on its website, then try again, or switch to another model.";
+            if (r.Status == 429)
+            {
+                DateTime again = r.Again.ToLocalTime();
+                bool later = r.Again > DateTime.UtcNow.AddMinutes(20);
+                if (later || low.Contains("per-day") || low.Contains("per day") || low.Contains("daily"))
+                    return "The limit for today is used up" + said + "." + (later ? " It starts again " + (again.Date == DateTime.Today ? "at " : again.Date == DateTime.Today.AddDays(1) ? "tomorrow at " : again.ToString("d MMMM") + " at ") + again.ToString("HH:mm") + "." : "") + " Choose another model to go on now.";
+                return "This model gets more requests than its provider allows right now" + said + ". Wait a minute and try again, or use another model.";
+            }
+            if (!lmStudio && (low.Contains("data policy") || low.Contains("privacy settings")))
+                return "The privacy settings of your OpenRouter account rule this model out" + said + ". Choose another model, or change them on its website.";
+            if (!lmStudio && (r.Status == 404 || low.Contains("no endpoints found") || low.Contains("not a valid model") || low.Contains("model_not_found") || low.Contains("decommissioned") || low.Contains("has been deprecated")))
+                return "This model isn\u2019t offered any more, or not to your account" + said + ". Choose another one.";
+            if (r.Status >= 500) return "The model\u2019s server has a problem right now" + said + ". Wait a minute and try again, or use another model.";
+            if (r.Interrupted) return "The answer kept breaking off" + said + ". Try again, or use another model if it goes on.";
             return "The model returned an error: " + r.Error;
         }
 
@@ -3699,9 +3771,16 @@ namespace MinGent
                 curAssistant.Draft = holdText && !replyFirst;
                 AddReply(curAssistant);
             }
-            curAssistant.Text += d;
+            if (talked)
+            {
+                curAssistant.Raw = (curAssistant.Raw ?? curAssistant.Text) + d;
+                curAssistant.Text = Moods.Clean(curAssistant.Raw, true);
+            }
+            else curAssistant.Text += d;
             chat.Changed(curAssistant);
         }
+
+        bool talked;
 
         void FinishStreaming()
         {
@@ -3718,7 +3797,7 @@ namespace MinGent
         {
             EndThinking();
             if (curThinking != null && string.IsNullOrEmpty(curThinking.Text) && !string.IsNullOrEmpty(m.Reasoning)) { curThinking.Text = m.Reasoning; chat.Changed(curThinking); }
-            string text = m.Text ?? "";
+            string raw = Moods.Marked(m.Text) ? m.Text : null, text = Moods.Clean(m.Text ?? "", false);
             bool whole = (m.ToolCalls == null || m.ToolCalls.Count == 0) && !m.Cut;
             if (curActivity != null && running) curActivity.Note = whole || ChatView.Substantial(text) ? null : StatusWords.Note(text);
             if (curAssistant != null && curAssistant.Streaming)
@@ -3726,6 +3805,7 @@ namespace MinGent
                 curAssistant.Streaming = false;
                 curAssistant.Whole = whole;
                 curAssistant.Text = text;
+                curAssistant.Raw = raw;
                 curAssistant.Speed = m.Speed;
                 curAssistant.FirstToken = m.FirstToken;
                 curAssistant.Cached = m.Cached;
@@ -3739,6 +3819,7 @@ namespace MinGent
                 ChatItem a = new ChatItem();
                 a.Kind = ChatKind.Assistant;
                 a.Text = text;
+                a.Raw = raw;
                 a.Speed = m.Speed;
                 a.FirstToken = m.FirstToken;
                 a.Cached = m.Cached;
@@ -4004,7 +4085,7 @@ namespace MinGent
             };
             chat.Add(it);
             chat.ScrollToEnd();
-            composer.Prompt = q.Wait ? "Type a message for the agent, or press Done when you're through" : Phrases.Get(Lang, Phrases.AnswerAbove);
+            composer.Prompt = q.Wait ? "Type a message for the agent, or press Done when you\u2019re through" : Phrases.Get(Lang, Phrases.AnswerAbove);
             if (Voiced) { SpeakLead(it); SayQuestion(QuestionWords(q), it); }
             if (curActivity != null) chat.InvalidateItem(curActivity);
             host.RevealAssistant();
@@ -4106,7 +4187,7 @@ namespace MinGent
             ChatItem it = new ChatItem();
             it.Kind = ChatKind.Permission;
             it.Ask = a;
-            it.Decide = delegate (PermissionDecision d) { ReadAloud.Drop(it); decide(d); };
+            it.Decide = delegate (PermissionDecision d) { ReadAloud.Drop(it); decide(d); if (StateChanged != null) StateChanged(this, EventArgs.Empty); };
             chat.Add(it);
             chat.ScrollToEnd();
             if (Voiced) SayQuestion(PermissionWords(a), it);
@@ -4218,11 +4299,16 @@ namespace MinGent
             string t = (text ?? "").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
             while (t.IndexOf("  ", StringComparison.Ordinal) >= 0) t = t.Replace("  ", " ");
             t = t.TrimStart('#', '>', '-', '*', ' ');
+            System.Text.RegularExpressions.Match end = SentenceEnd.Match(t.Length > 200 ? t.Substring(0, 200) : t);
+            if (end.Success) t = t.Substring(0, end.Index + (t[end.Index] == '?' || t[end.Index] == '\uFF1F' ? 1 : 0));
             if (t.Length <= 48) return t;
             int cut = t.LastIndexOf(' ', 48);
             if (cut < 24) cut = 48;
-            return t.Substring(0, cut).TrimEnd(',', '.', ';', ':', ' ') + "\u2026";
+            return Dangling.Replace(t.Substring(0, cut).TrimEnd(',', '.', ';', ':', ' '), "") + "\u2026";
         }
+
+        static readonly System.Text.RegularExpressions.Regex SentenceEnd = new System.Text.RegularExpressions.Regex(@"(?:[.!?](?=\s)|[\u3002\uFF01\uFF1F])(?<=^.{12,})", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        static readonly System.Text.RegularExpressions.Regex Dangling = new System.Text.RegularExpressions.Regex(@"(?<=^.{16,})(?:[\s,]+(?:an?|the|my|our|your|for|to|of|in|on|at|by|with|from|into|about|and|or|that|which|who|how|many|where|when|why|is|are|i|we|it|its|as|so|this|there))+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         void Detach()
         {
@@ -4327,6 +4413,20 @@ namespace MinGent
         public bool InFront = true;
         public string HandOffNote;
         public bool IsTemporary { get { return temporary; } }
+        public Mood EndedAs = Mood.Smug;
+
+        static readonly Random dice = new Random();
+
+        long CatNote(int i) { long v; string[] n = (settings.CatNotes ?? "").Split('|'); return i < n.Length && long.TryParse(n[i], out v) && v >= 0 ? v : 0; }
+
+        Mood Greet()
+        {
+            long seen = CatNote(0);
+            Mood m = Moods.Greeting(DateTime.Now, seen > 0 && seen < DateTime.MaxValue.Ticks ? new DateTime(seen) : DateTime.MinValue, CatNote(1), CatNote(2) == 1, dice, (Mood)CatNote(3));
+            settings.CatNotes = DateTime.Now.Ticks + "|0|0|" + (int)m;
+            return m;
+        }
+
         public bool WaitsForUser { get { return running && (chat.PendingPermission() != null || chat.PendingQuestion() != null); } }
 
         static readonly object modelGate = new object();
@@ -4514,7 +4614,7 @@ namespace MinGent
                             made == 1 ? "\n\nThe file in its folder is deleted too." :
                             made > 1 ? "\n\nThe " + made.ToString(CultureInfo.InvariantCulture) + " files in its folder are deleted too." :
                             made < 0 ? "\n\nIts folder is deleted too." : "";
-            string body = "It is erased from this PC and can't be brought back." +
+            string body = "It is erased from this PC and can\u2019t be brought back." +
                           (facts > 0 ? " " + char.ToUpperInvariant(Things(facts)[0]) + Things(facts).Substring(1) + " the agent remembered in this chat " + (facts == 1 ? "is" : "are") + " forgotten too." : "") +
                           folder +
                           (notes != null && notes.Count > 0 ? "\n\nIts notes close with it, and unsaved changes in " + NoteNames(notes) + " are lost." + (folder.Length > 0 ? "" : " Files saved on your PC stay.") : "");
@@ -4957,7 +5057,7 @@ namespace MinGent
         {
             int c = modelRef.IndexOf(':');
             string p = c > 0 ? modelRef.Substring(0, c) : "";
-            return modelRef != "lmstudio:" && catalog.Find(modelRef) == null && catalog.Models.Exists(delegate(ModelEntry x) { return x.Provider == p; });
+            return modelRef != "lmstudio:" && catalog.When != DateTime.MinValue && catalog.Find(modelRef) == null && catalog.Models.Exists(delegate(ModelEntry x) { return x.Provider == p; });
         }
 
         void LoadChat(string path)
@@ -5204,7 +5304,7 @@ namespace MinGent
                 }
             }
             session.Todos = found ?? new List<TodoItem>();
-            todo.SetItems(new List<TodoItem>(session.Todos));
+            todo.SetItems(running ? new List<TodoItem>(session.Todos) : Open(session.Todos));
         }
 
         void RemoveItems(int from, int to)
@@ -5412,7 +5512,7 @@ namespace MinGent
             if (others == 0)
             {
                 if (chatFile != null && File.Exists(chatFile)) ConfirmAndDelete(chatFile);
-                else if (Alert.Confirm(FindForm(), th, "Delete this message?\n\nIt's the only one, so the chat is cleared.", Program.AppName, "Delete", true))
+                else if (Alert.Confirm(FindForm(), th, "Delete this message?\n\nIt\u2019s the only one, so the chat is cleared.", Program.AppName, "Delete", true))
                 {
                     bool keep = temporary;
                     ClearView(keep, keep);
@@ -5478,17 +5578,15 @@ namespace MinGent
         void ShowMore()
         {
             ContextMenuStrip m = Menus.Create(th);
-            m.ShowCheckMargin = true;
             bool saved = chatFile != null && File.Exists(chatFile);
-            ToolStripMenuItem rename = Menus.Item("Rename chat...", false, delegate { if (RenameRequested != null) RenameRequested(this, EventArgs.Empty); });
-            ToolStripMenuItem delete = Menus.Item("Delete chat", false, delegate { if (DeleteRequested != null) DeleteRequested(this, EventArgs.Empty); });
-            rename.Enabled = delete.Enabled = saved;
-            m.Items.Add(rename);
-            m.Items.Add(delete);
-            m.Items.Add(Menus.Item("Copy the conversation", false, delegate { try { string t = chat.Transcript(); if (t.Length > 0) CopyBoard.SetText(t); } catch { } }));
-            ToolStripMenuItem compact = Menus.Item("Compact the conversation", false, delegate { CompactNow(); });
-            compact.Enabled = !running && session.UserTurns() >= 2;
-            m.Items.Add(compact);
+            if (saved)
+            {
+                m.Items.Add(Menus.Item("Rename chat...", false, delegate { if (RenameRequested != null) RenameRequested(this, EventArgs.Empty); }));
+                m.Items.Add(Menus.Item("Delete chat", false, delegate { if (DeleteRequested != null) DeleteRequested(this, EventArgs.Empty); }));
+            }
+            if (chat.Items.Count > 0) m.Items.Add(Menus.Item("Copy the conversation", false, delegate { try { string t = chat.Transcript(); if (t.Length > 0) CopyBoard.SetText(t); } catch { } }));
+            if (session.UserTurns() >= 2) m.Items.Add(Menus.Item("Compact the conversation", false, delegate { CompactNow(); }));
+            if (running && session.UserTurns() >= 2) m.Items[m.Items.Count - 1].Enabled = false;
             if (chat.Items.Count == 0 && !running) m.Items.Add(Menus.Item("Temporary chat", temporary, delegate { ToggleTemporary(); }));
             else if (temporary) m.Items.Add(Menus.Item("Keep this chat", false, delegate { KeepTemporary(); }));
             m.Items.Add(new ToolStripSeparator());
@@ -5525,7 +5623,7 @@ namespace MinGent
             bTemp.Checked = temporary;
             bTemp.Visible = temporary || EmptyLayout;
             tip.SetToolTip(bTemp, temporary
-                ? (chat.Items.Count == 0 ? "Temporary chat is on: this chat won't be saved and memory stays off. Click to turn it off." : "Temporary chat: not saved. Click to keep it or end it.")
+                ? (chat.Items.Count == 0 ? "Temporary chat is on: this chat won\u2019t be saved and memory stays off. Click to turn it off." : "Temporary chat: not saved. Click to keep it or end it.")
                 : "Temporary chat: not saved to your chats, and memory stays off");
             bTemp.Invalidate();
         }
@@ -5679,7 +5777,7 @@ namespace MinGent
         void CompactNow()
         {
             if (running) { Notice("The agent is working. Wait until it finishes, or stop it first.", 1); return; }
-            if (session.UserTurns() < 2) { Notice("There's nothing older to summarize yet.", 0); return; }
+            if (session.UserTurns() < 2) { Notice("There\u2019s nothing older to summarize yet.", 0); return; }
             DismissStale();
             int run = ++runCounter;
             liveRun = run;
@@ -5697,7 +5795,7 @@ namespace MinGent
             chat.Add(curActivity);
             chat.ScrollToEnd();
             composer.Running = true;
-            composer.Prompt = "Compacting the chat. A message you send now goes out when it's done";
+            composer.Prompt = "Compacting the chat. A message you send now goes out when it\u2019s done";
             compacting = true;
             UpdateQueueNotes();
             SetPhase("Compacting the conversation");
@@ -5719,6 +5817,8 @@ namespace MinGent
                     string err = PrepareModel(ct, delegate (string ph) { ui.Phase(ph); }, out m, out be);
                     if (ct.IsCancelled) return;
                     if (err != null) { error = err; return; }
+                    string heard = localModel ? Engine.Instance.News() : null;
+                    if (heard != null) ui.Notice(heard, 1);
                     AgentConfig cfg = new AgentConfig();
                     cfg.Backend = be;
                     cfg.Model = m;
@@ -5727,7 +5827,7 @@ namespace MinGent
                     ui.Model(m);
                     ui.Phase("Compacting the conversation");
                     did = sess.Compact(cfg, ui, ct, sess.FrozenSystem, true);
-                    if (!did && !ct.IsCancelled && sess.CompactError != null) error = "The conversation couldn't be compacted: " + sess.CompactError;
+                    if (!did && !ct.IsCancelled && sess.CompactError != null) error = "The conversation couldn\u2019t be compacted: " + sess.CompactError;
                     if (did) ui.Usage(sess.FrozenSystem != null ? sess.EstimateContext(cfg, sess.FrozenSystem) : 0, cfg.ContextTokens);
                 }
                 catch (Exception ex) { error = "Something went wrong: " + ex.Message; }
@@ -5773,7 +5873,7 @@ namespace MinGent
             DetachQueue();
             if (stopped) Notice("Stopped.", 0);
             else if (error != null) Notice(error, 1);
-            else if (!did) Notice("There's nothing older to summarize yet.", 0);
+            else if (!did) Notice("There\u2019s nothing older to summarize yet.", 0);
             SaveChat();
             PerformLayout();
             FlushQueue(!stopped && afterStop.Count == 0);
@@ -5787,6 +5887,7 @@ namespace MinGent
             session.Perms.Mode = level;
             session.Perms.WebGuard = settings.AiWebGuard;
             session.Perms.SetAutoAllows(settings.AutoAllowList);
+            composer.AutoLevel = settings.AutoLevel;
             composer.Level = level;
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             if (!composer.MicVisible) { StopHandsFree(); AbortDictation(); }
@@ -5951,46 +6052,19 @@ namespace MinGent
 
         void Ground(Graphics g) { Composer.Behind(g, this, Surface.IsEmpty ? th.Chrome : Surface); }
 
-        void Part(Graphics g, Rectangle r, string key, Action<Graphics, Rectangle> paint)
-        {
-            float p = push[key];
-            if (p < 0.01f) { paint(g, r); return; }
-            using (Bitmap b = Stage.Paint(r.Width, r.Height, delegate(Graphics q)
-            {
-                q.TranslateTransform(-r.X, 0);
-                Ground(q);
-                q.ResetTransform();
-                paint(q, new Rectangle(0, 0, r.Width, r.Height));
-            }))
-            {
-                float k = 0.03f * p / 2;
-                System.Drawing.Drawing2D.GraphicsState s = g.Save();
-                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                g.DrawImage(b, new RectangleF(r.X + r.Width * k, r.Height * k, r.Width * (1 - 2 * k), r.Height * (1 - 2 * k)), new RectangleF(0, 0, r.Width, r.Height), GraphicsUnit.Pixel);
-                g.Restore(s);
-            }
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Ground(g);
-            Rectangle v = Level;
-            Part(g, new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height), "name", delegate(Graphics q, Rectangle r)
-            {
-                Glyphs.Hover(q, th, th.ButtonHover, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(8), glow["name"]);
-                int x = r.X + UI.S(9), d = UI.S(7);
-                if (state == 2) Glyphs.Dot(q, new Rectangle(x, r.Y + (r.Height - d) / 2, d, d), th.Error, d);
-                x += DotW;
-                TextRenderer.DrawText(q, name, Font, new Rectangle(x, r.Y, Math.Max(0, r.Right - UI.S(8) - x), r.Height), th.Fore, Flat);
-            });
+            Rectangle v = Level, n = new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height);
+            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(n.X, n.Y, n.Width - 1, n.Height - 1), UI.S(8), glow["name"], push["name"]);
+            int x = UI.S(9), d = UI.S(7);
+            if (state == 2) Glyphs.Dot(g, new Rectangle(x, (Height - d) / 2, d, d), th.Error, d);
+            x += DotW;
+            TextRenderer.DrawText(g, name, Font, new Rectangle(x, 0, Math.Max(0, n.Right - UI.S(8) - x), Height), th.Fore, Flat);
             if (v.IsEmpty) return;
-            Part(g, v, "level", delegate(Graphics q, Rectangle r)
-            {
-                Glyphs.Hover(q, th, th.ButtonHover, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(8), glow["level"]);
-                TextRenderer.DrawText(q, sub, Font, new Rectangle(r.X + UI.S(9), r.Y, r.Width - UI.S(16), r.Height), th.HighContrast ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, glow["level"]), Flat);
-            });
+            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(v.X, v.Y, v.Width - 1, v.Height - 1), UI.S(8), glow["level"], push["level"]);
+            TextRenderer.DrawText(g, sub, Font, new Rectangle(v.X + UI.S(9), v.Y, v.Width - UI.S(16), v.Height), th.HighContrast ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, glow["level"]), Flat);
         }
     }
 
@@ -5999,6 +6073,7 @@ namespace MinGent
         readonly Theme th;
         readonly List<string> names, tips;
         readonly ThemedTip tip = new ThemedTip();
+        readonly Glows glow;
         int at, hot = -1;
         public event Action<int> Picked;
         const TextFormatFlags Flat = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
@@ -6016,6 +6091,7 @@ namespace MinGent
             Font = UI.Font;
             BackColor = th.MenuBack;
             tip.Th = th;
+            glow = Glows.Hover(this);
         }
 
         int TitleW { get { return TextRenderer.MeasureText(Text, Font, Size.Empty, Flat).Width + UI.S(32); } }
@@ -6048,7 +6124,7 @@ namespace MinGent
             {
                 Rectangle r = StepRect(i);
                 if (i == at) Glyphs.FillRound(g, th.Accent, Rectangle.Inflate(r, -UI.S(2), -UI.S(2)), UI.S(6));
-                else if (i == hot) Glyphs.FillRound(g, Theme.Blend(th.MenuBack, th.MenuFore, 0.12), Rectangle.Inflate(r, -UI.S(2), -UI.S(2)), UI.S(6));
+                else Glyphs.Hover(g, null, Theme.Blend(th.MenuBack, th.MenuFore, 0.12), Rectangle.Inflate(r, -UI.S(2), -UI.S(2)), UI.S(6), glow[names[i]]);
                 TextRenderer.DrawText(g, names[i], Font, r, i == at ? (th.HighContrast ? SystemColors.HighlightText : th.Dark ? Color.Black : Color.White) : th.MenuFore, Flat);
             }
         }
@@ -6059,12 +6135,12 @@ namespace MinGent
             int i = StepAt(e.Location);
             if (i == hot) return;
             hot = i;
+            glow.To(i < 0 ? null : names[i]);
             Cursor = i >= 0 ? Cursors.Hand : Cursors.Default;
             tip.SetToolTip(this, i >= 0 ? tips[i] : null);
-            Invalidate();
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; glow.To(null); }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
@@ -6077,7 +6153,7 @@ namespace MinGent
             if (Picked != null) Picked(i);
         }
 
-        protected override void Dispose(bool disposing) { if (disposing) tip.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { tip.Dispose(); glow.Dispose(); } base.Dispose(disposing); }
     }
 
     class SlashCommand

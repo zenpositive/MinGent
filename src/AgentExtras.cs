@@ -1055,6 +1055,7 @@ namespace MinGent
     {
         public string Exe = "", Process = "", Name = "", Tier = AppTier.Full;
         public int Windows;
+        public readonly List<string> Titles = new List<string>();
         public bool Admin;
     }
 
@@ -2017,6 +2018,8 @@ namespace MinGent
                         byExe[exe] = app;
                     }
                     app.Windows++;
+                    StringBuilder title = new StringBuilder(300);
+                    if (app.Titles.Count < 20 && GetWindowText(h, title, 300) > 0) app.Titles.Add(title.ToString());
                 }
                 catch { }
                 return true;
@@ -2042,7 +2045,39 @@ namespace MinGent
             int n = 0;
             foreach (OtherApp a in apps)
                 if (a.Name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0 || a.Process.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) { only = a; n++; }
-            return n == 1 ? only : null;
+            return n == 1 ? only : n == 0 ? Running(apps, w, w, null) : null;
+        }
+
+        public static bool Is(string exe, string process, string want, string name, string id)
+        {
+            string kindOf = null;
+            if (id != null) OpenKind(name, id, out kindOf);
+            if (id != null && FromEntry((exe ?? "").ToLowerInvariant(), id)) return true;
+            if (id != null && kindOf != null && string.Equals(process, kindOf, StringComparison.OrdinalIgnoreCase) && (id.IndexOf(kindOf, StringComparison.OrdinalIgnoreCase) >= 0 || (name ?? "").IndexOf(kindOf, StringComparison.OrdinalIgnoreCase) >= 0)) return true;
+            foreach (string said in new[] { name, want })
+            {
+                string key = Plain(said);
+                if (key.Length > 2 && (Plain(process) == key || Plain(FriendlyName(exe, process)) == key)) return true;
+            }
+            return false;
+        }
+
+        public static OtherApp Running(List<OtherApp> apps, string want, string name, string id)
+        {
+            foreach (OtherApp x in apps) if (x.Tier != AppTier.Never && Is(x.Exe, x.Process, want, name, id)) return x;
+            foreach (string said in new[] { name, want })
+            {
+                string key = Plain(said);
+                if (key.Length < 3) continue;
+                foreach (OtherApp x in apps) if (x.Tier == AppTier.Full && x.Titles.Exists(delegate(string t) { return Plain(t) == key; })) return x;
+            }
+            return null;
+        }
+
+        static string Plain(string s)
+        {
+            string k = NameKey(s).Replace(" ", "");
+            return k.EndsWith("exe", StringComparison.Ordinal) && (s ?? "").Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? k.Substring(0, k.Length - 3) : k;
         }
 
         static bool Adopt(int pid, Dictionary<int, bool> seen)
@@ -2577,8 +2612,8 @@ namespace MinGent
             }
             if (all.Count == 0)
             {
-                error = "No window of a program you started is open. Open the program with app_open, or start your own with run_command (background=true), wait a moment, then try again. " +
-                        (others ? "To use a program the user opened themselves, ask for it with app_access first." : "A program that was already open before your command belongs to the user. They can let you ask for such programs with the switch \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that, and don't work around it.") + AdminMatch(which);
+                error = "No window of a program you may use is open. " + (others ? "If the user has the program open, ask for it with app_access. " : "") + "Otherwise open it with app_open, or start your own with run_command (background=true), wait a moment, then try again. " +
+                        (others ? "" : "A program that was already open before your command belongs to the user. They can let you ask for such programs with the switch \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that, and don't work around it.") + AdminMatch(which);
                 return null;
             }
             string w = (which ?? "").Trim();
@@ -4528,7 +4563,7 @@ namespace MinGent
     class AppAccessTool : AppTool
     {
         public override string Name { get { return "app_access"; } }
-        public override string Description { get { return "Ask to use a program the user opened themselves (one you didn't start). Without app it lists the open programs you can ask for. With app Mingent asks the user, and once they allow it, its windows show up in app_read for the rest of this chat." + (AppControl.Unlocked ? "" : " Web browsers, File Explorer, terminals and code editors can only be looked at."); } }
+        public override string Description { get { return "Ask to use a program the user already has open. That is the one they mostly mean when they name a program, so try this before app_open. Without app it lists the open programs you can ask for. With app Mingent asks the user, and once they allow it, its windows show up in app_read for the rest of this chat." + (AppControl.Unlocked ? "" : " Web browsers, File Explorer, terminals and code editors can only be looked at."); } }
         public override Dictionary<string, object> Schema { get { return Obj("app", P("string", "The program's name from the list, e.g. \"Notepad\""), false, "reason", P("string", "One short sentence for the user: what you need the program for"), false); } }
         public override string Label(Dictionary<string, object> a) { string n = (S(a, "app") ?? "").Trim(); return n.Length == 0 ? "List the open programs" : "Ask to use " + (n.Length > 40 ? n.Substring(0, 40) + "\u2026" : n); }
         public override bool Untrusted { get { return true; } }
@@ -4568,10 +4603,16 @@ namespace MinGent
             {
                 string proc = want.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? want.Substring(0, want.Length - 4) : want;
                 if (AppControl.TierFor(proc, "") == AppTier.Never) return ToolOutcome.Fail(AppControl.Refusal(want, proc));
-                return ToolOutcome.Fail("No open program matches \"" + want + "\". Call app_access without app to list them, and use a name from that list.");
+                return ToolOutcome.Fail("No open program matches \"" + want + "\". app_access without app lists the open ones; if it isn't there, it isn't running, and app_open starts it.");
             }
+            return Use(ctx, hit, S(a, "reason"), "");
+        }
+
+        public static ToolOutcome Use(ToolContext ctx, OtherApp hit, string reason, string first)
+        {
             if (hit.Admin) return ToolOutcome.Fail(AppControl.AdminNote(hit.Name));
             if (hit.Tier == AppTier.Never) return ToolOutcome.Fail(AppControl.Refusal(hit.Name, hit.Process));
+            Dictionary<string, AppGrant> have = Grants(ctx) ?? new Dictionary<string, AppGrant>();
             string key = hit.Exe.ToLowerInvariant();
             AppGrant old;
             bool more = have.TryGetValue(key, out old) && old.Tier == AppTier.Look && hit.Tier == AppTier.Full;
@@ -4588,7 +4629,7 @@ namespace MinGent
                 ask.Category = "";
                 ask.High = hit.Tier != AppTier.Look;
                 ask.Title = (hit.Tier == AppTier.Look ? "Let the agent look at " : "Let the agent use ") + hit.Name;
-                ask.Summary = PermissionAsk.PlainSummary(S(a, "reason"), 160);
+                ask.Summary = PermissionAsk.PlainSummary(reason, 160);
                 ask.Detail = hit.Exe;
                 ask.Where = "Until this chat ends";
                 ask.Reason = risk != null ? "You opened this program yourself. " + risk :
@@ -4620,7 +4661,7 @@ namespace MinGent
             if (mine.Count > 0 && ctx.Cfg.SideBySide && AppControl.Allowed(mine[0]) == null) SideBySide(ctx, mine[0]);
             StringBuilder ws = new StringBuilder();
             foreach (AppWindow w in mine) ws.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\"\n");
-            ToolOutcome o = ToolOutcome.Ok("You may use " + hit.Name + " in this chat (" + TierNote(hit.Tier) + "). " +
+            ToolOutcome o = ToolOutcome.Ok(first + "You may use " + hit.Name + " in this chat (" + TierNote(hit.Tier) + "). " +
                 (mine.Count > 0 ? "Its windows:\n" + ws + "Read one with app_read window=\"" + mine[0].Ref(all) + "\"." : "It has no window open right now; it shows up in app_read when it has one."),
                 "Allowed: " + hit.Name);
             o.Untrusted = true;
@@ -4633,14 +4674,16 @@ namespace MinGent
     {
         public override string Name { get { return "app_open"; } }
         public bool Others;
-        public override string Description { get { return "Open a program on this PC by its name in the Start menu, such as \"Calculator\" or \"Excel\". Without name it lists the programs that can be opened. A program you open this way counts as one you started: read it with app_read."; } }
-        public override Dictionary<string, object> Schema { get { return Obj("name", P("string", "The program's name as the Start menu shows it"), false, "reason", P("string", "One short sentence for the user: what you need the program for"), false); } }
+        public override string Description { get { return "Open a program that isn't running yet, by its name in the Start menu, such as \"Calculator\" or \"Excel\". If it is already open, Mingent starts no second one and " + (Others ? "gives you the open one instead, after asking the user" : "says so") + ". Without name it lists the programs that can be opened. A program you open this way counts as one you started: read it with app_read."; } }
+        public override Dictionary<string, object> Schema { get { return Obj("name", P("string", "The program's name as the Start menu shows it"), false, "reason", P("string", "One short sentence for the user: what you need the program for"), false, "second", P("boolean", "true only if the user wants one more of it beside the one that is open"), false); } }
         public override string Label(Dictionary<string, object> a) { string n = (S(a, "name") ?? "").Trim(); return n.Length == 0 ? "List the programs on this PC" : "Open " + (n.Length > 40 ? n.Substring(0, 40) + "\u2026" : n); }
 
-        static string Usable(List<AppWindow> all)
+        static string Usable(List<AppWindow> all) { return Usable(all, all); }
+
+        static string Usable(List<AppWindow> some, List<AppWindow> all)
         {
             StringBuilder sb = new StringBuilder();
-            foreach (AppWindow w in all) if (!w.Veiled) sb.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")\n");
+            foreach (AppWindow w in some) if (!w.Veiled) sb.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")\n");
             return sb.ToString();
         }
 
@@ -4686,18 +4729,27 @@ namespace MinGent
             }
             string wrong;
             int at = AppControl.PickStart(apps, want, out wrong);
+            string name = at < 0 ? want : apps[at].Key, id = at < 0 ? null : apps[at].Value;
+            if (!B(a, "second", false))
+            {
+                List<AppWindow> live = All(ctx), mine = live.FindAll(delegate(AppWindow w) { return !w.Veiled && !w.Terminal && AppControl.Is(AppControl.ExePath(w.Pid) ?? w.Process, w.Process, want, name, id); });
+                if (mine.Count > 0)
+                {
+                    ToolOutcome there = ToolOutcome.Ok(name + " is already open and you may use it, so Mingent did not start it a second time:\n" + Usable(mine, live) + "Read it with app_read window=\"" + mine[0].Ref(live) + "\".", name + " is already open");
+                    there.Untrusted = true;
+                    there.App = UseName(mine[0]);
+                    return there;
+                }
+                OtherApp open = AppControl.Running(AppControl.OtherApps(), want, name, id);
+                if (open != null && Others) return AppAccessTool.Use(ctx, open, S(a, "reason"), name + " is already open, so Mingent did not start it a second time. ");
+                if (open != null) return ToolOutcome.Ok(name + " is already open, so it is the user's and Mingent did not start it a second time. It is off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that.", name + " is already open");
+            }
             if (at < 0) return ToolOutcome.Fail(wrong);
-            string name = apps[at].Key, id = apps[at].Value;
             string block = AppControl.OpenBlock(name, id);
             if (block != null) return ToolOutcome.Fail(block);
             string kindOf;
             string risk = AppControl.Risk(AppControl.OpenKind(name, id, out kindOf));
             if (id.IndexOf('"') >= 0) return ToolOutcome.Fail("Windows gave an unusable entry for " + name + ". Start it with run_command (background=true) instead.");
-            if (risk != null)
-                foreach (OtherApp x in AppControl.OtherApps())
-                    if (string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase) || AppControl.FromEntry(x.Exe.ToLowerInvariant(), id) ||
-                        (string.Equals(x.Process, kindOf, StringComparison.OrdinalIgnoreCase) && (id.IndexOf(kindOf, StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf(kindOf, StringComparison.OrdinalIgnoreCase) >= 0)))
-                        return ToolOutcome.Ok(name + " is already open, so it is the user's. " + (Others ? "Ask for it with app_access app=\"" + x.Name + "\"." : "It is off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that."), name + " is already open");
             int ago;
             if (AppControl.Starting(id, out ago) != null)
             {

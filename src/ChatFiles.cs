@@ -90,7 +90,7 @@ namespace MinGent
 
     static class OutFiles
     {
-        public const int Max = 8;
+        public const int Max = 9;
 
         static readonly Regex TitleTag = new Regex(@"<title[^>]*>([^<]{1,300})</title>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 

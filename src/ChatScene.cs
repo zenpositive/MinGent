@@ -491,7 +491,7 @@ namespace MinGent
             Rectangle at = new Rectangle(ItemX(a), a.Top - scrollY + (LineRow - s) / 2, s, s);
             Small(a, new Rectangle(at.X, at.Y, s, s), delegate(Layer body)
             {
-                using (Bitmap b = Stage.Clear(s, s, delegate(Graphics q) { Glyphs.Bot(q, new Rectangle(0, 0, s, s), th, 0, 0, 2); }))
+                using (Bitmap b = Stage.Clear(s, s, delegate(Graphics q) { Cat.Draw(q, new Rectangle(0, 0, s, s), th, Mood.Happy); }))
                     body.Add(b, at.X, at.Y).Path(delegate(double t)
                     {
                         double e = Curve.Out(t);
@@ -519,10 +519,14 @@ namespace MinGent
                 if (!Quiet && playing == null) Roll(a, was, want, LineTime(a));
             }
             if (!ends) return;
-            a.JoyTill = a.Stopped ? now - 1 : now + 2600;
+            a.Rest = -1;
+            Mood rest = Resting(a);
+            bool glad = rest != Mood.Bored && rest != Mood.Sorry && rest != Mood.Waiting;
+            a.JoyTill = glad ? now + Joy : now - 1;
             if (a.JoyTill == 0) a.JoyTill = 1;
-            if (a.Stopped) return;
-            Hop(a);
+            if (!glad) return;
+            if (rest == Mood.Cool && moving) Motion.Run(this, 1000, Curve.Flat, delegate { if (!IsDisposed) InvalidateItem(a); }, delegate { });
+            else Hop(a);
             Timer t = new Timer { Interval = 2650 };
             t.Tick += delegate { t.Dispose(); if (!IsDisposed) InvalidateItem(a); };
             t.Start();

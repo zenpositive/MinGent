@@ -179,7 +179,7 @@ namespace MinGent
 
         public string Setup(SpeechModel m, Action<long, long> progress, CancelToken ct)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download the speech model.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can\u2019t download the speech model.";
             lock (m) return Fetch(m, progress, ct);
         }
 
@@ -331,7 +331,7 @@ namespace MinGent
             string tail;
             lock (log) tail = log.ToString();
             string low = tail.ToLowerInvariant();
-            if (low.Contains("out of memory") || low.Contains("failed to allocate")) return "The speech model doesn't fit in memory.";
+            if (low.Contains("out of memory") || low.Contains("failed to allocate")) return "The speech model doesn\u2019t fit in memory.";
             string[] lines = tail.Split('\n');
             for (int i = lines.Length - 1; i >= 0; i--)
             {
@@ -564,7 +564,7 @@ namespace MinGent
             return null;
         }
 
-        public const string NoMic = "Mingent can't use the microphone. Check that one is connected, and that Windows Settings > Privacy & security > Microphone lets desktop apps use it.";
+        public const string NoMic = "Mingent can\u2019t use the microphone. Check that one is connected, and that Windows Settings > Privacy & security > Microphone lets desktop apps use it.";
 
         void Pump()
         {
@@ -1246,7 +1246,7 @@ namespace MinGent
             }
             else
             {
-                if (preparing && progress >= 0) { err = "The speech model is still downloading (" + (int)Math.Round(progress * 100) + "%). Dictation works as soon as it's done."; return null; }
+                if (preparing && progress >= 0) { err = "The speech model is still downloading (" + (int)Math.Round(progress * 100) + "%). Dictation works as soon as it\u2019s done."; return null; }
                 if (!preparing && !SpeechEngine.Instance.Ready)
                 {
                     if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Voice."; return null; }

@@ -2011,7 +2011,9 @@ namespace MinGent
     class RunCoach
     {
         public int Nudges;
-        int announce, todo, verify, refusal, summary, status, limit, folded, handed;
+        int announce, todo, verify, refusal, summary, status, limit, folded, handed, design;
+        public HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> pages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool handedNow;
         public bool AnyTool, Denied, FilesChanged, Reviewed, Listed;
         public string Beside = "";
@@ -2195,7 +2197,16 @@ namespace MinGent
             if (refusals >= 3 && WrapReason == null) WrapReason = "several calls were not run because they would only have repeated earlier results or requests";
         }
 
-        int sinceTodo;
+        int sinceTodo, bare, lone;
+
+        public string Together(List<ToolCall> calls)
+        {
+            string only = calls.Count == 1 ? calls[0].Name : null;
+            lone = only == "edit_file" ? lone + 1 : 0;
+            if (only == "todo_write" && bare++ % 4 == 0) return "Only the checklist was in that message, so the user waited a whole step for it. From now on send todo_write in the same message as the next call.";
+            if (lone == 3 || lone == 8) return "Those were " + lone + " edits in a row, each in a message of its own, and the user waited for every one. Send all the changes you already know in one message, one edit_file call for each, and the check after them in the same message too.";
+            return null;
+        }
 
         public string StaleChecklist(List<TodoItem> todos)
         {
@@ -2204,7 +2215,7 @@ namespace MinGent
             foreach (TodoItem t in todos) if (t.Status != "completed") open++;
             if (open == 0 || ++sinceTodo < 10) return null;
             sinceTodo = 0;
-            return "Your checklist was last updated 10 steps ago and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. If some are done, mark them with todo_write now.";
+            return "Your checklist was last updated 10 steps ago and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. If some are done, mark them with todo_write in the same message as your next call.";
         }
 
         public void AfterTool(string name, Dictionary<string, object> args, ToolOutcome o)
@@ -2222,6 +2233,7 @@ namespace MinGent
             if (o.Denied) { Denied = true; return; }
             if (!o.Refused && (Known.Count == 0 || Known.Contains(name))) Track(name, args, o);
             if (name == "delegate" && !o.Error && DelegateTool.KindArg(args) == "review") { Reviewed = true; unverified.Clear(); return; }
+            Designed(name, args, o);
             if ((name == "write_file" || name == "edit_file" || name == "apply_patch") && !o.Error)
             {
                 FilesChanged = true;
@@ -2242,6 +2254,54 @@ namespace MinGent
                 return;
             }
             if (Checks.Contains(name)) unverified.Clear();
+        }
+
+        static bool Ends(string path, string ext) { return path.EndsWith(ext, StringComparison.OrdinalIgnoreCase); }
+
+        void Designed(string name, Dictionary<string, object> args, ToolOutcome o)
+        {
+            if (o.Dark) pages.Clear();
+            if (o.Error) return;
+            if (o.Page != null)
+            {
+                if (o.Page.StartsWith("http", StringComparison.OrdinalIgnoreCase)) pages.Clear();
+                if (o.Left == null) pages.Remove(o.Page); else pages[o.Page] = o.Left;
+                return;
+            }
+            if (name != "design" && name != "write_file" && name != "edit_file" && name != "apply_patch") return;
+            List<string> paths = new List<string>();
+            if (o.Paths != null) paths.AddRange(o.Paths);
+            else if (!string.IsNullOrEmpty(Json.Str(args, "path"))) foreach (string m in Made) if (Ends(m, "\\" + Json.Str(args, "path").Replace('/', '\\').TrimStart('.', '\\'))) { paths.Add(m); break; }
+            foreach (string p in paths)
+            {
+                if (Ends(p, ".html") || Ends(p, ".htm"))
+                {
+                    if (name == "design" || o.Fresh) Made.Add(p);
+                    if (Made.Contains(p)) pages[p] = "";
+                }
+                else if (Ends(p, ".css") || Ends(p, ".js"))
+                    foreach (string m in Made)
+                    {
+                        string at = System.IO.Path.GetDirectoryName(m);
+                        if (!string.IsNullOrEmpty(at) && p.StartsWith(at + "\\", StringComparison.OrdinalIgnoreCase)) pages[m] = "";
+                    }
+            }
+        }
+
+        string OpenDesign()
+        {
+            if (design >= 2 || pages.Count == 0 || Denied || Helper || Tools.Count > 0 && !Tools.Contains("design")) return null;
+            StringBuilder sb = new StringBuilder();
+            foreach (KeyValuePair<string, string> p in pages)
+            {
+                if (!p.Key.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !System.IO.File.Exists(p.Key)) continue;
+                string file = p.Key.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? p.Key : System.IO.Path.GetFileName(p.Key);
+                if (sb.Length > 0) sb.Append('\n');
+                if (p.Value.Length == 0) sb.Append(file).Append(" has not been checked since you last changed it.");
+                else sb.Append("The last check of ").Append(file).Append(" still found:\n").Append(p.Value);
+                if (sb.Length > 1800) break;
+            }
+            return sb.Length == 0 ? null : sb.ToString();
         }
 
         void Track(string name, Dictionary<string, object> args, ToolOutcome o)
@@ -2342,7 +2402,7 @@ namespace MinGent
             if (Nudges >= 4 || WaitingOnUser) return false;
             if (todo == 0 && todos != null)
                 foreach (TodoItem it in todos) if (it.Status != "completed") return true;
-            return verify == 0 && unverified.Count > 0 && !Denied;
+            return verify == 0 && unverified.Count > 0 && !Denied || OpenDesign() != null;
         }
 
         public string EndOfTurn(string text, List<TodoItem> todos)
@@ -2435,6 +2495,15 @@ namespace MinGent
                     sb.Append("Continue working on them. If an item is no longer needed or cannot be done, update the checklist with todo_write and explain why in your answer. " + Standalone);
                     return sb.ToString();
                 }
+            }
+            string unfinished = question || WaitingOnUser ? null : OpenDesign();
+            if (unfinished != null)
+            {
+                design++;
+                verify++;
+                Nudges++;
+                Told = "The design still had open points, so Mingent sent the agent back to finish it.";
+                return "[MinGent] The design isn't finished. " + unfinished + "\nFix what is open, then check it with design again. If the user asked for exactly this, leave it and say so in one sentence. " + Standalone;
             }
             if (!question && verify == 0 && unverified.Count > 0 && !Denied && !Untested.IsMatch(t))
             {

@@ -156,6 +156,8 @@ namespace MinGent
                     if (i < 5) Texts(b, Read(pages[i]), 4.6 * pt, "too small to read on paper", 0, " on page " + (i + 1), faults);
                     Rectangle ink = Ink(b);
                     if (ink.IsEmpty) { faults.Add("page " + (i + 1) + " is empty"); continue; }
+                    string muddy = i < 3 ? Shades.Muddy(b, 0.25) : null;
+                    if (muddy != null) faults.Add("page " + (i + 1) + ": " + muddy + ", unless the user asked for exactly this colour");
                     if (i > 0 && i == pages.Count - 1 && ink.Bottom < b.Height * 0.24) faults.Add("the last page holds only a few lines: shorten the text or the gaps until they fit on the page before");
                 }
             return faults;

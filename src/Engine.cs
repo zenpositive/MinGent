@@ -28,13 +28,16 @@ namespace MinGent
         public string Tag, Version, Backend;
         public string[] Assets, Sha256;
         public long Bytes;
+        public bool Daily { get { return Version == Tag; } }
     }
 
     static class EngineUpdates
     {
         public const string LatestApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
+        const string DailyApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=12";
         const string TagApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/";
-        public static volatile bool Enabled;
+        public static volatile bool Enabled = true;
+        static volatile bool wanted;
         public static event Action Changed;
         static readonly object gate = new object();
         static EngineRelease found;
@@ -48,7 +51,7 @@ namespace MinGent
             {
                 EngineRelease r;
                 lock (gate) r = found;
-                if (!Enabled || r == null) return null;
+                if (!Enabled && !wanted || r == null) return null;
                 Engine e = Engine.Instance;
                 if (r.Backend != e.InstalledBackend || Engine.TagNumber(r.Tag) <= Engine.TagNumber(e.InstalledTag)) return null;
                 return r;
@@ -57,9 +60,17 @@ namespace MinGent
 
         public static string LastError { get { lock (gate) return lastError; } }
 
+        public static void Want()
+        {
+            if (Available != null) return;
+            wanted = true;
+            lock (gate) checkedFor = null;
+            CheckSoon();
+        }
+
         public static void CheckSoon()
         {
-            if (!Enabled || Net.Offline) return;
+            if (!Enabled && !wanted || Net.Offline) return;
             string backend = Engine.Instance.InstalledBackend;
             if (backend == null) return;
             lock (gate)
@@ -71,7 +82,7 @@ namespace MinGent
             {
                 EngineRelease r = null;
                 string err = null;
-                try { r = Latest(backend, null, out err); } catch (Exception ex) { err = ex.Message; }
+                try { r = wanted ? Daily(backend, null, out err) : Latest(backend, null, out err); } catch (Exception ex) { err = ex.Message; }
                 lock (gate)
                 {
                     found = r;
@@ -96,10 +107,35 @@ namespace MinGent
             if (!r.Ok) { error = Explain(r); return null; }
             object latest = r.Json;
             string version = Version(latest), tag = NightlyTag(latest);
-            if (version == null || tag == null) { error = "GitHub's answer did not name a llama.cpp build."; return null; }
+            if (version == null || tag == null) { error = "GitHub\u2019s answer did not name a llama.cpp build."; return null; }
             HttpResult t = Http.Get(TagApi + tag, h, 15000, ct);
             if (!t.Ok) { error = Explain(t); return null; }
             return FromAssets(t.Json, tag, version, backend, out error);
+        }
+
+        public static EngineRelease Daily(string backend, CancelToken ct, out string error)
+        {
+            Dictionary<string, string> h = new Dictionary<string, string>();
+            h["Accept"] = "application/vnd.github+json";
+            HttpResult r = Http.Get(DailyApi, h, 20000, ct);
+            if (!r.Ok) { error = Explain(r); return null; }
+            return Newest(r.Json as List<object>, backend, out error);
+        }
+
+        public static EngineRelease Newest(List<object> releases, string backend, out string error)
+        {
+            error = "GitHub listed no llama.cpp build for this PC.";
+            EngineRelease best = null;
+            if (releases != null)
+                foreach (object o in releases)
+                {
+                    string tag = Json.Str(o, "tag_name"), why;
+                    if (Engine.TagNumber(tag) < 0 || best != null && Engine.TagNumber(tag) <= Engine.TagNumber(best.Tag)) continue;
+                    EngineRelease e = FromAssets(o, tag, tag, backend, out why);
+                    if (e != null && e.Assets.Length > 0) best = e; else if (why != null) error = why;
+                }
+            if (best != null) error = null;
+            return best;
         }
 
         public static string Version(object latest)
@@ -119,7 +155,7 @@ namespace MinGent
         {
             error = null;
             EngineBuild build = Engine.BuildFor(backend);
-            if (build == null || Engine.TagNumber(tag) < 0 || Json.Str(rel, "tag_name") != tag || Json.Bool(rel, "draft")) { error = "GitHub's answer did not match the llama.cpp build it named."; return null; }
+            if (build == null || Engine.TagNumber(tag) < 0 || Json.Str(rel, "tag_name") != tag || Json.Bool(rel, "draft")) { error = "GitHub\u2019s answer did not match the llama.cpp build it named."; return null; }
             List<object> assets = Json.List(rel, "assets");
             Dictionary<string, object> byName = new Dictionary<string, object>(StringComparer.Ordinal);
             if (assets != null)
@@ -159,7 +195,7 @@ namespace MinGent
                 object a;
                 if (!byName.TryGetValue(names[i], out a)) { names.Clear(); break; }
                 System.Text.RegularExpressions.Match d = System.Text.RegularExpressions.Regex.Match(Json.Str(a, "digest") ?? "", @"^sha256:([0-9a-f]{64})\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-                if (!d.Success) { error = "GitHub lists no SHA-256 checksum for " + names[i] + ", so Mingent won't install it."; return null; }
+                if (!d.Success) { error = "GitHub lists no SHA-256 checksum for " + names[i] + ", so Mingent won\u2019t install it."; return null; }
                 long size = Json.Long(a, "size");
                 if (size <= 0 || size > 2L * 1024 * 1024 * 1024) { error = names[i] + " has an unexpected size."; return null; }
                 r.Sha256[i] = d.Groups[1].Value;
@@ -336,6 +372,12 @@ namespace MinGent
             }
         }
 
+        public static EngineRelease Tested(string backend)
+        {
+            EngineBuild b = BuildFor(backend);
+            return b == null ? null : new EngineRelease { Tag = BuildTag, Version = BuildVersion, Backend = backend, Assets = b.Assets, Sha256 = b.Sha256, Bytes = b.ApproxBytes };
+        }
+
         public string Install(string backend, Action<string, long, long> progress, CancelToken ct)
         {
             EngineBuild b = BuildFor(backend);
@@ -345,6 +387,7 @@ namespace MinGent
 
         public string Install(EngineRelease r, Action<string, long, long> progress, CancelToken ct)
         {
+            if (r != null && r.Tag == BuildTag) return Install(r.Backend, progress, ct);
             if (r == null || BuildFor(r.Backend) == null || TagNumber(r.Tag) < 0 || r.Assets == null || r.Sha256 == null || r.Assets.Length != r.Sha256.Length || r.Assets.Length == 0)
                 return "Unknown engine build.";
             return InstallFiles(r.Tag, r.Version, r.Backend, r.Assets, r.Sha256, r.Bytes, true, progress, ct);
@@ -352,7 +395,7 @@ namespace MinGent
 
         string InstallFiles(string tag, string version, string backend, string[] assets, string[] sha, long approx, bool listed, Action<string, long, long> progress, CancelToken ct)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download the engine.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can\u2019t download the engine.";
             foreach (string a in assets)
                 if (string.IsNullOrEmpty(a) || a.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0 || a.Contains("..")) return "Unknown engine build.";
             string dir = DirFor(tag, backend);
@@ -586,11 +629,41 @@ namespace MinGent
             {
                 try { if (proc != null && !proc.HasExited && string.Equals(ModelPath, model.Path, StringComparison.OrdinalIgnoreCase) && ctx == requested && string.Equals(kvQuant ?? "", requestedKv ?? "", StringComparison.Ordinal)) return null; } catch { }
             }
-            string err = Launch(backend, model, ctx, kvQuant, true, progress, ct);
+            string pair = model.ProjectorPath + "|" + InstalledTag;
+            bool eyes = model.ProjectorPath != null && File.Exists(model.ProjectorPath) && !refused.Contains(pair), modern = true;
+            string err = Launch(backend, model, ctx, kvQuant, true, eyes, progress, ct);
             if (err != null && ArgsRejected(LogTail(60)))
-                err = Launch(backend, model, ctx > 0 ? ctx : 32768, kvQuant, false, progress, ct);
-            if (err == null) { requested = ctx; requestedKv = kvQuant; }
+            {
+                modern = false;
+                err = Launch(backend, model, ctx > 0 ? ctx : 32768, kvQuant, false, eyes, progress, ct);
+            }
+            if (err != null && eyes && EyesRefused(LogTail(60)) && (ct == null || !ct.IsCancelled))
+            {
+                bool newer = Has(LogTail(60).ToLowerInvariant(), NewerThanEngine);
+                refused.Add(pair);
+                eyes = false;
+                err = Launch(backend, model, modern || ctx > 0 ? ctx : 32768, kvQuant, modern, false, progress, ct);
+                if (err == null)
+                {
+                    news = newer ? "This model can\u2019t see pictures yet, because the engine on this PC is too old for its picture file. Update the engine, on the left above Models, and it can."
+                                 : "This model can\u2019t see pictures, because the engine couldn\u2019t read its picture file (" + Path.GetFileName(model.ProjectorPath) + ").";
+                    if (newer) EngineUpdates.Want();
+                }
+            }
+            if (err == null) { requested = ctx; requestedKv = kvQuant; Blind = !eyes; }
             return err;
+        }
+
+        static readonly HashSet<string> refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        volatile string news;
+        public bool Blind { get; private set; }
+
+        public string News() { string n = news; news = null; return n; }
+
+        static bool EyesRefused(string tail)
+        {
+            string low = (tail ?? "").ToLowerInvariant();
+            return low.Contains("failed to load multimodal model") || low.Contains("unknown projector type") || low.Contains("mtmd_init_from_file: error");
         }
 
         static bool ArgsRejected(string tail)
@@ -600,7 +673,7 @@ namespace MinGent
                    (low.Contains("fit") || low.Contains("cache-ram"));
         }
 
-        string Launch(string backend, LocalModel model, int ctx, string kvQuant, bool modern, Action<string> progress, CancelToken ct)
+        string Launch(string backend, LocalModel model, int ctx, string kvQuant, bool modern, bool eyes, Action<string> progress, CancelToken ct)
         {
             string[] inst = Installation();
             if (inst == null) return "The built-in engine is not installed yet. Set it up from Models in the sidebar.";
@@ -620,7 +693,7 @@ namespace MinGent
                 else args.Append(" --fit on --fit-ctx ").Append(MinAutoContext);
                 if (modern) args.Append(" --cache-ram ").Append(PromptCacheMiB());
                 if (!string.IsNullOrEmpty(kvQuant) && (kvQuant == "q8_0" || kvQuant == "q4_0")) args.Append(" -ctk ").Append(kvQuant).Append(" -ctv ").Append(kvQuant);
-                if (model.ProjectorPath != null && File.Exists(model.ProjectorPath)) args.Append(" --mmproj ").Append(Q(model.ProjectorPath));
+                if (eyes) args.Append(" --mmproj ").Append(Q(model.ProjectorPath));
                 args.Append(" --alias local");
                 ProcessStartInfo psi = new ProcessStartInfo(exe, args.ToString());
                 psi.UseShellExecute = false;
@@ -748,13 +821,13 @@ namespace MinGent
                 uint u = unchecked((uint)code);
                 string hex = "0x" + u.ToString("X8");
                 if (u == 0xC0000135) return "The engine closed right away (" + hex + "): a file it needs is missing, usually part of the graphics driver or the Visual C++ runtime. Try the Vulkan or CPU build from the Engine button in the model library.";
-                if (u == 0xC000001D) return "The engine closed right away (" + hex + "): this processor doesn't support the instructions this build uses. Try the CPU build from the Engine button in the model library.";
+                if (u == 0xC000001D) return "The engine closed right away (" + hex + "): this processor doesn\u2019t support the instructions this build uses. Try the CPU build from the Engine button in the model library.";
                 return "The engine closed right away" + (code != 0 ? " (exit code " + hex + ")" : "") + " without saying why. Try another build from the Engine button in the model library.";
             }
             return Explain(tail, tag);
         }
 
-        static readonly string[] NewerThanEngine = { "unknown pre-tokenizer type", "unknown model architecture", "unsupported model architecture", "unsupported model", "unknown tokenizer", "invalid ggml type", "but this software only supports up to version" };
+        static readonly string[] NewerThanEngine = { "unknown projector type", "unknown pre-tokenizer type", "unknown model architecture", "unsupported model architecture", "unsupported model", "unknown tokenizer", "invalid ggml type", "but this software only supports up to version" };
         static readonly string[] EngineFileMismatch = { "missing tensor", "wrong number of tensors", "has wrong shape" };
         static readonly string[] DamagedFile = { "unexpectedly reached end of file", "failed to read magic", "invalid magic characters", "failed to read tensor data", "failed to read header", "failed to read key-value pairs", "failed to read tensor info", "incomplete model:", "corrupted model:" };
 
@@ -779,18 +852,15 @@ namespace MinGent
         {
             int have = TagNumber(tag);
             string installed = Instance.InstalledText ?? Describe(null, tag);
-            if (have >= 0 && have < TagNumber(BuildTag))
-                return "This model is newer than the engine on this PC (" + installed + "). Update the engine in the model library, then try again.";
-            if (EngineUpdates.Enabled)
-                return "This model is newer than the engine on this PC (" + installed + "). It needs a newer llama.cpp release: update the engine in the model library once one is offered, then try again.";
-            return "This model is newer than the engine on this PC (" + installed + "). It needs a newer llama.cpp release: switch on Offer newer llama.cpp releases in Settings > Models, then update the engine.";
+            if (have < 0 || have >= TagNumber(BuildTag)) EngineUpdates.Want();
+            return "This model is newer than the engine on this PC (" + installed + "). Update the engine in the model library, then try again.";
         }
 
         static string Explain(string tail, string tag)
         {
             string low = tail.ToLowerInvariant();
             if (low.Contains("out of memory") || low.Contains("failed to allocate") || low.Contains("cudamalloc failed"))
-                return "The model doesn't fit in memory. Pick a smaller quantization, or lower the context size in Settings.";
+                return "The model doesn\u2019t fit in memory. Pick a smaller quantization, or lower the context size in Settings.";
             if (Has(low, NewerThanEngine)) return NeedsNewerEngine(tag);
             string damage = First(low, DamagedFile);
             if (damage != null)
@@ -799,7 +869,7 @@ namespace MinGent
             {
                 int have = TagNumber(tag);
                 if (have >= 0 && have < TagNumber(BuildTag)) return NeedsNewerEngine(tag);
-                return "This model file doesn't match the engine (" + (LoadReason(tail) ?? "a part of the model is missing") + "). It may need a different llama.cpp release, or a copy from another publisher.";
+                return "This model file doesn\u2019t match the engine (" + (LoadReason(tail) ?? "a part of the model is missing") + "). It may need a different llama.cpp release, or a copy from another publisher.";
             }
             if (low.Contains("failed to load model") || low.Contains("error loading model"))
             {

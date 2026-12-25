@@ -290,15 +290,8 @@ namespace MinGent
             }
             else
             {
-                SmoothingMode sm = g.SmoothingMode;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (GraphicsPath p = Glyphs.RoundF(new RectangleF(r.X, r.Y, r.Width, r.Height), rad))
-                using (TextureBrush tb = new TextureBrush(thumb, WrapMode.Clamp))
-                {
-                    tb.TranslateTransform(r.X, r.Y);
-                    g.FillPath(tb, p);
-                }
-                g.SmoothingMode = sm;
+                Relief.Picture(g, thumb, r, rad, Relief.Rim(th));
+                return;
             }
             Glyphs.DrawRound(g, th.HighContrast ? th.Border : Theme.Blend(th.Border, th.Back, 0.25), new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), rad);
         }
