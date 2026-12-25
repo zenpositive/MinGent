@@ -259,12 +259,8 @@ namespace MinGent
                 float heat = glow[Key(i)], press = push[Key(i)];
                 bool close = i == 2 && !th.HighContrast;
                 Color ink = Theme.Blend(awake ? Theme.Blend(th.ChromeFore, th.Pane, 0.22) : th.ChromeDim, close ? Color.White : th.ChromeFore, heat);
-                System.Drawing.Drawing2D.GraphicsState was = g.Save();
-                float k = 1 - 0.03f * press;
-                g.TranslateTransform(r.X + r.Width / 2f, r.Y + r.Height / 2f);
-                g.ScaleTransform(k, k);
-                g.TranslateTransform(-r.X - r.Width / 2f, -r.Y - r.Height / 2f);
-                Glyphs.Hover(g, th, close ? Color.FromArgb(0xD1, 0x34, 0x38) : th.TabHover, r, UI.S(9), heat);
+                if (close) Glows.Shrink(g, r, press, delegate { Glyphs.Hover(g, th, Theme.Blend(Color.FromArgb(0xD1, 0x34, 0x38), Color.Black, 0.16 * press), r, Relief.Round, heat); });
+                else Glyphs.Hover(g, th, th.TabHover, r, Relief.Round, heat, press);
                 int s = UI.S(10), x = r.X + (r.Width - s) / 2, y = r.Y + (r.Height - s) / 2;
                 float line = Math.Max(1f, UI.Scale);
                 using (Pen p = new Pen(ink, line))
@@ -289,7 +285,6 @@ namespace MinGent
                         g.SmoothingMode = sm;
                     }
                 }
-                g.Restore(was);
             }
         }
     }
@@ -357,14 +352,18 @@ namespace MinGent
             if (!IsHandleCreated || Width < 1 || Height < 1 || !Halo.Possible) return;
             using (Bitmap b = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb))
             {
-                using (Graphics g = Graphics.FromImage(b))
-                    for (int y = 0; y < Height; y++)
-                    {
-                        double t = (y + 0.5) / Height;
-                        if (top) t = 1 - t;
-                        using (SolidBrush k = new SolidBrush(Color.FromArgb((int)Math.Round(255 * t * t * (3 - 2 * t)), back))) g.FillRectangle(k, 0, y, Width, 1);
-                    }
+                using (Graphics g = Graphics.FromImage(b)) Onto(g, new Rectangle(0, 0, Width, Height));
                 Layered.Put(Handle, b);
+            }
+        }
+
+        public void Onto(Graphics g, Rectangle at)
+        {
+            for (int y = 0; y < at.Height; y++)
+            {
+                double t = (y + 0.5) / at.Height;
+                if (top) t = 1 - t;
+                using (SolidBrush k = new SolidBrush(Color.FromArgb((int)Math.Round(255 * t * t * (3 - 2 * t)), back))) g.FillRectangle(k, at.X, at.Y + y, at.Width, 1);
             }
         }
     }

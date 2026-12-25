@@ -64,6 +64,8 @@ namespace MinGent
             }
         }
 
+        public static UpdateOffer Mine;
+
         public static string Check(CancelToken ct, out UpdateOffer offer)
         {
             return Check(Trusted, Current, AppDir, ct, out offer);
@@ -71,7 +73,7 @@ namespace MinGent
 
         public static string Check(string[] trusted, string current, string appDir, CancelToken ct, out UpdateOffer offer)
         {
-            offer = null;
+            offer = Mine = null;
             string json;
             string err = Fetch(Practice != null ? "releases.json" : ReleasesApi, 2 * 1024 * 1024, ct, out json);
             if (err != null) return err;
@@ -83,7 +85,10 @@ namespace MinGent
                 Dictionary<string, object> r = o as Dictionary<string, object>;
                 if (r == null || Json.Bool(r, "draft")) continue;
                 string tag = Json.Str(r, "tag_name");
-                if (ReleaseVersion.Numbers(tag) != null && ReleaseVersion.Compare(tag, current) > 0) newer.Add(r);
+                if (ReleaseVersion.Numbers(tag) == null) continue;
+                int c = ReleaseVersion.Compare(tag, current);
+                if (c > 0) newer.Add(r);
+                else if (c == 0) Mine = new UpdateOffer { Tag = tag, Version = current, Page = SafePage(Json.Str(r, "html_url")), News = UpdateWindow.Highlights(Json.Str(r, "body")) };
             }
             newer.Sort(delegate (Dictionary<string, object> a, Dictionary<string, object> b) { return ReleaseVersion.Compare(Json.Str(b, "tag_name"), Json.Str(a, "tag_name")); });
             for (int i = 0; i < newer.Count && i < MaxTried; i++)

@@ -28,6 +28,14 @@ namespace MinGent
             public readonly List<int> Weights = new List<int>();
         }
 
+        internal static string Tired(ToolContext ctx, string text)
+        {
+            if (ctx.Session.Wished) return null;
+            List<string> l = new List<string>();
+            foreach (Want w in Parse(text)) if (DesignGuide.Tired(w.Name) && !DesignGuide.InUse(ctx, w.Name)) l.Add(w.Name);
+            return l.Count == 0 ? null : string.Join(" and ", l.ToArray()) + (l.Count == 1 ? " is" : " are") + " on most generated pages, so nothing was saved. Choose others and send the call again, for example " + DesignGuide.Others() + ". If the user asked for this typeface, send wanted with their own words as well.";
+        }
+
         static List<Want> Parse(string text)
         {
             List<Want> l = new List<Want>();
@@ -67,6 +75,7 @@ namespace MinGent
         static string Get(Want w, CancelToken ct, out string trouble)
         {
             List<string> tries = new List<string>();
+            if (!w.Wide && !w.Italic && w.Weights.Count > 2) tries.Add(Css + "?family=" + Uri.EscapeDataString(w.Name).Replace("%20", "+") + ":wght@" + w.Weights[0] + ".." + w.Weights[w.Weights.Count - 1] + "&display=swap");
             if (w.Wide) foreach (int wide in new[] { 200, 151, 150, 125, 112 }) tries.Add(Ask(w, wide, false));
             tries.Add(Ask(w, 0, false));
             if (w.Italic) { w.Italic = false; tries.Add(Ask(w, 0, false)); w.Italic = true; }
@@ -95,15 +104,39 @@ namespace MinGent
             {
                 if (!w.Subsets.Contains(m.Groups[1].Value)) continue;
                 string body = m.Groups[2].Value;
-                Match url = Regex.Match(body, @"url\((https?://[^)]+\.woff2)\)");
+                Match url = Regex.Match(body, @"url\((https?://[^)]+)\)\s*format\(['""]woff2['""]\)");
                 int n;
                 if (!url.Success) continue;
                 int.TryParse(Part(body, "font-weight"), NumberStyles.None, CultureInfo.InvariantCulture, out n);
+                string[] range = Part(body, "font-weight").Split(' ');
                 Face f = l.Find(delegate(Face x) { return x.Url == url.Groups[1].Value; });
                 if (f == null) l.Add(f = new Face { Subset = m.Groups[1].Value, Style = Part(body, "font-style"), Stretch = Part(body, "font-stretch"), Url = url.Groups[1].Value, Range = Part(body, "unicode-range") });
+                if (range.Length == 2) foreach (int k in w.Weights) if (!f.Weights.Contains(k)) f.Weights.Add(k);
                 if (n > 0 && !f.Weights.Contains(n)) f.Weights.Add(n);
             }
             return l;
+        }
+
+        internal static string First(string text, out int weight)
+        {
+            List<Want> l = Parse(text);
+            weight = l.Count == 0 ? 0 : l[0].Weights[l[0].Weights.Count - 1];
+            return l.Count == 0 ? null : l[0].Name;
+        }
+
+        internal static byte[] One(string family, int weight, CancelToken ct)
+        {
+            if (Net.Offline) return null;
+            Dictionary<string, string> plain = new Dictionary<string, string> { { "User-Agent", "Mozilla/4.0" } };
+            foreach (string which in new[] { ":wght@" + weight, "" })
+            {
+                HttpResult css = Http.Get(Css + "?family=" + Uri.EscapeDataString(family).Replace("%20", "+") + which, plain, 15000, ct);
+                Match url = css.Ok ? Regex.Match(css.Text ?? "", @"url\((https?://[^)]+)\)\s*format\(['""]truetype['""]\)") : Match.Empty;
+                if (!url.Success) continue;
+                HttpResult r = Http.SendBytes(url.Groups[1].Value, "GET", plain, null, 30000, ct, 6000000, true);
+                if (r.Ok && r.Bytes != null && r.Bytes.Length > 1000) return r.Bytes;
+            }
+            return null;
         }
 
         static string Slug(string s) { return Regex.Replace(s.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-'); }
@@ -113,6 +146,13 @@ namespace MinGent
             List<Want> all = Parse(wanted);
             if (all.Count == 0) return ToolOutcome.Fail("fonts needs names, like \"Archivo 500 900 wide, Newsreader 400 italic\"");
             if (all.Count > 4) return ToolOutcome.Fail("One or two typefaces make a design, four at most.");
+            if (all.Count <= 2)
+            {
+                Want plain = all[all.Count - 1];
+                if (!plain.Weights.Contains(400)) plain.Weights.Add(400);
+                if (all.Count == 1 && plain.Weights.Count == 1) plain.Weights.Add(700);
+                plain.Weights.Sort();
+            }
             if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
             string no = WebAccess.Allow(ctx, "Download " + string.Join(" and ", all.ConvertAll(delegate(Want w) { return w.Name; }).ToArray()) + " from Google Fonts");
             if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
@@ -126,7 +166,8 @@ namespace MinGent
                 if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
                 if (text == null) { missing.Add(trouble); continue; }
                 List<Face> faces = Faces(text, w);
-                if (faces.Count == 0 || faces.Count > 24) { missing.Add(w.Name + " comes in too many pieces to save; link it from Google Fonts instead"); continue; }
+                if (faces.Count == 0) { missing.Add(w.Name + " has no Latin letters on Google Fonts"); continue; }
+                if (faces.Count > 24) { missing.Add(w.Name + " comes in too many pieces to save; ask for fewer weights"); continue; }
                 List<int> got = new List<int>();
                 bool slanted = false;
                 foreach (Face f in faces)
