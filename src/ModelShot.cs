@@ -50,7 +50,7 @@ namespace MinGent.Workspace
 
         internal static int Part(double v) { return Math.Max(0, Math.Min(255, (int)Math.Round(v))); }
 
-        static readonly string[] Loads = { ".stl", ".3mf" };
+        static readonly string[] Loads = { ".stl", ".3mf", ".step", ".stp" };
 
         public static bool CanDraw(string path) { return Array.IndexOf(Loads, (Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()) >= 0; }
 

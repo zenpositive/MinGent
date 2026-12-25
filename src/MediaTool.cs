@@ -278,7 +278,7 @@ namespace MinGent
                 Func<bool> stop = delegate { return ctx.Ct != null && ctx.Ct.IsCancelled; };
                 Result r = MediaThread.Run<Result>(delegate { return Make(plan, fade, sized, sw, sh, fps, stop, delegate(string ph) { ctx.Ui.Phase(ph); }, ctx.Cfg.Vision); }, stop);
                 ctx.Ui.Phase("");
-                ToolOutcome o = ToolOutcome.Ok("Saved " + Rel(ctx, output) + ". " + r.Text, "made " + Path.GetFileName(output));
+                ToolOutcome o = ToolOutcome.Ok("Saved " + Rel(ctx, output) + ". " + r.Text + (plan.AudioOnly || plan.Clips.Count + plan.Captions.Count < 2 ? "" : DesignGuide.Nudge(ctx, "video")), "made " + Path.GetFileName(output));
                 o.Paths = new List<string> { output };
                 if (r.Sheet != null) o.Images = Show(ctx, new List<string> { r.Sheet }, 1);
                 return o;

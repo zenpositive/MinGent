@@ -23,9 +23,9 @@ namespace MinGent
         int OptionIn { get { return UI.S(38); } }
         int ButtonH { get { return Math.Max(UI.S(36), fonts.Body.Height + UI.S(14)); } }
 
-        Color CardBack { get { return th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x28, 0x2A, 0x28) : Color.FromArgb(0xF6, 0xF8, 0xF5); } }
+        Color CardBack { get { return th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x29, 0x29, 0x29) : Color.FromArgb(0xF7, 0xF7, 0xF7); } }
         Color RowBack(bool hot) { return RowBack(hot ? 1 : 0); }
-        Color RowBack(double heat) { return th.HighContrast ? (heat > 0.5 ? th.ButtonHover : th.Back) : th.Dark ? Theme.Blend(Color.FromArgb(0x35, 0x38, 0x35), Color.FromArgb(0x3D, 0x40, 0x3D), heat) : Theme.Blend(Color.White, Color.FromArgb(0xEC, 0xF0, 0xEA), heat); }
+        Color RowBack(double heat) { return th.HighContrast ? (heat > 0.5 ? th.ButtonHover : th.Back) : th.Dark ? Theme.Blend(Color.FromArgb(0x36, 0x36, 0x36), Color.FromArgb(0x3E, 0x3E, 0x3E), heat) : Theme.Blend(Color.White, Color.FromArgb(0xEE, 0xEE, 0xEE), heat); }
 
         readonly Dictionary<string, Tween> heats = new Dictionary<string, Tween>();
         string heatAt;
@@ -555,7 +555,7 @@ namespace MinGent
                 Rectangle r = new Rectangle(x + it.Tiles[i].X, y + it.Tiles[i].Y, it.Tiles[i].Width, it.Tiles[i].Height), low = r;
                 SetButton(it, r, BtnFile + i, y);
                 bool card = Card(f), whole = big && card;
-                Color back = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x29, 0x2A, 0x29) : Color.White;
+                Color back = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x29, 0x29, 0x29) : Color.White;
                 int rad = UI.S(card ? 16 : 14);
                 if (card)
                 {
@@ -649,14 +649,14 @@ namespace MinGent
                     return;
                 }
                 bool page = Page(f) || f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && s.Height > s.Width, fills = page || f.Model;
-                double k = page ? r.Width / (double)s.Width : f.Model ? Math.Max(r.Width / (double)s.Width, r.Height / (double)s.Height) : Math.Min(f.Video ? 9 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
+                double k = page ? r.Width / (double)s.Width : f.Model ? Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height) * (big ? 1 : 0.94) : Math.Min(f.Video ? 9 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
                 Size want = new Size(Math.Max(1, (int)Math.Round(s.Width * k)), Math.Max(1, (int)Math.Round(s.Height * k)));
                 Image pic = ChatPictures.Get(f.Shot, want, th.Accent);
                 if (pic == null) { g.SmoothingMode = was; return; }
                 Point at = new Point(r.X + (r.Width - want.Width) / 2, page ? r.Y - (int)Math.Round(f.Pan * Math.Max(0, want.Height - r.Height)) : r.Y + (r.Height - want.Height) / 2);
                 if (!fills)
                 {
-                    using (SolidBrush b = new SolidBrush(th.Dark ? Color.FromArgb(0x1B, 0x1C, 0x1B) : Color.FromArgb(0xF0, 0xF2, 0xEF))) g.FillPath(b, p);
+                    using (SolidBrush b = new SolidBrush(th.Dark ? Color.FromArgb(0x1B, 0x1B, 0x1B) : Color.FromArgb(0xF0, 0xF0, 0xF0))) g.FillPath(b, p);
                     shotAt = new Rectangle(at, want);
                 }
                 GraphicsState st = g.Save();

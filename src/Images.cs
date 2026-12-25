@@ -302,6 +302,12 @@ namespace MinGent.Workspace
             return this;
         }
 
+        public string Cutout(double x, double y, double wide, double high)
+        {
+            double share;
+            return Workspace.Cutout.Run(bmp, x, y, wide, high, out share);
+        }
+
         public Bitmap OnChecks()
         {
             Bitmap b = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);

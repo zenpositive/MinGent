@@ -709,6 +709,26 @@ namespace MinGent
 
         public bool Settled { get { lock (gate) return Pending() == null && !busy && speechFrames < Least; } }
 
+        public bool Empty { get { lock (gate) return pieces.Count == 0 && partial.Length == 0 && speechFrames < Least; } }
+
+        public void Push()
+        {
+            lock (gate)
+            {
+                if (speechFrames < 2 && partial.Length == 0) return;
+                if (Covers(rawId, rawTo)) { Settle(raw); settled = true; }
+                else PushLive(true);
+            }
+        }
+
+        static int Count(string t) { return (t ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length; }
+
+        internal static bool Lost(string had, string now)
+        {
+            int a = Count(had), b = Count(now);
+            return !Talk.Noise(had) && (b == 0 ? a > 2 : a > 7 && b * 2 < a);
+        }
+
         public string Take()
         {
             lock (gate)
@@ -862,7 +882,10 @@ namespace MinGent
             {
                 lock (gate)
                 {
-                    if (live.Count > 0 || speechFrames > 0) { live.Clear(); Rest(); voiced = 0; noticed = false; }
+                    if (speechFrames >= Least || partial.Length > 0) PushLive(true);
+                    else if (live.Count > 0 || speechFrames > 0) { live.Clear(); Rest(); }
+                    voiced = 0;
+                    noticed = false;
                     heard += s.Length;
                     lastSpeech = heard;
                     frameFill = 0;
@@ -986,6 +1009,7 @@ namespace MinGent
         void Work()
         {
             DateTime lastPartial = DateTime.MinValue, waitFrom = DateTime.MinValue;
+            int missed = 0;
             try
             {
                 while (!ended)
@@ -1025,9 +1049,11 @@ namespace MinGent
                     if (seg != null)
                     {
                         string text;
-                        string err = stt(SpeechHttp.Wav(seg.Audio, 0, seg.Audio.Length, Rate), ct, out text);
+                        byte[] wav = SpeechHttp.Wav(seg.Audio, 0, seg.Audio.Length, Rate);
+                        string err = stt(wav, ct, out text);
+                        if (err != null && !ct.IsCancelled) { Thread.Sleep(600); if (!ct.IsCancelled) err = stt(wav, ct, out text); }
                         if (err != null) { lock (gate) busy = false; if (!ct.IsCancelled) error = err; break; }
-                        lock (gate) { seg.Text = text ?? ""; seg.Audio = null; Heard(seg.Text, seg.Over); if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
+                        lock (gate) { if (!Lost(seg.Text, text)) seg.Text = text ?? ""; seg.Audio = null; Heard(seg.Text, seg.Over); if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
                         Fire(TextChanged, Text);
                         continue;
                     }
@@ -1045,14 +1071,16 @@ namespace MinGent
                             last = landing;
                             landing = false;
                             if (last && err != null && !ct.IsCancelled) PushLive(true);
-                            else if (last) Settle(text);
-                            else if (err == null && id == liveId) { raw = text; rawId = id; rawTo = flightTo; }
+                            else if (last) Settle(Lost(partial, text) ? partial : text);
+                            else if (err == null && id == liveId && !Lost(partial, text)) { raw = text; rawId = id; rawTo = flightTo; }
                         }
                         if (last && !ct.IsCancelled) continue;
                         if (err != null && pct.IsCancelled && !ct.IsCancelled) continue;
+                        if (err != null && !ct.IsCancelled && ++missed < 3) { Thread.Sleep(300); continue; }
                         if (err != null) { if (!ct.IsCancelled) error = err; break; }
+                        missed = 0;
                         bool show = false;
-                        lock (gate) { if (id == liveId && !stopping) { Heard(text ?? "", true); partial = Steady(partial, text ?? ""); show = true; } }
+                        lock (gate) { if (id == liveId && !stopping && !Lost(partial, text)) { Heard(text ?? "", true); partial = Steady(partial, text ?? ""); show = true; } }
                         if (show) Fire(TextChanged, Text);
                         continue;
                     }
@@ -1064,7 +1092,12 @@ namespace MinGent
             ended = true;
             stopping = true;
             ReleaseMic();
-            lock (gate) partial = "";
+            lock (gate)
+            {
+                if (partial.Length > 0) pieces.Add(new Piece { Text = partial });
+                foreach (Piece p in pieces) p.Audio = null;
+                partial = "";
+            }
             if (!aborted) { Fire(TextChanged, Text); Fire(Ended, error); }
         }
 

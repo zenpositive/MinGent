@@ -1,0 +1,601 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace MinGent
+{
+    sealed class SavedFace
+    {
+        public string Name, Stretch = "", Sheet;
+        public readonly List<int> Weights = new List<int>();
+
+        public int Heavy { get { int n = 0; foreach (int w in Weights) n = Math.Max(n, w); return n == 0 ? 700 : n; } }
+
+        public int Plain
+        {
+            get
+            {
+                int best = 0;
+                foreach (int w in Weights) if (best == 0 || Math.Abs(w - 400) < Math.Abs(best - 400)) best = w;
+                return best == 0 ? 400 : best;
+            }
+        }
+    }
+
+    sealed class SavedPicture { public string File; public FreePicture From; }
+
+    sealed class PageLayout { public string Name, Vars, Css, Html, Js = "", Id = "", Entry = "", Nav = "", Kind = "", Code, Used; }
+
+    sealed class PagePlan
+    {
+        public readonly List<PageLayout> Layouts = new List<PageLayout>();
+        public string File, Picture, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look;
+        public byte[] Front;
+        public PaperSize Paper;
+        public List<object> Groups, Colours;
+        public int Pages = 1;
+    }
+
+    sealed class PaperSize
+    {
+        public double W, H;
+        public string Unit = "px";
+        public bool Slide;
+
+        public double Px { get { return Unit == "mm" ? 96 / 25.4 : Unit == "in" ? 96 : 1; } }
+        public string Css(double v) { return v.ToString("0.##", CultureInfo.InvariantCulture) + Unit; }
+
+        static readonly string[] Named = { "a2 420 594 mm", "a3 297 420 mm", "a4 210 297 mm", "a5 148 210 mm", "a6 105 148 mm", "letter 8.5 11 in", "tabloid 11 17 in", "square 1080 1080 px", "post 1080 1350 px", "portrait 1080 1350 px", "story 1080 1920 px", "thumbnail 1280 720 px", "banner 1500 500 px", "link 1200 630 px" };
+
+        public static string In(string text)
+        {
+            Match m = Regex.Match(text ?? "", @"\b(a[2-6]|letter|tabloid)( landscape)?\b|\b\d{2,4} ?(mm|cm|in|px)? ?[x\u00d7] ?\d{2,4} ?(mm|cm|in|px)?\b|\b(story|square|thumbnail|banner)\b|\b(instagram|social) (post|picture)\b", RegexOptions.IgnoreCase);
+            return !m.Success ? "A3" : m.Groups[6].Success ? "post" : m.Value;
+        }
+
+        public static PaperSize Read(string s)
+        {
+            s = (s ?? "").Trim().ToLowerInvariant();
+            if (s.Length == 0) return null;
+            if (Regex.IsMatch(s, @"\b(slides?|deck|presentation|16 ?[:x\u00d7/] ?9)\b")) return new PaperSize { W = 1280, H = 720, Slide = true };
+            PaperSize p = null;
+            Match m = Regex.Match(s, @"(\d+(?:[.,]\d+)?)\s*(mm|cm|in|px)?\s*[x\u00d7*]\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|in|px)?");
+            if (m.Success)
+            {
+                p = new PaperSize { W = double.Parse(m.Groups[1].Value.Replace(',', '.'), CultureInfo.InvariantCulture), H = double.Parse(m.Groups[3].Value.Replace(',', '.'), CultureInfo.InvariantCulture) };
+                string u = m.Groups[4].Success ? m.Groups[4].Value : m.Groups[2].Success ? m.Groups[2].Value : p.W < 600 && p.H < 900 ? "mm" : "px";
+                if (u == "cm") { p.W *= 10; p.H *= 10; u = "mm"; }
+                p.Unit = u;
+            }
+            else
+                foreach (string n in Named)
+                {
+                    string[] q = n.Split(' ');
+                    if (!Regex.IsMatch(s, @"\b" + q[0] + @"\b")) continue;
+                    p = new PaperSize { W = double.Parse(q[1], CultureInfo.InvariantCulture), H = double.Parse(q[2], CultureInfo.InvariantCulture), Unit = q[3] };
+                    break;
+                }
+            if (p == null) p = new PaperSize { W = 297, H = 420, Unit = "mm" };
+            if (Regex.IsMatch(s, @"\b(landscape|horizontal)\b") && p.H > p.W) { double t = p.W; p.W = p.H; p.H = t; }
+            return p.W * p.Px < 60 || p.H * p.Px < 60 || p.W * p.Px > 9000 || p.H * p.Px > 9000 ? null : p;
+        }
+    }
+
+    static class SheetList
+    {
+        static readonly string[] Known = { "vegan|V|vegan", "vegetarian|VG|vegetarian", "gluten|G|gluten free", "lactose|L|lactose free", "milk|M|milk free", "dairy|M|dairy free", "nut|N|contains nuts", "organic|O|organic", "new|NEW|new" };
+
+        public static List<object> Read(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            List<object> groups = new List<object>(), items = null;
+            foreach (string raw in text.Replace("\r", "").Split('\n'))
+            {
+                string l = raw.Trim().TrimStart('-', '*').Trim();
+                if (l.Length == 0) continue;
+                string[] p = l.Split('|');
+                if (l.StartsWith("#", StringComparison.Ordinal) || p.Length == 1 && l.EndsWith(":", StringComparison.Ordinal))
+                {
+                    items = new List<object>();
+                    groups.Add(Json.O("title", l.Trim('#', ':', ' '), "items", items));
+                    continue;
+                }
+                if (items == null) { items = new List<object>(); groups.Add(Json.O("title", "", "items", items)); }
+                Dictionary<string, object> it = Json.O("name", p[0].Trim(), "price", p.Length > 1 ? p[1].Trim() : "", "note", p.Length > 2 ? p[2].Trim() : "");
+                List<object> marks = new List<object>();
+                if (p.Length > 3)
+                    foreach (string m in p[3].Split(',', ';'))
+                    {
+                        string t = m.Trim().ToLowerInvariant();
+                        Match hot = Regex.Match(t, @"^(?:hot|chill?i(?:es)?|spicy)\D*(\d)?|^(\d)\D*(?:hot|chill?i)");
+                        if (hot.Success) { int n; it["hot"] = (double)(int.TryParse(hot.Groups[1].Success ? hot.Groups[1].Value : hot.Groups[2].Value, out n) ? Math.Max(0, Math.Min(3, n)) : 1); continue; }
+                        if (t.Length == 0) continue;
+                        string known = Array.Find(Known, delegate(string k) { return t.Contains(k.Split('|')[0]); });
+                        marks.Add(known != null ? new List<object> { known.Split('|')[1], known.Split('|')[2] } : new List<object> { t.Substring(0, 1).ToUpperInvariant(), t });
+                    }
+                it["marks"] = marks;
+                if (p[0].Trim().Length > 0) items.Add(it);
+            }
+            groups.RemoveAll(delegate(object g) { return Json.List(g, "items").Count == 0; });
+            return groups.Count == 0 ? null : groups;
+        }
+    }
+
+    static partial class PageComposer
+    {
+        const string PictureMark = "@picture@", FrontMark = "@front@";
+        const int Wide = 1440, High = 900, Phone = 390, PhoneHigh = 844;
+
+        static string S(object o, string k)
+        {
+            object v = Json.Get(o, k);
+            Dictionary<string, object> d = o as Dictionary<string, object>;
+            if (v == null && d != null) foreach (KeyValuePair<string, object> e in d) if (e.Key.StartsWith(k, StringComparison.OrdinalIgnoreCase) || (k.Length > 4 && e.Key.EndsWith(k, StringComparison.OrdinalIgnoreCase))) { v = e.Value; break; }
+            List<object> l = v as List<object>;
+            if (l != null) return string.Join(", ", l.ConvertAll(delegate(object x) { return Convert.ToString(x, CultureInfo.InvariantCulture); }).ToArray());
+            return v == null ? "" : Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+        }
+
+        public static ToolOutcome Run(ToolContext ctx, object want, string path, string parts)
+        {
+            PagePlan plan = ctx.Session.Plan;
+            int layout;
+            int.TryParse(S(want, "layout"), NumberStyles.Integer, CultureInfo.InvariantCulture, out layout);
+            if (layout > 0 && S(want, "headline").Length == 0)
+            {
+                if (plan == null) return ToolOutcome.Fail("There are no layouts yet. Send opening with headline, name, line and button first.");
+                if (layout > plan.Layouts.Count) return ToolOutcome.Fail("There is no layout " + layout + ". The sheet has 1 to " + plan.Layouts.Count + ".");
+                if (plan.Screen == null) return Write(ctx, plan, layout - 1, path, parts, null, null);
+                if (plan.File == null || !File.Exists(plan.File)) return ToolOutcome.Fail("There is no page yet that could take this look. Send opening with screen, headline and list.");
+                if (plan.Layouts[layout - 1].Kind != plan.Screen) return ToolOutcome.Fail("Layout " + layout + " is a " + plan.Layouts[layout - 1].Kind + " screen and the page is a " + plan.Screen + ". For that one send opening again with screen: " + plan.Layouts[layout - 1].Kind + " and another path.");
+                return Built(ctx, plan, layout - 1, plan.File, File.ReadAllText(plan.File), null, null);
+            }
+            string screen = S(want, "screen");
+            if (screen.Length > 0) return Interface(ctx, want, screen, path);
+            if (plan != null && plan.Screen != null) plan = null;
+            string headline = S(want, "headline").TrimEnd('.'), line = S(want, "line"), button = S(want, "button"), name = S(want, "name");
+            PaperSize paper = PaperSize.Read(S(want, "format"));
+            if (paper != null && headline.Length == 0) return ToolOutcome.Fail("opening needs headline: one to seven words, set huge.");
+            if (paper == null && (headline.Length == 0 || line.Length == 0 || button.Length == 0)) return ToolOutcome.Fail("opening needs headline (at most seven words), line (one sentence of facts) and button. With name, links and picture it gets better.");
+            List<object> groups = paper != null && !paper.Slide ? SheetList.Read(Lines(want, "list")) : null;
+            int pages;
+            if (!int.TryParse(Regex.Match(S(want, "pages"), @"\d+").Value, out pages) || pages < 1) pages = 1;
+            if (headline.Split(' ').Length > 9 || headline.Length > 64) return ToolOutcome.Fail("The headline is too long to be set large. Say what it is in at most seven words, the rest goes into line.");
+            if (paper == null && Regex.IsMatch(line, @"\b(?:below|scroll(?: down)?|(?:on )?this (?:page|site|website)|further down|see more|read on|here you(?:'ll| will)? find)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return ToolOutcome.Fail("line talks about the page itself. Say the facts instead: what exactly, where, when, how much.");
+            string pic = S(want, "picture"), full = null;
+            List<object> colours = new List<object>();
+            foreach (Match m in Regex.Matches(S(want, "colours") + " " + S(want, "colors"), @"#[0-9a-fA-F]{6}\b")) if (colours.Count < 3) colours.Add(m.Value);
+            if (pic.Length == 0)
+            {
+                if (ctx.Session.Taken.Count > 0) full = ctx.Session.Taken[ctx.Session.Taken.Count - 1].File;
+                else if (colours.Count < 3) return ToolOutcome.Fail("The first screen is built around a photograph. Find one with pictures, save it with take, then send opening again with picture. If there is really nothing to photograph, send colours (ground, text, accent as hex values): then the letters carry it. For a program, picture can be a screenshot of its window.");
+            }
+            else
+            {
+                string err;
+                full = AgentPaths.Resolve(pic, ctx.Workspace, out err);
+                if (full == null) return ToolOutcome.Fail(err);
+                string deny = ctx.CheckRead(full);
+                if (deny != null) { ToolOutcome d = ToolOutcome.Fail(deny); d.Denied = true; return d; }
+            }
+            if (full != null && !File.Exists(full)) return ToolOutcome.Fail("picture not found: " + full);
+            if (ctx.Session.Faces.Count == 0) return ToolOutcome.Fail("Choose the typefaces first: send opening again together with fonts, like \"Archivo 800, Newsreader 400 600\". The first one is for headlines, the second for text.");
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            if (pane == null || !pane.Available) return ToolOutcome.Fail("The built-in browser is not available on this PC, so the first screen can't be worked out here. Build it from the parts base and page.");
+            PagePlan made = new PagePlan { Picture = full, Name = name.Length > 0 ? name : headline, Headline = headline, Line = line, Lang = S(want, "lang"), Paper = paper, Groups = groups, Pages = groups == null ? 1 : Math.Min(6, pages) };
+            string temp = Path.Combine(Path.GetTempPath(), "mingent-design-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+            try
+            {
+                Directory.CreateDirectory(temp);
+                foreach (string old in Directory.GetDirectories(Path.GetTempPath(), "mingent-design-*")) if (old != temp && Directory.GetCreationTimeUtc(old) < DateTime.UtcNow.AddHours(-6)) try { Directory.Delete(old, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                ImageData sheet;
+                int pick;
+                string said, bad = Compose(ctx, pane, made, want, button, colours, temp, out sheet, out pick, out said);
+                if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+                if (bad != null) return ToolOutcome.Fail(bad);
+                if (plan != null && string.IsNullOrEmpty(path) && (plan.Paper == null) == (paper == null) && (paper == null || paper.Slide == plan.Paper.Slide)) made.File = plan.File;
+                ctx.Session.Plan = made;
+                if (pick < 0)
+                {
+                    ToolOutcome no = ToolOutcome.Ok("None of the layouts works with this picture, says a second designer who saw them: " + said + "\nTake another picture and send opening again" + (made.Layouts.Count > 0 ? ", or choose one from the sheet with {\"opening\": {\"layout\": N}}." : "."), "No layout is good enough with this picture");
+                    if (ctx.Cfg.Vision && sheet != null) no.Images = new List<ImageData> { sheet };
+                    return no;
+                }
+                return Write(ctx, made, pick, path, parts, sheet, said);
+            }
+            catch (IOException e) { return ToolOutcome.Fail(e.Message); }
+        }
+
+        static bool Screenshot(Bitmap b)
+        {
+            int same = 0, all = 0;
+            for (int y = 4; y < b.Height; y += Math.Max(1, b.Height / 60))
+                for (int x = 1; x < b.Width; x += Math.Max(1, b.Width / 160)) { all++; if (b.GetPixel(x, y) == b.GetPixel(x - 1, y)) same++; }
+            return all > 0 && same > all * 0.62;
+        }
+
+        static string Compose(ToolContext ctx, BrowserPane pane, PagePlan plan, object want, string button, List<object> colours, string temp, out ImageData sheet, out int pick, out string said)
+        {
+            sheet = null;
+            pick = 0;
+            said = null;
+            Dictionary<string, object> spec = Json.O("headline", plan.Headline, "word", plan.Name, "name", plan.Name, "line", plan.Line, "button", button, "links", Links(want), "alt", S(want, "alt").Length > 0 ? S(want, "alt") : About(ctx, plan), "seed", Seed(plan.Name + plan.Headline));
+            if (colours.Count == 3) spec["colours"] = colours;
+            if (plan.Paper != null) spec["format"] = Json.O("w", plan.Paper.W, "h", plan.Paper.H, "slide", plan.Paper.Slide, "unit", plan.Paper.Unit, "px", plan.Paper.Px);
+            if (plan.Groups != null) { spec["groups"] = plan.Groups; spec["pages"] = plan.Pages; }
+            int w, h;
+            string frontFile = null;
+            if (plan.Picture != null) using (Bitmap pic = Load(plan.Picture))
+            {
+                if (pic == null) return "the picture can't be read: " + plan.Picture;
+                w = pic.Width;
+                h = pic.Height;
+                if (w < 700 || h < 500) return "the picture is too small for a first screen (" + w + " x " + h + "). Take one that is at least 1400 wide.";
+                bool screen = Screenshot(pic);
+                spec["picture"] = Json.O("src", PictureMark, "w", w, "h", h, "small", Small(pic, ImageFormat.Jpeg));
+                if (screen) spec["shot"] = Json.O("src", PictureMark, "w", w, "h", h);
+                double[] box = screen ? null : SecondLook.Box(ctx, ImageTools.Encode(pic, 1024));
+                if (ctx.Ct.IsCancelled) return "Stopped.";
+                if (box != null)
+                    using (Bitmap front = Copy(pic, 1920))
+                    {
+                        double share;
+                        if (Workspace.Cutout.Run(front, box[0], box[1], box[2], box[3], out share) == null && share > 0.01 && share < 0.8)
+                        {
+                            frontFile = Path.Combine(temp, "front.png");
+                            front.Save(frontFile, ImageFormat.Png);
+                            plan.Front = File.ReadAllBytes(frontFile);
+                            spec["front"] = Json.O("src", FrontMark, "small", Small(front, ImageFormat.Png));
+                        }
+                    }
+            }
+            SavedFace head = ctx.Session.Faces[0], text = ctx.Session.Faces.Count > 1 ? ctx.Session.Faces[1] : head;
+            plan.Fonts = head.Sheet;
+            Dictionary<string, object> hf = Json.O("family", head.Name, "weight", head.Heavy);
+            if (head.Stretch.Length > 0) hf["stretch"] = head.Stretch;
+            spec["head"] = hf;
+            spec["text"] = Json.O("family", text.Name, "weight", text.Plain);
+            string links = Styles(ctx), host = Path.Combine(temp, "host.html");
+            File.WriteAllText(host, "<!doctype html><meta charset=\"utf-8\">" + links + "<body>");
+            if (ctx.Ui != null) ctx.Ui.Phase("Working out the first screen from the picture");
+            object found;
+            Bitmap shot;
+            string err = pane.Work(host, 1200, 800, "(async()=>{" + ComposeScript.Code + "\nreturn await openings(" + Json.Write(spec) + ");})()", false, ctx.Ct, out found, out shot);
+            if (err != null) return err;
+            foreach (object o in Json.List(found, "list") ?? new List<object>())
+                plan.Layouts.Add(new PageLayout { Name = Json.Str(o, "name") ?? "", Vars = Json.Str(o, "vars") ?? "", Css = Json.Str(o, "css") ?? "", Html = Json.Str(o, "html") ?? "" });
+            if (plan.Layouts.Count == 0 && plan.Groups != null) return "the list doesn't fit on " + plan.Pages + (plan.Pages == 1 ? " page" : " pages") + " in a size people can read. Send pages: " + (plan.Pages + 1) + ", a larger format, or shorter notes.";
+            if (plan.Layouts.Count == 0) return "no layout fits this picture and headline. Try a shorter headline, or a picture with one clear subject or a calm part.";
+            object tones = Json.Get(found, "about", "colours");
+            plan.Accent = Json.Str(tones, "accent") ?? "#333";
+            plan.OnAccent = Json.Str(tones, "onAccent") ?? "#fff";
+            string html, css, js, picUrl = plan.Picture == null ? "" : new Uri(plan.Picture).AbsoluteUri, frontUrl = frontFile == null ? "" : new Uri(frontFile).AbsoluteUri;
+            DesignParts.Piece("base", out html, out css, out js);
+            string size = plan.Paper == null ? "" : "*, ::before, ::after { box-sizing: border-box; margin: 0; } body { font: var(--text); } .sheet, .slide { position: relative; overflow: hidden; width: " + plan.Paper.Css(plan.Paper.W) + "; height: " + plan.Paper.Css(plan.Paper.H) + "; background: var(--ground); color: var(--ink); }\n" + (plan.Pages > 1 ? "body { display: flex; gap: 12px; width: max-content; background: #74787e; } .sheet { flex: none; } " : "");
+            for (int i = 0; i < plan.Layouts.Count; i++)
+            {
+                PageLayout l = plan.Layouts[i];
+                File.WriteAllText(Path.Combine(temp, (i + 1) + ".html"), "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" + links + "<style>" + (plan.Paper == null ? Based(css, l.Vars) : l.Vars + "\n" + size) + l.Css +
+                    "*, ::before, ::after { animation: none !important; } ::-webkit-scrollbar { display: none; }</style><body>" + l.Html.Replace(PictureMark, picUrl).Replace(FrontMark, frontUrl));
+            }
+            int down;
+            File.WriteAllText(Path.Combine(temp, "sheet.html"), plan.Paper == null ? Sheet(plan.Layouts.Count, out down) : Sheet(plan.Layouts.Count, plan.Paper, plan.Pages, out down));
+            err = pane.Work(Path.Combine(temp, "sheet.html"), 1560, down, "document.fonts.ready.then(()=>new Promise(r=>setTimeout(()=>r(1),450)))", true, ctx.Ct, out found, out shot);
+            if (err != null) return err;
+            if (shot == null) return "the layouts could not be drawn";
+            using (shot) sheet = ImageTools.Encode(shot, 1560);
+            pick = SecondLook.Choose(ctx, sheet, plan.Layouts.Count, plan.Paper == null ? "The sheet shows the same first screen of a website in " + plan.Layouts.Count + " layouts, numbered, each on a computer and beside it on a phone." : plan.Groups != null ? "The sheet shows the same printed list (" + plan.Headline + ") in " + plan.Layouts.Count + " layouts, numbered" + (plan.Pages > 1 ? ", with its pages side by side" : "") + ". Every name and price has to be found and read at once." : "The sheet shows the same " + (plan.Paper.Slide ? "title slide of a presentation" : "poster or post") + " in " + plan.Layouts.Count + " layouts, numbered.", out said) - 1;
+            return null;
+        }
+
+        static string Sheet(int count, out int down)
+        {
+            const int Gap = 20, Head = 30, Total = 1560;
+            double s = (Total - Gap) / 2.0 / (Wide + 24 + Phone * (High / (double)PhoneHigh)), high = High * s, ps = high / PhoneHigh;
+            down = (int)Math.Ceiling((count + 1) / 2 * (high + Head + 14));
+            StringBuilder sb = new StringBuilder("<!doctype html><meta charset=\"utf-8\"><style>body{margin:0;background:#74787e;position:relative;height:" + down + "px;overflow:hidden}iframe{position:absolute;border:0;transform-origin:0 0;background:#fff}b{position:absolute;font:700 20px 'Segoe UI',sans-serif;color:#fff}</style>");
+            for (int i = 0; i < count; i++)
+            {
+                double x = i % 2 * ((Total - Gap) / 2.0 + Gap), y = i / 2 * (high + Head + 14) + Head;
+                sb.Append("<b style=\"left:").Append(N(x + 2)).Append("px;top:").Append(N(y - Head + 1)).Append("px\">").Append(i + 1).Append("</b>");
+                sb.Append("<iframe src=\"").Append(i + 1).Append(".html\" width=\"").Append(Wide).Append("\" height=\"").Append(High).Append("\" style=\"left:").Append(N(x)).Append("px;top:").Append(N(y)).Append("px;transform:scale(").Append(N(s)).Append(")\"></iframe>");
+                sb.Append("<iframe src=\"").Append(i + 1).Append(".html\" width=\"").Append(Phone).Append("\" height=\"").Append(PhoneHigh).Append("\" style=\"left:").Append(N(x + (Wide + 24) * s)).Append("px;top:").Append(N(y)).Append("px;transform:scale(").Append(N(ps)).Append(")\"></iframe>");
+            }
+            return sb.ToString();
+        }
+
+        static string Sheet(int count, PaperSize p, int pages, out int down)
+        {
+            const int Gap = 16, Head = 28, Total = 1560;
+            double w = p.W * p.Px * pages + 12 * (pages - 1), h = p.H * p.Px, best = 0;
+            int columns = 1;
+            for (int n = 1; n <= count; n++)
+            {
+                int rows = (count + n - 1) / n;
+                double k = Math.Min((Total - (n - 1) * Gap) / (n * w), (1240.0 / rows - Head - Gap) / h);
+                if (k > best) { best = k; columns = n; }
+            }
+            down = (int)Math.Ceiling((count + columns - 1) / columns * (h * best + Head + Gap));
+            StringBuilder sb = new StringBuilder("<!doctype html><meta charset=\"utf-8\"><style>body{margin:0;background:#74787e;position:relative;height:" + down + "px;overflow:hidden}iframe{position:absolute;border:0;transform-origin:0 0;background:#fff}b{position:absolute;font:700 20px 'Segoe UI',sans-serif;color:#fff}</style>");
+            for (int i = 0; i < count; i++)
+            {
+                double x = i % columns * (w * best + Gap), y = i / columns * (h * best + Head + Gap) + Head;
+                sb.Append("<b style=\"left:").Append(N(x + 2)).Append("px;top:").Append(N(y - Head + 1)).Append("px\">").Append(i + 1).Append("</b><iframe src=\"").Append(i + 1).Append(".html\" width=\"").Append(N(Math.Round(w))).Append("\" height=\"").Append(N(Math.Round(h)))
+                  .Append("\" style=\"left:").Append(N(x)).Append("px;top:").Append(N(y)).Append("px;transform:scale(").Append(N(best)).Append(")\"></iframe>");
+            }
+            return sb.ToString();
+        }
+
+        static string N(double v) { return v.ToString("0.####", CultureInfo.InvariantCulture); }
+
+        static int Seed(string s) { int n = 7; foreach (char c in s) n = unchecked(n * 31 + c) & 0xFFFF; return n; }
+
+        static List<object> Links(object want)
+        {
+            List<object> l = new List<object>();
+            foreach (string s in S(want, "links").Split(new[] { ',', ';', '\n', '|' }, StringSplitOptions.RemoveEmptyEntries)) if (s.Trim().Length > 0 && l.Count < 6) l.Add(s.Trim());
+            return l;
+        }
+
+        static string About(ToolContext ctx, PagePlan plan)
+        {
+            SavedPicture p = ctx.Session.Taken.Find(delegate(SavedPicture x) { return string.Equals(x.File, plan.Picture, StringComparison.OrdinalIgnoreCase); });
+            return p != null && p.From != null && p.From.Title.Length > 0 ? p.From.Title : plan.Headline;
+        }
+
+        static string Styles(ToolContext ctx)
+        {
+            List<string> l = new List<string>();
+            foreach (SavedFace f in ctx.Session.Faces) if (f.Sheet != null && !l.Contains(f.Sheet)) l.Add(f.Sheet);
+            return string.Join("", l.ConvertAll(delegate(string f) { return "<link rel=\"stylesheet\" href=\"" + new Uri(f).AbsoluteUri + "\">"; }).ToArray());
+        }
+
+        static Bitmap Load(string file)
+        {
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(file)))
+                using (Image img = Image.FromStream(ms)) return Copy(img, 4000);
+            }
+            catch (ArgumentException) { return null; }
+            catch (OutOfMemoryException) { return null; }
+        }
+
+        static Bitmap Copy(Image img, int most)
+        {
+            double s = Math.Min(1, most / (double)Math.Max(img.Width, img.Height));
+            Bitmap b = new Bitmap(Math.Max(1, (int)Math.Round(img.Width * s)), Math.Max(1, (int)Math.Round(img.Height * s)), PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(img, new Rectangle(0, 0, b.Width, b.Height));
+            }
+            return b;
+        }
+
+        static string Small(Bitmap b, ImageFormat f)
+        {
+            using (Bitmap s = Copy(b, 480))
+            using (MemoryStream ms = new MemoryStream()) { s.Save(ms, f); return "data:image/" + (f == ImageFormat.Png ? "png" : "jpeg") + ";base64," + Convert.ToBase64String(ms.ToArray()); }
+        }
+
+        static readonly Regex Root = new Regex(@"^:root \{.*?^\}\n?", RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+        static string Based(string css, string vars) { return Root.Replace(css, "", 1).Insert(0, vars + "\n"); }
+
+        static string Esc(string s) { return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace("\"", "&quot;"); }
+
+        static string From(string folder, string file)
+        {
+            string a = Path.GetFullPath(folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return Uri.UnescapeDataString(new Uri(a).MakeRelativeUri(new Uri(Path.GetFullPath(file))).ToString());
+        }
+
+        static string Icon(PagePlan p)
+        {
+            string letter = "";
+            foreach (char c in p.Name) if (char.IsLetterOrDigit(c)) { letter = char.ToUpperInvariant(c).ToString(); break; }
+            string svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='" + p.Accent + "'/><text x='16' y='23' font-family='sans-serif' font-size='20' font-weight='700' text-anchor='middle' fill='" + p.OnAccent + "'>" + letter + "</text></svg>";
+            return "data:image/svg+xml," + svg.Replace("%", "%25").Replace("#", "%23").Replace("<", "%3C").Replace(">", "%3E");
+        }
+
+        static string Credits(ToolContext ctx, List<string> used)
+        {
+            List<string> l = new List<string>();
+            foreach (SavedPicture p in ctx.Session.Taken)
+            {
+                if (p.From == null || (used != null && !used.Exists(delegate(string u) { return string.Equals(u, p.File, StringComparison.OrdinalIgnoreCase); }))) continue;
+                FreePicture f = p.From;
+                string by = Regex.Replace(f.By.Length > 0 ? f.By : f.From, @"^(.+?) (\S+)$", delegate(Match m) { return string.Equals(m.Groups[1].Value.Replace(" ", ""), m.Groups[2].Value.Trim('@', '(', ')'), StringComparison.OrdinalIgnoreCase) ? m.Groups[1].Value : m.Value; }), s = "<a href=\"" + Esc(f.Page) + "\">" + Esc(by) + "</a>" + (f.Owed ? ", " + (f.RightsUrl.Length > 0 ? "<a href=\"" + Esc(f.RightsUrl) + "\">" + Esc(f.Rights) + "</a>" : Esc(f.Rights)) : "");
+                if (!l.Contains(s)) l.Add(s);
+            }
+            return l.Count == 0 ? "" : (l.Count == 1 ? "Photo: " : "Photos: ") + string.Join("; ", l.ToArray());
+        }
+
+        static readonly Regex First = new Regex(@"<style id=""first"">.*?</style>", RegexOptions.Singleline | RegexOptions.CultureInvariant), Head = new Regex(@"<header class=""opening"".*?</header>\n?|<section class=""(?:sheet|slide) cover"">.*?</section>\n?", RegexOptions.Singleline | RegexOptions.CultureInvariant),
+            Base = new Regex(@"<style id=""base"">\n?(.*?)</style>", RegexOptions.Singleline | RegexOptions.CultureInvariant), Code = new Regex(@"<script id=""parts"">\n?(.*?)</script>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+        public static bool Ours(string html) { return html.Contains("<style id=\"first\">") && html.Contains("<style id=\"base\">") && Head.IsMatch(html); }
+
+        static ToolOutcome Write(ToolContext ctx, PagePlan plan, int pick, string path, string parts, ImageData sheet, string said)
+        {
+            PageLayout l = plan.Layouts[pick];
+            string err, full = string.IsNullOrEmpty(path) ? plan.File ?? AgentPaths.Resolve(plan.Paper == null ? "index.html" : plan.Paper.Slide ? "slides.html" : "poster.html", ctx.Workspace, out err) : AgentPaths.Resolve(path, ctx.Workspace, out err);
+            if (full == null) return ToolOutcome.Fail("path must be the .html file to write");
+            string ext = Path.GetExtension(full).ToLowerInvariant(), had = null;
+            bool page = ext == ".html" || ext == ".htm";
+            if (File.Exists(full)) { string deny = ctx.CheckRead(full); if (deny != null) { ToolOutcome d = ToolOutcome.Fail(deny); d.Denied = true; return d; } had = File.ReadAllText(full); }
+            bool foreign = had != null && !Ours(had);
+            ToolOutcome fail;
+            List<string> written = new List<string>();
+            string folder = Path.GetDirectoryName(page ? full : AgentPaths.Resolve("index.html", ctx.Workspace, out err)), front = "";
+            if (l.Html.Contains(FrontMark))
+            {
+                front = Path.Combine(Path.GetDirectoryName(plan.Picture), Path.GetFileNameWithoutExtension(plan.Picture) + "-front");
+                byte[] webp = Webp(ctx, plan.Front);
+                front = FileJobTool.Output(ctx, front + (webp != null ? ".webp" : ".png"), null, out fail);
+                if (front == null) return fail;
+                File.WriteAllBytes(front, webp ?? plan.Front);
+                ctx.Changes.Part(front, true);
+                written.Add(front);
+            }
+            string pic = plan.Picture == null ? "" : From(folder, plan.Picture), html = l.Html.Replace(PictureMark, Esc(pic)).Replace(FrontMark, front.Length > 0 ? Esc(From(folder, front)) : "");
+            List<string> unknown, wanted = DesignParts.Names(parts, out unknown);
+            foreach (string there in new[] { "base", "page", "header" }) wanted.Remove(there);
+            if (plan.Paper != null) wanted.Clear();
+            string shapes = plan.Paper != null ? "" : Shapes(wanted);
+            StringBuilder told = new StringBuilder();
+            if (foreign || !page)
+            {
+                told.Append(page ? FileJobTool.Rel(ctx, full) + " is a page of its own, so nothing was changed in it." : "This is not an HTML page, so here is the code.").Append(" Put the first screen in place of the one that is there. Its colours, type and distances are variables; the sections below follow them.\n<link rel=\"stylesheet\" href=\"").Append(Esc(From(folder, plan.Fonts))).Append("\">\n<style>\n");
+                string b, h2, j2;
+                DesignParts.Piece("base", out h2, out b, out j2);
+                told.Append(Based(b, l.Vars)).Append(l.Css).Append("</style>\n").Append(html);
+            }
+            else
+            {
+                string text = had != null ? Swap(had, l, html, wanted) : plan.Paper != null ? Paper(ctx, plan, l, html, folder) : Whole(ctx, plan, l, html, folder, wanted);
+                string target = FileJobTool.Output(ctx, full, null, out fail);
+                if (target == null) return fail;
+                File.WriteAllText(target, text, new UTF8Encoding(false));
+                plan.File = full;
+                written.Add(full);
+                string rel = FileJobTool.Rel(ctx, full);
+                if (plan.Paper != null) Printed(ctx, plan, pick, rel, had == null, sheet, said, told);
+                else told.Append(rel).Append(had == null ? " is written, with typefaces, colours, sizes, the first screen (layout " : " has a new first screen now (layout ").Append(pick + 1).Append(") and the styles of the parts.");
+                if (plan.Paper == null && !string.IsNullOrEmpty(said)) told.Append(" A second designer chose it: ").Append(said);
+                if (plan.Paper == null && sheet != null && plan.Layouts.Count > 1) told.Append(ctx.Cfg.Vision ? "\nThe sheet shows every layout on a computer and on a phone. If you would rather have another one, send {\"opening\": {\"layout\": N}}; the sections stay as they are." : "");
+                if (plan.Paper == null) told.Append("\nText, colours and distances are variables at the top of the page: leave the first screen as it is and don't write new styles for what is there.");
+                if (had == null && plan.Paper == null) told.Append("\nNow write the sections with edit_file; you don't have to read the page first. The end of it is exactly this:\n").Append(Rest(ctx, plan)).Append("The sections go into <main>. The last one (contact, booking or opening hours) goes into the footer above <div class=\"print\">, where the ground is the accent. Links in the menu lead to the id of a section. A second good photograph further down does the page good.");
+            }
+            if (shapes.Length > 0) told.Append("\nReplace everything in [brackets]. What you don't know stays in brackets and is named in your answer.").Append(shapes);
+            else if (had == null && page && !foreign && plan.Paper == null) told.Append(" Get the ones you need with parts and path: prices, words, steps, split, wide, catalogue, hours, contact, answers and the others in the guide.");
+            if (unknown.Count > 0) told.Append("\n\nThere is no part called ").Append(string.Join(" or ", unknown.ToArray())).Append('.');
+            string thing = plan.Paper == null ? "the first screen" : plan.Paper.Slide ? "the title slide" : "the sheet";
+            ToolOutcome o = ToolOutcome.Ok(told.ToString(), (had == null ? "Built " : "Changed ") + thing);
+            o.Paths = written;
+            if (sheet != null && ctx.Cfg.Vision) o.Images = new List<ImageData> { sheet };
+            return o;
+        }
+
+        static void Printed(ToolContext ctx, PagePlan plan, int pick, string rel, bool first, ImageData sheet, string said, StringBuilder told)
+        {
+            string html, css, js;
+            told.Append(rel).Append(first ? " is written: " : " has a new layout now: ").Append(plan.Paper.Slide ? "the title slide" : "the finished sheet, " + plan.Paper.Css(plan.Paper.W) + " x " + plan.Paper.Css(plan.Paper.H)).Append(", layout ").Append(pick + 1).Append('.');
+            if (!string.IsNullOrEmpty(said)) told.Append(" A second designer chose it: ").Append(said);
+            if (sheet != null && ctx.Cfg.Vision && plan.Layouts.Count > 1) told.Append("\nThe sheet shows every layout. If you would rather have another one, send {\"opening\": {\"layout\": N}}.");
+            if (plan.Paper.Slide)
+            {
+                DesignParts.Piece("slides", out html, out css, out js);
+                if (first) told.Append("\nNow add the other slides with edit_file; you don't have to read the file first: put them before </main>. Their styles are in the file. One thought per slide, the title says it as a sentence, and most of the slides show something: a chart from real figures, a photograph, one big number. Change the kind of slide often. These kinds are there:\n").Append(html);
+            }
+            else if (plan.Groups != null) told.Append("\nIt is complete: every line of the list stands in the file, sized to fill ").Append(plan.Pages == 1 ? "the page" : plan.Pages + " pages").Append(". Small changes to the text go in with edit_file; for a longer list send opening again. Check it with path, then save it with save_as as .pdf.");
+            else told.Append("\nIt is complete. Look at it, check it with path, and save it with save_as (.pdf for printing, .png for screens). If there is more to say than the line at the foot holds, add it there, not on the picture.");
+            string credits = plan.Picture == null ? "" : Regex.Replace(Credits(ctx, new List<string> { plan.Picture }), "<[^>]+>", "");
+            if (credits.Length > 0) told.Append("\nThe picture has to be credited, small, ").Append(plan.Paper.Slide ? "on the last slide: " : "at the edge of the sheet: ").Append(credits);
+        }
+
+        static string Paper(ToolContext ctx, PagePlan plan, PageLayout l, string html, string folder)
+        {
+            string shape, css, js, w = plan.Paper.Css(plan.Paper.W), h = plan.Paper.Css(plan.Paper.H);
+            DesignParts.Piece(plan.Paper.Slide ? "slides" : "sheet", out shape, out css, out js);
+            if (!plan.Paper.Slide) css = css.Replace("size: 297mm 420mm", "size: " + w + " " + h).Replace("--w: 297mm; --h: 420mm", "--w: " + w + "; --h: " + h);
+            if (plan.Groups != null) css = "@page { size: " + w + " " + h + "; margin: 0; }\n*, ::before, ::after { box-sizing: border-box; margin: 0; }\nbody { font: var(--text); line-height: 1.4; }\n.sheet { position: relative; width: " + w + "; height: " + h + "; overflow: hidden; break-after: page; break-inside: avoid; background: var(--ground); color: var(--ink); -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n.sheet:last-child { break-after: auto; }\n@media screen {\n  body { display: grid; justify-content: center; gap: 32px; padding: 32px; background: #85888d; }\n  .sheet { box-shadow: 0 10px 50px rgb(0 0 0 / .3); }\n}\n";
+            string lang = Regex.IsMatch(plan.Lang ?? "", @"^[a-zA-Z]{2,3}(-[a-zA-Z]{2,4})?$") ? plan.Lang : "en";
+            return "<!doctype html>\n<html lang=\"" + lang + "\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>" + Esc(plan.Headline) + "</title>\n<link rel=\"stylesheet\" href=\"" + Esc(From(folder, plan.Fonts)) + "\">\n<style id=\"base\">\n" + l.Vars + "\n" + css +
+                "</style>\n<style id=\"first\">\n" + l.Css + "</style>\n</head>\n<body>\n" + (plan.Paper.Slide ? "<main class=\"deck\">\n" + html + "</main>\n<script id=\"parts\">\n" + js + "</script>\n" : html) + "</body>\n</html>\n";
+        }
+
+        static byte[] Webp(ToolContext ctx, byte[] png)
+        {
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            if (pane == null) return null;
+            object found;
+            string err = pane.Evaluate("(async()=>{const i=new Image();await new Promise((y,n)=>{i.onload=y;i.onerror=n;i.src='data:image/png;base64," + Convert.ToBase64String(png) + "'});const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);return c.toDataURL('image/webp',.9)})()", ctx.Ct, out found);
+            string s = found as string;
+            return err != null || s == null || !s.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) ? null : Convert.FromBase64String(s.Substring(23));
+        }
+
+        static string Shapes(List<string> wanted)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (string n in wanted)
+            {
+                string html, css, js;
+                if (DesignParts.Piece(n, out html, out css, out js)) sb.Append("\n\n=== ").Append(n).Append(" ===\n").Append(html);
+            }
+            return sb.ToString();
+        }
+
+        static void Add(List<string> wanted, ref string css, ref string js)
+        {
+            foreach (string n in wanted)
+            {
+                string h, c, j;
+                if (!DesignParts.Piece(n, out h, out c, out j)) continue;
+                if (c.Length > 0 && !css.Contains(c)) css += c;
+                if (j.Length > 0 && !js.Contains(j)) js += j;
+            }
+        }
+
+        static string Rest(ToolContext ctx, PagePlan plan)
+        {
+            string credits = plan.Picture == null ? "" : Credits(ctx, new List<string> { plan.Picture });
+            return "<main>\n</main>\n<footer class=\"end\">\n  <div class=\"print\"><p>[Address or area]</p>" + (credits.Length > 0 ? "<p>" + credits + "</p>" : "") + "</div>\n</footer>\n";
+        }
+
+        static string Whole(ToolContext ctx, PagePlan plan, PageLayout l, string html, string folder, List<string> wanted)
+        {
+            string h, css, js, page, x, script = "";
+            DesignParts.Piece("base", out h, out css, out js);
+            DesignParts.Piece("page", out h, out page, out x);
+            css = Based(css, l.Vars) + page;
+            Add(wanted, ref css, ref script);
+            string lang = Regex.IsMatch(plan.Lang ?? "", @"^[a-zA-Z]{2,3}(-[a-zA-Z]{2,4})?$") ? plan.Lang : "en", title = plan.Headline.IndexOf(plan.Name, StringComparison.OrdinalIgnoreCase) >= 0 ? plan.Headline : plan.Name + ": " + plan.Headline;
+            return "<!doctype html>\n<html lang=\"" + lang + "\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>" + Esc(title) + "</title>\n<meta name=\"description\" content=\"" + Esc(plan.Line) +
+                "\">\n" + (plan.Picture == null ? "" : "<meta property=\"og:image\" content=\"" + Esc(From(folder, plan.Picture)) + "\">\n") + "<link rel=\"icon\" href=\"" + Icon(plan) + "\">\n<link rel=\"stylesheet\" href=\"" + Esc(From(folder, plan.Fonts)) + "\">\n<style id=\"base\">\n" + css + "</style>\n<style id=\"first\">\n" + l.Css + "</style>\n</head>\n<body>\n" + html +
+                Rest(ctx, plan) + (script.Length > 0 ? "<script id=\"parts\">\n" + script + "</script>\n" : "") + "</body>\n</html>\n";
+        }
+
+        static string Swap(string had, PageLayout l, string html, List<string> wanted)
+        {
+            string css = Base.Match(had).Groups[1].Value, script = Code.Match(had).Groups[1].Value;
+            css = Based(css, l.Vars);
+            Add(wanted, ref css, ref script);
+            return Put(First.Replace(Head.Replace(had, delegate(Match m) { return html; }, 1), delegate(Match m) { return "<style id=\"first\">\n" + l.Css + "</style>"; }, 1), css, script);
+        }
+
+        static string Put(string page, string css, string script)
+        {
+            page = Base.Replace(page, delegate(Match m) { return "<style id=\"base\">\n" + css + "</style>"; }, 1);
+            if (script.Length == 0) return page;
+            if (Code.IsMatch(page)) return Code.Replace(page, delegate(Match m) { return "<script id=\"parts\">\n" + script + "</script>"; }, 1);
+            int end = page.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+            return page.Insert(end < 0 ? page.Length : end, "<script id=\"parts\">\n" + script + "</script>\n");
+        }
+
+        public static ToolOutcome More(ToolContext ctx, string full, string html, string parts)
+        {
+            List<string> unknown, wanted = DesignParts.Names(parts, out unknown);
+            foreach (string there in new[] { "base", "page", "header" }) wanted.Remove(there);
+            if (wanted.Count == 0 && unknown.Count == 0) return ToolOutcome.Fail("The page has that already: its menu, its lines and distances.");
+            if (wanted.Count == 0) return ToolOutcome.Fail("There is no block called " + string.Join(" or ", unknown.ToArray()) + ". There are:" + DesignParts.List());
+            string css = Base.Match(html).Groups[1].Value, script = Code.Match(html).Groups[1].Value;
+            Add(wanted, ref css, ref script);
+            ToolOutcome fail;
+            string target = FileJobTool.Output(ctx, full, null, out fail);
+            if (target == null) return fail;
+            File.WriteAllText(target, Put(html, css, script), new UTF8Encoding(false));
+            ToolOutcome o = ToolOutcome.Ok("The styles and scripts of " + string.Join(", ", wanted.ToArray()) + " are in " + FileJobTool.Rel(ctx, full) + " now. Write only their markup into the page, with real content in place of everything in [brackets]." + Shapes(wanted) + (unknown.Count > 0 ? "\n\nThere is no part called " + string.Join(" or ", unknown.ToArray()) + "." : ""), "Added " + string.Join(", ", wanted.ToArray()));
+            o.Paths = new List<string> { full };
+            return o;
+        }
+    }
+}

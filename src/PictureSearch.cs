@@ -1,0 +1,630 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace MinGent
+{
+    sealed class FreePicture
+    {
+        public string Title = "", By = "", Rights = "", RightsUrl = "", Page = "", Thumb = "", Full = "", From = "", File;
+        public int Width, Height, Praise;
+        public FreePicture Copy() { return (FreePicture)MemberwiseClone(); }
+        public bool Owed { get { return !Rights.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) && Rights.IndexOf("public domain", StringComparison.OrdinalIgnoreCase) < 0; } }
+
+        public string Credit
+        {
+            get
+            {
+                StringBuilder sb = new StringBuilder("Photo: ");
+                if (!Owed && By.Length == 0) return sb.Append(From).ToString();
+                sb.Append(By.Length > 0 ? By : "unknown");
+                if (Owed) sb.Append(", ").Append(Rights);
+                return sb.Append(", ").Append(From).ToString();
+            }
+        }
+    }
+
+    static class PictureSearch
+    {
+        internal static string Commons = "https://commons.wikimedia.org/w/api.php", Openverse = "https://api.openverse.org/v1/images/",
+            Cleveland = "https://openaccess-api.clevelandart.org/api/artworks/", Nasa = "https://images-api.nasa.gov/search", Press = "https://wordpress.org/photos/wp-json/wp/v2/photos";
+
+        static readonly Dictionary<string, string> Me = new Dictionary<string, string> { { "User-Agent", "Mingent/" + Updater.Current + " (https://mingent.org)" }, { "Accept", "application/json, image/*" } };
+        static readonly Regex Space = new Regex(@"\b(space|moon|mars|nebula|galax\w+|rocket|planet\w*|stars?|earth|orbit|astronaut|satellite|aurora|comet|saturn|jupiter|cosmos)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Old = new Regex(@"\b(etching|engraving|print|painting|statue|sculpture|bust|botanical|woodcut|drawing|illustration|map|manuscript|vase|marble|antique|medieval|ink|lithograph|tapestry|armou?r)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static readonly Dictionary<string, List<FreePicture>> known = new Dictionary<string, List<FreePicture>>(StringComparer.OrdinalIgnoreCase);
+        static readonly object one = new object();
+        static DateTime rest = DateTime.MinValue, crowded = DateTime.MinValue;
+        const string Pro = " hastemplate:Unsplash|Pixabay|Pexels", Chosen = " filetype:bitmap haswbstatement:P6731=Q63348049|P6731=Q63348069";
+
+        public static List<FreePicture> Find(string what, CancelToken ct)
+        {
+            string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim();
+            List<string> main = MainWords(q);
+            string head = main[0], core = main.Count > 1 ? main[0] + " " + main[1] : head;
+            lock (known) { List<FreePicture> l; if (known.TryGetValue(q, out l)) return l.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
+            bool old = Old.IsMatch(q);
+            List<FreePicture> pro = new List<FreePicture>(), best = new List<FreePicture>(), near = new List<FreePicture>(), shelf = new List<FreePicture>(), press = null, art = null, sky = null, spare = null;
+            All(ct,
+                delegate
+                {
+                    lock (one)
+                    {
+                        if (!old) pro.AddRange(FromCommons(core + Pro, 10, ct));
+                        if (!old && pro.Count < 4 && head != core) pro.AddRange(FromCommons(head + Pro, 6, ct));
+                        best.AddRange(FromCommons(core + Chosen, 7, ct));
+                        if (pro.Count + best.Count < 8) near.AddRange(FromCommons(q + " filetype:bitmap filew:>1600", 7, ct));
+                        if (pro.Count + best.Count + near.Count < 12) shelf.AddRange(FromShelves(main, 8, ct));
+                    }
+                },
+                delegate
+                {
+                    if (old) return;
+                    press = FromPress(q, 5, ct);
+                    if (press.Count == 0 && core != q) press = FromPress(core, 5, ct);
+                    if (press.Count == 0 && head != core) press = FromPress(head, 5, ct);
+                },
+                delegate { art = old ? FromCleveland(q, 7, ct) : FromCleveland(core, 2, ct); },
+                delegate { if (Space.IsMatch(q)) sky = FromNasa(q, 6, ct); });
+            List<FreePicture> all = new List<FreePicture>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<List<FreePicture>, int> add = delegate(List<FreePicture> l, int most)
+            {
+                int n = 0;
+                foreach (FreePicture p in l == null ? new FreePicture[0] : l.ToArray())
+                {
+                    if (n == most || all.Count == 16) return;
+                    if (p.Thumb.Length == 0 || p.Full.Length == 0 || !seen.Add(p.Page) || !seen.Add(p.From + "|" + p.Title + "|" + p.By)) continue;
+                    all.Add(p);
+                    n++;
+                }
+            };
+            if (old) add(art, 6);
+            add(sky, 5);
+            add(pro, 8);
+            add(best, 5);
+            add(near, 4);
+            add(shelf, 4);
+            add(press, 3);
+            if (!old) add(art, 1);
+            if (all.Count < 7 && DateTime.UtcNow > rest && !(ct != null && ct.IsCancelled))
+            {
+                spare = FromOpenverse(q, "&source=stocksnap,wordpress,nappy,rawpixel,flickr&license=cc0,pdm,by&category=photograph", 9, ct);
+                add(spare, 8);
+            }
+            add(pro, 6); add(best, 3); add(near, 5); add(shelf, 4); add(press, 3); add(art, 3);
+            if (all.Count > 5) lock (known) { if (known.Count > 60) known.Clear(); known[q] = all.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
+            return all;
+        }
+
+        static readonly HashSet<string> Small = new HashSet<string>(("a an the of on in at with and or for from by to its his her their old new close up closeup beautiful pretty nice photo photograph photos picture image view shot scene detail details " +
+            "big large small little single whole real modern vintage rustic fresh warm cold bright dark light soft moody cozy cosy finnish natural simple empty background texture top side front").Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        static List<string> MainWords(string q)
+        {
+            List<string> all = new List<string>(q.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
+            List<string> l = all.FindAll(delegate(string w) { return !Small.Contains(w); });
+            if (l.Count == 0) l = all;
+            if (l.Count == 0) l.Add(q);
+            return l;
+        }
+
+        static List<string> Forms(string w)
+        {
+            List<string> l = new List<string> { w };
+            if (Regex.IsMatch(w, "[^aeiou]y$")) l.Add(w.Substring(0, w.Length - 1) + "ies");
+            else if (Regex.IsMatch(w, "(x|ch|sh|to)$")) l.Add(w + "es");
+            else if (!w.EndsWith("s", StringComparison.Ordinal)) l.Add(w + "s");
+            if (w.EndsWith("ies", StringComparison.Ordinal)) l.Add(w.Substring(0, w.Length - 3) + "y");
+            else if (Regex.IsMatch(w, "(toes|shes|ches|xes)$")) l.Add(w.Substring(0, w.Length - 2));
+            else if (w.Length > 3 && w.EndsWith("s", StringComparison.Ordinal) && !w.EndsWith("ss", StringComparison.Ordinal)) l.Add(w.Substring(0, w.Length - 1));
+            return l;
+        }
+
+        static List<FreePicture> FromShelves(List<string> main, int most, CancelToken ct)
+        {
+            List<string> first = Forms(main[0]), second = main.Count > 1 ? Forms(main[1]) : new List<string>(), ask = new List<string>(first);
+            foreach (string a in first) foreach (string b in second) ask.Add(a + " " + b);
+            Dictionary<string, double> score = new Dictionary<string, double>();
+            foreach (string p in ask)
+            {
+                if (ct != null && ct.IsCancelled) return new List<FreePicture>();
+                object got = Read(Commons + "?action=query&format=json&list=allcategories&acprop=size&aclimit=" + (p.IndexOf(' ') > 0 ? 20 : 100) + "&acprefix=" + Uri.EscapeDataString(char.ToUpperInvariant(p[0]) + p.Substring(1)), ct);
+                foreach (object o in Json.List(Json.Get(got, "query"), "allcategories") ?? new List<object>())
+                {
+                    string name = Json.Str(o, "*") ?? "";
+                    int files = Json.Int(o, "files");
+                    if (files >= 6 && !score.ContainsKey(name)) { double s = ShelfScore(name, files, first, second, main); if (s > 0) score[name] = s; }
+                }
+            }
+            List<string> names = new List<string>(score.Keys);
+            names.Sort(delegate(string a, string b) { return score[b].CompareTo(score[a]); });
+            List<FreePicture> l = new List<FreePicture>();
+            for (int i = 0; i < names.Count && i < 3 && l.Count < most; i++)
+            {
+                object got = Read(Commons + "?action=query&format=json&generator=categorymembers&gcmtype=file&gcmlimit=50&gcmtitle=" + Uri.EscapeDataString("Category:" + names[i]) +
+                    "&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist%7CAssessments", ct);
+                List<FreePicture> here = CommonsList(got, 50);
+                here.RemoveAll(delegate(FreePicture p) { return Math.Max(p.Width, p.Height) < 2000 || !Regex.IsMatch(p.Full, @"\.jpe?g$", RegexOptions.IgnoreCase); });
+                here.Sort(delegate(FreePicture a, FreePicture b) { int c = b.Praise.CompareTo(a.Praise); return c != 0 ? c : Math.Min(24, b.Width * b.Height / 1000000).CompareTo(Math.Min(24, a.Width * a.Height / 1000000)); });
+                Dictionary<string, int> by = new Dictionary<string, int>();
+                foreach (FreePicture p in here)
+                {
+                    int n;
+                    by.TryGetValue(p.By, out n);
+                    if (n >= 3 || l.Count >= most) continue;
+                    by[p.By] = n + 1;
+                    l.Add(p);
+                }
+            }
+            return l;
+        }
+
+        static double ShelfScore(string name, int files, List<string> first, List<string> second, List<string> main)
+        {
+            Match m = Regex.Match(name, @"^(.*?)( in \p{Lu}.*)?$");
+            bool place = m.Groups[2].Success;
+            if (!place && Regex.IsMatch(name, @"\s\W?\p{Lu}")) return 0;
+            string[] w = m.Groups[1].Value.ToLowerInvariant().Split(' ');
+            if (!first.Contains(w[0]) && !first.Contains(w[0].Split('-')[0])) return 0;
+            double s = w.Length == 1 ? 2 : 0;
+            bool both = false;
+            for (int i = 1; i < w.Length; i++)
+                if (second.Contains(w[i])) both = true;
+                else if (!main.Contains(w[i])) s -= 1.5;
+            return s + (both ? 5 : 0) - (place ? 2 : 0) + Math.Min(1.5, Math.Log10(files) / 2);
+        }
+
+        static object Ask(string url, CancelToken ct)
+        {
+            int tries = DateTime.UtcNow < crowded ? 1 : 4;
+            for (int i = 0; i < tries; i++)
+            {
+                HttpResult r = Http.Get(url, Me, 12000, ct);
+                object j = r.Ok ? r.Json : null;
+                if (j != null && Json.Get(j, "error") == null) return j;
+                string code = Json.Str(j, "error", "code") ?? "";
+                bool busy = r.Ok ? code.IndexOf("busy", StringComparison.Ordinal) >= 0 || code.IndexOf("limit", StringComparison.Ordinal) >= 0 : r.Status == 429 || r.Status >= 500;
+                if (!busy || ct != null && ct.IsCancelled) return null;
+                if (i < tries - 1) Thread.Sleep(350 + 350 * i);
+            }
+            crowded = DateTime.UtcNow.AddSeconds(40);
+            return null;
+        }
+
+        static void All(CancelToken ct, params ThreadStart[] jobs)
+        {
+            List<Thread> l = new List<Thread>();
+            foreach (ThreadStart job in jobs)
+            {
+                ThreadStart run = job;
+                Thread t = new Thread(delegate() { try { run(); } catch (Exception) { } });
+                t.IsBackground = true;
+                t.Start();
+                l.Add(t);
+            }
+            DateTime end = DateTime.UtcNow.AddSeconds(30);
+            foreach (Thread t in l) while (!t.Join(100)) if (DateTime.UtcNow > end || ct != null && ct.IsCancelled) return;
+        }
+
+        static object Read(string url, CancelToken ct)
+        {
+            HttpResult r = Http.Get(url, Me, 15000, ct);
+            return r.Ok ? r.Json : null;
+        }
+
+        static string Plain(string html)
+        {
+            string s = Regex.Replace(html ?? "", "<[^>]+>", " ");
+            s = System.Net.WebUtility.HtmlDecode(s);
+            s = Regex.Replace(s, @"\s+", " ").Trim();
+            return s.Length > 70 ? s.Substring(0, 70).TrimEnd() + "\u2026" : s;
+        }
+
+        static readonly Regex Free = new Regex(@"^(CC0|CC BY(-SA)? \d|Public domain|PDM|PD\b|No restrictions|Copyrighted free use|Attribution)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static List<FreePicture> FromCommons(string search, int most, CancelToken ct)
+        {
+            return CommonsList(Ask(Commons + "?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=" + most * 2 + "&gsrsearch=" + Uri.EscapeDataString(search) + "&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist", ct), most);
+        }
+
+        static string Bare(string url)
+        {
+            int q = (url ?? "").IndexOf('?');
+            return q > 0 ? url.Substring(0, q) : url ?? "";
+        }
+
+        static List<FreePicture> CommonsList(object got, int most)
+        {
+            List<KeyValuePair<int, FreePicture>> l = new List<KeyValuePair<int, FreePicture>>();
+            Dictionary<string, object> pages = Json.Get(got, "query", "pages") as Dictionary<string, object>;
+            if (pages != null)
+                foreach (object page in pages.Values)
+                {
+                    List<object> info = Json.List(page, "imageinfo");
+                    if (info == null || info.Count == 0) continue;
+                    object i = info[0], m = Json.Get(i, "extmetadata");
+                    FreePicture p = new FreePicture { From = "Wikimedia Commons" };
+                    p.File = Json.Str(page, "title") ?? "";
+                    p.Title = Plain(Regex.Replace(p.File, @"^File:|\.\w{3,4}$", "").Replace('_', ' '));
+                    p.Rights = Json.Str(m, "LicenseShortName", "value") ?? "";
+                    p.RightsUrl = Json.Str(m, "LicenseUrl", "value") ?? "";
+                    p.By = Plain(Json.Str(m, "Artist", "value"));
+                    string praise = Json.Str(m, "Assessments", "value") ?? "";
+                    p.Praise = praise.IndexOf("featured", StringComparison.OrdinalIgnoreCase) >= 0 ? 3 : praise.IndexOf("quality", StringComparison.OrdinalIgnoreCase) >= 0 ? 2 : praise.Length > 0 ? 1 : 0;
+                    p.Width = Json.Int(i, "width");
+                    p.Height = Json.Int(i, "height");
+                    p.Page = Json.Str(i, "descriptionurl") ?? "";
+                    p.Thumb = Bare(Json.Str(i, "thumburl"));
+                    p.Full = Bare(Json.Str(i, "url"));
+                    if (!Free.IsMatch(p.Rights) || Math.Max(p.Width, p.Height) < 1200) continue;
+                    l.Add(new KeyValuePair<int, FreePicture>(Json.Int(page, "index"), p));
+                }
+            l.Sort(delegate(KeyValuePair<int, FreePicture> a, KeyValuePair<int, FreePicture> b) { return a.Key.CompareTo(b.Key); });
+            if (l.Count > most) l.RemoveRange(most, l.Count - most);
+            return l.ConvertAll(delegate(KeyValuePair<int, FreePicture> x) { return x.Value; });
+        }
+
+        static List<FreePicture> FromPress(string q, int most, CancelToken ct)
+        {
+            List<FreePicture> l = new List<FreePicture>();
+            HttpResult r = Http.Get(Press + "?per_page=" + most + "&_embed=wp:featuredmedia&_fields=link,title,photo-thumbnail-url,_links,_embedded&search=" + Uri.EscapeDataString(q), Me, 15000, ct);
+            foreach (object o in (r.Ok ? r.Json as List<object> : null) ?? new List<object>())
+            {
+                List<object> media = Json.List(o, "_embedded", "wp:featuredmedia");
+                if (media == null || media.Count == 0) continue;
+                object m = media[0];
+                FreePicture p = new FreePicture { From = "WordPress Photo Directory", Rights = "CC0" };
+                p.Title = Plain(Json.Str(o, "title", "rendered"));
+                p.Page = Json.Str(o, "link") ?? "";
+                p.Full = Json.Str(m, "source_url") ?? "";
+                p.Width = Json.Int(Json.Get(m, "media_details"), "width");
+                p.Height = Json.Int(Json.Get(m, "media_details"), "height");
+                p.Thumb = Json.Str(m, "media_details", "sizes", "medium_large", "source_url") ?? Json.Str(o, "photo-thumbnail-url") ?? "";
+                if (p.Width < 1200) continue;
+                l.Add(p);
+            }
+            return l;
+        }
+
+        static List<FreePicture> FromOpenverse(string q, string filter, int most, CancelToken ct)
+        {
+            List<FreePicture> l = new List<FreePicture>();
+            HttpResult got = Http.Get(Openverse + "?format=json&mature=false&page_size=" + most * 2 + "&q=" + Uri.EscapeDataString(q) + filter, Me, 15000, ct);
+            if (got.Status == 429) rest = DateTime.UtcNow.AddHours(6);
+            foreach (object o in Json.List(got.Ok ? got.Json : null, "results") ?? new List<object>())
+            {
+                string lic = (Json.Str(o, "license") ?? "").ToLowerInvariant(), v = Json.Str(o, "license_version") ?? "", from = Json.Str(o, "source") ?? "";
+                if (lic != "cc0" && lic != "pdm" && lic != "by" && lic != "by-sa") continue;
+                FreePicture p = new FreePicture();
+                p.Title = Plain(Json.Str(o, "title"));
+                p.By = Plain(Json.Str(o, "creator"));
+                p.Rights = lic == "cc0" ? "CC0" : lic == "pdm" ? "Public domain" : "CC " + lic.ToUpperInvariant() + " " + v;
+                p.RightsUrl = Json.Str(o, "license_url") ?? "";
+                p.Page = Json.Str(o, "foreign_landing_url") ?? "";
+                p.Full = Json.Str(o, "url") ?? "";
+                p.Thumb = Json.Str(o, "thumbnail") ?? p.Full;
+                p.Width = Json.Int(o, "width");
+                p.Height = Json.Int(o, "height");
+                p.From = from == "stocksnap" ? "StockSnap" : from == "wordpress" ? "WordPress Photos" : from == "nappy" ? "Nappy" : from == "rawpixel" ? "Rawpixel" : from == "flickr" ? "Flickr" : from;
+                if (p.Width > 0 && Math.Max(p.Width, p.Height) < 1200 || Regex.IsMatch(p.Title, @"\b(clip\s?art|png|psd|vector|sticker|logo|mockup)\b", RegexOptions.IgnoreCase)) continue;
+                l.Add(p);
+                if (l.Count == most) break;
+            }
+            return l;
+        }
+
+        static List<FreePicture> FromCleveland(string q, int most, CancelToken ct)
+        {
+            List<FreePicture> l = new List<FreePicture>();
+            foreach (object o in Json.List(Read(Cleveland + "?cc0=1&has_image=1&fields=title,creators,creation_date,images,url,type&limit=" + most + "&q=" + Uri.EscapeDataString(q), ct), "data") ?? new List<object>())
+            {
+                object print = Json.Get(o, "images", "print") ?? Json.Get(o, "images", "web");
+                List<object> by = Json.List(o, "creators");
+                FreePicture p = new FreePicture { From = "Cleveland Museum of Art", Rights = "CC0" };
+                p.Title = Plain(Json.Str(o, "title") + (string.IsNullOrEmpty(Json.Str(o, "type")) ? "" : " (" + Json.Str(o, "type").ToLowerInvariant() + ", " + Json.Str(o, "creation_date") + ")"));
+                p.By = by != null && by.Count > 0 ? Plain(Regex.Replace(Json.Str(by[0], "description") ?? "", @"\s*\(.*$", "")) : "";
+                p.Page = Json.Str(o, "url") ?? "";
+                p.Thumb = Json.Str(o, "images", "web", "url") ?? "";
+                p.Full = Json.Str(print, "url") ?? "";
+                int.TryParse(Json.Str(print, "width"), out p.Width);
+                int.TryParse(Json.Str(print, "height"), out p.Height);
+                l.Add(p);
+            }
+            return l;
+        }
+
+        static List<FreePicture> FromNasa(string q, int most, CancelToken ct)
+        {
+            List<FreePicture> l = new List<FreePicture>();
+            foreach (object o in Json.List(Json.Get(Read(Nasa + "?media_type=image&page_size=" + most + "&q=" + Uri.EscapeDataString(q), ct), "collection"), "items") ?? new List<object>())
+            {
+                List<object> data = Json.List(o, "data"), links = Json.List(o, "links");
+                if (data == null || data.Count == 0 || links == null) continue;
+                FreePicture p = new FreePicture { From = "NASA", Rights = "Public domain" };
+                p.Title = Plain(Json.Str(data[0], "title"));
+                p.By = Plain(Json.Str(data[0], "secondary_creator") ?? Json.Str(data[0], "photographer") ?? "");
+                p.Page = "https://images.nasa.gov/details/" + Json.Str(data[0], "nasa_id");
+                foreach (object k in links)
+                {
+                    string href = Json.Str(k, "href") ?? "";
+                    int w = Json.Int(k, "width");
+                    if (!Regex.IsMatch(href, @"\.jpe?g$", RegexOptions.IgnoreCase)) continue;
+                    if (href.Contains("~thumb") || p.Thumb.Length == 0) p.Thumb = href;
+                    if (w > p.Width && w <= 6000) { p.Width = w; p.Height = Json.Int(k, "height"); p.Full = href; }
+                }
+                if (p.Full.Length > 0) l.Add(p);
+            }
+            return l;
+        }
+
+        static Bitmap Load(string url, int maxBytes, CancelToken ct, out byte[] raw)
+        {
+            HttpResult r = Http.SendBytes(url.Replace(" ", "%20"), "GET", Me, null, 60000, ct, maxBytes, true);
+            raw = r.Ok ? r.Bytes : null;
+            if (raw == null) return null;
+            try { using (Workspace.Picture p = Workspace.Picture.FromBytes(raw, Path.GetExtension(new Uri(url).AbsolutePath))) return new Bitmap(p.Bitmap); }
+            catch (Exception) { return null; }
+        }
+
+        public static Bitmap Sheet(List<FreePicture> l, int first, CancelToken ct)
+        {
+            const int W = 372, H = 268, Gap = 8;
+            Bitmap[] small = new Bitmap[l.Count];
+            int next = -1;
+            ThreadStart pull = delegate
+            {
+                for (int i = Interlocked.Increment(ref next); i < l.Count; i = Interlocked.Increment(ref next)) { byte[] raw; small[i] = Load(l[i].Thumb, 4000000, ct, out raw); }
+            };
+            All(ct, pull, pull, pull, pull, pull);
+            int columns = l.Count < 5 ? Math.Max(1, l.Count) : 4, rows = (l.Count + columns - 1) / columns;
+            Bitmap sheet = new Bitmap(columns * (W + Gap) + Gap, rows * (H + Gap) + Gap, PixelFormat.Format24bppRgb);
+            using (Graphics g = Graphics.FromImage(sheet))
+            using (Font f = new Font("Segoe UI", 17, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                g.Clear(Color.FromArgb(92, 94, 98));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                for (int i = 0; i < l.Count; i++)
+                {
+                    int x = Gap + i % columns * (W + Gap), y = Gap + i / columns * (H + Gap);
+                    using (Bitmap b = small[i])
+                        if (b != null)
+                        {
+                            double s = Math.Min(W / (double)b.Width, H / (double)b.Height);
+                            int w = (int)(b.Width * s), h = (int)(b.Height * s);
+                            g.DrawImage(b, new Rectangle(x + (W - w) / 2, y + (H - h) / 2, w, h));
+                        }
+                    string n = (first + i).ToString(CultureInfo.InvariantCulture);
+                    SizeF size = g.MeasureString(n, f);
+                    g.FillRectangle(Brushes.Black, x, y, size.Width + 8, size.Height + 2);
+                    g.DrawString(n, f, Brushes.White, x + 4, y + 1);
+                }
+            }
+            return sheet;
+        }
+
+        public static string FileName(FreePicture p)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in p.Title.Normalize(NormalizationForm.FormD).ToLowerInvariant())
+            {
+                if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9') sb.Append(c);
+                else if (sb.Length > 0 && sb[sb.Length - 1] != '-' && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark && c != '\'' && c != '\u2019') sb.Append('-');
+                if (sb.Length >= 40) break;
+            }
+            string s = sb.ToString().Trim('-');
+            return (s.Length < 3 ? "picture" : s) + ".jpg";
+        }
+
+        public static byte[] Fetch(FreePicture p, int wide, CancelToken ct, out string told, out string trouble)
+        {
+            told = "";
+            trouble = null;
+            string url = p.Full;
+            if (p.File != null && p.Width > wide * 1.15)
+            {
+                object got = Ask(Commons + "?action=query&format=json&titles=" + Uri.EscapeDataString(p.File) + "&prop=imageinfo&iiprop=url&iiurlwidth=" + wide, ct);
+                Dictionary<string, object> pages = Json.Get(got, "query", "pages") as Dictionary<string, object>;
+                if (pages != null) foreach (object page in pages.Values) { List<object> i = Json.List(page, "imageinfo"); if (i != null && i.Count > 0) url = Json.Str(i[0], "thumburl") ?? url; }
+            }
+            byte[] raw;
+            using (Bitmap b = Load(url, 60000000, ct, out raw))
+            {
+                if (b == null) { trouble = raw == null ? "it could not be downloaded" : "it is not a picture Windows can read"; return null; }
+                bool jpeg = raw.Length > 3 && raw[0] == 0xFF && raw[1] == 0xD8;
+                told = About(b);
+                if (jpeg && b.Width <= wide * 1.15 && raw.Length < 2500000) { p.Width = b.Width; p.Height = b.Height; return raw; }
+                double s = Math.Min(1, wide / (double)b.Width);
+                using (Bitmap small = new Bitmap(Math.Max(1, (int)Math.Round(b.Width * s)), Math.Max(1, (int)Math.Round(b.Height * s)), PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g = Graphics.FromImage(small))
+                    {
+                        g.Clear(Color.White);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(b, new Rectangle(0, 0, small.Width, small.Height));
+                    }
+                    p.Width = small.Width;
+                    p.Height = small.Height;
+                    using (MemoryStream ms = new MemoryStream())
+                    using (EncoderParameters ep = new EncoderParameters(1))
+                    {
+                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 86L);
+                        small.Save(ms, Array.Find(ImageCodecInfo.GetImageEncoders(), delegate(ImageCodecInfo c) { return c.MimeType == "image/jpeg"; }), ep);
+                        return ms.ToArray();
+                    }
+                }
+            }
+        }
+
+        static string Hex(double[] c) { return "#" + ((int)Math.Round(c[0])).ToString("x2") + ((int)Math.Round(c[1])).ToString("x2") + ((int)Math.Round(c[2])).ToString("x2"); }
+
+        public static string About(Bitmap source)
+        {
+            const int N = 96;
+            double[][] px = new double[N * N][];
+            using (Bitmap b = new Bitmap(N, N, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(source, new Rectangle(0, 0, N, N)); }
+                for (int i = 0; i < px.Length; i++) { Color c = b.GetPixel(i % N, i / N); px[i] = new double[] { c.R, c.G, c.B }; }
+            }
+            const int K = 6;
+            double[][] mid = new double[K][];
+            Random pick = new Random(3);
+            mid[0] = px[N * N / 2 + N / 2];
+            Func<double[], double[], double> far = delegate(double[] a, double[] b) { double r = a[0] - b[0], g = a[1] - b[1], u = a[2] - b[2]; return r * r * 0.6 + g * g + u * u * 0.4; };
+            for (int k = 1; k < K; k++)
+            {
+                double most = -1;
+                foreach (double[] p in px)
+                {
+                    double least = double.MaxValue;
+                    for (int j = 0; j < k; j++) least = Math.Min(least, far(p, mid[j]));
+                    least *= 0.6 + 0.4 * pick.NextDouble();
+                    if (least > most) { most = least; mid[k] = p; }
+                }
+            }
+            int[] count = new int[K];
+            for (int round = 0; round < 12; round++)
+            {
+                double[][] sum = new double[K][];
+                for (int k = 0; k < K; k++) sum[k] = new double[3];
+                count = new int[K];
+                foreach (double[] p in px)
+                {
+                    int best = 0;
+                    for (int k = 1; k < K; k++) if (far(p, mid[k]) < far(p, mid[best])) best = k;
+                    count[best]++;
+                    for (int d = 0; d < 3; d++) sum[best][d] += p[d];
+                }
+                for (int k = 0; k < K; k++) if (count[k] > 0) mid[k] = new[] { sum[k][0] / count[k], sum[k][1] / count[k], sum[k][2] / count[k] };
+            }
+            List<int> order = new List<int>();
+            for (int k = 0; k < K; k++) if (count[k] * 60 > px.Length) order.Add(k);
+            order.Sort(delegate(int a, int b) { return count[b].CompareTo(count[a]); });
+            int loud = -1;
+            double top = 0;
+            for (int k = 0; k < K; k++)
+            {
+                double strong = (Math.Max(mid[k][0], Math.Max(mid[k][1], mid[k][2])) - Math.Min(mid[k][0], Math.Min(mid[k][1], mid[k][2])));
+                if (count[k] > 20 && strong > top) { top = strong; loud = k; }
+            }
+            StringBuilder sb = new StringBuilder("its colours, most of it first: ");
+            sb.Append(string.Join(" ", order.ConvertAll(delegate(int k) { return Hex(mid[k]); }).ToArray()));
+            if (loud >= 0 && top > 70) sb.Append("; the strongest is ").Append(Hex(mid[loud]));
+            double[] tone = new double[N * N], pull = new double[N * N];
+            for (int i = 0; i < px.Length; i++) tone[i] = Light(px[i]);
+            Weigh(px, tone, pull);
+            sb.Append(Fill(source, tone, pull, "a tall sheet or a phone", 0.7)).Append(Fill(source, tone, pull, "a wide screen", 1.7));
+            return sb.ToString();
+        }
+
+        const int Grid = 96;
+
+        static void Weigh(double[][] px, double[] tone, double[] pull)
+        {
+            double[] rim = new double[3], edge = new double[px.Length], odd = new double[px.Length];
+            int n = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                int x = i % Grid, y = i / Grid;
+                if (x > 5 && x < Grid - 6 && y > 5 && y < Grid - 6) continue;
+                for (int d = 0; d < 3; d++) rim[d] += px[i][d];
+                n++;
+            }
+            for (int d = 0; d < 3; d++) rim[d] /= n;
+            double most = 1, far = 1;
+            for (int i = 0; i < px.Length; i++)
+            {
+                int x = i % Grid, y = i / Grid;
+                if (x < Grid - 1 && y < Grid - 1) edge[i] = Math.Abs(tone[i] - tone[i + 1]) + Math.Abs(tone[i] - tone[i + Grid]);
+                odd[i] = Math.Sqrt((px[i][0] - rim[0]) * (px[i][0] - rim[0]) + (px[i][1] - rim[1]) * (px[i][1] - rim[1]) + (px[i][2] - rim[2]) * (px[i][2] - rim[2]));
+            }
+            edge = Soft(edge);
+            odd = Soft(odd);
+            foreach (double v in edge) most = Math.Max(most, v);
+            foreach (double v in odd) far = Math.Max(far, v);
+            for (int i = 0; i < px.Length; i++)
+            {
+                double u = (i % Grid + 0.5) / Grid * 2 - 1, v = (i / Grid + 0.5) / Grid * 2 - 1, s = 0.5 * edge[i] / most + 0.5 * odd[i] / far;
+                pull[i] = s * s * (1 - 0.3 * (u * u + v * v) / 2);
+            }
+        }
+
+        static double[] Soft(double[] a)
+        {
+            double[] r = new double[a.Length];
+            for (int y = 0; y < Grid; y++)
+                for (int x = 0; x < Grid; x++)
+                {
+                    double s = 0;
+                    int n = 0;
+                    for (int v = Math.Max(0, y - 3); v <= Math.Min(Grid - 1, y + 3); v++)
+                        for (int u = Math.Max(0, x - 3); u <= Math.Min(Grid - 1, x + 3); u++) { s += a[v * Grid + u]; n++; }
+                    r[y * Grid + x] = s / n;
+                }
+            return r;
+        }
+
+        static string Fill(Bitmap source, double[] tone, double[] pull, string what, double shape)
+        {
+            double have = source.Width / (double)source.Height, fx = have > shape ? shape / have : 1, fy = have > shape ? 1 : have / shape;
+            if (Math.Min(fx, fy) < 0.3) return "\n  Filling " + what + ": too little of it would be left";
+            double best = double.MinValue, bx = 0, by = 0, all = 0;
+            foreach (double v in pull) all += v;
+            for (int step = 0; step <= 20; step++)
+            {
+                double x0 = fx < 1 ? (1 - fx) * step / 20 : 0, y0 = fy < 1 ? (1 - fy) * step / 20 : 0, sum = 0, mx = 0, my = 0;
+                for (int y = (int)(y0 * Grid); y < Math.Min(Grid, (y0 + fy) * Grid); y++)
+                    for (int x = (int)(x0 * Grid); x < Math.Min(Grid, (x0 + fx) * Grid); x++) { double p = pull[y * Grid + x]; sum += p; mx += p * x; my += p * y; }
+                double off = fx < 1 ? Math.Abs(mx / Math.Max(1e-9, sum) / Grid - x0 - fx / 2) / fx : Math.Abs(my / Math.Max(1e-9, sum) / Grid - y0 - fy / 2) / fy, score = sum / all - 0.25 * off;
+                if (score > best) { best = score; bx = x0; by = y0; }
+            }
+            StringBuilder sb = new StringBuilder("\n  Filling ").Append(what).Append(": ");
+            if (fx < 0.99 || fy < 0.99) sb.Append("object-position ").Append(fx < 0.99 ? Math.Round(bx / (1 - fx) * 100) : 50).Append("% ").Append(fy < 0.99 ? Math.Round(by / (1 - fy) * 100) : 50).Append("%, ");
+            List<KeyValuePair<double, string>> calm = new List<KeyValuePair<double, string>>();
+            double[] parts = { 0.42, 0.34, 0.26, 0.2 };
+            string[] names = { "two fifths", "third", "quarter", "fifth" };
+            foreach (string side in shape < 1 ? new[] { "top", "bottom" } : new[] { "left", "right", "top", "bottom" })
+                for (int k = 0; k < parts.Length; k++)
+                {
+                    double wide = parts[k] + 0.06, u0 = side == "right" ? 1 - wide : 0, u1 = side == "left" ? wide : 1, v0 = side == "bottom" ? 1 - parts[k] : 0, v1 = side == "top" ? parts[k] : 1, busy = 0, light = 0;
+                    List<double> tones = new List<double>(), edges = new List<double>();
+                    for (int y = (int)((by + v0 * fy) * Grid); y < Math.Min(Grid - 1, (int)((by + v1 * fy) * Grid)); y++)
+                        for (int x = (int)((bx + u0 * fx) * Grid); x < Math.Min(Grid - 1, (int)((bx + u1 * fx) * Grid)); x++)
+                        {
+                            double a = tone[y * Grid + x], e = Math.Abs(a - tone[y * Grid + x + 1]) + Math.Abs(a - tone[(y + 1) * Grid + x]);
+                            busy += e;
+                            light += a;
+                            tones.Add(a);
+                            edges.Add(e);
+                        }
+                    if (tones.Count < 40) continue;
+                    tones.Sort();
+                    edges.Sort();
+                    busy /= tones.Count;
+                    light /= tones.Count;
+                    if (busy > 12.5 || edges[edges.Count * 9 / 10] > 30 || tones[tones.Count * 19 / 20] - tones[tones.Count / 20] > 95) continue;
+                    calm.Add(new KeyValuePair<double, string>(busy / 100 - parts[k], "the " + side + " " + names[k] + (light < 105 ? " (dark: light text)" : light > 165 ? " (light: dark text)" : " (in between: needs a soft fade)")));
+                    break;
+                }
+            calm.Sort(delegate(KeyValuePair<double, string> a, KeyValuePair<double, string> b) { return a.Key.CompareTo(b.Key); });
+            if (calm.Count == 0) return sb.Append("no calm place, so put the text beside the picture or over a dark fade").ToString();
+            sb.Append("calm in ").Append(calm[0].Value);
+            if (calm.Count > 1) sb.Append(" and ").Append(calm[1].Value);
+            return sb.ToString();
+        }
+
+        static double Light(double[] c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
+    }
+}

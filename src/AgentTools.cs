@@ -904,6 +904,8 @@ namespace MinGent
                 for (int i = 0; i < r.Problems.Count && i < 12; i++) msg.Append("\n- ").Append(r.Problems[i]);
             }
             msg.Append("\nThe user can open it from the chat. To change it later, write the whole document again (or use append=true to add to the end).");
+            msg.Append(Wording.Document(ctx, full, content));
+            if (full.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && content.Length > 1500) msg.Append(DesignGuide.Nudge(ctx, "document"));
             ToolOutcome res = ToolOutcome.Ok(msg.ToString(), (append && existed ? "added, " : existed ? "replaced, " : "new, ") + r.Summary);
             res.Paths = new List<string>(new string[] { full });
             res.Open = full;
@@ -984,7 +986,8 @@ namespace MinGent
             int lines = ToolKit.LineCount(finalText), added = ToolKit.LineCount(content);
             string problems = WriteCheck.Problems(full, existed ? old : null, finalText, append);
             string msg = append && existed ? "Added " + ToolKit.Lines(added) + " to " + full + " (now " + ToolKit.Lines(lines) + ")." : (existed ? "Replaced " : "Created ") + full + " (" + ToolKit.Lines(lines) + ").";
-            ToolOutcome res = ToolOutcome.Ok(msg + (problems != null ? "\n" + problems : ""),
+            string guide = existed || ctx.Session.IsHelper ? null : DesignGuide.Late(ctx, full, finalText);
+            ToolOutcome res = ToolOutcome.Ok(msg + (problems != null ? "\n" + problems : "") + (guide != null ? "\n\n" + guide : ""),
                 append && existed ? "+" + ToolKit.Lines(added) : (existed ? "replaced, " : "new file, ") + ToolKit.Lines(lines));
             res.Paths = new List<string>(new string[] { full });
             return res;
@@ -1635,8 +1638,9 @@ namespace MinGent
         }
         public override string Label(Dictionary<string, object> a)
         {
-            string c = (S(a, "command") ?? "").Replace("\r", " ").Replace("\n", " ");
-            return "Run " + (c.Length > 60 ? c.Substring(0, 60) + "\u2026" : c);
+            string says = CommandWords.Explain(S(a, "description"), S(a, "command") ?? "");
+            if (says.EndsWith("shown below", StringComparison.Ordinal)) return "Run a command";
+            return says.Length > 90 ? says.Substring(0, 89).TrimEnd() + "\u2026" : says;
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a) { return Run(ctx, a, null); }
@@ -5460,6 +5464,7 @@ namespace MinGent
             l.Add(new BrowserUploadTool());
             if (vision) l.Add(new WatchVideoTool());
             l.Add(new BrowserConsoleTool());
+            l.Add(new DesignTool());
             return l;
         }
 

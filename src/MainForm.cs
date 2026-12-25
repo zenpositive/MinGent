@@ -1540,8 +1540,8 @@ namespace MinGent
             List<string> busy = new List<string>(), waits = new List<string>();
             foreach (AiPanel p in panels)
             {
-                if (p == aiPanel || !p.Running || p.ActiveChatPath == null) continue;
-                busy.Add(p.ActiveChatPath);
+                if (!p.Running || p.ActiveChatPath == null) continue;
+                if (p != aiPanel) busy.Add(p.ActiveChatPath);
                 if (p.WaitsForUser) waits.Add(p.ActiveChatPath);
             }
             sidebar.SetWork(busy, waits, finished);

@@ -20,6 +20,7 @@ namespace MinGent
         public double Seconds;
         public bool Busy;
         public Rectangle At;
+        public List<OutFile> Also;
         Attachment tile;
 
         public bool Model { get { return OutFiles.IsModel(Path); } }
@@ -38,7 +39,12 @@ namespace MinGent
         {
             get
             {
-                if (string.IsNullOrEmpty(Title)) return Attachments.Meta(Tile);
+                if (string.IsNullOrEmpty(Title))
+                {
+                    List<string> kinds = new List<string>();
+                    if (Also != null) foreach (OutFile f in Also) if (f.Model) kinds.Add(System.IO.Path.GetExtension(f.Path).Substring(1).ToUpperInvariant());
+                    return Attachments.Meta(Tile) + (kinds.Count > 0 ? ", also as " + string.Join(" and ", kinds.ToArray()) : "");
+                }
                 return Name + (Beside > 0 ? " and " + Beside + (Beside == 1 ? " file" : " files") + " beside it" : "");
             }
         }
@@ -54,6 +60,7 @@ namespace MinGent
                 if (f.Seconds > 0) o["d"] = f.Seconds;
                 if (!string.IsNullOrEmpty(f.Title)) o["tt"] = f.Title;
                 if (f.Beside > 0) o["bs"] = f.Beside;
+                if (f.Also != null) o["al"] = ToJson(f.Also);
                 l.Add(o);
             }
             return l;
@@ -74,9 +81,10 @@ namespace MinGent
                 f.Kept = OutFiles.Kept(pictures, Json.Str(o, "k"));
                 f.Title = Json.Str(o, "tt");
                 f.Beside = Json.Int(o, "bs");
+                f.Also = FromJson(Json.Get(o, "al"), pictures);
                 r.Add(f);
             }
-            return r.Count > 0 ? r : null;
+            return r.Count > 0 ? OutFiles.Together(r) : null;
         }
     }
 
@@ -163,6 +171,18 @@ namespace MinGent
             return sb.ToString();
         }
 
+        public static void Tidy(RunChangeLog log, string answer)
+        {
+            if (log == null) return;
+            List<string> fetched = log.Fetched();
+            if (fetched.Count == 0) return;
+            string all = TextOf(log.NetPaths(), false);
+            if (all.Length == 0) return;
+            all += "\n" + answer;
+            foreach (string f in fetched)
+                if (all.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) < 0) try { File.Delete(f); } catch (Exception) { }
+        }
+
         static readonly HashSet<string> Results = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".apk", ".zip" };
 
         public static bool Result(string f) { return Results.Contains(Ext(f)); }
@@ -209,7 +229,7 @@ namespace MinGent
                 string e = Ext(f);
                 if (program && e == ".ico") l.Add(f);
                 bool part = ToolKit.IsImagePath(f) || e == ".svg" || e == ".css" || e == ".js" || e == ".woff2" || e == ".ttf";
-                if (part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
+                if (log != null && log.IsPart(f) || part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
             }
             return l;
         }
@@ -226,7 +246,7 @@ namespace MinGent
                 if (IsModel(f) || Ext(f) == ".svg" || Ext(f) == ".dxf")
                 {
                     stems.Add(Stem(f));
-                    if (Whole(f)) stems.Add(Stem(f).Substring(0, Stem(f).Length - Together.Length));
+                    if (Whole(f)) stems.Add(Stem(f).Substring(0, Stem(f).Length - Joined.Length));
                 }
             List<string> pick = new List<string>();
             foreach (string f in linked) if (all.Exists(delegate(string x) { return Same(x, f); }) && !Has(pick, f) && !seen.Contains(f)) pick.Add(f);
@@ -244,6 +264,7 @@ namespace MinGent
                 else if (made.Contains(f)) plain.Add(f);
             }
             foreach (List<string> r in rest) pick.AddRange(r);
+            foreach (string f in all) if (Ext(f) == ".scad" && !Has(pick, f) && pick.Exists(delegate(string x) { return IsModel(x) && Same(Stem(x), Stem(f)); })) pick.Add(f);
             int put = pick.FindIndex(Whole);
             if (put < 0) put = pick.FindIndex(delegate(string x) { return Ext(x) == ".exe" || Ext(x) == ".msi"; });
             if (put > 0) { string f = pick[put]; pick.RemoveAt(put); pick.Insert(0, f); }
@@ -254,13 +275,35 @@ namespace MinGent
             {
                 OutFile o = new OutFile { Path = f, Name = System.IO.Path.GetFileName(f) };
                 try { o.Size = new FileInfo(f).Length; } catch (Exception) { }
+                if (Whole(f)) o.Title = System.IO.Path.GetFileName(Stem(f)).Substring(0, System.IO.Path.GetFileName(Stem(f)).Length - Joined.Length) + ", put together";
                 l.Add(o);
+            }
+            return Together(l);
+        }
+
+        static readonly string[] Leads = { ".3mf", ".stl", ".glb", ".gltf", ".obj", ".step", ".stp" };
+
+        public static List<OutFile> Together(List<OutFile> files)
+        {
+            List<OutFile> l = new List<OutFile>();
+            foreach (OutFile f in files)
+            {
+                bool code = Ext(f.Path) == ".scad";
+                int at = !f.Model && !code ? -1 : l.FindIndex(delegate(OutFile x) { return (x.Model || Ext(x.Path) == ".scad") && Same(Stem(x.Path), Stem(f.Path)); });
+                if (at < 0) { l.Add(f); continue; }
+                OutFile lead = l[at], less = f;
+                if (Array.IndexOf(Leads, Ext(f.Path)) >= 0 && (Array.IndexOf(Leads, Ext(lead.Path)) < 0 || Array.IndexOf(Leads, Ext(f.Path)) < Array.IndexOf(Leads, Ext(lead.Path)))) { lead = f; less = l[at]; l[at] = f; }
+                List<OutFile> also = lead.Also ?? new List<OutFile>();
+                if (less.Also != null) also.AddRange(less.Also);
+                less.Also = null;
+                also.Add(less);
+                lead.Also = also;
             }
             return l;
         }
 
-        const string Together = "-assembled";
-        static bool Whole(string f) { return Ext(f) == ".3mf" && Stem(f).EndsWith(Together, StringComparison.OrdinalIgnoreCase); }
+        const string Joined = "-assembled";
+        static bool Whole(string f) { return Ext(f) == ".3mf" && Stem(f).EndsWith(Joined, StringComparison.OrdinalIgnoreCase); }
 
         static bool HelperOf(string picture, HashSet<string> stems)
         {
@@ -272,8 +315,35 @@ namespace MinGent
         public static string HelperPicture(string model)
         {
             string stem = Stem(model);
-            foreach (string end in new[] { "-3d.png", "-look.png", "-views.png" }) if (File.Exists(stem + end)) return stem + end;
+            foreach (string end in LookEnds) if (File.Exists(stem + end)) return stem + end;
             return null;
+        }
+
+        static readonly string[] LookEnds = { "-3d.png", "-look.png", "-views.png" };
+
+        public static bool Look(string picture) { return Array.Exists(LookEnds, delegate(string e) { return picture.EndsWith(e, StringComparison.OrdinalIgnoreCase); }); }
+
+        public static bool Shows(string file, string model) { return Same(Stem(file), Stem(model)) || Array.Exists(LookEnds, delegate(string e) { return Same(file, Stem(model) + e); }); }
+
+        public static string Without(string text, string url)
+        {
+            StringBuilder sb = new StringBuilder();
+            string[] lines = text.Split('\n');
+            bool fence = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.StartsWith("```", StringComparison.Ordinal)) fence = !fence;
+                Match m = fence ? Match.Empty : Picture.Match(t);
+                if (m.Success && m.Length == t.Length && Markdown.Destination(m.Groups[1].Value) == url)
+                {
+                    if (i + 1 < lines.Length && lines[i + 1].Trim().Length == 0) i++;
+                    continue;
+                }
+                sb.Append(lines[i]);
+                if (i + 1 < lines.Length) sb.Append('\n');
+            }
+            return sb.ToString().TrimEnd();
         }
 
         static string Ext(string f) { return (System.IO.Path.GetExtension(f) ?? "").ToLowerInvariant(); }
@@ -432,7 +502,7 @@ namespace MinGent
                     try
                     {
                         List<double[]> sizes;
-                        List<byte[]> pages = Workspace.WinRt.PdfPages(pdf, null, new List<int> { 1 }, 760, out sizes);
+                        List<byte[]> pages = Workspace.WinRt.PdfPages(pdf, null, new List<int> { 0 }, 760, out sizes);
                         if (pages.Count > 0) made = KeepBytes(pages[0], dir);
                     }
                     catch (Exception) { }

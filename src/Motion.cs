@@ -367,8 +367,14 @@ namespace MinGent
         public static Color At(Theme th, int y)
         {
             if (th.HighContrast || th.Lit == th.Back) return th.Back;
-            return Theme.Blend(th.Lit, th.Back, Math.Max(0, Math.Min(1, y / (double)UI.S(Reach))));
+            double t = Math.Max(0, Math.Min(1, y / (double)UI.S(Reach))), turn = Turns[y & 3];
+            t = t * (2 - t);
+            return Color.FromArgb(Step(th.Lit.R, th.Back.R, t, turn), Step(th.Lit.G, th.Back.G, t, turn), Step(th.Lit.B, th.Back.B, t, turn));
         }
+
+        static readonly double[] Turns = { 0.125, 0.625, 0.375, 0.875 };
+
+        static int Step(int a, int b, double t, double turn) { return (int)Math.Floor(a + (b - a) * t + turn); }
 
         public static void Paint(Graphics g, Theme th, Rectangle r, int top)
         {

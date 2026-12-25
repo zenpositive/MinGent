@@ -490,7 +490,7 @@ namespace MinGent
         public const string FolderName = "GeminiHelper";
         public const string ExtensionName = "Mingent Gemini helper";
         public const string ExtensionsPage = "chrome://extensions";
-        static readonly string[] Bundle = { "manifest.json", "background.js", "content.js", "icon48.png", "icon128.png" };
+        static readonly string[] Bundle = { "manifest.json", "background.js", "content.js", "icon16.png", "icon32.png", "icon48.png", "icon128.png" };
         public static string SourceDir { get; set; }
         public static string BrowserExe = "";
 

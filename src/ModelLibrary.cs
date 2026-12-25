@@ -1276,7 +1276,8 @@ namespace MinGent
         public long Downloads, Likes, Weights;
         public DateTime Modified, Created;
         public bool Gated, Official, Verified, GoodSize, Vision, Thinking, TemplateKnown, Tools;
-        public string BaseModel = "", Pipeline = "";
+        public string BaseModel = "", Pipeline = "", MadeBy = "";
+        public double Trend, Score;
         public List<string> Tags = new List<string>();
 
         static readonly Regex SizeInName = new Regex(@"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)[Bb](?:-A(\d+(?:\.\d+)?)[Bb])?(?![A-Za-z])", RegexOptions.CultureInvariant);
@@ -1400,10 +1401,11 @@ namespace MinGent
         static readonly HashSet<string> Labs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "Qwen", "google", "meta-llama", "mistralai", "microsoft", "openai", "deepseek-ai", "ibm-granite", "nvidia", "zai-org", "THUDM",
             "moonshotai", "MiniMaxAI", "tencent", "baidu", "inclusionAI", "ByteDance-Seed", "stepfun-ai", "allenai", "HuggingFaceTB", "LiquidAI",
+            "meta-models", "thinkingmachines", "openbmb",
             "CohereLabs", "ServiceNow-AI", "arcee-ai", "NousResearch", "swiss-ai", "internlm", "OpenGVLab", "LGAI-EXAONE", "upstage", "tiiuae",
             "XiaomiMiMo", "Alibaba-NLP", "Snowflake", "ai21labs", "apple" };
 
-        static readonly string[] Preferred = { "lmstudio-community", "", "ggml-org", "unsloth", "bartowski" };
+        static readonly string[] Preferred = { "unsloth", "", "lmstudio-community", "ggml-org", "bartowski" };
 
         static string Org(string id)
         {
@@ -1421,6 +1423,8 @@ namespace MinGent
                 if (h.Id.Length == 0 || Json.Bool(o, "private")) continue;
                 h.Author = Json.Str(o, "author") ?? (h.Id.IndexOf('/') > 0 ? h.Id.Substring(0, h.Id.IndexOf('/')) : "");
                 h.Downloads = Json.Long(o, "downloads");
+                h.Trend = Json.Num(o, "trendingScore");
+                if (double.IsNaN(h.Trend)) h.Trend = 0;
                 h.Likes = Json.Long(o, "likes");
                 object gated = Json.Get(o, "gated");
                 h.Gated = (gated is bool && (bool)gated) || (gated is string && (string)gated != "false");
@@ -1458,13 +1462,14 @@ namespace MinGent
                 string baseOrg = h.BaseModel.IndexOf('/') > 0 ? h.BaseModel.Substring(0, h.BaseModel.IndexOf('/')) : "";
                 h.Verified = TrustedPublishers.Contains(h.Author) && (Labs.Contains(h.Author) || Labs.Contains(baseOrg));
                 h.Official = h.Verified && baseOrg.Length > 0 && string.Equals(baseOrg, h.Author, StringComparison.OrdinalIgnoreCase);
+                h.MadeBy = TrustedPublishers.Contains(h.Author) && Known(baseOrg) ? baseOrg : h.Author;
                 list.Add(h);
                 if (list.Count >= max) break;
             }
             return list;
         }
 
-        const string Fields = "&expand[]=author&expand[]=downloads&expand[]=likes&expand[]=gated&expand[]=pipeline_tag&expand[]=lastModified&expand[]=createdAt&expand[]=tags";
+        const string Fields = "&expand[]=trendingScore&expand[]=author&expand[]=downloads&expand[]=likes&expand[]=gated&expand[]=pipeline_tag&expand[]=lastModified&expand[]=createdAt&expand[]=tags";
 
         public static string ListUrl(string query, string range, string sort, int limit, bool details)
         {
@@ -1512,27 +1517,183 @@ namespace MinGent
             return Preferred.Length;
         }
 
+        sealed class Family
+        {
+            public string Name = "", Org = "", Full = "";
+            public double Trend, Lead, Score, Points;
+            public DateTime Born = DateTime.MaxValue;
+            public HubRepo Best;
+            public bool Good;
+        }
+
+        static readonly Regex Wrapping = new Regex(@"([-_.](gguf|bf16|bf8|fp16|fp8|f16|int4|int8|nvfp4|awq|gptq|mlx|hf|qat|q\d_\w+|unquantized|quantized|it|instruct|chat))+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Altered = new Regex(@"uncensor|abliterat|heretic|obliterat|unbound|unfiltered|nsfw|derestrict|jailb", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Dictionary<string, string> labs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        static bool Known(string org)
+        {
+            if (org.Length == 0) return false;
+            if (Labs.Contains(org)) return true;
+            string full;
+            lock (labs) return labs.TryGetValue(org, out full) && full.Length > 0;
+        }
+
+        public static string LabName(string org) { string full; lock (labs) return labs.TryGetValue(org ?? "", out full) && full.Length > 0 ? full : null; }
+
+        static bool Lab(string org, CancelToken ct)
+        {
+            if (Known(org)) return true;
+            if (org.Length == 0) return false;
+            lock (labs) if (labs.ContainsKey(org)) return false;
+            HttpResult r = Http.Get(Api + "/api/organizations/" + Uri.EscapeDataString(org) + "/overview", null, 8000, ct);
+            if (!r.Ok && r.Status != 404) return false;
+            bool real = r.Ok && (Json.Bool(r.Json, "isVerified") || !string.IsNullOrEmpty(Json.Str(r.Json, "plan"))) && Json.Long(r.Json, "numFollowers") >= 2000;
+            string full = real ? (Json.Str(r.Json, "fullname") ?? org).Trim() : "";
+            lock (labs) labs[org] = real && full.Length == 0 ? org : full;
+            return real;
+        }
+
+        static double Months(DateTime since) { return since <= DateTime.MinValue ? 0 : Math.Max(0, (DateTime.UtcNow - since).TotalDays / 30.4); }
+
+        static readonly Regex Raw = new Regex(@"(^|[-_. ])(base|pretrain(ed)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Bare(string id) { string n = Wrapping.Replace(id.Substring(id.IndexOf('/') + 1), ""); return n.Length > 0 ? n : id; }
+
+        static bool Packs(HubRepo h, string maker)
+        {
+            return !h.Gated && !Altered.IsMatch(h.Id) && (TrustedPublishers.Contains(h.Author) || string.Equals(h.Author, maker, StringComparison.OrdinalIgnoreCase));
+        }
+
+        static HubRepo Better(HubRepo a, HubRepo b, string maker)
+        {
+            if (a == null || b == null) return a ?? b;
+            int x = string.Equals(a.Author, maker, StringComparison.OrdinalIgnoreCase) ? 1 : Rank(a), y = string.Equals(b.Author, maker, StringComparison.OrdinalIgnoreCase) ? 1 : Rank(b);
+            return y < x || (y == x && b.Downloads > a.Downloads) ? b : a;
+        }
+
+        static bool Same(HubRepo h, Family f) { return string.Equals(Bare(h.BaseModel.Length > 0 ? h.BaseModel : h.Id), f.Name, StringComparison.OrdinalIgnoreCase); }
+
+        static List<KeyValuePair<string, double>> scores;
+        static DateTime scoresUntil;
+
+        static List<KeyValuePair<string, double>> Scores(CancelToken ct)
+        {
+            lock (labs) if (scores != null && DateTime.UtcNow < scoresUntil) return scores;
+            HttpResult r = Http.Get(ModelCatalog.OpenRouterBase + "/models", null, 15000, ct);
+            List<object> all = r.Ok ? Json.List(r.Json, "data") : null;
+            Dictionary<string, double> best = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            if (all != null)
+                foreach (object m in all)
+                {
+                    string id = Json.Str(m, "hugging_face_id");
+                    double v = Json.Num(m, "benchmarks", "artificial_analysis", "intelligence_index"), had;
+                    if (string.IsNullOrEmpty(id) || id.IndexOf('/') < 1 || double.IsNaN(v) || v <= 0) continue;
+                    if (!best.TryGetValue(id, out had) || v > had) best[id] = v;
+                }
+            List<KeyValuePair<string, double>> l = new List<KeyValuePair<string, double>>(best);
+            l.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b) { return b.Value.CompareTo(a.Value); });
+            if (l.Count > 0) lock (labs) { scores = l; scoresUntil = DateTime.UtcNow.AddHours(6); }
+            return l;
+        }
+
+        static double Billions(HubRepo h)
+        {
+            double n;
+            string t = h.SizeText ?? "";
+            int b = t.IndexOf('B');
+            return b > 0 && double.TryParse(t.Substring(0, b), NumberStyles.Float, CultureInfo.InvariantCulture, out n) ? n : h.Weights / 1e9;
+        }
+
+        static void Complete(Family f, double most, CancelToken ct)
+        {
+            if (f.Points <= 0 && !Lab(f.Org, ct)) return;
+            string err;
+            string range = f.Points > 0 && Billions(new HubRepo { Id = f.Org + "/" + f.Name }) <= 0 ? "min:0,max:" + Math.Ceiling(most).ToString("0", CultureInfo.InvariantCulture) + "B" : null;
+            List<object> arr = Query(f.Name, range, "downloads", 40, false, ct, out err);
+            if (arr != null) foreach (HubRepo h in Parse(arr, 40)) if (Same(h, f) && Packs(h, f.Org)) f.Best = Better(f.Best, h, f.Org);
+            if (f.Best == null || (ct != null && ct.IsCancelled)) return;
+            HttpResult r = Http.Get(Api + "/api/models/" + f.Best.Id + "?x=1" + Fields + "&expand[]=siblings&expand[]=gguf", null, 15000, ct);
+            List<HubRepo> one = r.Ok && r.Json != null ? Parse(new List<object> { r.Json }, 1) : new List<HubRepo>();
+            if (one.Count > 0) f.Best = one[0];
+            f.Best.MadeBy = f.Org;
+            f.Best.Verified = true;
+            f.Best.Score = f.Points;
+            double size = Billions(f.Best);
+            f.Good = size <= most && (f.Points > 0 ? size > 0 : Months(f.Best.Created) <= 15);
+        }
+
         public static List<HubRepo> Suggested(CancelToken ct, out string error)
         {
             List<HubRepo> res = new List<HubRepo>();
-            List<object> arr = Query(null, ParamRange(), "trendingScore", 100, true, ct, out error);
+            List<KeyValuePair<string, double>> rated = new List<KeyValuePair<string, double>>();
+            Thread side = new Thread(delegate() { try { rated = Scores(ct); } catch (Exception) { } });
+            side.IsBackground = true;
+            side.Start();
+            List<object> arr = Query(null, ParamRange(), "trendingScore", 300, false, ct, out error);
             if (arr == null) return res;
-            Dictionary<string, int> slot = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (HubRepo h in Parse(arr, 100))
+            side.Join(12000);
+            double lo, most;
+            ParamRange(out lo, out most);
+            most *= 1.15;
+            Dictionary<string, Family> all = new Dictionary<string, Family>(StringComparer.OrdinalIgnoreCase);
+            foreach (HubRepo h in Parse(arr, 300))
             {
-                if (!h.Verified || h.Gated) continue;
-                string key = h.BaseModel.Length > 0 ? h.BaseModel : h.Id;
-                int at;
-                if (slot.TryGetValue(key, out at))
-                {
-                    HubRepo cur = res[at];
-                    if (Rank(h) < Rank(cur) || (Rank(h) == Rank(cur) && h.Downloads > cur.Downloads)) res[at] = h;
-                    continue;
-                }
-                slot[key] = res.Count;
-                res.Add(h);
+                string id = h.BaseModel.Length > 0 ? h.BaseModel : h.Id, name = Bare(id);
+                Family f;
+                if (!all.TryGetValue(name, out f)) all[name] = f = new Family { Name = name };
+                f.Trend += h.Trend;
+                if (h.Created > DateTime.MinValue && h.Created < f.Born) f.Born = h.Created;
+                if (f.Org.Length == 0 || (h.Trend > f.Lead && !Known(f.Org)) || (Known(Org(id)) && !Known(f.Org))) { f.Org = Org(id); f.Lead = h.Trend; }
+                if (Packs(h, Org(id))) f.Best = Better(f.Best, h, Org(id));
             }
-            if (res.Count > 24) res.RemoveRange(24, res.Count - 24);
+            List<Family> order = new List<Family>();
+            foreach (Family f in all.Values)
+            {
+                double months = f.Born == DateTime.MaxValue ? 6 : Months(f.Born);
+                if (months > 15 || Altered.IsMatch(f.Name) || Raw.IsMatch(f.Name)) continue;
+                f.Score = f.Trend * Math.Pow(0.5, months / 4);
+                order.Add(f);
+            }
+            order.Sort(delegate(Family a, Family b) { return b.Score.CompareTo(a.Score); });
+            if (order.Count > 36) order.RemoveRange(36, order.Count - 36);
+            List<Family> top = new List<Family>();
+            foreach (KeyValuePair<string, double> k in rated)
+            {
+                Family f = new Family { Name = Bare(k.Key), Org = Org(k.Key), Points = k.Value };
+                if (top.Count >= 30 || Billions(new HubRepo { Id = k.Key }) > most || top.Exists(delegate(Family x) { return string.Equals(x.Name, f.Name, StringComparison.OrdinalIgnoreCase); })) continue;
+                top.Add(f);
+            }
+            order.InsertRange(0, top);
+            int next = 0;
+            object turn = new object();
+            List<Thread> workers = new List<Thread>();
+            for (int w = 0; w < Math.Min(8, order.Count); w++)
+            {
+                Thread t = new Thread(delegate()
+                {
+                    while (true)
+                    {
+                        Family f;
+                        lock (turn) { if (next >= order.Count || (ct != null && ct.IsCancelled)) return; f = order[next++]; }
+                        try { Complete(f, most, ct); } catch (Exception) { }
+                    }
+                });
+                t.IsBackground = true;
+                t.Name = "Popular models";
+                t.Start();
+                workers.Add(t);
+            }
+            DateTime until = DateTime.UtcNow.AddSeconds(25);
+            foreach (Thread t in workers) t.Join(Math.Max(0, (int)(until - DateTime.UtcNow).TotalMilliseconds));
+            double first = 0;
+            HashSet<string> shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Family f in order)
+            {
+                if (!f.Good || f.Best == null || res.Count >= 20) continue;
+                if (f.Points > 0 && first == 0) first = f.Points;
+                if (f.Points > 0 && f.Points < first / 2) continue;
+                if (shown.Add(f.Name)) res.Add(f.Best);
+            }
             return res;
         }
 

@@ -628,30 +628,62 @@ namespace MinGent
                 pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 int maxW = (int)(W * 0.84);
                 SizeF ts = pg.MeasureString(c.Text, font, maxW, sf);
-                int padX = (int)(size * 0.55), padY = (int)(size * 0.28);
-                int bw = (int)Math.Ceiling(ts.Width) + 2 * padX, bh = (int)Math.Ceiling(ts.Height) + 2 * padY;
+                int pad = (int)(size * 0.9);
+                int bw = (int)Math.Ceiling(ts.Width) + 2 * pad, bh = (int)Math.Ceiling(ts.Height) + 2 * pad;
                 Bitmap b = new Bitmap(bw, bh, PixelFormat.Format32bppArgb);
                 using (Graphics cg = Graphics.FromImage(b))
                 {
-                    cg.SmoothingMode = SmoothingMode.AntiAlias;
                     cg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     cg.Clear(Color.Transparent);
-                    float r = Math.Min(size * 0.35f, bh / 2f);
-                    using (GraphicsPath gp = new GraphicsPath())
-                    {
-                        gp.AddArc(0, 0, 2 * r, 2 * r, 180, 90);
-                        gp.AddArc(bw - 1 - 2 * r, 0, 2 * r, 2 * r, 270, 90);
-                        gp.AddArc(bw - 1 - 2 * r, bh - 1 - 2 * r, 2 * r, 2 * r, 0, 90);
-                        gp.AddArc(0, bh - 1 - 2 * r, 2 * r, 2 * r, 90, 90);
-                        gp.CloseFigure();
-                        using (SolidBrush back = new SolidBrush(Color.FromArgb(170, 12, 12, 14))) cg.FillPath(back, gp);
-                    }
                     using (SolidBrush fore = new SolidBrush(Color.White)) cg.DrawString(c.Text, font, fore, new RectangleF(0, 0, bw, bh), sf);
                 }
+                Shade(b, new[] { Math.Max(1, (int)(size * 0.05)), Math.Max(2, (int)(size * 0.24)) }, new[] { 0.55, 1.15 });
                 c.Picture = b;
+                bool tall = H > W;
                 int x = (W - bw) / 2;
-                int y = c.Position == "top" ? (int)(H * 0.06) : c.Position == "center" || c.Position == "middle" ? (H - bh) / 2 : H - bh - (int)(H * 0.07);
+                int y = c.Position == "top" ? (int)(H * (tall ? 0.1 : 0.06)) - pad : c.Position == "center" || c.Position == "middle" ? (H - bh) / 2 : H - bh + pad - (int)(H * (tall ? 0.2 : 0.07));
                 c.Where = new Rectangle(x, y, bw, bh);
+            }
+        }
+
+        static void Shade(Bitmap b, int[] reach, double[] strength)
+        {
+            int w = b.Width, h = b.Height;
+            BitmapData d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            int[] px = new int[w * h];
+            for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), px, y * w, w);
+            float[] dark = new float[w * h];
+            for (int k = 0; k < reach.Length; k++)
+            {
+                float[] a = new float[w * h], t = new float[w * h];
+                for (int i = 0; i < a.Length; i++) a[i] = ((px[i] >> 24) & 255) / 255f;
+                for (int pass = 0; pass < 3; pass++) { Smear(a, t, w, h, reach[k], 1, w); Smear(t, a, h, w, reach[k], w, 1); }
+                for (int i = 0; i < a.Length; i++) dark[i] = 1 - (1 - dark[i]) * (1 - Math.Min(0.8f, (float)(a[i] * strength[k])));
+            }
+            for (int i = 0; i < px.Length; i++)
+            {
+                float t = ((px[i] >> 24) & 255) / 255f, all = t + dark[i] * (1 - t);
+                int v = all <= 0 ? 0 : (int)(255 * t / all + 0.5f);
+                px[i] = ((int)(all * 255 + 0.5f) << 24) | (v << 16) | (v << 8) | v;
+            }
+            for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * w, new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), w);
+            b.UnlockBits(d);
+        }
+
+        static void Smear(float[] from, float[] to, int along, int lines, int r, int step, int stride)
+        {
+            float n = 2 * r + 1;
+            for (int l = 0; l < lines; l++)
+            {
+                int o = l * stride;
+                float sum = 0;
+                for (int i = 0; i <= r && i < along; i++) sum += from[o + i * step];
+                for (int i = 0; i < along; i++)
+                {
+                    to[o + i * step] = sum / n;
+                    if (i + r + 1 < along) sum += from[o + (i + r + 1) * step];
+                    if (i - r >= 0) sum -= from[o + (i - r) * step];
+                }
             }
         }
 

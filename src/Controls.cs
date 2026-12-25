@@ -133,16 +133,14 @@ namespace MinGent
             float w = Math.Max(1.2f, 1.3f * UI.Scale);
             if (state == 2)
             {
-                Color fill = th.HighContrast ? th.Fore : th.Good;
-                using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, c);
-                using (Pen p = new Pen(th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x0B, 0x0B, 0x0B) : Color.White, Math.Max(1.4f, 1.5f * UI.Scale)))
+                using (Pen p = new Pen(th.HighContrast ? th.Fore : th.Accent, Math.Max(1.5f, 1.6f * UI.Scale)))
                 {
                     p.StartCap = p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
                     g.DrawLines(p, new PointF[] {
-                        new PointF(c.X + d * 0.28f, c.Y + d * 0.52f),
-                        new PointF(c.X + d * 0.44f, c.Y + d * 0.67f),
-                        new PointF(c.X + d * 0.73f, c.Y + d * 0.36f) });
+                        new PointF(c.X + d * 0.16f, c.Y + d * 0.53f),
+                        new PointF(c.X + d * 0.39f, c.Y + d * 0.76f),
+                        new PointF(c.X + d * 0.86f, c.Y + d * 0.26f) });
                 }
             }
             else if (state == 1)
@@ -152,7 +150,7 @@ namespace MinGent
                 using (SolidBrush b = new SolidBrush(th.Accent)) g.FillEllipse(b, c.X + (d - i) / 2f, c.Y + (d - i) / 2f, i, i);
             }
             else
-                using (Pen p = new Pen(th.ChromeDim, w)) g.DrawEllipse(p, c.X + w / 2, c.Y + w / 2, d - w, d - w);
+                using (Pen p = new Pen(th.HighContrast ? th.ChromeDim : Theme.Blend(th.InputBack, th.Fore, 0.32), w)) g.DrawEllipse(p, c.X + w / 2, c.Y + w / 2, d - w, d - w);
             g.SmoothingMode = old;
         }
 
@@ -180,7 +178,7 @@ namespace MinGent
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             t = Math.Max(0f, Math.Min(1f, t));
-            Color off = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x4B, 0x4E, 0x4B) : Color.FromArgb(0xC4, 0xC8, 0xC3), on = th.HighContrast ? SystemColors.Highlight : th.Accent;
+            Color off = th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x4C, 0x4C, 0x4C) : Color.FromArgb(0xC6, 0xC6, 0xC6), on = th.HighContrast ? SystemColors.Highlight : th.Accent;
             if (hover && enabled) { off = Theme.Blend(off, th.Fore, 0.1); on = Theme.Blend(on, Color.White, 0.08); }
             if (!enabled) { off = Theme.Blend(th.Card, off, 0.5); on = Theme.Blend(th.Card, on, 0.45); }
             RectangleF tr = new RectangleF(track.X, track.Y, track.Width, track.Height);
@@ -200,9 +198,11 @@ namespace MinGent
     class PillButton : Button, IThemed
     {
         Theme th;
-        readonly bool primary;
+        bool primary;
         public bool Danger;
         readonly Glows glow, push;
+
+        public bool Primary { set { primary = value; Invalidate(); } }
 
         public void SetTheme(Theme t) { th = t; Invalidate(true); }
 
@@ -250,6 +250,18 @@ namespace MinGent
             Glows.Shrink(e.Graphics, Size, Enabled ? push.Value : 0, delegate(Graphics g) { g.Clear(bg); }, delegate(Graphics g) { Draw(g, bg); });
         }
 
+        public static void Face(Graphics g, Rectangle r, Theme th, bool primary, float hot)
+        {
+            int rad = UI.S(9);
+            if (primary && !th.HighContrast) { Relief.Button(g, new Rectangle(r.X, r.Y, r.Width, r.Height - UI.S(1)), rad, th.Accent, th, hot, false); return; }
+            Color fill = primary ? Theme.Blend(th.Accent, th.Dark ? Color.White : Color.Black, 0.1 * hot) : Theme.Blend(th.Ctl, th.CtlHover, hot);
+            Rectangle line = new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1);
+            Glyphs.FillRound(g, fill, line, rad);
+            if (primary) return;
+            if (th.HighContrast || !th.Dark) Glyphs.DrawRound(g, th.CtlBorder, line, rad);
+            else Relief.Fill(g, r, rad, fill, fill, Color.Empty, th.Shine);
+        }
+
         void Draw(Graphics g, Color bg)
         {
             g.Clear(bg);
@@ -283,7 +295,7 @@ namespace MinGent
                 text = th.Fore;
             }
             Rectangle whole = new Rectangle(0, 0, Width, Height);
-            if (primary && Enabled && !th.HighContrast) Relief.Button(g, new Rectangle(0, 0, Width, Height - UI.S(1)), rad, th.Accent, th, hot, false);
+            if (Enabled && !Danger) Face(g, whole, th, primary, hot);
             else
             {
                 Glyphs.FillRound(g, fill, r, rad);
@@ -320,7 +332,7 @@ namespace MinGent
     {
         Theme th;
         readonly List<Control> rows = new List<Control>();
-        public bool Dividers = true;
+        public bool Dividers = true, Flat;
         public event Action Grew;
 
         public void Grow() { if (Grew != null) Grew(); }
@@ -357,7 +369,7 @@ namespace MinGent
                 int h = r != null ? r.MeasureHeight(width - Pad * 2) : c.Height;
                 c.SetBounds(Pad, y, width - Pad * 2, h);
                 y += h;
-                if (Dividers && i < rows.Count - 1) y += UI.S(10);
+                if (Dividers && !Flat && i < rows.Count - 1) y += UI.S(10);
             }
             Size = new Size(width, y + Pad);
             return Height;
@@ -367,6 +379,7 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
+            if (Flat) return;
             if (!Dividers || rows.Count < 2 || th.HighContrast)
             {
                 Relief.Fill(g, new Rectangle(0, 0, Width, Height), Radius, th.Card, th.Card, th.HighContrast || !th.Dark ? th.CardBorder : Color.Empty, th.Shine);

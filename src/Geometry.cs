@@ -1993,7 +1993,8 @@ namespace MinGent.Workspace
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext == ".3mf") return Load3mf(path);
             if (ext == ".stl") return LoadStl(path);
-            throw new ArgumentException("Mingent opens 3D models from .stl and .3mf files, not " + ext);
+            if (ext == ".step" || ext == ".stp") return StepFile.Load(path);
+            throw new ArgumentException("Mingent opens 3D models from .stl, .3mf and .step files, not " + ext);
         }
 
         public static Mesh LoadStl(string path)

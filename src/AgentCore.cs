@@ -619,7 +619,7 @@ namespace MinGent
 
         static readonly string[] ReadOnly = {
             "read_file", "list_directory", "find_files", "search_text", "command_status", "web_search", "web_fetch",
-            "browser_navigate", "browser_read", "browser_scroll", "browser_screenshot", "watch_video", "app_read", "app_screenshot", "screen_look", "app_scroll",
+            "browser_navigate", "browser_read", "browser_scroll", "browser_screenshot", "design", "watch_video", "app_read", "app_screenshot", "screen_look", "app_scroll",
             "todo_write", "ask_user", "open_in_editor", "system_info", "close_pane", "analyze_audio", "recall", Tool };
 
         public static bool Visible(string name)
@@ -816,6 +816,7 @@ namespace MinGent
                 Originals.Clear();
                 Created.Clear();
                 CreatedDirs.Clear();
+                parts.Clear();
             }
         }
 
@@ -847,6 +848,16 @@ namespace MinGent
         }
 
         public void MadeDir(string dir) { lock (gate) if (!CreatedDirs.Contains(dir)) CreatedDirs.Add(dir); }
+
+        readonly Dictionary<string, bool> parts = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        public void Part(string full, bool fetched) { lock (gate) parts[full] = fetched; }
+        public bool IsPart(string full) { lock (gate) return parts.ContainsKey(full); }
+        public List<string> Fetched()
+        {
+            List<string> l = new List<string>();
+            lock (gate) foreach (KeyValuePair<string, bool> p in parts) if (p.Value) l.Add(p.Key);
+            return l;
+        }
 
         public List<string> Paths()
         {
@@ -1353,6 +1364,17 @@ namespace MinGent
         public RunCoach LastCoach;
         public int CaptchaTries, CaptchaBudget, SilentLooks;
         public readonly Dictionary<string, Seen> Looks = new Dictionary<string, Seen>();
+        public readonly HashSet<string> Read = new HashSet<string>();
+        public readonly List<FreePicture> Pictures = new List<FreePicture>();
+        public readonly List<SavedPicture> Taken = new List<SavedPicture>();
+        public readonly List<SavedFace> Faces = new List<SavedFace>();
+        public PagePlan Plan;
+        public string SheetWanted;
+        public readonly HashSet<string> Nudged = new HashSet<string>();
+        public readonly Dictionary<string, List<string>> ModelFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        public void KeepLook(string file, byte[] png) { if (file != null && png != null) lock (faces) { if (faces.Count > 40) faces.Clear(); faces[file] = png; } }
+        public byte[] LookOf(string file) { byte[] b; lock (faces) return faces.TryGetValue(file, out b) ? b : null; }
         public string CaptchaTipped = "";
         public bool CaptchaActed, CaptchaSubmitted, GoogleHanded, StopAsked, ReviewDeclined;
         public string CaptchaHost;
@@ -1750,7 +1772,8 @@ namespace MinGent
         bool ReviewDue(ToolContext tc, RunCoach coach, bool reviewed, bool canDelegate)
         {
             if (!AutoReview || IsHelper || StopAsked || ReviewDeclined || Perms.Planning || reviewed || coach.Reviewed || !canDelegate) return false;
-            return coach.FilesChanged || (tc.Changes != null && (tc.Changes.Created.Count > 0 || tc.Changes.Originals.Count > 0));
+            if (!coach.FilesChanged && (tc.Changes == null || tc.Changes.Created.Count + tc.Changes.Originals.Count == 0)) return false;
+            return !DesignTool.OnlyPrinted(tc);
         }
 
         bool DeliverHelpers()
@@ -3761,7 +3784,7 @@ namespace MinGent
             sb.Append("- Before you say something is done, test it the way a careful person would:\n");
             sb.Append("  - scripts and programs: run them with run_command and read the output;\n");
             sb.Append("  - projects: run the build and the tests;\n");
-            if (browser) sb.Append("  - web pages: open them with browser_navigate and check the result with browser_read").Append(vision ? " or browser_screenshot" : "").Append(";\n");
+            if (browser) sb.Append("  - web pages, posters, slides and the windows of programs: check them with design, which measures them, reads their words and shows them to you, and try what can be clicked or filled in;\n");
             if (apps) sb.Append("  - desktop programs: start them with run_command background=true, then try them like a user with app_read").Append(vision ? ", app_screenshot" : "").Append(", app_click, app_type and app_key;\n");
             sb.Append("  - facts and figures in your answer: check them against the sources you read;\n");
             sb.Append("  - calculations, statistics and comparisons of numbers: run them with run_code, even for a few numbers, instead of working them out in your head;\n");
@@ -3817,10 +3840,11 @@ namespace MinGent
             sb.Append("- write_file with append=true adds to the end of a file. Write a long file in parts: the first part normally, then the rest with append=true.\n");
             sb.Append("- run_command: commands cannot read keyboard input, so use non-interactive flags (-y, --yes, /quiet). Start servers, watchers and GUI programs with background=true, then use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do: those never wait for the user's OK.\n");
             if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in Mingent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands Mingent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: Mingent asks the user first.\n");
-            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. Mingent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout. Don't install libraries or programs for documents. Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool, and use a tool the user names.\n");
+            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. Mingent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout. Don't install libraries or programs for documents. ").Append(!small && browser ? "For a PDF with a layout of its own (a poster, flyer, menu, invitation, brochure, CV or designed report) use design: it makes the PDF from HTML. " : "Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool. ").Append("Use a tool the user names.\n");
             string csc = Native.CSharpCompiler();
             if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
             if (!small) sb.Append("- 3D printing and physical parts: model_3d designs them from OpenSCAD code with nothing installed and shows you the result from four sides with sizes and a print check. For a part that must fit real hardware, look up its real dimensions first (datasheets, manuals, drawings), model what it must fit as a simple reference in the right place, and fix and run again until the pictures and the check show the fit, the walls and the print side you want. Don't install OpenSCAD, Blender or Python for this.\n");
+            if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief, before any file is written. Then its opening works out and writes the first screen, sheet, slide or program window, and you build in that file; written from scratch they come out like everyone's. It also finds real photographs, has ready blocks, checks the result and saves sheets and slides as .pdf or .png. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
             if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
             else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");
             if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): Mingent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
@@ -3878,7 +3902,8 @@ namespace MinGent
 
             sb.Append("# Style\n");
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, and a conversation gets prose. Use lists and tables when the content has several parts or is meant to be compared, and headings only in long answers.\n");
-            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link the files you made or changed for the user as [name](full path), so they open with a click; show a picture, chart or video you made with ![title](full path) on its own line. Files you made also appear as cards under your answer, 3D models with a picture, so don't add the preview pictures of a 3D model yourself or tell the user how to open them.\n");
+            sb.Append("- Be brief and concrete. Use Markdown where it helps: short lists, tables, `code`, and fenced code blocks with a language. Refer to files as path:line. Link a file you mention as [name](full path), so it opens with a click; show a picture, chart or video you made with ![title](full path) on its own line. Files you made also appear as cards under your answer, 3D models with a picture, so don't add the preview pictures of a 3D model yourself or tell the user how to open them.\n");
+            sb.Append("- Write the way somebody who does this work would say it to a customer: plain words, short sentences, facts instead of praise. Leave out words that sound like a machine (genuinely, honest caveat, seamless, robust, \"not just X, but Y\"), dashes that glue sentences together, and lists of every file you made: the cards show them, so link only the one to open first.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines for display.\n");
             if (!small) sb.Append("- When numbers are easier to see than to read, you can add a chart: a ```chart code block holding JSON like {\"type\": \"bar\", \"title\": \"Sales\", \"labels\": [\"Jan\", \"Feb\"], \"series\": [{\"name\": \"Online\", \"values\": [120, 150]}]}. type is bar or line, and Mingent draws it in the chat. Colours are picked for you; give a series a \"color\" (like \"#D93025\") only when the colour means something, such as losses in red.\n");
             sb.Append("- Don't paste whole files you wrote; the user can open them.\n");
@@ -4069,6 +4094,8 @@ namespace MinGent
         public static string One(string text)
         {
             if (string.IsNullOrEmpty(text)) return text;
+            Match early = Regex.Match(text, @"^\S{3,9}\s*(?:\u2014|\s\u2013\s|\s--?\s|[;:]\s)\s*(?=\p{L}+ing\b)");
+            if (early.Success) text = Cap(text.Substring(early.Length));
             foreach (Match m in NextTask.Matches(text))
                 if (m.Index >= 10 && text.IndexOf(' ') < m.Index) return text.Substring(0, m.Index).TrimEnd(' ', ',', '.');
             return text;

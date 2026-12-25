@@ -1,0 +1,622 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace MinGent
+{
+    class DesignTool : BrowserTool
+    {
+        public override string Name { get { return "design"; } }
+        public override string Description { get { return "Design what people look at, and check it: web pages, app screens, Windows programs, posters, flyers, social posts, slides, documents, PDFs, videos, edited pictures. Before you design or restyle something, send only brief and read the guide it answers with; leave that out for small fixes in something that exists. pictures finds free real photographs and prints, take saves the ones you choose. parts gives tested code for heroes, menus, dialogs, posters, slides, Windows programs and more. When it is built send path (an .html file or local address, a .pdf, .docx or .pptx, a picture or a video) or window (a program's window): it opens it, measures it, reads the words and shows it to you with what is wrong, what looks or sounds generated, and what a second designer and a copy editor say. save_as turns an HTML sheet, slides or report into .pdf or .png."; } }
+
+        public override Dictionary<string, object> Schema
+        {
+            get
+            {
+                Dictionary<string, object> view = P("string", "For a web page: both sizes (default), phone or desktop"), kind = P("string", "What it becomes, if the brief doesn't make that clear");
+                view["enum"] = Json.A("both", "phone", "desktop");
+                kind["enum"] = Json.A("page", "app", "sheet", "slides", "document", "video", "picture");
+                Dictionary<string, object> screen = P("string", "For a web app or anything people work with, instead of a photograph: the kind of screen. list: things and what is in the chosen one (inbox, orders). dashboard: one big figure, its curve, others below. table: many records. board: things that move through stages. calendar: days and hours. settings. focus: one thing huge and the others small below it (days until, timer, what is left, a result), also where people add and remove entries. steps: one question after the other. chat. editor: the thing people make in the middle, tools at the edges");
+                screen["enum"] = Json.A("list", "dashboard", "table", "board", "calendar", "settings", "focus", "steps", "chat", "editor");
+                Dictionary<string, object> open = Obj("headline", P("string", "At most seven words that say what it is, like \"Dog walks in Tampere\". With screen: what stands at its top, like \"Invoices\""), false,
+                                                      "screen", screen, false,
+                                                      "name", P("string", "The name of the business, place or thing"), false,
+                                                      "line", P("string", "One sentence of facts under the picture: what exactly, where, when. Nothing about the page itself, no praise"), false,
+                                                      "button", P("string", "What the one button says"), false,
+                                                      "links", P("string", "Two to four menu entries, like \"Walks, Prices, Contact\". With screen: the screens of the app, up to six"), false,
+                                                      "picture", P("string", "The saved photograph it is built around (default: the last one taken), or a screenshot of the program it is about"), false,
+                                                      "colours", P("string", "Only if there is nothing to photograph, and with screen: ground, text and accent as hex values. With a photograph they are taken from it"), false,
+                                                      "alt", P("string", "What the photograph shows, for people who can't see it"), false,
+                                                      "lang", P("string", "Language of the page, like en or fi"), false,
+                                                      "format", P("string", "Leave out for a website. For a poster, flyer, post or cover its size (A3, A4 landscape, 1080x1350, story, square), for a presentation: slides. Then line holds the facts at the foot, separated by semicolons, and name, button and links can stay out"), false,
+                                                      "list", P("string", "For a menu, price list, programme or timetable to print: everything on it, one entry per line as name | price or time | short note | marks, section headings as # Starters. Marks for food: hot 1 to hot 3, vegan, vegetarian, gluten free. With it line holds only the place, hours or contact. With screen: what stands on it, one entry per line as name | value or time | note | state. calendar: # Tue 5 (today), then Board meeting | 10:00-11:30 | Room 3. settings: Theme | System / Light* / Dark, Summary | on | Every Monday. chat: Olli | 09:12 | The text, own messages as Me. steps: each # heading is a question, below it the answers, or Phone | [040 123 4567] for a field. dashboard: # Figures with the big one first, then up to two more groups"), false,
+                                                      "pages", P("integer", "With list: on how many pages (default 1)"), false,
+                                                      "points", P("string", "With screen dashboard: the real values of the curve with their names, one per line, like 1 Nov | 1240"), false,
+                                                      "columns", P("string", "With screen table: the four headings, like \"Customer, For, Status, Amount\". With dashboard: periods to switch between"), false,
+                                                      "layout", P("integer", "On its own: the number of another layout from the last sheet"), false);
+                open["description"] = "The first screen of a website, a whole poster or post, or the title slide of a presentation, worked out from a photograph: several layouts, the best one is written into path (a new .html file) with colours, type and distances for everything else. With screen: one screen of an app, worked out from its content, with icons, menu, phone version and what people expect to work; the same path again adds the next screen; with a new .cs file as path a complete Windows program with that window, fonts not needed. Send fonts along with it, and parts for a website";
+                return Obj("brief", P("string", "On its own, before designing: what it is, who sees it, what they should do, and any wishes about its look. Answers with the design guide and a proposal"), false,
+                           "kind", kind, false,
+                           "pictures", P("string", "Two or three plain words for what a picture should show, like \"bread dough\" or \"peony engraving\". Answers with a numbered sheet of free pictures"), false,
+                           "take", P("string", "Numbers of the pictures to save, like \"2, 5\""), false,
+                           "fonts", P("string", "Google Fonts to save beside a design, like \"Archivo 500 900 wide, Newsreader 400 italic\". Writes fonts/fonts.css"), false,
+                           "folder", P("string", "With take or fonts: where to save (default: img or fonts in the workspace)"), false,
+                           "opening", open, false,
+                           "parts", P("string", "Names of ready blocks to get, like \"prices, words, contact\". The guide lists them. With opening or path their styles go into the page"), false,
+                           "path", P("string", "What to check: an .html file, an address like http://localhost:3000, a .pdf, .docx, .pptx, picture or video. With opening: the page to write"), false,
+                           "window", P("string", "A program's window to check: part of its title"), false,
+                           "view", view, false,
+                           "close_up", P("string", "A CSS selector, or a text on the page, to see up close as well"), false,
+                           "save_as", P("string", "With path to an HTML sheet, slides or report: the .pdf or .png file to make from it"), false);
+            }
+        }
+
+        public override string Label(Dictionary<string, object> a)
+        {
+            string p = S(a, "path"), w = S(a, "window"), s = S(a, "save_as"), q = S(a, "pictures"), t = S(a, "fonts");
+            if (!string.IsNullOrEmpty(q)) return "Look for pictures of " + q;
+            if (a.ContainsKey("opening")) return "Design the first screen" + (string.IsNullOrEmpty(p) ? "" : " of " + ReadFileTool.Short(p));
+            if (!string.IsNullOrEmpty(S(a, "take"))) return "Save the chosen pictures";
+            if (!string.IsNullOrEmpty(t)) return "Get the typefaces " + t;
+            if (!string.IsNullOrEmpty(p) && !string.IsNullOrEmpty(S(a, "parts"))) return "Add ready blocks to " + ReadFileTool.Short(p);
+            if (!string.IsNullOrEmpty(p)) return !string.IsNullOrEmpty(s) ? "Make " + ReadFileTool.Short(s) : "Check the design of " + ReadFileTool.Short(p);
+            if (!string.IsNullOrEmpty(w)) return "Check the design of " + w;
+            return !string.IsNullOrEmpty(S(a, "parts")) && string.IsNullOrEmpty(S(a, "brief")) ? "Get ready design blocks" : "Plan the design";
+        }
+
+        public override bool Untrusted { get { return false; } }
+
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        {
+            string pictures = (S(a, "pictures") ?? "").Trim(), take = (S(a, "take") ?? "").Trim(), parts = (S(a, "parts") ?? "").Trim(), path = (S(a, "path") ?? "").Trim(), window = (S(a, "window") ?? "").Trim(), brief = (S(a, "brief") ?? "").Trim();
+            if (pictures.Length > 0) return Pictures(ctx, pictures);
+            if (take.Length > 0) return Take(ctx, take, S(a, "folder"));
+            string fonts = (S(a, "fonts") ?? "").Trim();
+            object opening;
+            if (a.TryGetValue("opening", out opening) && opening is string) opening = Json.Parse((string)opening);
+            if (!(opening is Dictionary<string, object>) && brief.Length == 0 && (a.ContainsKey("screen") || a.ContainsKey("headline"))) opening = new Dictionary<string, object>();
+            if (opening is Dictionary<string, object>)
+                foreach (string k in new[] { "screen", "headline", "name", "line", "button", "links", "picture", "colours", "list", "pages", "points", "columns", "layout", "lang", "alt" })
+                {
+                    object v;
+                    if (!((Dictionary<string, object>)opening).ContainsKey(k) && a.TryGetValue(k, out v)) ((Dictionary<string, object>)opening)[k] = v;
+                }
+            if (opening is Dictionary<string, object>)
+            {
+                Dictionary<string, object> o = (Dictionary<string, object>)opening;
+                string size = S(a, "format") ?? "", what = S(a, "kind") ?? "";
+                bool app = what == "app" || what.Length == 0 && ctx.Session.SheetWanted == "app" && !o.ContainsKey("format") && !o.ContainsKey("picture");
+                if (app && !o.ContainsKey("screen") && !o.ContainsKey("layout")) return ToolOutcome.Fail("For an app send opening with screen (list, dashboard, table, board, calendar, settings, focus, steps, chat or editor), headline, name, list, links and button. If this is a website that people visit and read, send kind: page.");
+                if (!app && !o.ContainsKey("format")) o["format"] = size.Length > 0 ? size : what == "slides" ? "slides" : what == "sheet" ? "A3" : ctx.Session.SheetWanted == "app" ? "" : ctx.Session.SheetWanted ?? "";
+                ToolOutcome got = fonts.Length > 0 ? WebFonts.Save(ctx, fonts, null) : null;
+                return got != null && got.Error ? got : PageComposer.Run(ctx, opening, path, parts);
+            }
+            if (fonts.Length > 0) return WebFonts.Save(ctx, fonts, S(a, "folder"));
+            if (parts.Length > 0 && path.Length > 0)
+            {
+                string bad, mine = AgentPaths.Resolve(path, ctx.Workspace, out bad), held = mine != null && File.Exists(mine) && ctx.CheckRead(mine) == null ? File.ReadAllText(mine) : "";
+                if (PageComposer.Ours(held)) return PageComposer.More(ctx, mine, held, parts);
+            }
+            else if (path.Length > 0) return Check(ctx, a, path);
+            if (window.Length > 0) return new WindowLook().Look(ctx, window);
+            if (parts.Length > 0)
+            {
+                List<string> got, unknown;
+                string code = DesignParts.Get(parts, DesignGuide.Said(ctx, "=== base"), out got, out unknown);
+                if (got.Count == 0) return ToolOutcome.Fail("There is no block called " + string.Join(" or ", unknown.ToArray()) + ". There are:" + DesignParts.List());
+                return ToolOutcome.Ok(code + (unknown.Count > 0 ? "\n\nNot there: " + string.Join(", ", unknown.ToArray()) : ""), got.Count == 1 ? "Got the block " + got[0] : "Got " + got.Count + " blocks");
+            }
+            if (brief.Length == 0) return ToolOutcome.Fail("send brief to start a design, path or window to check one, pictures to find photographs, or parts for ready blocks");
+            string kind = DesignGuide.Kind(brief, S(a, "kind"));
+            ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : null;
+            string guide = DesignGuide.For(ctx, kind), starts = DesignGuide.Starts(kind);
+            string idea = SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts);
+            if (idea.Length == 0) idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
+            return ToolOutcome.Ok(guide + idea, "Read the design guide");
+        }
+
+        static ToolOutcome Pictures(ToolContext ctx, string what)
+        {
+            if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
+            string no = WebAccess.Allow(ctx, "Look for free pictures of: " + what);
+            if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
+            string ex = WebAccess.ExfilText(ctx, what, "Look for pictures with a very long query", "Sent to Wikimedia Commons, Openverse and museums");
+            if (ex != null) { ToolOutcome d = ToolOutcome.Fail(ex); d.Denied = true; return d; }
+            List<FreePicture> found = PictureSearch.Find(what, ctx.Ct);
+            if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+            if (found.Count == 0) return ToolOutcome.Fail("No free picture found for \"" + what + "\". Try the thing itself in one or two plain English words, or something else that belongs to the subject.");
+            List<FreePicture> all = ctx.Session.Pictures;
+            if (all.Count > 200) all.Clear();
+            int first = all.Count + 1;
+            all.AddRange(found);
+            StringBuilder sb = new StringBuilder("Free pictures for \"" + what + "\"" + (ctx.Cfg.Vision ? ", numbered as on the sheet below" : "") + ":\n");
+            for (int i = 0; i < found.Count; i++)
+            {
+                FreePicture p = found[i];
+                sb.Append(first + i).Append(". ").Append(p.Title);
+                if (p.Width > 0) sb.Append(", ").Append(p.Width).Append(" x ").Append(p.Height);
+                sb.Append(", ").Append(p.Rights).Append(" (").Append(p.From).Append(")\n");
+            }
+            sb.Append("Choose like a picture editor: one clear subject, good light, room for the headline, nothing that looks like a stock agency. Save with take. If none is right, search again with other plain words for the thing itself.");
+            ToolOutcome o = ToolOutcome.Ok(sb.ToString(), found.Count + " pictures");
+            if (ctx.Cfg.Vision) using (Bitmap sheet = PictureSearch.Sheet(found, first, ctx.Ct)) o.Images = new List<ImageData> { ImageTools.Encode(sheet, 1560) };
+            return o;
+        }
+
+        static ToolOutcome Take(ToolContext ctx, string which, string folder)
+        {
+            List<FreePicture> all = ctx.Session.Pictures, want = new List<FreePicture>();
+            if (all.Count == 0) return ToolOutcome.Fail("Search with pictures first.");
+            if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
+            Match big = Regex.Match(which, @"\bat (\d{3,4})\b", RegexOptions.IgnoreCase);
+            int wide = big.Success ? Math.Max(600, Math.Min(5000, int.Parse(big.Groups[1].Value, CultureInfo.InvariantCulture))) : 1920;
+            foreach (Match m in Regex.Matches(big.Success ? which.Substring(0, big.Index) : which, @"\d{1,3}"))
+            {
+                int n = int.Parse(m.Value, CultureInfo.InvariantCulture);
+                if (n < 1 || n > all.Count) return ToolOutcome.Fail("There is no picture " + n + ". The numbers go from 1 to " + all.Count + ".");
+                if (!want.Contains(all[n - 1])) want.Add(all[n - 1]);
+            }
+            if (want.Count == 0) return ToolOutcome.Fail("take needs numbers, like \"2, 5\"");
+            if (want.Count > 12) return ToolOutcome.Fail("take at most 12 at a time");
+            string no = WebAccess.Allow(ctx, "Download " + want.Count + (want.Count == 1 ? " picture" : " pictures"));
+            if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
+            StringBuilder sb = new StringBuilder();
+            ToolOutcome o = ToolOutcome.Ok("", "");
+            o.Paths = new List<string>();
+            int owed = 0;
+            foreach (FreePicture p in want)
+            {
+                string told, trouble;
+                int whole = p.Width;
+                byte[] data = PictureSearch.Fetch(p, wide, ctx.Ct, out told, out trouble);
+                if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+                if (data == null) { sb.Append("Not saved: ").Append(p.Title).Append(", ").Append(trouble).Append('\n'); continue; }
+                ToolOutcome fail;
+                string name = PictureSearch.FileName(p), full = FileJobTool.Output(ctx, Path.Combine(string.IsNullOrEmpty(folder) ? "img" : folder, name), null, out fail);
+                if (full == null) return fail;
+                for (int i = 2; File.Exists(full) && i < 50 && !Same(full, data); i++)
+                {
+                    full = FileJobTool.Output(ctx, Path.Combine(string.IsNullOrEmpty(folder) ? "img" : folder, Path.GetFileNameWithoutExtension(name) + "-" + i + ".jpg"), null, out fail);
+                    if (full == null) return fail;
+                }
+                try { File.WriteAllBytes(full, data); }
+                catch (Exception e) { return ToolOutcome.Fail("could not save " + full + ": " + e.Message); }
+                o.Paths.Add(full);
+                ctx.Changes.Part(full, true);
+                ctx.Session.Taken.RemoveAll(delegate(SavedPicture x) { return string.Equals(x.File, full, StringComparison.OrdinalIgnoreCase); });
+                ctx.Session.Taken.Add(new SavedPicture { File = full, From = p });
+                sb.Append("Saved ").Append(FileJobTool.Rel(ctx, full)).Append(", ").Append(p.Width).Append(" x ").Append(p.Height);
+                if (whole > p.Width * 1.3) sb.Append(" (for print there is more: take \"").Append(all.IndexOf(p) + 1).Append(" at ").Append(Math.Min(5000, whole)).Append("\")");
+                sb.Append("; ").Append(told).Append('\n');
+                sb.Append("  Credit").Append(p.Owed ? " (has to be shown): " : " (not required, but fair): ").Append(p.Credit).Append(". Source: ").Append(p.Page);
+                if (p.Owed && p.RightsUrl.Length > 0) sb.Append(", licence: ").Append(p.RightsUrl);
+                sb.Append('\n');
+                if (p.Owed) owed++;
+            }
+            if (o.Paths.Count == 0) return ToolOutcome.Fail(sb.ToString().Trim());
+            sb.Append(owed > 0 ? "Put the credit in small type at the foot of the page or beside the picture, with links to the source and the licence." : "A credit in small type at the foot is enough.");
+            sb.Append(" Now take the colours of the design out of the picture. To let its subject stand in front of the headline, cut it out with the image tool: cutout X Y W H, saved as .png. Pictures the design doesn't use are deleted when you finish.");
+            o.Text = sb.ToString();
+            o.Summary = o.Paths.Count == 1 ? "Saved " + Path.GetFileName(o.Paths[0]) : "Saved " + o.Paths.Count + " pictures";
+            return o;
+        }
+
+        static bool Same(string file, byte[] data)
+        {
+            try { return new FileInfo(file).Length == data.Length; } catch (IOException) { return false; }
+        }
+
+        static bool AppFile(string url)
+        {
+            try { return url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && PageComposer.App(File.ReadAllText(new Uri(url).LocalPath)); }
+            catch (Exception) { return false; }
+        }
+
+        ToolOutcome Check(ToolContext ctx, Dictionary<string, object> a, string path)
+        {
+            string low = path.ToLowerInvariant(), url, name, save = (S(a, "save_as") ?? "").Trim(), ext = "", made = null;
+            bool web = low.StartsWith("http://", StringComparison.Ordinal) || low.StartsWith("https://", StringComparison.Ordinal), paperPage = false;
+            if (!web && (low.StartsWith("localhost", StringComparison.Ordinal) || low.StartsWith("127.0.0.1", StringComparison.Ordinal))) { path = "http://" + path; web = true; }
+            if (web)
+            {
+                Uri u;
+                if (!Uri.TryCreate(path, UriKind.Absolute, out u)) return ToolOutcome.Fail("that is not a valid address");
+                url = u.GetLeftPart(UriPartial.Query);
+                name = url;
+                string ex = WebAccess.ExfilCheck(ctx, url);
+                if (ex != null) { ToolOutcome d1 = ToolOutcome.Fail(ex); d1.Denied = true; return d1; }
+            }
+            else
+            {
+                string target, suffix, err;
+                LocalUrl.Split(path, out target, out suffix);
+                string full = AgentPaths.Resolve(target, ctx.Workspace, out err);
+                if (full == null) return ToolOutcome.Fail(err);
+                if (!File.Exists(full)) return ToolOutcome.Fail("file not found: " + full);
+                string deny = ctx.CheckRead(full);
+                if (deny != null) { ToolOutcome d0 = ToolOutcome.Fail(deny); d0.Denied = true; return d0; }
+                ext = Path.GetExtension(full).ToLowerInvariant();
+                if (FlatCheck.Film(ext)) return Watched(ctx, full);
+                if (ext == ".docx" || ext == ".pptx") return Worded(ctx, full, ext);
+                if (ext == ".pdf" || ToolKit.IsImagePath(full)) return Finished(ctx, full, ext);
+                if (ext != ".html" && ext != ".htm") return ToolOutcome.Fail("path must be an .html file, the address where the page runs, a .pdf, .docx, .pptx, a picture or a video. For a program give window.");
+                if (ctx.Browser == null || !ctx.Browser.Available) return ToolOutcome.Fail("The built-in browser is not available on this PC, so this can't be checked here.");
+                try
+                {
+                    string head = File.ReadAllText(full);
+                    paperPage = Printed(head);
+                }
+                catch (IOException) { }
+                ctx.Browser.AllowFolder(Path.GetDirectoryName(full));
+                url = new Uri(full).AbsoluteUri;
+                name = Path.GetFileName(full);
+            }
+            string saveExt = save.Length > 0 ? Path.GetExtension(save).ToLowerInvariant() : null;
+            if (saveExt != null && saveExt != ".pdf" && saveExt != ".png") return ToolOutcome.Fail("save_as must end in .pdf or .png");
+            string g = Gate(ctx, url);
+            if (g != null) { ToolOutcome d = ToolOutcome.Fail(g); d.Denied = true; return d; }
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            if (pane == null) return ToolOutcome.Fail("The built-in browser is not available here, so this can't be checked.");
+            string view = (S(a, "view") ?? "both").Trim().ToLowerInvariant();
+            List<int> widths = view == "phone" ? new List<int> { 390 } : view == "desktop" ? new List<int> { 1440 } : new List<int> { 390, 1440 };
+            List<PageLook> looks = new List<PageLook>();
+            List<ImageData> shown = new List<ImageData>();
+            try
+            {
+                ImageData near = null, strip = null;
+                object paper = null;
+                List<string> files = new List<string>();
+                if (paperPage || saveExt != null)
+                {
+                    byte[] pdf;
+                    List<byte[]> pngs;
+                    string bad = pane.InspectPaper(url, saveExt, S(a, "close_up"), ctx.Ct, looks, out paper, out pdf, out pngs);
+                    if (bad != null) return ToolOutcome.Fail(bad);
+                    if (Json.Bool(paper, "flow")) Pages(pdf, looks[0], paper);
+                    if (saveExt != null)
+                    {
+                        List<byte[]> data = saveExt == ".pdf" ? new List<byte[]> { pdf } : pngs;
+                        for (int i = 0; i < data.Count; i++)
+                        {
+                            ToolOutcome fail;
+                            string full = FileJobTool.Output(ctx, data.Count == 1 ? save : Path.ChangeExtension(save, null) + "-" + (i + 1) + saveExt, null, out fail);
+                            if (full == null) return fail;
+                            try { File.WriteAllBytes(full, data[i]); }
+                            catch (Exception e) { return ToolOutcome.Fail("could not save " + full + ": " + e.Message); }
+                            files.Add(full);
+                        }
+                        made = "Saved " + string.Join(", ", files.ConvertAll(delegate(string f) { return FileJobTool.Rel(ctx, f); }).ToArray()) + ".\n";
+                    }
+                }
+                else
+                {
+                    string bad = pane.Inspect(url, widths, S(a, "close_up"), ctx.Ct, looks, out near, out strip);
+                    if (bad != null) return ToolOutcome.Fail(bad);
+                }
+                ctx.Session.BrowserMovedTo = null;
+                int faults;
+                bool draft = !Shown(ctx, "Checked " + name);
+                string text = PageReport.Of(name, looks, paper, out faults);
+                foreach (PageLook l in looks) if (l.Sheet != null) shown.Add(ImageTools.Encode(l.Sheet, 1560));
+                if (!web && looks.Count > 0) ctx.Session.KeepLook(new Uri(url).LocalPath, looks[looks.Count - 1].First());
+                bool app = paper == null && (AppFile(url) || ctx.Session.SheetWanted == "app");
+                string kind = app ? "web app" : paper == null ? "web page" : Json.Bool(paper, "slides") ? "slide deck" : Json.Bool(paper, "flow") ? "document" : "printed sheet or post";
+                string about = paper == null
+                    ? (looks.Count > 1 ? "The pictures: the whole page on a phone (390 px wide), then on a desktop (1440 px wide), both cut into columns that read from left to right." : "The picture: the whole page, cut into columns that read from left to right.") + " The red numbers are marks of a checking tool, not part of the page." + (strip != null ? " The last picture shows how the page opens, from left to right, with the time under each moment." : "")
+                    : "The picture: " + (kind == "slide deck" ? "all slides" : kind == "document" ? "the pages" : "the sheet, or all sheets") + " in reading order. The red numbers are marks of a checking tool, not part of it.";
+                List<WordLine> words = Wording.Lines(Json.Get(paper ?? looks[looks.Count - 1].Found, "words"));
+                bool all = paper != null || looks.Count > 1;
+                text = (made ?? "") + text + Eyes(ctx, name, kind, words, all && shown.Count > 0, about, shown, strip, draft);
+                if (!string.IsNullOrEmpty(S(a, "close_up")) && near == null && paper == null) text += "close_up: nothing on the page matches \"" + S(a, "close_up") + "\"\n";
+                ToolOutcome o = ToolOutcome.Ok(text, made != null ? made.Trim() : faults == 0 ? "No problems found" : faults + (faults == 1 ? " thing to fix" : " things to fix"));
+                o.Untrusted = web ? !Net.IsLocal(url) : AgentPaths.Foreign(new Uri(url).LocalPath);
+                if (files.Count > 0) o.Paths = files;
+                if (ctx.Cfg.Vision)
+                {
+                    if (strip != null) shown.Add(strip);
+                    if (near != null) shown.Add(near);
+                    o.Images = shown;
+                }
+                return o;
+            }
+            finally { foreach (PageLook l in looks) l.Dispose(); }
+        }
+
+        internal static string Eyes(ToolContext ctx, string name, string kind, List<WordLine> words, bool judge, string about, List<ImageData> shown, ImageData strip, bool draft)
+        {
+            string edit = "", second = "";
+            Thread reader = null;
+            if (words.Count > 0)
+            {
+                reader = new Thread(delegate() { try { edit = Wording.Edit(ctx, kind, words); } catch (Exception) { edit = ""; } });
+                reader.IsBackground = true;
+                reader.Start();
+            }
+            if (judge && SecondLook.Wanted(ctx, name))
+            {
+                List<ImageData> sheets = new List<ImageData>(shown);
+                ImageData face = sheets[sheets.Count - 1];
+                if (strip != null) sheets.Add(strip);
+                if (kind == "web page" && ctx.Session.Plan != null) about += " The first screen (menu, headline, photograph, the line and the button below it) was chosen by another designer and is settled, so don't mention it. The two columns, the wide distances and the coloured end belong to the design as well. Good photographs of the subject stay. Judge whether each section below the first screen earns its place, is in the right order and form, and is complete and tidy. Text in [brackets] waits for facts from the customer.";
+                second = SecondLook.See(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, face);
+            }
+            if (reader != null) while (!reader.Join(200)) if (ctx.Ct.IsCancelled) break;
+            string text = Wording.Note(Wording.Signs(words));
+            if (ctx.Cfg.Vision)
+                text += "Pictures below. " + (draft && second.Length == 0
+                    ? "This is the first draft, so look at it like a picky art director: does it stand in the subject's own world, or could it be anyone's? Is one thing clearly the biggest? What can go? Is something crowded, loose, out of line or the wrong size? Put that and what is listed above right, then check again before you answer."
+                    : "Look at it like someone who has never seen it: is it clear what it is and what to do, does it look finished and like nothing else? Put right what you find and check again.");
+            return text + second + edit;
+        }
+
+        static void Pages(byte[] pdf, PageLook look, object paper)
+        {
+            if (pdf == null) return;
+            string temp = Path.Combine(Path.GetTempPath(), "mingent-" + Guid.NewGuid().ToString("N") + ".pdf");
+            try
+            {
+                File.WriteAllBytes(temp, pdf);
+                int n = Workspace.WinRt.PdfPageCount(temp, null);
+                List<double[]> sizes;
+                List<int> which = new List<int>();
+                for (int i = 0; i < Math.Min(n, 12); i++) which.Add(i);
+                List<byte[]> pages = Workspace.WinRt.PdfPages(temp, null, which, 700, out sizes);
+                look.Sheet = Together(pages);
+                Dictionary<string, object> d = paper as Dictionary<string, object>;
+                if (d != null) d["pages"] = (double)n;
+            }
+            catch (Exception) { }
+            finally { try { File.Delete(temp); } catch (IOException) { } }
+        }
+
+        internal static Bitmap Together(List<byte[]> pages)
+        {
+            List<Bitmap> l = new List<Bitmap>();
+            try
+            {
+                foreach (byte[] p in pages) using (MemoryStream ms = new MemoryStream(p)) using (Image img = Image.FromStream(ms)) l.Add(new Bitmap(img));
+                if (l.Count == 0) return null;
+                double w = 1, h = 1, best = 0;
+                foreach (Bitmap b in l) { w = Math.Max(w, b.Width); h = Math.Max(h, b.Height); }
+                int columns = 1;
+                for (int n = 1; n <= Math.Min(6, l.Count); n++)
+                {
+                    int rows = (l.Count + n - 1) / n;
+                    double s = Math.Min(1.6, Math.Min((1560 - (n - 1) * 16) / (n * w), (1180 - (rows - 1) * 16) / (rows * h)));
+                    if (s > best * 1.02) { best = s; columns = n; }
+                }
+                int cw = (int)(w * best), ch = (int)(h * best), down = (l.Count + columns - 1) / columns;
+                Bitmap all = new Bitmap(columns * cw + (columns - 1) * 16, down * ch + (down - 1) * 16, PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(all))
+                {
+                    g.Clear(Color.FromArgb(120, 124, 130));
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    for (int i = 0; i < l.Count; i++) g.DrawImage(l[i], new Rectangle(i % columns * (cw + 16), i / columns * (ch + 16), (int)(l[i].Width * best), (int)(l[i].Height * best)));
+                }
+                return all;
+            }
+            finally { foreach (Bitmap b in l) b.Dispose(); }
+        }
+
+        ToolOutcome Finished(ToolContext ctx, string full, string ext)
+        {
+            string name = Path.GetFileName(full), kind = "document";
+            List<WordLine> words = new List<WordLine>();
+            List<string> faults;
+            Bitmap sheet = null;
+            int n = 1;
+            if (ctx.Ui != null) ctx.Ui.Phase("Looking at " + name);
+            try
+            {
+                if (ext == ".pdf")
+                {
+                    n = Workspace.WinRt.PdfPageCount(full, null);
+                    List<int> which = new List<int>();
+                    for (int i = 0; i < Math.Min(n, 12); i++) which.Add(i);
+                    List<double[]> sizes;
+                    List<byte[]> pages = Workspace.WinRt.PdfPages(full, null, which, 1400, out sizes);
+                    sheet = Together(pages);
+                    faults = FlatCheck.Pages(pages, sizes);
+                    string err;
+                    DocInfo doc = DocText.Read(full, ctx.Ct, out err);
+                    if (doc != null && doc.Text != null) words = Wording.Split(doc.Text);
+                }
+                else
+                {
+                    using (Workspace.Picture p = Workspace.Picture.Load(full)) sheet = p.OnChecks();
+                    faults = FlatCheck.Picture(sheet, words);
+                    int said = 0;
+                    foreach (WordLine l in words) said += l.Text.Split(' ').Length;
+                    kind = said >= 4 ? "printed sheet or post" : "picture";
+                }
+            }
+            catch (Exception e) { return ToolOutcome.Fail("could not open " + name + ": " + e.Message); }
+            finally { if (ctx.Ui != null) ctx.Ui.Phase(""); }
+            using (sheet)
+            {
+                if (sheet == null) return ToolOutcome.Fail(name + " has no pages to show");
+                List<ImageData> shown = new List<ImageData> { ImageTools.Encode(sheet, 1560) };
+                bool draft = !Shown(ctx, "Checked " + name);
+                string text = "Checked " + name + (ext == ".pdf" ? ", " + n + (n == 1 ? " page" : " pages") + (n > 12 ? ", the first 12 shown" : "") : ", " + sheet.Width + " x " + sheet.Height) + ".\n" + FlatCheck.Faults(faults)
+                    + Eyes(ctx, name, kind, words, true, "The picture: " + (ext == ".pdf" ? "the pages in reading order." : "the finished piece."), shown, null, draft);
+                return Judged(ctx, full, text, faults.Count, shown);
+            }
+        }
+
+        static ToolOutcome Judged(ToolContext ctx, string full, string text, int faults, List<ImageData> shown)
+        {
+            ToolOutcome o = ToolOutcome.Ok(text, faults == 0 ? "Looked at " + Path.GetFileName(full) : faults + (faults == 1 ? " thing to fix" : " things to fix"));
+            o.Untrusted = AgentPaths.Foreign(full);
+            if (ctx.Cfg.Vision && shown != null) o.Images = shown;
+            return o;
+        }
+
+        ToolOutcome Watched(ToolContext ctx, string full)
+        {
+            string name = Path.GetFileName(full);
+            FilmLook f;
+            if (ctx.Ui != null) ctx.Ui.Phase("Watching " + name);
+            try { f = FlatCheck.Film(full, delegate { return ctx.Ct != null && ctx.Ct.IsCancelled; }); }
+            catch (MediaException e) { return ToolOutcome.Fail(e.Message); }
+            finally { if (ctx.Ui != null) ctx.Ui.Phase(""); }
+            if (ctx.Ct != null && ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+            using (f.Sheet)
+            {
+                if (f.Sheet == null) return ToolOutcome.Fail(name + " has no pictures to look at");
+                List<ImageData> shown = new List<ImageData> { ImageTools.Encode(f.Sheet, 1560) };
+                bool draft = !Shown(ctx, "Checked " + name);
+                string report = FlatCheck.Report(f, name);
+                return Judged(ctx, full, report + FlatCheck.Faults(f.Faults) + Eyes(ctx, name, "video", f.Words, true, "The picture: frames of the video in order, the time under each. " + report.Substring(report.IndexOf(": ", StringComparison.Ordinal) + 2).Trim(), shown, null, draft), f.Faults.Count, shown);
+            }
+        }
+
+        ToolOutcome Worded(ToolContext ctx, string full, string ext)
+        {
+            string err, name = Path.GetFileName(full);
+            DocInfo doc = DocText.Read(full, ctx.Ct, out err);
+            if (doc == null || err != null) return ToolOutcome.Fail(err ?? "could not read " + name);
+            List<WordLine> words = Wording.Split(doc.Text);
+            string text = Wording.Note(Wording.Signs(words)) + Wording.Edit(ctx, ext == ".pptx" ? "slide deck" : "document", words);
+            return Judged(ctx, full, "Checked the words of " + name + ".\n" + (text.Length == 0 ? "They read well.\n" : text) + "Its pages can't be shown from this format. To see them, write the same text to a .pdf and check that.", 0, null);
+        }
+
+        static bool Printed(string html) { return Regex.IsMatch(html, @"class=[""'][^""']*\b(sheet|slide)\b") || Regex.IsMatch(html, @"@page\b[^{]*\{[^}]*size\s*:"); }
+
+        internal static bool OnlyPrinted(ToolContext ctx)
+        {
+            if (ctx.Changes == null || !Shown(ctx, "Checked ")) return false;
+            bool any = false;
+            foreach (string f in ctx.Changes.NetPaths())
+            {
+                string e = Path.GetExtension(f).ToLowerInvariant();
+                if (ToolKit.IsImagePath(f) || e == ".css" || e == ".woff2" || e == ".svg") continue;
+                if (e != ".pdf" && e != ".html" && e != ".htm") return false;
+                try { if (e != ".pdf" && !Printed(File.ReadAllText(f))) return false; } catch (IOException) { return false; }
+                any = true;
+            }
+            return any;
+        }
+
+        internal static bool Shown(ToolContext ctx, string text)
+        {
+            if (ctx == null || ctx.Session == null) return false;
+            foreach (Msg m in ctx.Session.History.ToArray())
+                if (m.Role == "tool" && m.ToolName == "design" && !m.Cut && m.Text.Contains(text)) return true;
+            return false;
+        }
+    }
+
+    class WindowLook : AppTool
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [System.Runtime.InteropServices.DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
+        public override string Name { get { return "design"; } }
+        public override string Description { get { return ""; } }
+        public override Dictionary<string, object> Schema { get { return Obj(); } }
+        public override string Label(Dictionary<string, object> a) { return ""; }
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a) { return Look(ctx, S(a, "window")); }
+
+        static double Light(Color c)
+        {
+            Func<double, double> f = delegate(double v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(c.R) + 0.7152 * f(c.G) + 0.0722 * f(c.B);
+        }
+
+        static double Ratio(Color a, Color b) { double x = Light(a), y = Light(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+
+        static Color Most(Bitmap b, Rectangle r, out Color far)
+        {
+            Dictionary<int, int> n = new Dictionary<int, int>();
+            r.Intersect(new Rectangle(0, 0, b.Width, b.Height));
+            far = Color.Black;
+            if (r.Width < 2 || r.Height < 2) return Color.Black;
+            int step = Math.Max(1, (int)Math.Sqrt(r.Width * r.Height / 5000.0));
+            for (int y = r.Top; y < r.Bottom; y += step)
+                for (int x = r.Left; x < r.Right; x += step) { int k = b.GetPixel(x, y).ToArgb(), c; n.TryGetValue(k, out c); n[k] = c + 1; }
+            int best = 0, top = 0;
+            foreach (KeyValuePair<int, int> p in n) if (p.Value > top) { top = p.Value; best = p.Key; }
+            Color ground = Color.FromArgb(best);
+            double most = 0;
+            far = ground;
+            foreach (KeyValuePair<int, int> p in n) { Color c = Color.FromArgb(p.Key); double q = Ratio(c, ground); if (q > most && p.Value > 1) { most = q; far = c; } }
+            return ground;
+        }
+
+        static string Named(AppElement e) { string n = (e.Name.Length > 0 ? e.Name : e.Value).Trim(); return "\"" + (n.Length > 34 ? n.Substring(0, 32) + "\u2026" : n) + "\""; }
+
+        public ToolOutcome Look(ToolContext ctx, string title)
+        {
+            string err;
+            AppWindow w = Find(ctx, Json.O("window", title), out err);
+            if (w == null) return ToolOutcome.Fail(err + " Start the program first (run_command with background=true, or app_open).");
+            string g = Gate(ctx, w, false);
+            if (g != null) { ToolOutcome d = ToolOutcome.Fail(g); d.Denied = g.StartsWith("The user", StringComparison.Ordinal); return d; }
+            AppControl.Unminimize(w, ctx.Ct);
+            for (int i = 0; i < 40 && !ctx.Ct.IsCancelled && AppControl.Hung(w); i++) ctx.Ct.Sleep(250);
+            Bitmap shot = AppControl.Capture(w);
+            if (shot == null) return ToolOutcome.Fail("the window did not respond to the screenshot (the program may be busy or frozen)");
+            using (shot)
+            {
+                bool whole;
+                List<AppElement> all = AppControl.Elements(w, 400, ctx.Ct, out whole);
+                Rectangle at = w.Rect;
+                double s = 1;
+                try { s = Math.Max(1, GetDpiForWindow(w.Hwnd) / 96.0); } catch (EntryPointNotFoundException) { }
+                List<string> fix = new List<string>(), also = new List<string>(), weak = new List<string>(), small = new List<string>(), mute = new List<string>();
+                try
+                {
+                    uint mx, my;
+                    if (GetDpiForMonitor(MonitorFromWindow(w.Hwnd, 2), 0, out mx, out my) == 0 && mx > GetDpiForWindow(w.Hwnd) + 4)
+                        fix.Add("Windows blurs it on this screen (" + Math.Round(mx / 0.96) + " % scaling): make the program per-monitor DPI aware");
+                }
+                catch (Exception) { }
+                Color far, body = Most(shot, new Rectangle(shot.Width / 12, shot.Height / 4, shot.Width * 5 / 6, shot.Height * 2 / 3), out far), bar = Most(shot, new Rectangle(shot.Width / 3, 6, shot.Width / 4, (int)(18 * s)), out far);
+                if (body.ToArgb() == Color.FromArgb(240, 240, 240).ToArgb()) fix.Add("it still has the grey of an untouched Windows form: give it its own ground, light and dark");
+                if (Light(body) < 0.08 && Light(bar) > 0.5) fix.Add("a light title bar sits on a dark window (DwmSetWindowAttribute 20 makes it dark)");
+                List<WordLine> words = new List<WordLine>();
+                HashSet<string> had = new HashSet<string>();
+                foreach (AppElement e in all)
+                {
+                    Rectangle r = new Rectangle(e.Rect.X - at.X, e.Rect.Y - at.Y, e.Rect.Width, e.Rect.Height);
+                    bool button = e.Role == 43 || e.Role == 44 || e.Role == 45 || e.Role == 30 || e.Role == 37, caption = r.Top < 32 * s && r.Height < 40 * s && (e.Role == 43 || e.Role == 1);
+                    if (r.Width <= 0 || r.Height <= 0 || caption || r.Bottom < 0 || r.Top > shot.Height) continue;
+                    string n = e.Name.Trim();
+                    if (n.Length > 1 && had.Add(n)) words.Add(new WordLine(e.Role == 43 ? "button" : "text", n));
+                    if (button && n.Length == 0) mute.Add("a control at " + r.X + ", " + r.Y);
+                    if (button && e.Role != 30 && Math.Min(r.Width, r.Height) < 22 * s && small.Count < 5) small.Add(Named(e) + " " + Math.Round(r.Width / s) + " x " + Math.Round(r.Height / s));
+                    if ((e.Role == 41 || e.Role == 43 || e.Role == 34) && n.Length > 2 && r.Height > 8 && r.Height < 90 * s && r.Width > 12 && (e.State & 1) == 0)
+                    {
+                        Color ground = Most(shot, r, out far);
+                        double q = Ratio(ground, far);
+                        if (q > 1.05 && q < 4.2 && weak.Count < 5) weak.Add(Named(e) + " " + q.ToString("0.#", CultureInfo.InvariantCulture) + ":1");
+                    }
+                }
+                if (weak.Count > 0) fix.Add("text too weak on its ground, 4.5:1 is needed: " + string.Join(", ", weak.ToArray()));
+                if (small.Count > 0) also.Add("small to hit (24 px and more): " + string.Join(", ", small.ToArray()));
+                if (mute.Count > 0) also.Add(mute.Count + " controls say nothing to a screen reader: give them a name, like " + mute[0]);
+                string name = w.Title.Length > 0 ? w.Title : w.Process, key = "window " + name;
+                bool draft = !DesignTool.Shown(ctx, "Checked the window \"" + name);
+                StringBuilder sb = new StringBuilder("Checked the window \"" + name + "\", " + Math.Round(shot.Width / s) + " x " + Math.Round(shot.Height / s) + ".\n");
+                sb.Append(fix.Count == 0 ? "The checks found nothing that has to be fixed.\n" : "Fix first:\n- " + string.Join("\n- ", fix.ToArray()) + "\n");
+                if (also.Count > 0) sb.Append("Also:\n- ").Append(string.Join("\n- ", also.ToArray())).Append('\n');
+                List<ImageData> shown = new List<ImageData> { ImageTools.Encode(shot, 1560) };
+                string exe = AppControl.ExePath(w.Pid);
+                if (exe != null && AgentPaths.IsInside(exe, ctx.Workspace))
+                    using (MemoryStream png = new MemoryStream()) { shot.Save(png, ImageFormat.Png); ctx.Session.KeepLook(exe, png.ToArray()); }
+                sb.Append(DesignTool.Eyes(ctx, key, "program window", words, true, "The picture: the program's window as it opens.", shown, null, draft));
+                ToolOutcome o = ToolOutcome.Ok(sb.ToString(), fix.Count == 0 ? "No problems found" : fix.Count + (fix.Count == 1 ? " thing to fix" : " things to fix"));
+                o.Untrusted = !OwnWork(ctx, w);
+                if (ctx.Cfg.Vision) o.Images = shown;
+                return o;
+            }
+        }
+    }
+}

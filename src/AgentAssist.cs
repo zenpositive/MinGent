@@ -2039,7 +2039,7 @@ namespace MinGent
             ".xaml", ".fs", ".vb", ".r", ".jl", ".zig", ".nim", ".ex", ".exs", ".erl", ".hs", ".clj", ".groovy", ".pl" };
 
         static readonly HashSet<string> Checks = new HashSet<string>(StringComparer.Ordinal) {
-            "run_command", "command_status", "browser_navigate", "browser_read", "browser_screenshot", "browser_click", "browser_type", "browser_console",
+            "run_command", "command_status", "browser_navigate", "browser_read", "browser_screenshot", "browser_click", "browser_type", "browser_console", "design",
             "app_read", "app_screenshot", "app_click", "app_type", "app_key", "app_scroll", "app_hover", "app_drag" };
 
         static readonly Regex Refusal = new Regex(
@@ -2509,7 +2509,7 @@ namespace MinGent
         static readonly HashSet<string> Reads = new HashSet<string>(StringComparer.Ordinal) {
             "read_file", "list_directory", "find_files", "search_text", "web_fetch", "web_search", "system_info", "analyze_audio" };
         static readonly HashSet<string> Live = new HashSet<string>(StringComparer.Ordinal) {
-            "command_status", "browser_read", "browser_screenshot", "watch_video", "browser_console", "app_read", "app_screenshot", "screen_look" };
+            "command_status", "browser_read", "browser_screenshot", "design", "watch_video", "browser_console", "app_read", "app_screenshot", "screen_look" };
         static readonly HashSet<string> Inert = new HashSet<string>(StringComparer.Ordinal) { "todo_write", "open_in_editor" };
         static readonly HashSet<string> AppActions = new HashSet<string>(StringComparer.Ordinal) { "app_click", "app_type", "app_key", "app_scroll", "app_hover", "app_drag" };
         static readonly Regex ScriptName = new Regex(@"cmd-[0-9a-f]{12}\.ps1", RegexOptions.CultureInvariant);

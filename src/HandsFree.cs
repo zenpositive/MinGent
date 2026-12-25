@@ -361,6 +361,7 @@ namespace MinGent
         static readonly string[] Yes = { "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "allow", "allow it", "go ahead", "do it", "yes please", "approve", "go for it", "yes go ahead", "yes do it" };
         static readonly string[] No = { "no", "nope", "deny", "don't", "do not", "no thanks", "no thank you", "don't do it", "don't allow" };
         static readonly string[] Always = { "always", "allow always", "always allow", "yes always" };
+        static readonly HashSet<string> Picking = new HashSet<string>(("the a an option number choice answer take pick choose choosing select use using go with i i'll i'd let's want would like please that this is it to ok okay yes yeah um uh one last").Split(' '));
         static readonly string[][] Ordinals = {
             new[] { "first", "one", "1" }, new[] { "second", "two", "2" }, new[] { "third", "three", "3" }, new[] { "fourth", "four", "4" }, new[] { "fifth", "five", "5" },
             new[] { "sixth", "six", "6" }, new[] { "seventh", "seven", "7" }, new[] { "eighth", "eight", "8" }, new[] { "ninth", "nine", "9" }, new[] { "tenth", "ten", "10" } };
@@ -408,6 +409,7 @@ namespace MinGent
             if (w.Length == 0 || w.Length > 5) return -1;
             if (Array.IndexOf(w, "last") >= 0 && count > 0) return count - 1;
             int n = Math.Min(count, Ordinals.Length);
+            foreach (string x in w) if (!Picking.Contains(x) && Phrases.Ordinal(lang, x) < 0 && !Array.Exists(Ordinals, delegate(string[] o) { return Array.IndexOf(o, x) >= 0; })) return -1;
             for (int i = 0; i < n; i++)
                 if (Array.IndexOf(w, Ordinals[i][0]) >= 0 || Array.IndexOf(w, Ordinals[i][2]) >= 0) return i;
             for (int i = 1; i < n; i++)
