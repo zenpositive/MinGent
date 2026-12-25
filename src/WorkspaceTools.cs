@@ -438,7 +438,7 @@ namespace MinGent
                 input = Input(ctx, path, out fail);
                 if (input == null) return fail;
                 inputExt = Path.GetExtension(input).ToLowerInvariant();
-                if (inputExt != ".scad" && inputExt != ".stl" && inputExt != ".3mf") return ToolOutcome.Fail("path must be an .scad, .stl or .3mf file");
+                if (inputExt != ".scad" && !ModelShot.CanDraw(input)) return ToolOutcome.Fail("path must be an .scad, .stl, .3mf or .step file");
                 baseFolder = Path.GetDirectoryName(input);
                 if (inputExt == ".scad")
                 {
@@ -452,7 +452,7 @@ namespace MinGent
                 refFull = Input(ctx, refPath, out fail);
                 if (refFull == null) return fail;
                 string rx = Path.GetExtension(refFull).ToLowerInvariant();
-                if (rx != ".scad" && rx != ".stl" && rx != ".3mf") return ToolOutcome.Fail("reference must be an .scad, .stl or .3mf file");
+                if (rx != ".scad" && !ModelShot.CanDraw(refFull)) return ToolOutcome.Fail("reference must be an .scad, .stl, .3mf or .step file");
             }
             List<string> cuts = Strings(a, "sections");
             List<KeyValuePair<char, double>> planes = new List<KeyValuePair<char, double>>();
@@ -662,6 +662,7 @@ namespace MinGent
                         else if (job.Plate != null && wholeFile != null) Mesh.Save3mf(outFull, job.Plate.Meshes, job.Plate.Names, job.Plate.Tints);
                         else (job.Check.Side == 0 ? job.Mesh : Plate.Laid(job.Mesh, job.Check.Side)).Save(outFull);
                         if (wholeFile != null) Mesh.Save3mf(wholeFile, job.Plate.Modelled, job.Plate.Names, job.Plate.Tints);
+                        if (fromCode && !twoD && Path.GetExtension(outFull).ToLowerInvariant() == ".stl") Leftovers(ctx, outFull, partFiles, wholeFile);
                     }
                     if (plateFile != null) using (System.Drawing.Bitmap b = Render3D.Plate(job.Plate.All)) b.Save(plateFile, System.Drawing.Imaging.ImageFormat.Png);
                     if (scadFull != null) File.WriteAllText(scadFull, code.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
@@ -798,6 +799,19 @@ namespace MinGent
             return l;
         }
 
+        static void Leftovers(ToolContext ctx, string outFull, List<string> parts, string whole)
+        {
+            List<string> now = parts.Count > 0 ? new List<string>(parts) : new List<string> { outFull }, before;
+            if (whole != null) now.Add(whole);
+            lock (ctx.Session.ModelFiles)
+            {
+                if (ctx.Session.ModelFiles.TryGetValue(outFull, out before))
+                    foreach (string f in before)
+                        if (ctx.Changes.WasMade(f) && !now.Exists(delegate(string x) { return string.Equals(x, f, StringComparison.OrdinalIgnoreCase); })) try { File.Delete(f); } catch (IOException) { }
+                ctx.Session.ModelFiles[outFull] = now;
+            }
+        }
+
         static string Safe(string name)
         {
             StringBuilder s = new StringBuilder();
@@ -842,7 +856,7 @@ namespace MinGent
     class ImageTool : FileJobTool
     {
         public override string Name { get { return "image"; } }
-        public override string Description { get { return "Look at, edit or convert a picture on the user's PC, or read its text. Without output it reports the size and transparency (and shows the picture if you can see images). Reads PNG, JPEG, GIF, BMP, TIFF, ICO and, through Windows, WebP, HEIC, AVIF, JPEG XL and camera RAW. The output's extension picks the format (.png .jpg .bmp .gif .tif .ico .heic .jxl). Changes run in order, one per line: resize W H, fit W H, cover W H, scale F, crop X Y W H, trim, rotate DEG, flip h|v, brightness N, contrast N, saturation N (-100..100), grayscale, opacity F, pad PX COLOR, canvas W H COLOR, background COLOR, transparent COLOR [TOLERANCE], round RADIUS, text X Y SIZE COLOR TEXT, rect X Y W H COLOR [fill], paste FILE X Y [OPACITY]. Colors: #rrggbb, rgb(r,g,b) or names."; } }
+        public override string Description { get { return "Look at, edit or convert a picture on the user's PC, or read its text. Without output it reports the size and transparency (and shows the picture if you can see images). Reads PNG, JPEG, GIF, BMP, TIFF, ICO and, through Windows, WebP, HEIC, AVIF, JPEG XL and camera RAW. The output's extension picks the format (.png .jpg .bmp .gif .tif .ico .heic .jxl). Changes run in order, one per line: resize W H, fit W H, cover W H, scale F, crop X Y W H, trim, rotate DEG, flip h|v, brightness N, contrast N, saturation N (-100..100), grayscale, opacity F, pad PX COLOR, canvas W H COLOR, background COLOR, transparent COLOR [TOLERANCE], cutout X Y W H (frees the subject from what is behind it; the box goes round the whole subject, in percent of the picture; needs a subject that stands out clearly, saved as .png), round RADIUS, text X Y SIZE COLOR TEXT, rect X Y W H COLOR [fill], paste FILE X Y [OPACITY]. Colors: #rrggbb, rgb(r,g,b) or names."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -897,6 +911,7 @@ namespace MinGent
                     done.Add(op);
                 }
                 StringBuilder sb = new StringBuilder();
+                string after = "";
                 ToolOutcome o = ToolOutcome.Ok("", "");
                 if (B(a, "read_text", false))
                 {
@@ -926,7 +941,9 @@ namespace MinGent
                     catch (Exception e) { return ToolOutcome.Fail("could not save " + Path.GetFileName(outFull) + ": " + Problem(e)); }
                     sb.Insert(0, "Saved " + Rel(ctx, outFull) + " (" + pic.Width + "x" + pic.Height + " pixels" + (done.Count > 0 ? ", after " + done.Count + (done.Count == 1 ? " change" : " changes") : "") + ").\n");
                     o.Paths = new List<string> { outFull };
+                    if (input != null && ctx.Changes.IsPart(input)) ctx.Changes.Part(outFull, true);
                     o.Summary = "Saved " + Path.GetFileName(outFull);
+                    if (done.Exists(delegate(string s) { return System.Text.RegularExpressions.Regex.IsMatch(s, @"^\s*(text|paste|brightness|contrast|saturation)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase); })) after = DesignGuide.Nudge(ctx, "picture");
                 }
                 else
                 {
@@ -941,7 +958,7 @@ namespace MinGent
                     }
                     catch (Exception) { }
                 }
-                o.Text = sb.ToString();
+                o.Text = sb.ToString().TrimEnd() + after;
                 return o;
             }
         }
@@ -973,6 +990,13 @@ namespace MinGent
                     case "canvas": p.Canvas(N(1), N(2), w.Length > 3 ? w[3] : "transparent"); break;
                     case "background": p.Background(w[1]); break;
                     case "transparent": p.Transparent(w[1], w.Length > 2 ? N(2) : 12); break;
+                    case "cutout":
+                        {
+                            double[] box = w.Length > 4 ? new[] { F(1), F(2), F(3), F(4) } : new double[] { 6, 6, 88, 88 };
+                            string e = p.Cutout(box[0] / 100, box[1] / 100, box[2] / 100, box[3] / 100);
+                            if (e != null) return e;
+                            break;
+                        }
                     case "round": p.RoundCorners(N(1)); break;
                     case "text":
                         {
@@ -994,7 +1018,7 @@ namespace MinGent
                             using (Picture q = Picture.Load(other)) p.Paste(q, N(2), N(3), w.Length > 4 ? F(4) : 1);
                             break;
                         }
-                    default: return "unknown change. Use: resize, fit, cover, scale, crop, trim, rotate, flip, brightness, contrast, saturation, grayscale, opacity, pad, canvas, background, transparent, round, text, rect, paste";
+                    default: return "unknown change. Use: resize, fit, cover, scale, crop, trim, rotate, flip, brightness, contrast, saturation, grayscale, opacity, pad, canvas, background, transparent, cutout, round, text, rect, paste";
                 }
             }
             catch (IndexOutOfRangeException) { return "missing numbers"; }

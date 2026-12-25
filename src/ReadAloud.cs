@@ -1499,6 +1499,7 @@ namespace MinGent
             public IntPtr Header, Data;
             public short[] Pcm;
             public long From;
+            public object About;
         }
 
         readonly Queue<Block> playing = new Queue<Block>();
@@ -1509,7 +1510,18 @@ namespace MinGent
         long written, turnAt;
         double turnFrom = 1, turnTo = 1;
 
-        public string Write(short[] pcm, int hz, int ch, Func<bool> live)
+        public bool Holds(object about)
+        {
+            lock (gate)
+            {
+                if (h == IntPtr.Zero) return false;
+                long at = Position();
+                foreach (Block b in playing) if (b.About == about && b.From + b.Pcm.Length / Math.Max(1, channels) > at) return true;
+                return false;
+            }
+        }
+
+        public string Write(short[] pcm, int hz, int ch, Func<bool> live, object about = null)
         {
             if (pcm == null || pcm.Length == 0) return null;
             if (h != IntPtr.Zero && (hz != rate || ch != channels)) { Drain(live); Close(); }
@@ -1529,7 +1541,7 @@ namespace MinGent
             }
             Wait(1, live);
             if (!live()) return null;
-            Block b = new Block { Data = Marshal.AllocHGlobal(pcm.Length * 2), Header = Marshal.AllocHGlobal(HdrSize), Pcm = pcm };
+            Block b = new Block { Data = Marshal.AllocHGlobal(pcm.Length * 2), Header = Marshal.AllocHGlobal(HdrSize), Pcm = pcm, About = about };
             WAVEHDR w = new WAVEHDR();
             w.lpData = b.Data;
             w.dwBufferLength = pcm.Length * 2;
@@ -1848,8 +1860,10 @@ namespace MinGent
             CancelToken old = null;
             lock (gate)
             {
-                if (!speaking || about == null || !parts.Exists(delegate(Part p) { return p.About == about; })) return;
-                bool now = parts[0].About == about;
+                if (!speaking || about == null) return;
+                bool sounding = stream != null && stream.Holds(about);
+                if (!sounding && !parts.Exists(delegate(Part p) { return p.About == about; })) return;
+                bool now = sounding || parts[0].About == about;
                 parts.RemoveAll(delegate(Part p) { return p.About == about; });
                 if (now)
                 {
@@ -1987,7 +2001,7 @@ namespace MinGent
                     }
                     if (p.Clip.Error != null) { err = p.Clip.Error; break; }
                     if (s == null) { s = new PcmStream(); lock (gate) { stream = s; s.Soften(soft); } }
-                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live);
+                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live, p.About);
                     Next(gen, p);
                 }
             }

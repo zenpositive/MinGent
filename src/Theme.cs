@@ -39,7 +39,12 @@ namespace MinGent
             StatusBorder = Border;
         }
 
-        static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
+        static Color C(int rgb)
+        {
+            int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF, high = Math.Max(r, Math.Max(g, b)), low = Math.Min(r, Math.Min(g, b));
+            if (high - low <= 6) r = g = b = (int)Math.Round((r + g + b) / 3.0);
+            return Color.FromArgb(255, r, g, b);
+        }
 
         static double Light(int v) { double c = v / 255.0; return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4); }
 
@@ -101,7 +106,7 @@ namespace MinGent
             t.MenuBack = C(0x2C2D2C); t.MenuFore = C(0xE6E7E5); t.MenuHover = C(0x3B3D3B); t.MenuDisabled = C(0x777A77);
             t.InputBack = C(0x2A2C2A); t.InputTop = C(0x2E302E); t.InputBorder = C(0x3B3E3B); t.ButtonHover = C(0x343634); t.ButtonPressed = C(0x404340);
             t.Thumb = C(0x4A4C4A); t.ThumbHover = C(0x686B68); t.Error = C(0xF48771);
-            t.Ground = C(0x141514); t.Lit = C(0x222422); t.Edge = C(0x252725); t.EdgeTop = C(0x343734); t.Shine = Color.FromArgb(20, 255, 255, 255); t.Said = C(0x313431);
+            t.Ground = C(0x141414); t.Lit = C(0x262626); t.Edge = C(0x252725); t.EdgeTop = C(0x343734); t.Shine = Color.FromArgb(20, 255, 255, 255); t.Said = C(0x313431);
             t.Accent = accent;
             t.ToggleOn = Blend(accent, C(0x202020), 0.62);
             t.FindMark = C(0xC8963E);

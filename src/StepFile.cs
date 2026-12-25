@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MinGent.Workspace
 {
@@ -177,11 +178,144 @@ namespace MinGent.Workspace
 
             StringBuilder file = new StringBuilder();
             file.Append("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('").Append(nm).Append("'),'2;1');\n");
-            file.Append("FILE_NAME('").Append(Text(Path.GetFileName(path))).Append("','").Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)).Append("',(''),(''),'Mingent','Mingent','');\n");
+            file.Append("FILE_NAME('").Append(Text(Path.GetFileName(path))).Append("','").Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)).Append("',(''),(''),'Mingent','Mingent").Append(mesh.Side > 0 ? " lies on side " + mesh.Side : "").Append("','');\n");
             file.Append("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n");
             file.Append(sb);
             file.Append("ENDSEC;\nEND-ISO-10303-21;\n");
             File.WriteAllText(path, file.ToString(), new UTF8Encoding(false));
+        }
+
+        static readonly Regex Entry = new Regex(@"^\s*#(\d+)\s*=\s*([A-Z_0-9]+)\s*\((.*)\)\s*$", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        static readonly Regex Number = new Regex(@"#(\d+)", RegexOptions.CultureInvariant);
+
+        public static Mesh Load(string path)
+        {
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            Dictionary<int, KeyValuePair<string, string>> all = new Dictionary<int, KeyValuePair<string, string>>();
+            double unit = 1;
+            foreach (string s in Statements(text))
+            {
+                if (s.IndexOf("CONVERSION_BASED_UNIT", StringComparison.Ordinal) >= 0 && s.IndexOf("INCH", StringComparison.OrdinalIgnoreCase) >= 0) unit = 25.4;
+                else if (unit == 1 && s.IndexOf("LENGTH_UNIT", StringComparison.Ordinal) >= 0)
+                {
+                    if (Regex.IsMatch(s, @"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.")) unit = 1000;
+                    else if (s.IndexOf(".CENTI.", StringComparison.Ordinal) >= 0) unit = 10;
+                }
+                Match m = Entry.Match(s);
+                if (m.Success) all[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)] = new KeyValuePair<string, string>(m.Groups[2].Value, m.Groups[3].Value);
+            }
+            Mesh mesh = new Mesh();
+            Match side = Regex.Match(text.Length > 4000 ? text.Substring(0, 4000) : text, @"'Mingent lies on side ([1-5])'");
+            if (side.Success) mesh.Side = side.Groups[1].Value[0] - '0';
+            Dictionary<string, int> known = new Dictionary<string, int>();
+            foreach (KeyValuePair<string, string> e in all.Values)
+            {
+                if (e.Key == "ITEM_DEFINED_TRANSFORMATION" || e.Key == "MAPPED_ITEM") throw Curved(path, "several parts put together");
+                if (e.Key != "ADVANCED_FACE" && e.Key != "FACE_SURFACE") continue;
+                List<int> refs = Refs(e.Value);
+                if (refs.Count < 2 || Kind(all, refs[refs.Count - 1]) != "PLANE") throw Curved(path, "curved faces");
+                List<List<Vec3>> rings = new List<List<Vec3>>();
+                for (int i = 0; i < refs.Count - 1; i++) rings.Add(Ring(all, refs[i], path));
+                Fill(mesh, known, rings, unit);
+            }
+            if (mesh.Triangles.Count == 0) throw Curved(path, "no faces Mingent can read");
+            return mesh;
+        }
+
+        static Exception Curved(string path, string what) { return new InvalidDataException(Path.GetFileName(path) + " has " + what + ". Mingent opens STEP files with flat faces, so save this one as .stl or .3mf in your CAD program"); }
+
+        static IEnumerable<string> Statements(string text)
+        {
+            int from = 0;
+            bool quoted = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '\'') quoted = !quoted;
+                else if (text[i] == ';' && !quoted) { yield return text.Substring(from, i - from); from = i + 1; }
+            }
+        }
+
+        static List<int> Refs(string body)
+        {
+            List<int> l = new List<int>();
+            foreach (Match m in Number.Matches(body)) l.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
+            return l;
+        }
+
+        static string Kind(Dictionary<int, KeyValuePair<string, string>> all, int id) { KeyValuePair<string, string> e; return all.TryGetValue(id, out e) ? e.Key : ""; }
+
+        static List<Vec3> Ring(Dictionary<int, KeyValuePair<string, string>> all, int bound, string path)
+        {
+            List<Vec3> l = new List<Vec3>();
+            string body = all[bound].Value;
+            int loop = Refs(body)[0];
+            if (Kind(all, loop) == "POLY_LOOP") foreach (int p in Refs(all[loop].Value)) l.Add(At(all, p));
+            else
+                foreach (int o in Refs(all[loop].Value))
+                {
+                    string edge = all[o].Value;
+                    KeyValuePair<string, string> curve = all[Refs(edge)[0]];
+                    List<int> r = Refs(curve.Value);
+                    if (curve.Key != "EDGE_CURVE" || r.Count < 3 || Kind(all, r[2]) != "LINE") throw Curved(path, "curved edges");
+                    l.Add(At(all, Refs(all[edge.TrimEnd().EndsWith(".T.", StringComparison.Ordinal) ? r[0] : r[1]].Value)[0]));
+                }
+            if (body.TrimEnd().EndsWith(".F.", StringComparison.Ordinal)) l.Reverse();
+            return l;
+        }
+
+        static Vec3 At(Dictionary<int, KeyValuePair<string, string>> all, int point)
+        {
+            string b = all[point].Value;
+            int a = b.LastIndexOf('('), z = b.IndexOf(')', a);
+            string[] n = b.Substring(a + 1, z - a - 1).Split(',');
+            return new Vec3(double.Parse(n[0], CultureInfo.InvariantCulture), double.Parse(n[1], CultureInfo.InvariantCulture), double.Parse(n[2], CultureInfo.InvariantCulture));
+        }
+
+        static void Fill(Mesh mesh, Dictionary<string, int> known, List<List<Vec3>> rings, double unit)
+        {
+            Vec3 n = new Vec3(0, 0, 0);
+            double most = -1;
+            int outer = 0;
+            for (int i = 0; i < rings.Count; i++)
+            {
+                Vec3 s = new Vec3(0, 0, 0);
+                for (int k = 1; k + 1 < rings[i].Count; k++) s = s + (rings[i][k] - rings[i][0]).Cross(rings[i][k + 1] - rings[i][0]);
+                if (s.Length > most) { most = s.Length; n = s; outer = i; }
+            }
+            if (most <= 0) return;
+            List<Vec3> first = rings[outer];
+            rings.RemoveAt(outer);
+            rings.Insert(0, first);
+            n = n.Normalized;
+            Vec3 u = Math.Abs(n.X) < 0.9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            u = (u - n * u.Dot(n)).Normalized;
+            Vec3 v = n.Cross(u);
+            List<List<Vec2>> flat = new List<List<Vec2>>();
+            List<int> ids = new List<int>();
+            foreach (List<Vec3> r in rings)
+            {
+                List<Vec2> l = new List<Vec2>();
+                foreach (Vec3 p in r)
+                {
+                    l.Add(new Vec2((p - first[0]).Dot(u), (p - first[0]).Dot(v)));
+                    string key = p.X.ToString("R", CultureInfo.InvariantCulture) + " " + p.Y.ToString("R", CultureInfo.InvariantCulture) + " " + p.Z.ToString("R", CultureInfo.InvariantCulture);
+                    int id;
+                    if (!known.TryGetValue(key, out id)) { known[key] = id = mesh.Vertices.Count; mesh.Vertices.Add(p * unit); }
+                    ids.Add(id);
+                }
+                flat.Add(l);
+            }
+            List<Vec2> pts;
+            List<int[]> tris;
+            Ears.WithHoles(flat, out pts, out tris);
+            if (tris == null) return;
+            foreach (int[] t in tris)
+            {
+                int a = ids[t[0]], b = ids[t[1]], c = ids[t[2]];
+                if (a == b || b == c || a == c) continue;
+                mesh.Triangles.Add(new[] { a, b, c });
+                mesh.Colors.Add(0);
+            }
         }
 
         static long Key(int a, int b) { return ((long)a << 32) | (uint)b; }

@@ -148,8 +148,8 @@ namespace MinGent
             if (th.HighContrast) return c == 'W' || c == 'C' ? th.Back : th.Fore;
             switch (c)
             {
-                case 'K': return th.Dark ? Color.FromArgb(0xF0, 0xF3, 0xF0) : Color.FromArgb(0x14, 0x17, 0x1A);
-                case 'W': return th.Dark ? Color.FromArgb(0xDC, 0xE1, 0xDC) : Color.White;
+                case 'K': return th.Dark ? Color.FromArgb(0xF1, 0xF1, 0xF1) : Color.FromArgb(0x14, 0x17, 0x1A);
+                case 'W': return th.Dark ? Color.FromArgb(0xDE, 0xDE, 0xDE) : Color.White;
                 case 'G': return Color.FromArgb(0x16, 0xA3, 0x4A);
                 case 'L': return Color.FromArgb(0x4A, 0xDE, 0x80);
                 case 'D': return Color.FromArgb(0x0E, 0x7A, 0x36);

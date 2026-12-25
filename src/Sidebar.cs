@@ -119,6 +119,7 @@ namespace MinGent
             search.GotFocus += delegate { search.BackColor = SearchFill; Invalidate(); };
             search.LostFocus += delegate { search.BackColor = SearchFill; Invalidate(); };
             glow = Glows.Hover(this);
+            dots = Glows.Hover(this);
             pill = new Tween(this, 0, Invalidate);
             shown = new Tween(this, 0, Invalidate);
             flip = new Tween(this, 1, Invalidate);
@@ -138,7 +139,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { searchTimer.Dispose(); searchGen++; tip.Dispose(); glow.Dispose(); pill.Dispose(); shown.Dispose(); flip.Dispose(); grip.Dispose(); }
+            if (disposing) { searchTimer.Dispose(); searchGen++; tip.Dispose(); glow.Dispose(); dots.Dispose(); pill.Dispose(); shown.Dispose(); flip.Dispose(); grip.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -147,7 +148,7 @@ namespace MinGent
         readonly HashSet<string> coming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly List<Row> leaving = new List<Row>();
         readonly Grip grip;
-        readonly Glows glow;
+        readonly Glows glow, dots;
         readonly Dictionary<string, Tween> pops = new Dictionary<string, Tween>(StringComparer.OrdinalIgnoreCase);
 
         static string Key(Row r) { return r.Chat != null ? r.Chat.Path ?? "" : "# " + r.Header; }
@@ -338,7 +339,7 @@ namespace MinGent
         float Grown(ChatInfo c) { Tween t; return c.Path != null && pops.TryGetValue(c.Path, out t) ? t.Value : 1; }
 
         bool Working(ChatInfo c) { return (IsActive(c) && running) || (c.Path != null && working.Contains(c.Path)); }
-        bool Waiting(ChatInfo c) { return c.Path != null && waiting.Contains(c.Path) && !IsActive(c); }
+        bool Waiting(ChatInfo c) { return c.Path != null && waiting.Contains(c.Path); }
         bool Finished(ChatInfo c) { return c.Path != null && finished.Contains(c.Path) && !IsActive(c); }
 
         Color Mark(ChatInfo c)
@@ -484,8 +485,8 @@ namespace MinGent
         Rectangle MoreRect(int i)
         {
             Rectangle r = RowRect(i);
-            int s = UI.S(26);
-            return new Rectangle(r.Right - s - UI.S(2), r.Y + (r.Height - s) / 2, s, s);
+            int s = UI.S(28);
+            return new Rectangle(r.Right - s - UI.S(4), r.Y + (r.Height - s) / 2, s, s);
         }
 
         bool IsActive(ChatInfo c) { return activePath != null && string.Equals(c.Path, activePath, StringComparison.OrdinalIgnoreCase); }
@@ -557,7 +558,7 @@ namespace MinGent
             int fw = fits ? 0 : Math.Min(UI.S(28), box.Width / 2);
             Rectangle end = new Rectangle(box.Right - fw, box.Y, fw, box.Height), line = new Rectangle(box.X, box.Y, fits ? box.Width : box.Width + UI.S(400), box.Height);
             System.Drawing.Drawing2D.GraphicsState st = g.Save();
-            g.SetClip(new Rectangle(box.X, box.Y, box.Width - fw, box.Height), System.Drawing.Drawing2D.CombineMode.Intersect);
+            g.SetClip(new Rectangle(box.X - UI.S(4), box.Y, box.Width - fw + UI.S(4), box.Height), System.Drawing.Drawing2D.CombineMode.Intersect);
             TextRenderer.DrawText(g, title, Font, line, fg, f);
             g.Restore(st);
             if (fits) return;
@@ -610,8 +611,8 @@ namespace MinGent
                         continue;
                     }
                     bool active = IsActive(row.Chat);
-                    bool hot = i == hoverRow;
-                    float heat = active ? 0 : glow[row.Chat.Path];
+                    bool chosen = menuFor != null && menuFor == row.Chat.Path, hot = menuFor != null ? chosen : i == hoverRow;
+                    float heat = active ? 0 : chosen ? 1 : glow[row.Chat.Path];
                     Glyphs.Hover(g, th, th.SideHover, r, UI.S(9), heat);
                     if (i == focusRow && Focused && ShowFocusCues) Glyphs.Ring(g, active && th.HighContrast ? SystemColors.HighlightText : th.Accent, r, UI.S(9), Glyphs.FocusWidth);
                     Color fg = th.HighContrast ? (active ? SystemColors.HighlightText : th.Fore) : active || hot ? th.ChromeFore : th.Fore;
@@ -625,12 +626,9 @@ namespace MinGent
                     TitleText(g, title, tbox, fg);
                     if (hot)
                     {
-                        bool moreHot = hoverZone == ZMore;
-                        if (moreHot)
-                        {
-                            if (th.HighContrast) Glyphs.DrawRound(g, active ? SystemColors.HighlightText : SystemColors.Highlight, new Rectangle(mr.X, mr.Y, mr.Width - 1, mr.Height - 1), UI.S(6));
-                            else Glyphs.FillRound(g, Theme.Blend(active ? th.SideSel : th.SideHover, th.ChromeFore, 0.07), mr, UI.S(6));
-                        }
+                        bool moreHot = chosen || hoverZone == ZMore;
+                        if (moreHot && th.HighContrast) Glyphs.DrawRound(g, active ? SystemColors.HighlightText : SystemColors.Highlight, new Rectangle(mr.X, mr.Y, mr.Width - 1, mr.Height - 1), UI.S(6));
+                        else if (!th.HighContrast) Glyphs.Hover(g, th, Theme.Blend(active ? th.SideSel : th.SideHover, th.ChromeFore, 0.1), mr, UI.S(6), chosen ? 1 : dots[row.Chat.Path]);
                         Glyphs.Draw("more", g, mr, th.HighContrast ? (active ? SystemColors.HighlightText : th.ChromeFore) : moreHot ? th.ChromeFore : th.ChromeDim);
                     }
                     else if (Working(row.Chat) || Waiting(row.Chat) || Finished(row.Chat))
@@ -678,6 +676,7 @@ namespace MinGent
                 listHover = lh;
                 Cursor = zone != 0 ? Cursors.Hand : Cursors.Default;
                 glow.To(GlowKey(row, zone));
+                dots.To(zone == ZMore ? GlowKey(row, zone) : null);
                 Invalidate();
                 RowTip(row, zone);
             }
@@ -704,7 +703,7 @@ namespace MinGent
         {
             base.OnMouseLeave(e);
             grip.Leave();
-            if (hoverRow >= 0 || hoverZone != 0 || listHover) { hoverRow = -1; hoverZone = 0; listHover = false; glow.To(null); Invalidate(); }
+            if (hoverRow >= 0 || hoverZone != 0 || listHover) { hoverRow = -1; hoverZone = 0; listHover = false; glow.To(null); dots.To(null); Invalidate(); }
             RowTip(-1, 0);
         }
 
@@ -797,6 +796,7 @@ namespace MinGent
             if (c == null) return;
             ContextMenuStrip m = Menus.Create(th);
             m.ShowCheckMargin = false;
+            menuFor = c.Path;
             if (archiveView)
             {
                 m.Items.Add(Menus.Item("Open", false, delegate { Open(c); }));
@@ -810,9 +810,17 @@ namespace MinGent
                 m.Items.Add(Menus.Item("Archive chat", false, delegate { if (ArchiveClicked != null) ArchiveClicked(c.Path); }));
                 m.Items.Add(Menus.Item("Delete chat", false, delegate { Delete(c); }));
             }
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate
+            {
+                if (menuFor == c.Path) menuFor = null;
+                Invalidate();
+                BeginInvoke(new Action(delegate { m.Dispose(); }));
+            };
             m.Show(this, p);
+            Invalidate();
         }
+
+        string menuFor;
 
         readonly WheelAcc wheel = new WheelAcc();
 

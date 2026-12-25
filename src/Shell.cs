@@ -2945,7 +2945,8 @@ namespace MinGent
                 case "make": case "mingw32-make": case "nmake": weight = 2; return p.Count > 0 ? "Run the make target " + p[0] : "Build with make";
                 case "cmake": weight = 2; return Has(w, "--build") ? "Build with CMake" : "Set up the build with CMake";
                 case "msbuild": weight = 2; return "Build " + Target(p, "the project") + " with MSBuild";
-                case "csc": weight = 2; return "Compile " + Target(p, "C# files") + " with the C# compiler";
+                case "csc": weight = 2; { string made = w.Find(delegate(string x) { return x.StartsWith("/out:", StringComparison.OrdinalIgnoreCase) || x.StartsWith("-out:", StringComparison.OrdinalIgnoreCase); }), from = p.Find(delegate(string x) { return x.EndsWith(".cs", StringComparison.OrdinalIgnoreCase); }); return "Compile " + (made != null ? Short(made.Substring(5).Trim('"')) : from != null ? Short(from) : "C# files") + " with the C# compiler"; }
+                case "add-type": weight = 1; { string all = string.Join(" ", w.ToArray()).ToLowerInvariant(); if (all.Contains("uiautomation")) return "Look at the controls of a window"; return all.Contains("system.drawing") ? "Work with a picture" : null; }
                 case "gcc": case "g++": case "clang": case "clang++": case "cl": weight = 2; return "Compile " + Target(p, "the code");
                 case "javac": weight = 2; return "Compile " + Target(p, "Java files");
                 case "java": weight = 2; { string jar = After(w, "-jar"); return jar != null ? "Run " + Short(jar) : p.Count > 0 ? "Run the Java program " + Short(p[0]) : "Start Java"; }

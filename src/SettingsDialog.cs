@@ -1060,7 +1060,6 @@ namespace MinGent
             consoleFree = Switch(c, "Allow any code in the browser console", "Off refuses code that clicks, types, submits or opens pages. Those steps then go through the browser tools, where you see each one.", s.AiConsoleFree);
             consoleFree.CheckedChanged += delegate { if (consoleFree.Checked && !reverting) BeginInvoke(new Action(delegate { ConfirmConsoleFree(); })); };
             sandbox = Switch(c, "Run commands in a sandbox (experimental)", "Commands then change files in the work folder only. They can still read files and use the internet. One runs outside the sandbox when you allow it, or in Full auto. Folders the agent worked in stay open to low-rights programs after you turn this off." + (Sandbox.Unprotected != null ? " " + Sandbox.Unprotected + ", so with this on, commands ask first, even in Auto." : ""), s.AiSandbox);
-            Place(p, c);
 
             PillButton always = new PillButton("Show", Th, false);
             always.Click += delegate { using (AlwaysSafe d = new AlwaysSafe(Th)) d.ShowDialog(this); };
@@ -1369,11 +1368,13 @@ namespace MinGent
 
         protected void Put(Card c)
         {
+            c.Flat = true;
+            c.BackColor = BackColor;
             Controls.Add(c);
-            c.Location = new Point(pad, y);
-            c.Arrange(ClientSize.Width - 2 * pad);
-            y += c.Height + UI.S(10);
-            ClientSize = new Size(ClientSize.Width, y - UI.S(10) + pad);
+            c.Location = new Point(pad - UI.S(18), y);
+            c.Arrange(ClientSize.Width - 2 * pad + UI.S(36));
+            y += c.Height + UI.S(12);
+            ClientSize = new Size(ClientSize.Width, y - UI.S(12) + pad - UI.S(6));
         }
 
         protected override bool ProcessDialogKey(Keys keyData)
@@ -1385,7 +1386,7 @@ namespace MinGent
 
     sealed class ShortcutList : ListSheet
     {
-        public ShortcutList(Theme t, string quick) : base(t, "Keyboard shortcuts", 480)
+        public ShortcutList(Theme t, string quick) : base(t, "Keyboard shortcuts", 520)
         {
             Card c = new Card(Th);
             c.Add(new KeysRow(Th, "New chat", "Ctrl Shift N"));
