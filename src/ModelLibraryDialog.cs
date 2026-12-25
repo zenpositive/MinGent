@@ -11,7 +11,7 @@ namespace MinGent
 {
     class RowItem
     {
-        public string Title = "", Sub = "", Mark = "";
+        public string Title = "", Aside = "", Sub = "", Mark = "";
         public bool[] Can;
         public List<string> Buttons = new List<string>();
         public object Tag;
@@ -20,16 +20,22 @@ namespace MinGent
         public bool Selected, Head;
     }
 
+    sealed class DrawnPanel : Panel
+    {
+        public DrawnPanel() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
+    }
+
     class RowList : Control
     {
         public readonly List<RowItem> Items = new List<RowItem>();
         public string EmptyText = "";
-        public int RowHeight = 58, Gutter;
-        public bool QuietDownloads, Bare;
+        public int RowHeight = 58, Gutter, Waiting;
+        public double Beat = 1;
+        public bool QuietDownloads, Bare, Plain;
         public Color Ground = Color.Empty;
         Theme th = Theme.Light(Color.SteelBlue);
         int scroll, hoverRow = -1, hoverBtn = -1, downRow = -1, downBtn = -1;
-        readonly Glows glow, press;
+        readonly Glows glow, press, push;
         readonly Grip bar;
         Motion gliding;
         int goal;
@@ -43,6 +49,7 @@ namespace MinGent
             Font = UI.Font;
             glow = Glows.Hover(this);
             press = Glows.Hover(this);
+            push = Glows.Press(this);
             bar = new Grip(this, delegate { int end = UI.S(Bare ? 0 : 8); return new Rectangle(Width - UI.S(10), end, UI.S(10), Math.Max(0, Height - 2 * end)); }, delegate { return MaxScroll; }, delegate { return Height; }, delegate { return scroll; }, delegate(int y) { Halt(); scroll = goal = y; });
         }
 
@@ -50,7 +57,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { tip.Dispose(); glow.Dispose(); press.Dispose(); bar.Dispose(); if (gliding != null) gliding.Stop(); }
+            if (disposing) { tip.Dispose(); glow.Dispose(); press.Dispose(); push.Dispose(); bar.Dispose(); if (gliding != null) gliding.Stop(); }
             base.Dispose(disposing);
         }
 
@@ -86,12 +93,16 @@ namespace MinGent
             hoverBtn = btn;
             glow.To(row < 0 ? null : row.ToString(System.Globalization.CultureInfo.InvariantCulture));
             press.To(row < 0 || btn < 0 ? null : row + "." + btn);
+            if (row != downRow || btn != downBtn) push.To(null);
         }
 
         const string Dots = "\u2026";
 
-        static List<string> Shown(RowItem it)
+        static readonly List<string> None = new List<string>();
+
+        List<string> Shown(RowItem it)
         {
+            if (Plain) return None;
             if (it.Progress >= 0 || it.Buttons.Count < 2) return it.Buttons;
             List<string> l = new List<string>();
             if (MainAction(it.Buttons[0])) l.Add(it.Buttons[0]);
@@ -106,12 +117,12 @@ namespace MinGent
             List<Rectangle> l = new List<Rectangle>();
             List<string> names = Shown(Items[row]);
             int x = Edge - UI.S(!Bare ? 12 : RowClicked == null ? 0 : 10);
-            int y = row * RowH - scroll + (RowH - UI.S(32)) / 2;
+            int y = row * RowH - scroll + (RowH - Relief.High) / 2;
             for (int i = names.Count - 1; i >= 0; i--)
             {
-                int w = names[i] == Dots ? UI.S(32) : ButtonWidth(names[i]);
+                int w = names[i] == Dots ? Relief.High : ButtonWidth(names[i]);
                 x -= w;
-                l.Insert(0, new Rectangle(x, y, w, UI.S(32)));
+                l.Insert(0, new Rectangle(x, y, w, Relief.High));
                 x -= UI.S(6);
             }
             return l;
@@ -179,7 +190,7 @@ namespace MinGent
             return l;
         }
 
-        int ButtonWidth(string name) { return TextRenderer.MeasureText(name, Font).Width + UI.S(24); }
+        int ButtonWidth(string name) { return TextRenderer.MeasureText(name, MainAction(name) ? Fonts.Semi : Font).Width + UI.S(24); }
 
         void Tell(Point p, int row)
         {
@@ -203,7 +214,6 @@ namespace MinGent
             if (row < 0 || row >= Items.Count) return;
             RowItem it = Items[row];
             ContextMenuStrip m = Menus.Create(th);
-            m.ShowCheckMargin = false;
             foreach (string b in it.Buttons)
             {
                 string name = b;
@@ -212,7 +222,7 @@ namespace MinGent
                 mi.Enabled = name != "In use";
                 m.Items.Add(mi);
             }
-            string text = string.Join("\r\n", new string[] { it.Title, it.Sub, it.ProgressText }).Replace("\r\n\r\n", "\r\n").Trim();
+            string text = string.Join("\r\n", new string[] { (it.Title + " " + it.Aside).Trim(), it.Sub, it.ProgressText }).Replace("\r\n\r\n", "\r\n").Trim();
             if (text.Length > 0)
             {
                 if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
@@ -222,13 +232,35 @@ namespace MinGent
             m.Show(this, at);
         }
 
+        static readonly int[] Long = { 46, 58, 38, 52, 64, 42 }, Short = { 62, 44, 56, 70, 48, 60 };
+
+        void PaintWaiting(Graphics g)
+        {
+            Color ground = !Ground.IsEmpty ? Ground : Parent != null ? Parent.BackColor : th.Chrome;
+            int th1 = Fonts.Height("Ag", Fonts.Semi, 1000), th2 = Fonts.Height("Ag", Font, 1000), b1 = UI.S(11), b2 = UI.S(9);
+            for (int i = 0; i < Waiting && i * RowH < Height; i++)
+            {
+                int y = i * RowH, x = UI.S(Bare && RowClicked == null ? 2 : 14), wide = Edge - x - UI.S(RowClicked == null ? 120 : 14), top = y + (RowH - th1 - th2 - UI.S(1)) / 2;
+                bool first = i == 0 && RowClicked != null;
+                Color under = first ? Theme.Blend(ground, th.Fore, (th.Dark ? 0.045 : 0.035) * Beat) : ground, bar = Theme.Blend(under, th.Fore, (th.Dark ? 0.075 : 0.065) * Beat);
+                if (first) Glyphs.FillRound(g, under, new Rectangle(0, y + UI.S(1), Edge, RowH - UI.S(2)), UI.S(10));
+                Glyphs.FillRound(g, bar, new Rectangle(x, top + (th1 - b1) / 2, wide * Long[i % Long.Length] / 100, b1), b1 / 2);
+                Glyphs.FillRound(g, bar, new Rectangle(x, top + th1 + UI.S(1) + (th2 - b2) / 2, wide * Short[i % Short.Length] / 100, b2), b2 / 2);
+                if (RowClicked == null) Glyphs.FillRound(g, bar, new Rectangle(Edge - UI.S(96), y + (RowH - Relief.High) / 2, UI.S(96), Relief.High), Relief.Round);
+            }
+        }
+
         void PaintRows(Graphics g)
         {
             const TextFormatFlags line = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPadding;
+            if (Items.Count == 0 && Waiting > 0) { PaintWaiting(g); return; }
             if (Items.Count == 0)
             {
                 int in0 = UI.S(!Bare ? 18 : RowClicked == null ? 2 : 14);
-                TextRenderer.DrawText(g, EmptyText, Font, new Rectangle(in0, UI.S(Bare ? 6 : 18), Width - 2 * in0, Height - UI.S(24)), th.ChromeDim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+                Rectangle room = new Rectangle(in0, UI.S(Bare ? 6 : 18), Width - 2 * in0, Height - UI.S(24));
+                if (Bare) { Fonts.Draw(g, EmptyText, Font, room, th.ChromeDim, Fonts.Set | TextFormatFlags.PreserveGraphicsClipping); return; }
+                int high = Fonts.Height(EmptyText, Font, room.Width);
+                Fonts.Draw(g, EmptyText, Font, new Rectangle(room.X, (Height - high) / 2, room.Width, high), th.ChromeDim, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
                 return;
             }
             Color ground = !Ground.IsEmpty ? Ground : Bare ? (Parent != null ? Parent.BackColor : th.Chrome) : th.Dark && !th.HighContrast ? th.Card : th.Back;
@@ -247,7 +279,7 @@ namespace MinGent
                     Rectangle row = new Rectangle(edge, y + UI.S(1), Edge - edge, RowH - UI.S(2));
                     bool picked = it.Selected && RowClicked != null;
                     if (picked) Glyphs.FillRound(g, th.HighContrast ? SystemColors.Highlight : Theme.Blend(ground, th.Fore, th.Dark ? 0.1 : 0.08), row, UI.S(10));
-                    else if (RowClicked != null) Glyphs.Hover(g, th, Theme.Blend(ground, th.Fore, th.Dark ? 0.055 : 0.045), row, UI.S(10), glow[i.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                    else if (RowClicked != null) Glyphs.Hover(g, th, Theme.Blend(ground, th.Fore, th.Dark ? 0.055 : 0.045), row, UI.S(10), glow[i.ToString(System.Globalization.CultureInfo.InvariantCulture)], push[i + ".-1"]);
                     if (it.Selected && Focused && ShowFocusCues) Glyphs.Ring(g, th.Accent, row, UI.S(10), Glyphs.FocusWidth);
                     Color fore = th.HighContrast && picked ? SystemColors.HighlightText : th.Fore, dim = th.HighContrast && picked ? SystemColors.HighlightText : th.ChromeDim;
                     List<Rectangle> btns = ButtonRects(i);
@@ -260,6 +292,11 @@ namespace MinGent
                     for (int c = 0; c < signs.Count; c++) if (!signs[c].IsEmpty) Glyphs.Draw(CanIcons[c], g, signs[c], dim);
                     if (!mark.IsEmpty) TextRenderer.DrawText(g, it.Mark, Font, mark, th.HighContrast ? fore : th.Good, line | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                     TextRenderer.DrawText(g, it.Title, semi, new Rectangle(x, top, Math.Max(0, textRight - x), th1), fore, line);
+                    if (it.Aside.Length > 0)
+                    {
+                        int after = x + TextRenderer.MeasureText(g, it.Title, semi, new Size(int.MaxValue, th1), line).Width + UI.S(8);
+                        TextRenderer.DrawText(g, it.Aside, Font, new Rectangle(after, top, Math.Max(0, textRight - after), th1), dim, line | TextFormatFlags.VerticalCenter);
+                    }
                     if (two) TextRenderer.DrawText(g, it.Progress >= 0 ? it.ProgressText : it.Sub, Font, new Rectangle(x, top + th1 + UI.S(1), Math.Max(0, textRight - x), th2), dim, line);
                     if (it.Progress >= 0)
                     {
@@ -270,18 +307,19 @@ namespace MinGent
                     List<string> names = Shown(it);
                     for (int b = 0; b < btns.Count; b++)
                     {
-                        bool hot = i == hoverRow && b == hoverBtn, primary = b == 0 && MainAction(names[b]) && (!QuietDownloads || it.Selected);
+                        bool primary = b == 0 && MainAction(names[b]) && (!QuietDownloads || it.Selected);
                         Rectangle r = btns[b];
                         if (names[b] == Dots)
                         {
-                            if (hot) Glyphs.FillRound(g, Theme.Blend(ground, th.Fore, 0.12), r, r.Height / 2);
-                            Glyphs.Draw("more", g, r, hot ? fore : dim);
+                            Glyphs.Hover(g, th, Theme.Blend(ground, th.Fore, 0.12), r, r.Height / 2, press[i + "." + b], push[i + "." + b]);
+                            Glyphs.Draw("more", g, r, Theme.Blend(dim, fore, press[i + "." + b]));
                             continue;
                         }
-                        PillButton.Face(g, r, th, primary, press[i + "." + b]);
-                        TextRenderer.DrawText(g, names[b], Font, r, primary ? th.OnAccent : th.Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+                        PillButton.Face(g, r, th, primary, press[i + "." + b], push[i + "." + b]);
+                        TextRenderer.DrawText(g, names[b], primary ? semi : Font, r, primary ? th.OnAccent : th.Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
                     }
                 }
+            if (!th.HighContrast) Glyphs.Soften(g, new Rectangle(0, 0, Edge + 1, Height), ground, scroll, MaxScroll - scroll);
             bar.Paint(g, th, true);
         }
 
@@ -289,7 +327,7 @@ namespace MinGent
 
         static string Said(RowItem it)
         {
-            string s = it.Title + "\n" + it.Sub + (it.ProgressText.Length > 0 ? "\n" + it.ProgressText : "");
+            string s = (it.Title + " " + it.Aside).Trim() + "\n" + it.Sub + (it.ProgressText.Length > 0 ? "\n" + it.ProgressText : "");
             if (it.Can != null) for (int c = 0; c < it.Can.Length; c++) if (it.Can[c]) s += "\n" + CanWords[c];
             return s.Trim();
         }
@@ -353,11 +391,13 @@ namespace MinGent
             if (e.Button != MouseButtons.Left) return;
             if (bar.Down(e)) return;
             HitTest(e.Location, out downRow, out downBtn);
+            if (downRow >= 0 && (downBtn >= 0 || RowClicked != null)) push.To(downRow + "." + downBtn);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            push.To(null);
             if (bar.Up()) return;
             int row, btn;
             HitTest(e.Location, out row, out btn);
@@ -420,8 +460,8 @@ namespace MinGent
                 e.Handled = e.SuppressKeyPress = true;
                 if (cur < 0 || Items[cur].Buttons.Count == 0) return;
                 EnsureVisible(cur);
-                Rectangle first;
-                first = ButtonRects(cur)[0];
+                List<Rectangle> at = ButtonRects(cur);
+                Rectangle first = at.Count > 0 ? at[0] : new Rectangle(UI.S(14), cur * RowH - scroll, UI.S(32), RowH);
                 ShowActions(cur, new Point(first.Left, Math.Min(Height - UI.S(4), first.Bottom + UI.S(4))));
                 return;
             }
@@ -458,11 +498,8 @@ namespace MinGent
         readonly Settings s;
         readonly Segmented tabs;
         readonly PillButton engineChip;
-        readonly Panel banner = new Panel();
-        readonly Label bannerText;
-        readonly Button bannerButton, bannerSkip;
         readonly RowList local = new RowList();
-        readonly Panel hubPanel = new Panel();
+        readonly DrawnPanel hubPanel = new DrawnPanel();
         readonly InputBox search;
         readonly RowList repos = new RowList();
         readonly RowList reco = new RowList();
@@ -470,20 +507,22 @@ namespace MinGent
         readonly Label variantsTitle, detailSub, skills, reposCaption;
         readonly System.Windows.Forms.Timer typing = new System.Windows.Forms.Timer();
         CancelToken searchCt;
-        readonly PillButton moreToggle, pageLink;
-        bool showAll;
+        readonly PillButton moreToggle, pageLink, findButton;
+        readonly CatView unimpressed;
+        bool showAll, waiting, filled;
+        string hubCaption = "";
+        RowItem mineRow;
         int searchSeq;
-        readonly Label footer;
-        readonly Button folderButton;
         Rectangle card;
         bool chosen;
         HubRepo shownRepo;
         GgufShape shownShape;
-        CancelToken variantsCt;
+        readonly CancelToken pageCt = new CancelToken();
         volatile bool installing;
-        bool justInstalled, updateDismissed;
-        string bannerMode = "";
-        EngineRelease failedRelease;
+        string engineFor, engineSaid = "";
+        int enginePart;
+        bool engineLoud;
+        Action engineThen;
         CancelToken installCt;
 
         public event Action<string> ModelChosen;
@@ -502,31 +541,12 @@ namespace MinGent
             engineChip = new PillButton("", Th, false);
             engineChip.Chevron = true;
             engineChip.Click += delegate { EngineMenu(); };
-            banner.BackColor = Surface;
-            banner.Paint += delegate (object o, PaintEventArgs pe)
-            {
-                pe.Graphics.Clear(Th.Chrome);
-                Relief.Fill(pe.Graphics, new Rectangle(0, 0, banner.Width, banner.Height), UI.S(14), Surface, Surface, Th.Dark && !Th.HighContrast ? Color.Empty : Th.Edge, Th.Shine);
-                if (share < 0) return;
-                Rectangle way = new Rectangle(UI.S(18), banner.Height - UI.S(14), Math.Max(UI.S(40), bannerButton.Left - UI.S(42)), UI.S(4));
-                Glyphs.FillRound(pe.Graphics, Theme.Blend(Surface, Th.Fore, 0.12), way, UI.S(2));
-                Glyphs.FillRound(pe.Graphics, Th.Accent, new Rectangle(way.X, way.Y, Math.Max(UI.S(4), (int)(way.Width * share)), way.Height), UI.S(2));
-            };
-            bannerText = Dialogs.MakeLabel("", Th, false);
-            bannerText.ForeColor = Th.Fore;
-            bannerButton = Dialogs.MakeButton("Set up the engine", Th, true);
-            bannerButton.Click += delegate { BannerClicked(); };
-            bannerSkip = Dialogs.MakeButton("Not now", Th, false);
-            bannerSkip.Visible = false;
-            bannerSkip.Click += delegate { updateDismissed = true; failedRelease = null; UpdateBanner(); };
-            banner.Controls.Add(bannerText);
-            banner.Controls.Add(bannerSkip);
-            banner.Controls.Add(bannerButton);
             local.Bare = true;
             local.SetTheme(Th);
             foreach (RowList l in new[] { local, repos, variants }) l.Gutter = UI.S(14);
-            local.EmptyText = "No models on this PC yet.";
+            local.Plain = true;
             local.ButtonClicked += OnLocalButton;
+            local.RowClicked += delegate(RowItem it) { if (it != mineRow) Soft.Swap(hubPanel, card, 200, delegate { ShowMine(it); }); };
             search = new InputBox("Search models");
             search.Field = true;
             search.Glyph = "search";
@@ -546,16 +566,16 @@ namespace MinGent
             reco.Bare = true;
             reco.Ground = Surface;
             reco.EmptyText = "";
-            reco.ButtonClicked += OnVariantButton;
+            reco.ButtonClicked += delegate(RowItem it, string b) { if (!Mine) OnVariantButton(it, b); else if (mineRow != null) OnLocalButton(mineRow, b); };
             variants.Bare = true;
             variants.SetTheme(Th);
-            variants.QuietDownloads = local.QuietDownloads = true;
+            variants.QuietDownloads = true;
             variants.Ground = Surface;
             variants.RowHeight = 54;
             variants.ButtonClicked += OnVariantButton;
             variantsTitle = Dialogs.MakeLabel("", Th, false);
             variantsTitle.ForeColor = Th.Fore;
-            variantsTitle.Font = Fonts.Semibold(UI.Font.Size * 1.5f);
+            variantsTitle.Font = Fonts.Title;
             variantsTitle.AutoEllipsis = true;
             detailSub = Dialogs.MakeLabel("", Th, true);
             detailSub.AutoEllipsis = true;
@@ -564,34 +584,58 @@ namespace MinGent
             foreach (Label l in new[] { variantsTitle, detailSub, skills }) l.BackColor = Surface;
             moreToggle = new PillButton("Other sizes", Th, false);
             moreToggle.Chevron = true;
-            moreToggle.Click += delegate { Soft.Fade(hubPanel, card, 160, delegate { showAll = !showAll; UpdateMore(); PerformLayout(); }); };
+            moreToggle.Click += delegate { if (Mine) { if (mineRow != null) OnLocalButton(mineRow, "Delete"); return; } Soft.Fade(hubPanel, card, 160, delegate { showAll = !showAll; UpdateMore(); PerformLayout(); }); };
             pageLink = new PillButton("Model page", Th, false);
             pageLink.Glyph = "external";
-            pageLink.Click += delegate { if (shownRepo != null) BrowserPane.OpenExternally(Hub.Host + "/" + shownRepo.Id); };
-            hubPanel.Controls.AddRange(new Control[] { search, reposCaption, repos, variantsTitle, detailSub, pageLink, skills, reco, moreToggle, variants });
+            pageLink.Click += delegate { if (Mine) { if (mineRow != null) OnLocalButton(mineRow, "Show in folder"); } else if (shownRepo != null) BrowserPane.OpenExternally(Hub.Host + "/" + shownRepo.Id); };
+            findButton = new PillButton("Find a model", Th, true);
+            findButton.Visible = false;
+            unimpressed = new CatView(Th, Th.Chrome, Mood.Bored) { Visible = false };
+            findButton.Click += delegate { tabs.SelectedIndex = 1; };
+            hubPanel.Controls.AddRange(new Control[] { search, reposCaption, repos, local, variantsTitle, detailSub, pageLink, skills, reco, moreToggle, variants, findButton, unimpressed });
             hubPanel.Paint += delegate(object o, PaintEventArgs pe)
             {
                 pe.Graphics.Clear(Th.Chrome);
-                if (!card.IsEmpty) Relief.Fill(pe.Graphics, card, UI.S(16), Surface, Surface, Th.Dark && !Th.HighContrast ? Color.Empty : Th.Edge, Th.Shine);
+                if (None || Mine && filled && mineRow == null)
+                {
+                    string more = None ? noneText : "They answer without internet, and nothing you write leaves this PC.";
+                    int line = Fonts.Height("Ag", variantsTitle.Font, 1000), at = unimpressed.Bottom + UI.S(14), room = Math.Min(hubPanel.Width, UI.S(520));
+                    TextRenderer.DrawText(pe.Graphics, None ? noneTitle : "No models on this PC yet", variantsTitle.Font, new Rectangle(0, at, hubPanel.Width, line), Th.Fore, Fonts.Mid);
+                    Fonts.Draw(pe.Graphics, more, UI.Font, Fonts.Even(more, UI.Font, new Rectangle((hubPanel.Width - room) / 2, at + line + UI.S(8), room, UI.S(90))), Th.ChromeDim, Fonts.Mid);
+                    return;
+                }
+                if (card.IsEmpty || (Mine ? mineRow == null : !waiting && shownRepo == null)) return;
+                Relief.Fill(pe.Graphics, card, UI.S(16), Surface, Surface, Th.Dark && !Th.HighContrast ? Color.Empty : Th.Edge, Th.Shine);
+                if (Mine || !waiting) return;
+                Color bar = Theme.Blend(Surface, Th.Fore, (Th.Dark ? 0.075 : 0.065) * repos.Beat);
+                int x = card.X + UI.S(22), wide = card.Width - UI.S(44);
+                foreach (Label l in new[] { variantsTitle, detailSub, skills })
+                {
+                    int tall = UI.S(l == variantsTitle ? 20 : 9);
+                    Glyphs.FillRound(pe.Graphics, bar, new Rectangle(x, l.Top + (l.Height - tall) / 2, wide * (l == variantsTitle ? 62 : l == detailSub ? 48 : 72) / 100, tall), tall / 2);
+                }
             };
             moreToggle.Ground = pageLink.Ground = Surface;
             reco.Visible = moreToggle.Visible = pageLink.Visible = false;
             hubPanel.BackColor = Th.Chrome;
-            footer = Dialogs.MakeLabel("", Th, true);
-            UpdateFooter();
-            footer.AutoEllipsis = true;
-            footer.TextAlign = ContentAlignment.MiddleLeft;
-            folderButton = Dialogs.MakeButton("Change folder...", Th, false);
-            folderButton.Click += delegate { ChooseFolder(); };
             AddClose();
-            Controls.AddRange(new Control[] { tabs, engineChip, banner, local, hubPanel, footer, folderButton });
+            Controls.AddRange(new Control[] { tabs, engineChip, hubPanel });
             ModelDownloads.Changed += OnJobChanged;
             EngineUpdates.Changed += OnUpdatesChanged;
             FormClosed += delegate { ModelDownloads.Changed -= OnJobChanged; EngineUpdates.Changed -= OnUpdatesChanged; };
-            UpdateBanner();
+            ShowEngine();
             ShowTab();
             RefreshLocal(false);
             EngineUpdates.CheckSoon();
+            Early();
+        }
+
+        void Early()
+        {
+            if (Net.Offline) return;
+            if (!recalled) { recalled = true; HubPage.Recall(known); }
+            DateTime when;
+            if (Hub.Remembered(out when).Count == 0 || (DateTime.UtcNow - when).TotalHours > 8) Renew();
         }
 
         Color Surface { get { return Th.HighContrast ? Th.Back : Th.Card; } }
@@ -605,37 +649,20 @@ namespace MinGent
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (tabs == null || folderButton == null) return;
+            if (tabs == null || hubPanel.Parent == null) return;
             int pad = UI.S(24), w = ClientSize.Width, h = ClientSize.Height;
             bool mine = tabs.SelectedIndex == 0;
-            tabs.SetBounds(pad, UI.S(14), tabs.PreferredWidth, UI.S(36));
+            tabs.SetBounds(pad, UI.S(14), tabs.PreferredWidth, Relief.High);
             if (engineChip.Visible)
             {
                 int ew = engineChip.PreferredWidth;
-                engineChip.SetBounds(w - UI.S(62) - ew, UI.S(15), ew, UI.S(34));
+                engineChip.SetBounds(w - UI.S(62) - ew, UI.S(14), ew, Relief.High);
             }
             int y = UI.S(70);
-            if (banner.Visible)
-            {
-                PillButton go = bannerButton as PillButton;
-                if (go != null) go.Width = go.PreferredWidth;
-                int buttonsW = bannerButton.Width + (bannerSkip.Visible ? bannerSkip.Width + UI.S(8) : 0), textW = w - pad * 2 - buttonsW - UI.S(48);
-                banner.SetBounds(pad, y, w - pad * 2, Math.Max(UI.S(58), Fonts.Height(bannerText.Text, bannerText.Font, textW) + UI.S(24)));
-                bannerButton.Location = new Point(banner.Width - bannerButton.Width - UI.S(12), (banner.Height - bannerButton.Height) / 2);
-                if (bannerSkip.Visible) bannerSkip.Location = new Point(bannerButton.Left - UI.S(8) - bannerSkip.Width, bannerButton.Top);
-                int textRight = bannerSkip.Visible ? bannerSkip.Left : bannerButton.Left;
-                bannerText.SetBounds(UI.S(18), UI.S(6), Math.Max(10, textRight - UI.S(32)), banner.Height - UI.S(share >= 0 ? 24 : 12));
-                bannerText.TextAlign = ContentAlignment.MiddleLeft;
-                y += banner.Height + UI.S(18);
-            }
-            int foot = UI.S(36);
-            folderButton.Location = new Point(w - pad - folderButton.Width, h - pad - folderButton.Height);
-            footer.SetBounds(pad, h - pad - foot, Math.Max(UI.S(40), folderButton.Left - pad - UI.S(16)), foot);
-            local.SetBounds(pad - UI.S(2), y, w - pad * 2 + local.Gutter + UI.S(2), Math.Max(1, h - pad - foot - UI.S(12) - y));
             hubPanel.SetBounds(pad, y, w - pad * 2, Math.Max(1, h - pad - y));
             int hw = hubPanel.Width, hh = hubPanel.Height, half = Math.Max(UI.S(250), hw * 41 / 100);
-            search.SetBounds(0, 0, half, UI.S(38));
-            int top = UI.S(50);
+            search.SetBounds(0, 0, half, Relief.High);
+            int top = mine ? 0 : UI.S(48);
             if (reposCaption.Visible)
             {
                 reposCaption.SetBounds(UI.S(14), top, half - UI.S(14), UI.S(24));
@@ -643,6 +670,9 @@ namespace MinGent
                 top += UI.S(28);
             }
             repos.SetBounds(0, top, half + repos.Gutter, Math.Max(1, hh - top));
+            local.SetBounds(0, top, half + local.Gutter, Math.Max(1, hh - top));
+            findButton.SetBounds((hw - findButton.PreferredWidth) / 2, hh / 2 + UI.S(54), findButton.PreferredWidth, UI.S(36));
+            unimpressed.Location = new Point((hw - unimpressed.Width) / 2, findButton.Top - UI.S(20) - Fonts.Height("Ag", UI.Font, 1000) - UI.S(8) - Fonts.Height("Ag", variantsTitle.Font, 1000) - UI.S(14) - unimpressed.Height);
             Rectangle was = card;
             card = new Rectangle(half + UI.S(22), 0, Math.Max(UI.S(120), hw - half - UI.S(22)), hh);
             if (card != was) hubPanel.Invalidate();
@@ -654,7 +684,7 @@ namespace MinGent
             detailSub.SetBounds(rx, ry, rw, UI.S(22));
             detailSub.TextAlign = ContentAlignment.MiddleLeft;
             ry += UI.S(22) + UI.S(12);
-            int sh = skills.Text.Length > 0 ? Fonts.Height(skills.Text, skills.Font, rw) : 0;
+            int sh = skills.Text.Length > 0 ? Fonts.Height(skills.Text, skills.Font, rw) : waiting ? Fonts.Height("Ag", skills.Font, rw) : 0;
             skills.SetBounds(rx, ry, rw, sh);
             if (sh > 0) ry += sh + UI.S(16);
             if (reco.Visible)
@@ -663,16 +693,15 @@ namespace MinGent
                 ry += UI.S(60) + UI.S(12);
             }
             int bx = rx;
-            if (moreToggle.Visible)
+            if (pageLink.Visible)
             {
-                moreToggle.SetBounds(bx, ry, moreToggle.PreferredWidth, UI.S(32));
-                bx = moreToggle.Right + UI.S(8);
+                pageLink.SetBounds(bx, ry, pageLink.PreferredWidth, Relief.High);
+                bx = pageLink.Right + UI.S(8);
             }
-            if (pageLink.Visible) pageLink.SetBounds(bx, ry, pageLink.PreferredWidth, UI.S(32));
-            if (moreToggle.Visible || pageLink.Visible) ry += UI.S(44);
+            if (moreToggle.Visible) moreToggle.SetBounds(bx, ry, moreToggle.PreferredWidth, Relief.High);
+            if (moreToggle.Visible || pageLink.Visible) ry += Relief.High + UI.S(12);
             variants.SetBounds(rx - UI.S(2), ry, rw + variants.Gutter + UI.S(2), Math.Max(0, hh - ry - UI.S(12)));
-            engineChip.Visible = mine && Engine.Instance.Installed && !installing;
-            footer.Visible = folderButton.Visible = mine;
+            engineChip.Visible = mine && (Engine.Instance.Installed || installing && engineFor == null);
         }
 
         void Turn()
@@ -682,128 +711,213 @@ namespace MinGent
             PageTurn.Go(this, area, null, tabs.SelectedIndex == 1 ? 1 : -1, ShowTab);
         }
 
+        bool Mine { get { return tabs.SelectedIndex == 0; } }
+
         void ShowTab()
         {
-            local.Visible = tabs.SelectedIndex == 0;
-            hubPanel.Visible = tabs.SelectedIndex == 1;
-            if (tabs.SelectedIndex == 1 && repos.Items.Count == 0) Search();
-            PerformLayout();
-        }
-
-        void OnUpdatesChanged() { Post(delegate { UpdateBanner(); }); }
-
-        void BannerClicked()
-        {
-            if (installing)
-            {
-                if (installCt != null) installCt.Cancel();
-                return;
-            }
-            if (bannerMode == "ready")
-            {
-                bool find = bannerButton.Text == "Find a model";
-                justInstalled = false;
-                UpdateBanner();
-                if (find) { if (tabs.SelectedIndex == 1) ShowTab(); else tabs.SelectedIndex = 1; }
-                return;
-            }
-            if (bannerMode == "update")
-            {
-                EngineRelease r = EngineUpdates.Available;
-                if (r != null) UpdateEngine(r);
-                return;
-            }
-            if (bannerMode == "tested")
-            {
-                UpdateToTested();
-                return;
-            }
-            if (bannerMode == "failed" && failedRelease != null)
-            {
-                if (EngineUpdates.Enabled) UpdateEngine(failedRelease);
-                else { failedRelease = null; UpdateBanner(); }
-                return;
-            }
-            InstallMenu();
-        }
-
-        void UpdateBanner()
-        {
-            if (installing) return;
-            Engine e = Engine.Instance;
-            EngineBuild have = e.Installed ? Engine.BuildFor(e.InstalledBackend) : null;
-            engineChip.Visible = have != null && tabs.SelectedIndex == 0;
-            if (have != null) engineChip.Text = "Engine: " + have.Title;
-            bannerSkip.Visible = false;
-            string why;
-            string rec = Hardware.RecommendedBackend(out why);
-            EngineBuild b = Engine.BuildFor(rec);
-            EngineRelease upd = EngineUpdates.Available;
-            if (have == null)
-            {
-                bannerMode = "setup";
-                banner.Visible = true;
-                bannerText.Text = "Models on this PC run with a small engine" + (b != null ? " (about " + ModelCatalog.Size(b.ApproxBytes) + ")." : ".");
-                bannerButton.Text = "Set it up";
-                bannerButton.Visible = true;
-            }
-            else if (justInstalled)
-            {
-                bannerMode = "ready";
-                banner.Visible = true;
-                bannerText.Text = local.Items.Count == 0 ? "The engine is ready. Now download a model." : "The engine is ready. Pick a model.";
-                bannerButton.Text = local.Items.Count == 0 ? "Find a model" : "OK";
-                bannerButton.Visible = true;
-            }
-            else if (e.OlderThanTested && (upd == null || Engine.TagNumber(upd.Tag) <= Engine.TagNumber(Engine.BuildTag)) && !updateDismissed)
-            {
-                bannerMode = "tested";
-                banner.Visible = true;
-                bannerText.Text = "An engine update (about " + ModelCatalog.Size(have.ApproxBytes) + ") runs newer models that yours can\u2019t load.";
-                bannerButton.Text = "Update";
-                bannerButton.Visible = true;
-                bannerSkip.Visible = true;
-            }
-            else if (upd != null && !updateDismissed)
-            {
-                bannerMode = "update";
-                banner.Visible = true;
-                bannerText.Text = "llama.cpp " + upd.Version + " is out (" + ModelCatalog.Size(upd.Bytes) + "). If it runs worse, go back from the Engine menu.";
-                bannerButton.Text = "Update";
-                bannerButton.Visible = true;
-                bannerSkip.Visible = true;
-            }
+            bool mine = Mine;
+            search.Visible = !mine;
+            local.Visible = mine;
+            if (mine) ShowMine(mineRow);
             else
             {
-                bannerMode = "";
-                banner.Visible = false;
+                findButton.Visible = false;
+                pageLink.Text = "Model page";
+                pageLink.Glyph = "external";
+                moreToggle.Chevron = true;
+                RowItem on = repos.Items.Find(delegate(RowItem r) { return r.Selected && r.Tag is HubRepo; });
+                if (pending) { Blank(); Wait(true); }
+                else if (repos.Items.Count == 0) Search();
+                else if (on != null) Fill(on);
+                else Blank();
             }
+            ShowEmpty();
+            ShowCaption();
             PerformLayout();
         }
 
-        void InstallMenu()
+        string noneTitle = "", noneText = "";
+        Mood noneFace;
+
+        bool None { get { return !Mine && !pending && noneTitle.Length > 0 && repos.Items.Count == 0; } }
+
+        void ShowEmpty()
         {
-            if (installing)
-            {
-                if (installCt != null) installCt.Cancel();
-                return;
-            }
-            string why;
-            string rec = Hardware.RecommendedBackend(out why);
-            ContextMenuStrip m = Menus.Create(Th);
-            m.Items.Add(Menus.Header(why, Th));
-            foreach (EngineBuild b in Engine.Builds)
-            {
-                EngineBuild build = b;
-                m.Items.Add(Menus.Item(b.Title + (b.Backend == rec ? " (recommended)" : "") + ", " + ModelCatalog.Size(b.ApproxBytes), false, delegate { Install(build.Backend); }));
-            }
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(bannerButton, new Point(0, bannerButton.Height));
+            bool none = None, mine = Mine && filled && mineRow == null;
+            repos.Visible = !Mine && !none;
+            unimpressed.Rest = mine ? Mood.Bored : noneFace;
+            unimpressed.Visible = none || mine;
+            hubPanel.Invalidate();
         }
+
+        void ShowCaption()
+        {
+            string text = hubCaption;
+            if (Mine)
+            {
+                int n = 0;
+                long all = 0;
+                foreach (RowItem r in local.Items) { LocalModel m = r.Tag as LocalModel; if (m == null) continue; n++; all += m.TotalBytes; }
+                text = n == 0 ? "" : n + (n == 1 ? " model, " : " models, ") + ModelCatalog.Size(all);
+            }
+            reposCaption.Text = text;
+            reposCaption.Visible = text.Length > 0;
+        }
+
+        static string From(string repo) { int at = repo.IndexOf('/'); return at > 0 ? "files from " + Maker(repo.Substring(0, at)) : ""; }
+
+        static string Big(string s) { return s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1); }
+
+        void ShowMine(RowItem it)
+        {
+            mineRow = it;
+            shownRepo = null;
+            waiting = false;
+            foreach (RowItem r in local.Items) r.Selected = r == it;
+            local.Invalidate();
+            reco.Waiting = 0;
+            reco.Items.Clear();
+            variants.Items.Clear();
+            variants.EmptyText = "";
+            LocalModel m = it == null ? null : it.Tag as LocalModel;
+            DownloadJob job = it == null ? null : it.Tag as DownloadJob;
+            Leftover left = it == null ? null : it.Tag as Leftover;
+            string title = "", sub = "", can = "";
+            RowItem row = new RowItem { Tag = it == null ? null : it.Tag };
+            if (m != null)
+            {
+                GgufShape shape = null;
+                try { shape = ModelLibrary.ShapeOf(m.Path); } catch { }
+                title = m.Name;
+                sub = ModelCatalog.Join(", ", m.Publisher.Length > 0 ? "files from " + Maker(m.Publisher) : null, m.Modified > DateTime.MinValue.AddYears(1) ? (m.OwnDownload ? "downloaded " : "from ") + m.Modified.ToLocalTime().ToString("d MMMM yyyy", CultureInfo.InvariantCulture) : null);
+                can = m.Incomplete ? "" : Abilities(m.ToolTemplate, m.ProjectorPath != null, m.Thinking, true);
+                row.Title = ModelCatalog.Size(m.TotalBytes);
+                row.Aside = m.Quant;
+                row.Sub = Big(m.Incomplete ? m.Error ?? "Parts of it are missing" : ModelCatalog.Join(", ", FitWords(Hub.Mem(m), shape), m.Error));
+                if (InUse(m.Path)) row.Mark = Used;
+                else if (!m.Incomplete) row.Buttons.Add("Use");
+                Waits(row);
+            }
+            else if (job != null)
+            {
+                title = ModelNames.Plain(job.RepoName);
+                sub = From(job.RepoId);
+                row.Title = job.Variant == null ? "" : ModelCatalog.Size(job.Variant.TotalBytes);
+                row.Aside = job.Variant == null ? "" : job.Variant.Name;
+            }
+            else if (left != null)
+            {
+                title = left.Title;
+                sub = From(left.RepoId);
+                row.Title = ModelCatalog.Size(left.Bytes) + " downloaded";
+                row.Sub = left.Busy ? "Finding the rest on Hugging Face" : left.CanContinue ? "The download stopped before it was finished" : "Unfinished, in an earlier model folder";
+                if (left.CanContinue) row.Buttons.Add("Continue");
+            }
+            variantsTitle.Text = title;
+            detailSub.Text = Big(sub);
+            skills.Text = can;
+            bool on = it != null;
+            if (on) reco.Items.Add(row);
+            if (job != null) Mirror();
+            pageLink.Text = "Show in folder";
+            pageLink.Glyph = "folder";
+            moreToggle.Text = "Delete";
+            moreToggle.Chevron = false;
+            variants.Visible = false;
+            variantsTitle.Visible = detailSub.Visible = reco.Visible = on;
+            skills.Visible = can.Length > 0;
+            pageLink.Visible = m != null;
+            moreToggle.Visible = m != null && m.OwnDownload || left != null;
+            findButton.Visible = !on && filled;
+            local.Visible = on || !filled;
+            ShowEmpty();
+            reco.Changed();
+            hubPanel.Invalidate();
+            PerformLayout();
+        }
+
+        void Mirror()
+        {
+            DownloadJob job = mineRow == null ? null : mineRow.Tag as DownloadJob;
+            if (!Mine || job == null || reco.Items.Count == 0) return;
+            RowItem r = reco.Items[0];
+            r.Progress = job.Progress;
+            r.ProgressText = job.Status;
+            r.Buttons.Clear();
+            r.Buttons.Add(job.Paused ? "Resume" : "Pause");
+            r.Buttons.Add("Cancel");
+            reco.Invalidate();
+        }
+
+        void OnUpdatesChanged() { Post(delegate { ShowEngine(); }); }
+
+        void ShowEngine()
+        {
+            Engine e = Engine.Instance;
+            EngineBuild have = e.Installed ? Engine.BuildFor(e.InstalledBackend) : null;
+            engineChip.Text = installing ? engineSaid : have != null ? "Engine: " + have.Title : "";
+            engineChip.Visible = Mine && (have != null || installing && engineFor == null);
+            PerformLayout();
+        }
+
+        static string PathOf(RowItem r)
+        {
+            LocalModel m = r.Tag as LocalModel;
+            object[] tag = r.Tag as object[];
+            return m != null ? m.Path : tag != null && tag.Length > 2 ? tag[2] as string : null;
+        }
+
+        void Waits(RowItem r)
+        {
+            string path = engineFor == null ? null : PathOf(r);
+            if (path == null || !string.Equals(path, engineFor, StringComparison.OrdinalIgnoreCase)) return;
+            r.Progress = enginePart;
+            r.ProgressText = engineSaid;
+            r.Buttons.Clear();
+            r.Buttons.Add("Cancel");
+        }
+
+        void WithEngine(string path, Action then)
+        {
+            if (Engine.Instance.Installed && !installing) { then(); return; }
+            string was = engineFor;
+            engineFor = path;
+            engineThen = then;
+            engineLoud = true;
+            if (was != null && !string.Equals(was, path, StringComparison.OrdinalIgnoreCase)) Again();
+            string why;
+            if (!installing) Install(Hardware.RecommendedBackend(out why));
+            else ShowRows();
+        }
+
+        void Again()
+        {
+            if (Mine) { ShowMine(mineRow); return; }
+            RowItem on = repos.Items.Find(delegate(RowItem r) { return r.Selected && r.Tag is HubRepo; });
+            if (on != null) Fill(on);
+        }
+
+        void ShowRows()
+        {
+            foreach (RowList list in new[] { local, reco, variants })
+            {
+                if (list != local) foreach (RowItem r in list.Items) Waits(r);
+                list.Invalidate();
+            }
+        }
+
+        void StopEngine() { if (installing && installCt != null) installCt.Cancel(); }
 
         void EngineMenu()
         {
-            if (installing) return;
+            if (installing)
+            {
+                ContextMenuStrip stop = Menus.Create(Th);
+                stop.Items.Add(Menus.Item("Cancel", false, delegate { StopEngine(); }));
+                stop.Closed += delegate { BeginInvoke(new Action(delegate { stop.Dispose(); })); };
+                stop.Show(engineChip, new Point(engineChip.Width, engineChip.Height + UI.S(4)), ToolStripDropDownDirection.BelowLeft);
+                return;
+            }
             string why;
             string rec = Hardware.RecommendedBackend(out why);
             Engine e = Engine.Instance;
@@ -817,32 +931,34 @@ namespace MinGent
                 {
                     if (build.Backend == Engine.Instance.InstalledBackend) return;
                     if (!StopFirst("Switching builds stops it.", "Switch and stop it")) return;
+                    engineLoud = true;
                     Install(build.Backend);
                 }));
             }
             EngineRelease upd = EngineUpdates.Available;
             if (upd != null || !e.OnTestedBuild) m.Items.Add(new ToolStripSeparator());
             if (upd != null)
-                m.Items.Add(Menus.Item("Update to llama.cpp " + upd.Version, false, delegate { UpdateEngine(upd); }));
+                m.Items.Add(Menus.Item("Update to llama.cpp " + upd.Version, false, delegate { Newer(upd); }));
             if (!e.OnTestedBuild && cur != null && e.OlderThanTested)
-                m.Items.Add(Menus.Item("Update to llama.cpp " + Engine.BuildVersion + ", the tested release", false, delegate { UpdateToTested(); }));
+                m.Items.Add(Menus.Item("Update to llama.cpp " + Engine.BuildVersion + ", the tested release", false, delegate { Newer(Engine.Tested(Engine.Instance.InstalledBackend)); }));
             else if (!e.OnTestedBuild && cur != null)
             {
                 string backend = cur;
                 m.Items.Add(Menus.Item("Go back to llama.cpp " + Engine.BuildVersion + ", the tested release", false, delegate
                 {
                     if (!StopFirst("Going back stops it.", "Go back and stop it")) return;
+                    engineLoud = true;
                     Install(backend);
                 }));
             }
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Menus.Item("Change the model folder...", false, delegate { ChooseFolder(); }));
             m.Items.Add(Menus.Item("Remove the engine", false, delegate
             {
                 if (!Alert.Confirm(this, Th, "Remove the built-in engine from this PC? Downloaded models stay where they are.", Text, "Remove", true)) return;
                 string err = Engine.Instance.Uninstall();
                 if (err != null) Alert.Show(this, Th, "Could not remove the engine: " + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                justInstalled = false;
-                UpdateBanner();
+                ShowEngine();
             }));
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
             m.Show(engineChip, new Point(engineChip.Width, engineChip.Height + UI.S(4)), ToolStripDropDownDirection.BelowLeft);
@@ -854,40 +970,20 @@ namespace MinGent
             return Alert.Ask(this, Th, "The built-in engine is running a model. " + what, Text, action);
         }
 
-        void UpdateToTested()
+        void Newer(EngineRelease r)
         {
-            string backend = Engine.Instance.InstalledBackend;
-            if (backend == null || !StopFirst("Updating stops it.", "Update and stop it")) return;
-            Install(backend);
+            if (r != null && UpdateFlow.Engine(this, Th, r, Engine.Instance.Running || Engine.Instance.Starting)) { ShowEngine(); RefreshLocal(true); }
         }
 
-        void UpdateEngine(EngineRelease r)
+        void Install(string backend)
         {
-            if (r == null || !StopFirst("Updating stops it.", "Update and stop it")) return;
-            Run(r.Backend, r);
-        }
-
-        void Install(string backend) { Run(backend, null); }
-
-        double share = -1;
-
-        void Loud(bool on) { PillButton b = bannerButton as PillButton; if (b != null) b.Primary = on; }
-
-        void Run(string backend, EngineRelease rel)
-        {
-            banner.Visible = true;
-            engineChip.Visible = false;
-            bannerButton.Visible = true;
-            bannerSkip.Visible = false;
-            PerformLayout();
             installing = true;
             installCt = new CancelToken();
             CancelToken ct = installCt;
-            Loud(false);
-            share = 0;
-            bannerButton.Text = "Cancel";
-            bannerText.Text = rel != null ? "Updating the engine\u2026" : "Setting up the engine\u2026";
-            PerformLayout();
+            enginePart = 0;
+            engineSaid = "Getting the engine";
+            ShowEngine();
+            ShowRows();
             Thread th = new Thread(delegate ()
             {
                 string err;
@@ -895,41 +991,48 @@ namespace MinGent
                 {
                     Action<string, long, long> progress = delegate (string status, long done, long total)
                     {
-                        double part = total > 0 && !status.StartsWith("Unpacking", StringComparison.Ordinal) ? Math.Min(1, done / (double)total) : -1;
-                        Post(delegate { if (!installing) return; share = part; bannerText.Text = part < 0 ? "Unpacking the engine\u2026" : (rel != null ? "Updating the engine, " : "Setting up the engine, ") + (int)(part * 100) + "%"; banner.Invalidate(); });
+                        int part = total > 0 && !status.StartsWith("Unpacking", StringComparison.Ordinal) ? (int)Math.Min(100, done * 100 / total) : -1;
+                        Post(delegate
+                        {
+                            if (!installing) return;
+                            enginePart = part < 0 ? 1000 : part * 10;
+                            engineSaid = part < 0 ? "Unpacking the engine" : "Getting the engine, " + part + "%";
+                            ShowEngine();
+                            ShowRows();
+                        });
                     };
-                    err = rel != null ? Engine.Instance.Install(rel, progress, ct) : Engine.Instance.Install(backend, progress, ct);
+                    err = Engine.Instance.Install(backend, progress, ct);
                 }
                 catch (Exception ex) { err = ex.Message; }
                 Post(delegate
                 {
                     installing = false;
-                    share = -1;
-                    Loud(true);
-                    PerformLayout();
-                    banner.Invalidate();
+                    string path = engineFor;
+                    Action then = engineThen;
+                    bool loud = engineLoud && !ct.IsCancelled;
+                    engineFor = null;
+                    engineThen = null;
+                    engineLoud = false;
+                    if (path != null) Again();
+                    ShowEngine();
+                    ShowRows();
                     if (err != null)
                     {
-                        bannerMode = "failed";
-                        failedRelease = rel;
-                        bannerText.Text = (rel != null ? "Update failed: " : "Setup failed: ") + err;
-                        bannerButton.Text = "Try again";
-                        bannerSkip.Visible = rel != null;
-                        EngineBuild have = Engine.Instance.Installed ? Engine.BuildFor(Engine.Instance.InstalledBackend) : null;
-                        engineChip.Visible = have != null && tabs.SelectedIndex == 0;
-                        if (have != null) engineChip.Text = "Engine: " + have.Title;
-                        PerformLayout();
+                        if (loud && Alert.Ask(this, Th, "The engine that models on this PC run with could not be downloaded: " + err.TrimEnd('.', ' ') + ".", Text, "Try again"))
+                        {
+                            engineLoud = true;
+                            engineFor = path;
+                            engineThen = then;
+                            Install(backend);
+                        }
+                        return;
                     }
-                    else
-                    {
-                        failedRelease = null;
-                        justInstalled = true;
-                        UpdateBanner();
-                        RefreshLocal(true);
-                    }
+                    if (then != null) then();
+                    RefreshLocal(true);
                 });
             });
             th.IsBackground = true;
+            th.Name = "Engine download";
             th.Start();
         }
 
@@ -1005,7 +1108,9 @@ namespace MinGent
         void FillLocal(List<LocalModel> list, Dictionary<string, GgufShape> shapes, List<Leftover> left)
         {
             string keep = null;
-            foreach (RowItem r in local.Items) if (r.Selected && r.Tag is LocalModel) keep = ((LocalModel)r.Tag).Path;
+            object was = mineRow == null ? null : mineRow.Tag;
+            Leftover wasLeft = was as Leftover;
+            if (was is LocalModel) keep = ((LocalModel)was).Path;
             local.Items.Clear();
             HashSet<string> unfinished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (DownloadJob j in ModelDownloads.Listed())
@@ -1026,7 +1131,7 @@ namespace MinGent
             foreach (DownloadJob j in ModelDownloads.Listed())
             {
                 RowItem jr = new RowItem();
-                jr.Title = j.Title;
+                jr.Title = ModelNames.Plain(j.RepoName);
                 jr.Progress = j.Progress;
                 jr.ProgressText = j.Status;
                 jr.Buttons.Add(j.Paused ? "Resume" : "Pause");
@@ -1040,10 +1145,7 @@ namespace MinGent
                 if (m.Incomplete && unfinished.Contains(m.Path)) continue;
                 RowItem it = new RowItem();
                 it.Title = m.DisplayName;
-                GgufShape shape;
-                shapes.TryGetValue(m.Path, out shape);
-                if (!m.Incomplete) it.Can = new[] { m.ToolTemplate, m.ProjectorPath != null, m.Thinking };
-                it.Sub = ModelCatalog.Join(", ", ModelCatalog.Size(m.TotalBytes), m.Incomplete ? null : FitWords(Hub.Mem(m), shape), m.ToolTemplate ? null : "can\u2019t use tools", m.Error);
+                it.Sub = ModelCatalog.Join(", ", ModelCatalog.Size(m.TotalBytes), m.Incomplete ? "unfinished" : m.ToolTemplate ? null : "can\u2019t use tools");
                 bool inUse = InUse(m.Path);
                 if (inUse) it.Mark = Used;
                 if (!m.Incomplete && !inUse) it.Buttons.Add("Use");
@@ -1054,6 +1156,11 @@ namespace MinGent
                 local.Items.Add(it);
             }
             local.Changed();
+            filled = true;
+            RowItem pick = local.Items.Find(delegate(RowItem r) { LocalModel m = r.Tag as LocalModel; Leftover u = r.Tag as Leftover; return keep != null ? m != null && string.Equals(m.Path, keep, StringComparison.OrdinalIgnoreCase) : was != null && (r.Tag == was || u != null && wasLeft != null && u.Key == wasLeft.Key); })
+                ?? local.Items.Find(delegate(RowItem r) { return r.Mark == Used; }) ?? (local.Items.Count > 0 ? local.Items[0] : null);
+            if (Mine) ShowMine(pick); else mineRow = pick;
+            ShowCaption();
             PerformLayout();
             if (!chosen)
             {
@@ -1096,7 +1203,7 @@ namespace MinGent
                     local.Invalidate();
                     if (v == null)
                     {
-                        Alert.Show(this, Th, vs.Count == 0 ? "Mingent could not reach Hugging Face to continue this download: " + (err ?? "no answer").TrimEnd('.', ' ') + "." : "These files are no longer on Hugging Face, so this download can't be continued. You can delete it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Alert.Show(this, Th, vs.Count == 0 ? "Mingent could not reach Hugging Face to continue this download: " + (err ?? "no answer").TrimEnd('.', ' ') + "." : "These files are no longer on Hugging Face, so this download can\u2019t be continued. You can delete it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                     if (!CanStore(v, u.Bytes)) return;
@@ -1120,17 +1227,14 @@ namespace MinGent
                 JobButton(job, b);
                 it.ProgressText = job.Status;
                 local.Invalidate();
+                Mirror();
                 return;
             }
             LocalModel m = (LocalModel)it.Tag;
-            if (b == "Use")
+            if (b == "Cancel") StopEngine();
+            else if (b == "Use")
             {
-                if (!Engine.Instance.Installed)
-                {
-                    Alert.Show(this, Th, "Set up the engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                Take(m.Path);
+                WithEngine(m.Path, delegate { Take(m.Path); });
             }
             else if (b == "Show in folder")
             {
@@ -1154,10 +1258,39 @@ namespace MinGent
             CancelToken ct = new CancelToken();
             searchCt = ct;
             bool suggest = q.Length == 0;
-            repos.Items.Clear();
-            repos.EmptyText = suggest ? "Finding models that suit this PC..." : "Searching...";
-            repos.ScrollToTop();
-            repos.Changed();
+            if (suggest)
+            {
+                DateTime when;
+                if (!recalled) { recalled = true; HubPage.Recall(known); }
+                List<HubRepo> had = Hub.Remembered(out when);
+                if (had.Count > 0)
+                {
+                    pending = false;
+                    if (repos.Items.Count == 0) ShowRepos(had, true, false, null);
+                    else Soft.Swap(hubPanel, 240, delegate { ShowRepos(had, true, false, null); });
+                    if ((DateTime.UtcNow - when).TotalHours > 8) Renew();
+                    return;
+                }
+            }
+            Action wait = delegate
+            {
+                if (seq != searchSeq || !pending) return;
+                repos.Items.Clear();
+                repos.Waiting = 12;
+                repos.ScrollToTop();
+                repos.Changed();
+                Blank();
+                Wait(true);
+            };
+            pending = true;
+            ShowEmpty();
+            if (repos.Items.Count == 0) wait();
+            else
+            {
+                System.Windows.Forms.Timer late = new System.Windows.Forms.Timer { Interval = 500 };
+                late.Tick += delegate { late.Dispose(); if (seq == searchSeq && pending) Soft.Fade(hubPanel, 160, wait); };
+                late.Start();
+            }
             Thread t = new Thread(delegate ()
             {
                 string err = null;
@@ -1168,13 +1301,18 @@ namespace MinGent
                 {
                     if (suggest)
                     {
-                        res = Hub.Suggested(ct, out err);
+                        for (int i = 0; i < 500 && renewing && !ct.IsCancelled; i++) Thread.Sleep(40);
+                        DateTime got;
+                        err = null;
+                        res = Hub.Remembered(out got);
+                        if (res.Count == 0) res = Hub.Suggested(ct, out err);
                         if (res.Count == 0 && !ct.IsCancelled)
                         {
                             string err2;
                             List<HubRepo> top = Hub.Search("", ct, out err2);
                             if (top.Count > 0) { res = top; err = null; suggest = false; fallback = true; }
                         }
+                        else if (res.Count > 0) Hub.Remember(res);
                     }
                     else
                     {
@@ -1199,65 +1337,138 @@ namespace MinGent
                 Post(delegate
                 {
                     if (seq != searchSeq) return;
-                    repos.Items.Clear();
-                    if (err != null && Net.Offline) repos.EmptyText = "Offline mode is on (Settings > Privacy), so Mingent doesn't connect to Hugging Face. The models you already have are under On this PC.";
-                    else if (err != null) repos.EmptyText = (suggest ? "Could not load suggestions from Hugging Face: " : "Could not search Hugging Face: ") + err;
-                    else repos.EmptyText = suggest ? "No suggestions right now. Search for a model by name, for example \"qwen\" or \"gemma\"." : "Nothing found. Try a shorter name.";
-                    double lo, hi;
-                    Hub.ParamRange(out lo, out hi);
-                    reposCaption.Text = fallback ? "Most downloaded" : suggest ? res.Count > 0 && res[0].Score > 0 ? "Best for this PC, by Artificial Analysis score" : Popular : "";
-                    reposCaption.Visible = (suggest || fallback) && res.Count > 0;
-                    bool ranked = false;
-                    foreach (HubRepo r in res)
-                    {
-                        if (ranked && r.Score <= 0) repos.Items.Add(new RowItem { Head = true, Title = Popular });
-                        ranked = r.Score > 0;
-                        RowItem it = new RowItem();
-                        it.Title = Plain(r.Name);
-                        double size = Params(r);
-                        it.Sub = ModelCatalog.Join(", ", r.Score > 0 ? "Score " + r.Score.ToString("0.#", CultureInfo.InvariantCulture) : null, Maker(r.MadeBy), suggest ? r.Created > DateTime.MinValue ? Month(r.Created) : null : size > 0 ? "about " + ModelCatalog.Size((long)(size * 0.62 * (1L << 30))) : null, size > hi * 1.15 ? "too big for this PC" : null, r.TemplateKnown && !r.Tools ? "can\u2019t use tools" : null,
-                                                   r.Gated ? "needs a login" : null, !r.Official && !r.Verified && r.Downloads < 1000 ? "few downloads" : null);
-                        it.Can = new[] { r.TemplateKnown && r.Tools, r.Vision, r.Thinking };
-                        it.Tag = r;
-                        repos.Items.Add(it);
-                    }
-                    repos.Changed();
-                    PerformLayout();
-                    if (repos.Items.Count > 0) ShowVariants(repos.Items[0]);
-                    else Blank();
+                    pending = false;
+                    Soft.Swap(hubPanel, 240, delegate { ShowRepos(res, suggest, fallback, err); });
                 });
             });
             t.IsBackground = true;
             t.Start();
         }
 
+        static bool renewing;
+
+        void Renew()
+        {
+            if (renewing || Net.Offline) return;
+            renewing = true;
+            Thread t = new Thread(delegate ()
+            {
+                List<HubRepo> l = null;
+                try { string err; l = Hub.Suggested(new CancelToken(), out err); if (l.Count > 0) Hub.Remember(l); }
+                catch (Exception) { }
+                finally { renewing = false; }
+                if (l != null && l.Count > 0) try { Post(delegate { for (int i = 0; i < Math.Min(2, l.Count); i++) if (!known.ContainsKey(l[i].Id)) Fetch(l[i], delegate { }); }); } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Name = "Popular models for next time";
+            t.Start();
+        }
+
+        void ShowRepos(List<HubRepo> res, bool suggest, bool fallback, string err)
+        {
+            repos.Items.Clear();
+            repos.Waiting = 0;
+            repos.ScrollToTop();
+            Wait(false);
+            bool off = err != null && Net.Offline;
+            noneFace = off ? Mood.Asleep : err != null ? Mood.Sorry : Mood.Bored;
+            noneTitle = off ? "Offline mode is on" : err != null ? "Hugging Face didn\u2019t answer" : suggest ? "No suggestions right now" : "Nothing found";
+            noneText = off ? "Switch it off in Settings > Privacy to find new models." : err != null ? err : suggest ? "Search for a model by name, like qwen or gemma." : "Try a shorter name.";
+            double lo, hi;
+            Hub.ParamRange(out lo, out hi);
+            hubCaption = fallback ? "Most downloaded" : suggest ? res.Count > 0 && res[0].Score > 0 ? "Best for this PC, by Artificial Analysis score" : Popular : "";
+            if (!suggest && !fallback || res.Count == 0) hubCaption = "";
+            ShowCaption();
+            bool ranked = false;
+            Func<HubRepo, string, string> line = delegate(HubRepo r, string who) { double size = Params(r); return ModelCatalog.Join(", ", r.Score > 0 ? "Score " + r.Score.ToString("0.#", CultureInfo.InvariantCulture) : null, who, suggest ? r.Created > DateTime.MinValue ? Month(r.Created) : null : size > 0 ? "about " + ModelCatalog.Size((long)(size * 0.62 * (1L << 30))) : null, size > hi * 1.15 ? "too big for this PC" : null, r.TemplateKnown && !r.Tools ? "can\u2019t use tools" : null, r.Gated ? "needs a login" : null, !r.Official && !r.Verified && r.Downloads < 1000 ? "few downloads" : null); };
+            foreach (HubRepo r in res)
+            {
+                if (ranked && r.Score <= 0) repos.Items.Add(new RowItem { Head = true, Title = Popular });
+                ranked = r.Score > 0;
+                RowItem it = new RowItem();
+                it.Title = ModelNames.Plain(r.Name);
+                it.Sub = line(r, Maker(r.MadeBy));
+                it.Can = new[] { r.TemplateKnown && r.Tools, r.Vision, r.Thinking };
+                it.Tag = r;
+                repos.Items.Add(it);
+            }
+            Tell(delegate(HubRepo r) { return line(r, (string.Equals(r.Author, r.MadeBy, StringComparison.OrdinalIgnoreCase) ? "" : "from ") + Maker(r.Author)); });
+            Tell(delegate(HubRepo r) { return line(r, r.Id.Substring(r.Id.IndexOf('/') + 1)); });
+            repos.Changed();
+            PerformLayout();
+            if (repos.Items.Count > 0) repos.Items[0].Selected = true;
+            ShowEmpty();
+            if (Mine) return;
+            if (repos.Items.Count > 0) { if (repos.Items[0].Tag != shownRepo) Fill(repos.Items[0]); }
+            else Blank();
+            for (int n = 0; n < 3; n++) Ahead(n);
+        }
+
+        void Tell(Func<HubRepo, string> more)
+        {
+            Dictionary<string, int> same = new Dictionary<string, int>();
+            foreach (RowItem r in repos.Items) { int n; same.TryGetValue(r.Title + "\n" + r.Sub, out n); same[r.Title + "\n" + r.Sub] = n + 1; }
+            foreach (RowItem r in repos.Items) if (r.Tag is HubRepo && same[r.Title + "\n" + r.Sub] > 1) r.Sub = Big(more((HubRepo)r.Tag));
+        }
+
+        void Ahead(int n)
+        {
+            if (IsDisposed || !hubPanel.Visible || n > 8 || n >= repos.Items.Count) return;
+            HubRepo next = repos.Items[n].Tag as HubRepo;
+            if (next == null || known.ContainsKey(next.Id)) Ahead(n + 3);
+            else Fetch(next, delegate { Ahead(n + 3); });
+        }
+
+        bool pending;
+        Motion beating;
+
+        void Wait(bool on)
+        {
+            waiting = on && !Mine;
+            if (Mine) return;
+            if (on) { reco.Waiting = 1; reco.Visible = true; reco.Changed(); PerformLayout(); }
+            hubPanel.Invalidate();
+            if (on) Appear();
+        }
+
+        void Appear()
+        {
+            if (repos.Waiting + reco.Waiting == 0 || IsDisposed) return;
+            if (beating != null) beating.Stop();
+            beating = null;
+            repos.Beat = reco.Beat = 0;
+            if (!Motion.Allowed(hubPanel)) { repos.Beat = reco.Beat = 1; return; }
+            beating = Motion.Run(hubPanel, 1200, Curve.Flat, delegate(double k) { double t = Math.Max(0, k * 1200 - 480) / 720; Beat(t * t * (3 - 2 * t)); }, delegate { beating = null; Breathe(false); });
+        }
+
+        void Breathe(bool up)
+        {
+            if (beating != null || repos.Waiting + reco.Waiting == 0 || IsDisposed || !Motion.Allowed(hubPanel)) return;
+            beating = Motion.Run(hubPanel, 1200, Curve.Drift, delegate(double k) { Beat(up ? 0.5 + 0.5 * k : 1 - 0.5 * k); }, delegate { beating = null; Breathe(!up); });
+        }
+
+        void Beat(double strength)
+        {
+            strength = Math.Round(strength * 24) / 24;
+            if (repos.Beat == strength && reco.Beat == strength) return;
+            repos.Beat = reco.Beat = strength;
+            if (repos.Waiting > 0) repos.Invalidate();
+            if (reco.Waiting > 0) reco.Invalidate();
+            if (waiting) hubPanel.Invalidate(card);
+        }
+
         void Blank()
         {
+            if (Mine) return;
             shownRepo = null;
+            reco.Waiting = 0;
             variantsTitle.Text = detailSub.Text = skills.Text = variants.EmptyText = "";
             reco.Items.Clear();
             variants.Items.Clear();
             reco.Visible = pageLink.Visible = false;
             UpdateMore();
+            variantsTitle.Visible = detailSub.Visible = skills.Visible = variants.Visible = false;
             PerformLayout();
-        }
-
-        static readonly HashSet<string> Trims = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "it", "instruct", "qat", "imat", "bf16", "fp16", "f16", "hf", "unquantized", "ud", "text" };
-
-        static string Plain(string name)
-        {
-            List<string> l = new List<string>();
-            string[] w = name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < w.Length; i++)
-            {
-                if (i > 0 && (Trims.Contains(w[i]) || System.Text.RegularExpressions.Regex.IsMatch(w[i], "^i?q\\d$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))) { if (i + 1 < w.Length && w[i + 1] == "0") i++; continue; }
-                string s = w[i];
-                if (s.Length <= 3 && System.Text.RegularExpressions.Regex.IsMatch(s, "^[a-z]+$")) s = s.ToUpperInvariant();
-                else if (System.Text.RegularExpressions.Regex.IsMatch(s, "^\\d+(\\.\\d+)?b$")) s = s.ToUpperInvariant();
-                else if (char.IsLower(s[0]) && !char.IsDigit(s[0]) && i == 0) s = char.ToUpperInvariant(s[0]) + s.Substring(1);
-                l.Add(s);
-            }
-            return l.Count == 0 ? name : string.Join(" ", l.ToArray());
         }
 
         static readonly string[] Makers = { "Meta|meta-models", "Thinking Machines|thinkingmachines", "OpenBMB|openbmb", "Nanbeige", "Unsloth|unsloth", "LM Studio|lmstudio-community", "ggml|ggml-org", "Bartowski|bartowski", "NVIDIA", "OpenAI", "DeepSeek", "Mistral AI|mistralai", "Meta|meta-llama", "IBM|ibm-granite", "Hugging Face|HuggingFaceTB", "Liquid AI|LiquidAI", "LG AI|LGAI-EXAONE", "Moonshot AI|moonshotai", "Z.ai|zai-org", "MiniMax|MiniMaxAI", "Cohere|CohereLabs", "Ai2|allenai", "TII|tiiuae" };
@@ -1283,14 +1494,16 @@ namespace MinGent
             return b > 0 && double.TryParse(s.Substring(0, b), NumberStyles.Float, CultureInfo.InvariantCulture, out n) ? n : r.Weights / 1e9;
         }
 
-        static string Skills(HubRepo r)
+        static string Skills(HubRepo r) { return Abilities(r.Tools, r.Vision, r.Thinking, r.TemplateKnown); }
+
+        static string Abilities(bool tools, bool sees, bool thinks, bool known)
         {
             List<string> l = new List<string>();
-            if (r.TemplateKnown && r.Tools) l.Add("use tools");
-            if (r.Vision) l.Add("see images");
-            if (r.Thinking) l.Add("think before it answers");
+            if (known && tools) l.Add("use tools");
+            if (sees) l.Add("see images");
+            if (thinks) l.Add("think before it answers");
             string can = l.Count == 0 ? "" : "Can " + (l.Count == 1 ? l[0] : string.Join(", ", l.GetRange(0, l.Count - 1).ToArray()) + " and " + l[l.Count - 1]) + ".";
-            return r.TemplateKnown && !r.Tools ? ("Can\u2019t use tools, so the agent can\u2019t do much with it. " + can).Trim() : can;
+            return known && !tools ? ("Can\u2019t use tools, so the agent can\u2019t do much with it. " + can).Trim() : can;
         }
 
         void UpdateMore()
@@ -1317,7 +1530,7 @@ namespace MinGent
             foreach (RowItem r in repos.Items) r.Selected = r == it;
             repos.Invalidate();
             if (it.Tag == shownRepo) return;
-            Soft.Fade(hubPanel, card, 150, delegate { Fill(it); });
+            Soft.Swap(hubPanel, card, 200, delegate { Fill(it); });
         }
 
         void Fill(RowItem it)
@@ -1325,67 +1538,119 @@ namespace MinGent
             HubRepo repo = (HubRepo)it.Tag;
             shownRepo = repo;
             showAll = false;
-            variantsTitle.Text = Plain(repo.Name);
+            variantsTitle.Visible = detailSub.Visible = skills.Visible = true;
+            variantsTitle.Text = ModelNames.Plain(repo.Name);
             bool top = repo.Score > 0 && repos.Items.Count > 0 && repos.Items[0].Tag == repo;
             skills.Text = (repo.Score > 0 ? "Scores " + repo.Score.ToString("0.#", CultureInfo.InvariantCulture) + " on the Artificial Analysis Intelligence Index" + (top ? ", the highest of the models that run on this PC. " : ". ") : "") + Skills(repo);
             shownShape = null;
             detailSub.Text = DetailLine(repo, null);
             pageLink.Visible = true;
             reco.Items.Clear();
-            reco.Visible = false;
             variants.Items.Clear();
-            variants.EmptyText = "Loading...";
-            variants.Visible = true;
-            if (variantsCt != null) variantsCt.Cancel();
-            CancelToken ct = new CancelToken();
-            variantsCt = ct;
+            variants.EmptyText = "";
+            HubPage had;
+            if (known.TryGetValue(repo.Id, out had))
+            {
+                reco.Waiting = 0;
+                Put(repo, had.Variants, had.Shape, ModelLibrary.Latest(), null);
+                if ((DateTime.UtcNow - had.When).TotalMinutes > 10 && !Net.Offline) Fetch(repo, delegate(HubPage p) { if (p != had && shownRepo == repo) Soft.Swap(hubPanel, card, 200, delegate { Put(repo, p.Variants, p.Shape, ModelLibrary.Latest(), p.Error); }); });
+                return;
+            }
+            reco.Waiting = 1;
+            reco.Visible = true;
+            reco.Changed();
             variants.Changed();
             UpdateMore();
             PerformLayout();
+            Appear();
+            Fetch(repo, delegate(HubPage p) { if (shownRepo == repo) Soft.Swap(hubPanel, card, 200, delegate { Put(repo, p.Variants, p.Shape, ModelLibrary.Latest(), p.Error); }); });
+        }
+
+        static readonly Dictionary<string, HubPage> known = new Dictionary<string, HubPage>();
+        static bool recalled, pagesNew;
+        readonly Dictionary<string, List<Action<HubPage>>> coming = new Dictionary<string, List<Action<HubPage>>>();
+
+        void Fetch(HubRepo repo, Action<HubPage> then)
+        {
+            List<Action<HubPage>> want;
+            if (coming.TryGetValue(repo.Id, out want)) { want.Add(then); return; }
+            coming[repo.Id] = want = new List<Action<HubPage>> { then };
+            CancelToken ct = pageCt;
+            HubPage had;
+            known.TryGetValue(repo.Id, out had);
+            double kv = KvPerElem;
+            int room = s.EngineContext;
             Thread t = new Thread(delegate ()
             {
-                string err;
-                List<HubVariant> vs;
-                List<LocalModel> have;
-                try { vs = Hub.Variants(repo.Id, new CancelToken(), out err); }
-                catch (Exception ex) { vs = new List<HubVariant>(); err = ex.Message; }
-                try { have = ModelLibrary.Scan(false); } catch { have = new List<LocalModel>(); }
-                GgufShape shape = null;
-                try { shape = Hub.Shape(repo.Id, vs, ct); } catch { }
-                if (shape != null && shape.PerLayer && !ct.IsCancelled)
+                HubPage p = new HubPage();
+                bool later = false;
+                try { p.Variants = Hub.Variants(repo.Id, ct, out p.Error); } catch (Exception ex) { p.Error = ex.Message; }
+                if (had != null && (p.Error != null || p.Same(had))) { if (p.Error == null) had.When = DateTime.UtcNow; p = had; }
+                else
                 {
-                    Post(delegate { if (shownRepo == repo) { variants.EmptyText = "Checking which sizes fit this PC..."; variants.Changed(); } });
-                    try { Hub.Measure(repo.Id, vs, ct); } catch { }
+                    try
+                    {
+                        p.Shape = Hub.Shape(repo.Id, p.Variants, ct);
+                        if (p.Shape != null && p.Shape.PerLayer && !Hub.Settled(p.Variants, p.Shape, kv, room))
+                        {
+                            later = Hub.Guess(p.Variants, p.Shape);
+                            if (!later) Hub.Measure(repo.Id, p.Variants, ct);
+                        }
+                    }
+                    catch (Exception) { }
                 }
                 if (ct.IsCancelled) return;
-                double bpe = Hub.KvBytesPerElem(s.EngineKv);
-                int room;
-                HubVariant best = Hub.Recommend(vs, shape, bpe, s.EngineContext, out room);
                 Post(delegate
                 {
-                    if (shownRepo != repo) return;
-                    Soft.Fade(hubPanel, card, 150, delegate
-                    {
-                    shownShape = shape;
-                    detailSub.Text = DetailLine(repo, shape);
-                    reco.Items.Clear();
-                    variants.Items.Clear();
-                    variants.EmptyText = err != null ? "Could not list the files: " + err : "This repository has no GGUF files.";
-                    foreach (HubVariant v in vs)
-                    {
-                        RowItem r = VariantRow(repo, v, have, v == best, shape);
-                        if (v == best) reco.Items.Add(r); else variants.Items.Add(r);
-                    }
-                    reco.Visible = reco.Items.Count > 0;
-                    reco.Changed();
-                    variants.Changed();
-                    UpdateMore();
-                    PerformLayout();
-                    });
+                    coming.Remove(repo.Id);
+                    if (p.Error == null && p.Variants.Count > 0) { known[repo.Id] = p; pagesNew = true; }
+                    foreach (Action<HubPage> a in want) a(p);
+                });
+                if (!later) return;
+                HubPage exact = new HubPage { Shape = p.Shape, Variants = p.Variants.ConvertAll(delegate(HubVariant v) { return v.Copy(); }) };
+                try { Hub.Measure(repo.Id, exact.Variants, ct); } catch (Exception) { return; }
+                if (ct.IsCancelled) return;
+                Post(delegate
+                {
+                    known[repo.Id] = exact;
+                    if (shownRepo != repo || Mine) return;
+                    string was = Read();
+                    Put(repo, exact.Variants, exact.Shape, ModelLibrary.Latest(), null);
+                    if (Read() != was) Soft.Fade(hubPanel, card, 150, delegate { });
                 });
             });
             t.IsBackground = true;
+            t.Name = "Model page";
             t.Start();
+        }
+
+        string Read()
+        {
+            string s = "";
+            foreach (RowItem r in reco.Items) s += r.Title + r.Aside + r.Sub;
+            return s;
+        }
+
+        void Put(HubRepo repo, List<HubVariant> vs, GgufShape shape, List<LocalModel> have, string err)
+        {
+            int room;
+            HubVariant best = Hub.Recommend(vs, shape, Hub.KvBytesPerElem(s.EngineKv), s.EngineContext, out room);
+            shownShape = shape;
+            detailSub.Text = DetailLine(repo, shape);
+            reco.Waiting = 0;
+            reco.Items.Clear();
+            variants.Items.Clear();
+            variants.EmptyText = err != null ? "Could not list the files: " + err : "This repository has no GGUF files.";
+            foreach (HubVariant v in vs)
+            {
+                RowItem r = VariantRow(repo, v, have, v == best, shape);
+                if (v == best) reco.Items.Add(r); else variants.Items.Add(r);
+            }
+            reco.Visible = reco.Items.Count > 0;
+            reco.Changed();
+            variants.Changed();
+            UpdateMore();
+            PerformLayout();
         }
 
         static string DetailLine(HubRepo repo, GgufShape shape)
@@ -1398,8 +1663,9 @@ namespace MinGent
             RowItem r = new RowItem();
             string words = FitWords(Hub.Mem(v), shape);
             r.Title = ModelCatalog.Size(v.TotalBytes);
+            r.Aside = v.Name;
             string fit = Hub.Fit(Hub.Mem(v), shape, KvPerElem);
-            r.Sub = recommended ? "Best size for this PC, " + words : ModelCatalog.Join(", ", QuantNote(v.Quant), fit == "fits" || fit == "fitsram" ? null : words, v.Quant);
+            r.Sub = recommended ? "Best size for this PC, " + words : ModelCatalog.Join(", ", QuantNote(v.Quant), fit == "fits" || fit == "fitsram" ? null : words);
             bool verified = true;
             foreach (HubFile f in v.Files) if (f.Sha256.Length == 0) verified = false;
             if (!verified) r.Sub += ", no checksum";
@@ -1435,8 +1701,7 @@ namespace MinGent
                     list.Invalidate();
                 }
             };
-            Control seen = local.Visible ? (Control)local : hubPanel;
-            Soft.Fade(seen, 170, mark);
+            Soft.Fade(hubPanel, 170, mark);
             RefreshLocal(false);
         }
 
@@ -1497,14 +1762,10 @@ namespace MinGent
                     r.Buttons.Add(job.Paused ? "Resume" : "Pause");
                     r.Buttons.Add("Cancel");
                 }
+                Mirror();
                 if ((job.Finished && !job.Paused) || !shown) RefreshLocal(job.Finished);
                 else local.Invalidate();
             });
-        }
-
-        void UpdateFooter()
-        {
-            footer.Text = "New models are saved in " + ModelLibrary.OwnRoot;
         }
 
         void ChooseFolder()
@@ -1512,9 +1773,7 @@ namespace MinGent
             string err;
             if (ModelFolder.Choose(this, Th, s, out err))
             {
-                UpdateFooter();
                 RefreshLocal(true);
-                PerformLayout();
             }
             else if (err != null) Alert.Show(this, Th, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -1542,14 +1801,10 @@ namespace MinGent
             {
                 string path = tag[2] as string;
                 if (path == null) return;
-                if (!Engine.Instance.Installed)
-                {
-                    Alert.Show(this, Th, "Set up the engine first (the button at the top), then choose this model.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                Take(path);
+                WithEngine(path, delegate { Take(path); });
                 return;
             }
+            if (b == "Cancel" && engineFor != null && string.Equals(tag[2] as string, engineFor, StringComparison.OrdinalIgnoreCase)) { StopEngine(); return; }
             if (b == "Cancel" || b == "Pause" || b == "Resume")
             {
                 DownloadJob running = ModelDownloads.Find(repo.Id, v);
@@ -1558,9 +1813,11 @@ namespace MinGent
             }
             if (b != "Download") return;
             string fit = Hub.Fit(Hub.Mem(v), shownRepo == repo ? shownShape : null, KvPerElem);
-            if (fit == "toobig" && !Alert.Ask(this, Th, "This file (" + ModelCatalog.Size(v.TotalBytes) + ") is larger than this PC's graphics and system memory can hold, so it will likely not run.", Text, "Download anyway")) return;
+            if (fit == "toobig" && !Alert.Ask(this, Th, "Download it anyway?\n\nWith " + ModelCatalog.Size(v.TotalBytes) + " it is larger than this PC\u2019s graphics and system memory together, so it will most likely not run.", Text, "Download anyway")) return;
             if (!CanStore(v, 0)) return;
             DownloadJob job = ModelDownloads.Start(repo, v);
+            string because;
+            if (!Engine.Instance.Installed && !installing) Install(Hardware.RecommendedBackend(out because));
             ApplyJob(it, job);
             RefreshRowsFor(it);
             RefreshLocal(false);
@@ -1576,21 +1833,21 @@ namespace MinGent
                 long pending = ModelDownloads.PendingBytes();
                 if (di.AvailableFreeSpace < need + pending + 512L * 1024 * 1024)
                 {
-                    Alert.Show(this, Th, "There is not enough free disk space on " + di.Name + " (" + ModelCatalog.Size(di.AvailableFreeSpace) + " free, " + ModelCatalog.Size(need) + " needed" +
-                               (pending > 0 ? ", plus " + ModelCatalog.Size(pending) + " for the downloads already running" : "") + "). You can pick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Alert.Show(this, Th, "Not enough space on " + di.Name + "\n\nThe model needs " + ModelCatalog.Size(need) + (pending > 0 ? ", the downloads already running " + ModelCatalog.Size(pending) : "") +
+                               ", and " + ModelCatalog.Size(di.AvailableFreeSpace) + " are free. You can pick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
                 long biggest = v.Projector != null ? v.Projector.Size : 0;
                 foreach (HubFile f in v.Files) biggest = Math.Max(biggest, f.Size);
                 if (biggest >= 4L * 1024 * 1024 * 1024 && string.Equals(di.DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase))
                 {
-                    Alert.Show(this, Th, di.Name + " uses FAT32, which can't hold a file over 4 GB, and this model has a " + ModelCatalog.Size(biggest) + " file. Pick a folder on another drive with Change folder, or use a drive formatted as exFAT or NTFS.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Alert.Show(this, Th, di.Name + " can\u2019t hold this model\n\nThe drive uses FAT32, where a file ends at 4 GB, and this model has one of " + ModelCatalog.Size(biggest) + ". Pick a folder on another drive with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
             }
             catch (Exception ex)
             {
-                Alert.Show(this, Th, "Mingent can't use the model folder " + ModelLibrary.OwnRoot + ": " + ex.Message + "\n\nPick another folder with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, Th, "Mingent can\u2019t use the model folder\n\n" + ModelLibrary.OwnRoot + "\n" + ex.Message + "\n\nPick another one with Change folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             return true;
@@ -1608,6 +1865,8 @@ namespace MinGent
             if (installing && installCt != null) installCt.Cancel();
             typing.Stop();
             if (searchCt != null) searchCt.Cancel();
+            pageCt.Cancel();
+            if (pagesNew && known.Count > 0) { Dictionary<string, HubPage> all = new Dictionary<string, HubPage>(known); ThreadPool.QueueUserWorkItem(delegate { try { HubPage.Keep(all); } catch (Exception) { } }); }
             base.OnFormClosing(e);
         }
     }

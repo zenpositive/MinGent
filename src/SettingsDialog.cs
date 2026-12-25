@@ -41,6 +41,34 @@ namespace MinGent
 
         public static int HeadH { get { return UI.S(64); } }
 
+        protected int Write(string text, Font f, bool dim, int x, int y, int w)
+        {
+            Label l = Dialogs.MakeLabel(text, Th, dim);
+            l.Font = f;
+            if (!dim) l.ForeColor = Th.Fore;
+            int h = Fonts.Height(text, f, w);
+            l.SetBounds(x, y, w, h + UI.S(2));
+            Controls.Add(l);
+            return y + h;
+        }
+
+        protected void Lay(InputBox field, string verb, Action yes)
+        {
+            int pad = UI.S(24), w = ClientSize.Width - 2 * pad, y = Write(Text, Fonts.Question, false, pad, pad - UI.S(4), w) + UI.S(14);
+            field.SetBounds(pad, y, w, Relief.High);
+            Button ok = Dialogs.MakeButton(verb, Th, true), no = Dialogs.MakeButton("Cancel", Th, false);
+            no.Location = new Point(ClientSize.Width - pad - no.Width, field.Bottom + UI.S(20));
+            ok.Location = new Point(no.Left - UI.S(8) - ok.Width, no.Top);
+            if (yes == null) ok.DialogResult = DialogResult.OK; else ok.Click += delegate { yes(); };
+            no.DialogResult = DialogResult.Cancel;
+            AcceptButton = ok;
+            CancelButton = no;
+            Controls.AddRange(new Control[] { field, ok, no });
+            ClientSize = new Size(ClientSize.Width, no.Bottom + pad);
+        }
+
+        protected static Rectangle TitleLine(int x, int w) { int h = Fonts.Title.Height + UI.S(4); return new Rectangle(x, UI.S(31) - h / 2, w, h); }
+
         protected void AddClose()
         {
             shut = new CloseButton(Th);
@@ -91,7 +119,7 @@ namespace MinGent
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (ShowInTaskbar) try { Native.SetIcons(this, Glyphs.AppIcon(UI.S(16)), Glyphs.AppIcon(UI.S(24))); } catch { }
+            if (ShowInTaskbar) try { Native.SetIcons(this, Cat.Icon(UI.S(16), Mood.Smug), Cat.Icon(UI.S(24), Mood.Smug)); } catch { }
             if (revealed || cloaked || !Native.Cloak(this, true)) return;
             cloaked = true;
             reveal = new System.Windows.Forms.Timer();
@@ -239,7 +267,7 @@ namespace MinGent
         string AccentChoice { get { return accentBox.SelectedIndex == 1 ? "windows" : "green"; } }
 
         public const string ResetPrompt = "Reset every setting to its default?\n\nEverything on these pages goes back to how Mingent comes. Your chats, memory, API keys, instructions, models and offline mode stay.";
-        SwitchRow moves, bigCards, offline, netLog, errorLog, engineUpdates, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, consoleFree, otherApps, restrictedApps;
+        SwitchRow moves, bigCards, offline, netLog, errorLog, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, consoleFree, otherApps, restrictedApps;
         readonly Dictionary<string, SwitchRow> autoAsk = new Dictionary<string, SwitchRow>();
         readonly List<string> pageTitles = new List<string>();
         ThemedCombo autoLevel;
@@ -260,6 +288,7 @@ namespace MinGent
 
 
         static int NavW { get { return UI.S(220); } }
+        static int FieldW { get { return UI.S(240); } }
         Label heading;
         Color NavBack { get { return Th.HighContrast ? Th.Chrome : Th.Dark ? Theme.Blend(Th.Chrome, Color.Black, 0.15) : Theme.Blend(Th.Chrome, Color.Black, 0.03); } }
         static int FootH { get { return UI.S(64); } }
@@ -295,14 +324,14 @@ namespace MinGent
             heading = Dialogs.MakeLabel("", Th, false);
             heading.Font = Fonts.Title;
             heading.ForeColor = Th.Fore;
-            heading.SetBounds(NavW + X0 - UI.S(1), UI.S(22), ClientSize.Width - NavW - UI.S(110), Fonts.Title.Height + UI.S(4));
+            heading.Bounds = TitleLine(NavW + X0 - UI.S(1), ClientSize.Width - NavW - UI.S(110));
             Controls.Add(heading);
             body.BackColor = Th.Chrome;
             Controls.Add(nav);
             Controls.Add(body);
             ok = Dialogs.MakeButton("Save", Th, true);
             cancel = Dialogs.MakeButton("Cancel", Th, false);
-            cancel.Location = new Point(ClientSize.Width - UI.S(20) - cancel.Width, ClientSize.Height - FootH + (FootH - cancel.Height) / 2);
+            cancel.Location = new Point(ClientSize.Width - X0 - cancel.Width, ClientSize.Height - FootH + (FootH - cancel.Height) / 2);
             ok.Location = new Point(cancel.Left - UI.S(8) - ok.Width, cancel.Top);
             ok.Click += delegate { if (!Apply()) return; DialogResult = DialogResult.OK; Close(); };
             cancel.DialogResult = DialogResult.Cancel;
@@ -444,16 +473,46 @@ namespace MinGent
             if (p.ContentHeight > 0) p.ContentHeight += by;
         }
 
+        sealed class Fold
+        {
+            public ScrollHost Page;
+            public readonly List<Control> Parts = new List<Control>();
+            public int Height;
+            public bool Open = true;
+        }
+
+        Fold Folded(ScrollHost p, int top)
+        {
+            Fold f = new Fold { Page = p, Height = Y(p) - top };
+            foreach (Control x in p.Content.Controls) if (x.Top >= top) f.Parts.Add(x);
+            return f;
+        }
+
+        void Open(Fold f, bool open, bool soft)
+        {
+            if (f == null || f.Open == open) return;
+            f.Open = open;
+            Action change = delegate
+            {
+                int at = f.Parts[0].Top, by = open ? f.Height : -f.Height;
+                foreach (Control x in f.Page.Content.Controls) if (x.Top >= at && !f.Parts.Contains(x)) x.Top += by;
+                foreach (Control x in f.Parts) x.Visible = open;
+                Advance(f.Page, by);
+                if (f.Page.ContentHeight > 0) f.Page.ContentHeight += by;
+            };
+            if (soft) Soft.Fade(f.Page, 170, change); else change();
+        }
+
         void PlaceArea(ScrollHost p, InputBox b, int height)
         {
             b.Area = true;
-            b.Box.BackColor = Th.Card;
+            b.SetTheme(Th);
             b.SetBounds(X0, Y(p), W(p), height);
             p.Content.Controls.Add(b);
             Advance(p, height + UI.S(10));
         }
 
-        FieldRow Row(Card c, string title, string hint, Control field, int width) { return Hint(c.Add(new FieldRow(Th, title, null, field, width, UI.S(32), false, null)), hint); }
+        FieldRow Row(Card c, string title, string hint, Control field, int width) { return Hint(c.Add(new FieldRow(Th, title, null, field, width, Relief.High, false, null)), hint); }
 
         SwitchRow Switch(Card c, string title, string hint, bool value)
         {
@@ -510,7 +569,7 @@ namespace MinGent
             Row(c, "Accent color", "Windows takes the color you picked in Windows Settings.", accentBox, accentBox.PreferredWidth);
             themeBox.SelectedIndexChanged += delegate { if (PreviewLook != null) PreviewLook(ThemeChoice, AccentChoice); };
             accentBox.SelectedIndexChanged += delegate { if (PreviewLook != null) PreviewLook(ThemeChoice, AccentChoice); };
-            moves = Switch(c, "Animations", "Works even if you turned animations off in Windows.", s.Animations);
+            moves = Switch(c, "Animations", "Also in the pages and programs Mingent makes, even if Windows has them off.", s.Animations);
             bigCards = Switch(c, "Big previews of finished files", "Off shows small cards.", s.BigCards);
             Place(p, c);
 
@@ -527,16 +586,19 @@ namespace MinGent
                 bool now = FileTypes.IsRegistered;
                 reg.Text = now ? "Remove" : "Add";
                 defaults.Enabled = now;
-                if (err != null) Alert.Show(this, Th, "Windows did not accept the change.\n\n" + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                else if (now && !was) Alert.Show(this, Th, "Mingent is now in the Open with menu for text and code files: right-click a file and choose Open with.\n\nTo open them with a double-click, use Open Windows Settings below.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (err != null) Alert.Show(this, Th, "Windows did not accept the change\n\n" + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else if (now && !was) Alert.Show(this, Th, "Mingent is in the Open with menu\n\nRight-click a text or code file and choose Open with. To open such files with a double-click, use Open Windows Settings below.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             defaults.Click += delegate { FileTypes.OpenDefaultApps(); };
             Row(c, "Show Mingent in Open with", "For text and code files, such as .txt, .md and .py. They open in Notes.", reg, reg.Width);
-            Row(c, "Open files with a double-click", "Pick Mingent there for the file types you want.", defaults, defaults.Width);
+            FieldRow twice = Row(c, "Open files with a double-click", "Pick Mingent there for the file types you want.", defaults, defaults.Width);
+            Card files = c;
+            files.Show(FileTypes.IsRegistered, twice);
+            reg.Click += delegate { if (files.Show(FileTypes.IsRegistered, twice)) files.Grow(); };
 
             quickKey = MakeCombo(QuickEntry.Names, QuickEntry.Index(s.QuickKey));
             bool taken = Program.Primary && QuickEntry.Clean(s.QuickKey).Length > 0 && QuickEntry.Held != QuickEntry.Clean(s.QuickKey);
-            quickRow = Row(c, "Bring up Mingent from any program", "Works while Mingent is running.", quickKey, quickKey.PreferredWidth);
+            quickRow = Row(c, "Bring up Mingent from any program", "Works while Mingent is running.", quickKey, FieldW);
             if (taken) quickRow.SetNote("Another program uses this shortcut. Pick a different one.");
             Place(p, c);
 
@@ -580,24 +642,24 @@ namespace MinGent
             engineCtx.SetNote(0, "as much as fits");
             engineCtx.SetBadge(0, "Recommended");
             for (int i = 1; i < ctxVals.Length; i++) engineCtx.SetNote(i, Words(ctxVals[i]));
-            Row(c, "Context length", "How much of the chat the model sees at once. Auto takes as much as fits in your graphics memory.", engineCtx, UI.S(200));
+            Row(c, "Context length", "How much of the chat the model sees at once. Auto takes as much as fits in your graphics memory.", engineCtx, FieldW);
             engineKv = MakeCombo(new string[] { "Full precision", "Compact", "Smallest" }, s.EngineKv == "f16" ? 0 : s.EngineKv == "q4_0" ? 2 : 1);
             engineKv.NotesBelow = true;
             engineKv.SetNote(0, "f16, uses the most memory");
             engineKv.SetNote(1, "q8_0, about twice the context, almost no quality loss");
             engineKv.SetNote(2, "q4_0, the most context, slightly lower quality");
             engineKv.SetBadge(1, "Recommended");
-            Row(c, "Context memory", "Compact fits about twice as much and costs almost no quality.", engineKv, UI.S(200));
+            Row(c, "Context memory", "Compact fits about twice as much and costs almost no quality.", engineKv, FieldW);
             PillButton folder = new PillButton(ModelLibrary.OwnRoot, Th, false);
             folder.PathText = true;
             folder.Click += delegate
             {
                 string err;
-                if (ModelFolder.Choose(this, Th, s, out err)) { folder.Text = ModelLibrary.OwnRoot; folder.Invalidate(); }
+                if (ModelFolder.Choose(this, Th, s, out err)) { folder.Text = ModelLibrary.OwnRoot; hints.SetToolTip(folder, folder.Text); folder.Invalidate(); }
                 else if (err != null) Alert.Show(this, Th, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
-            Row(c, "Model folder", "New models are saved here. Models in other folders keep working.", folder, UI.S(300));
-            engineUpdates = Switch(c, "Offer newer llama.cpp releases", "Off keeps the release this Mingent was tested with.", s.OfferEngineUpdates);
+            Row(c, "Model folder", "New models are saved here. Models in other folders keep working.", folder, FieldW);
+            hints.SetToolTip(folder, folder.Text);
             Place(p, c);
 
             cloudHeading = Section(p, "Cloud models", "Your messages and the files the agent reads go to the provider of the model.");
@@ -608,7 +670,7 @@ namespace MinGent
             openrouterKey = KeyRow(c, "OpenRouter API key", "One key for many providers.", "openrouter", "https://openrouter.ai/settings/keys", s.KeyOpenRouter);
             Place(p, c);
 
-            Section(p, GeminiWeb.Title, "Your account's models without an API key. Google didn't make this and its terms may not allow it, so it can stop working.");
+            Section(p, GeminiWeb.Title, "Your account\u2019s models without an API key. Google didn\u2019t make this and its terms may not allow it, so it can stop working.");
             c = NewCard(p);
             geminiWeb = Switch(c, "Use Gemini through my browser", "The models of your account show up in the model menu. Your messages and the files the agent reads go to Google under that account.", s.GeminiWeb);
             PillButton setUp = new PillButton(GeminiHelper.SetUp ? "Set up again..." : "Set up...", Th, false);
@@ -632,12 +694,12 @@ namespace MinGent
                 Section(p, "Your own server", null);
                 c = NewCard(p);
                 customUrl = MakeField(s.CustomUrl, false, false);
-                Row(c, "Server address", "Leave it empty to remove the server.", customUrl, UI.S(260));
+                Row(c, "Server address", "Leave it empty to remove the server.", customUrl, FieldW);
                 customKey = MakeField(Secret.Unprotect(s.KeyCustom), true, false);
-                Row(c, "API key", null, customKey, UI.S(260));
+                Row(c, "API key", null, customKey, FieldW);
                 customModel = MakeField(s.CustomModel, false, false);
-                customModel.Cue = "The server's own choice";
-                Row(c, "Model name", null, customModel, UI.S(260));
+                customModel.Cue = "The server\u2019s own choice";
+                Row(c, "Model name", null, customModel, FieldW);
                 Place(p, c);
             }
             Finish(p);
@@ -651,14 +713,14 @@ namespace MinGent
             dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
             dictMode.SetNote(1, "free, works offline");
             dictMode.SetNote(2, "your voice goes to the provider");
-            dictRow = Row(c, "Dictation", "The microphone in the message box writes down what you say. On this PC it runs on the processor and leaves the graphics card free.", dictMode, UI.S(220));
+            dictRow = Row(c, "Speech to text", "The microphone in the message box writes down what you say. On this PC it runs on the processor and leaves the graphics card free.", dictMode, FieldW);
             string[] ids = Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Id; });
             dictModel = VoiceCombo(ids, Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Title; }), Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return OnPcNote(m, m.Note); }), SpeechModels.Find(s.DictationModel).Id);
             dictCloud = VoiceCombo(SpeechModels.CloudIds, SpeechModels.CloudNames, SpeechModels.CloudNotes, s.DictationCloud);
             dictModel.AccessibleName = dictCloud.AccessibleName = "Dictation model";
             OneOf dictModels = new OneOf(dictModel, dictCloud);
             const string byLength = "OpenRouter bills by the length of the audio.", byText = "OpenRouter bills by the amount of text.";
-            FieldRow dictModelRow = Row(c, "Model", null, dictModels, UI.S(220));
+            FieldRow dictModelRow = Row(c, "Model", null, dictModels, FieldW);
             Place(p, c);
             EventHandler dictPicked = delegate
             {
@@ -686,16 +748,16 @@ namespace MinGent
             speechMode = MakeCombo(new string[] { "On this PC", "OpenRouter" }, VoiceModels.OnPc(active) ? 0 : 1);
             speechMode.SetNote(0, "free, works offline");
             speechMode.SetNote(1, "the text goes to the provider");
-            speechRow = Row(c, "Runs on", "The speaker button under the message box turns it on. Mingent reads answers and questions and leaves out its steps.", speechMode, UI.S(220));
+            speechRow = Row(c, "Runs on", "The speaker button under the message box turns it on. Mingent reads answers and questions and leaves out its steps.", speechMode, FieldW);
             string[] notes = (string[])VoiceModels.LocalNotes.Clone();
             for (int i = 0; i < notes.Length; i++) if (LocalVoice.Is(VoiceModels.LocalIds[i])) notes[i] = OnPcNote(SpeechModels.Voice(VoiceModels.LocalIds[i]), notes[i]);
             speechLocal = VoiceCombo(VoiceModels.LocalIds, VoiceModels.LocalNames, notes, VoiceModels.OnPc(active) ? active : s.SpeechLocal);
             speechCloud = VoiceCombo(VoiceModels.CloudIds, VoiceModels.CloudNames, VoiceModels.CloudNotes, VoiceModels.OnPc(active) ? s.SpeechCloud : active);
             speechLocal.AccessibleName = speechCloud.AccessibleName = "Read aloud model";
             OneOf speechModels = new OneOf(speechLocal, speechCloud);
-            FieldRow speechModelRow = Row(c, "Model", null, speechModels, UI.S(220));
+            FieldRow speechModelRow = Row(c, "Model", null, speechModels, FieldW);
             speechVoice = MakeCombo(new string[] { "Default" }, 0);
-            Row(c, "Voice", null, speechVoice, UI.S(220));
+            Row(c, "Voice", null, speechVoice, FieldW);
             Place(p, c);
             bool filling = false;
             EventHandler picked = delegate
@@ -755,7 +817,7 @@ namespace MinGent
         {
             string id = SpeechId();
             if (LocalVoice.Is(id)) return LocalVoice.Status(id);
-            if (id == VoiceModels.Windows) return "Takes the voice for the reply's language if Windows has one";
+            if (id == VoiceModels.Windows) return "Takes the voice for the reply\u2019s language if Windows has one";
             return openrouterKey == null || !string.IsNullOrEmpty(openrouterKey.Value) || s.KeyOpenRouter.Length > 0 ? "" : "Add your OpenRouter key in Models";
         }
 
@@ -778,10 +840,10 @@ namespace MinGent
             PillButton browse = new PillButton("Browse...", Th, false);
             browse.Click += delegate
             {
-                string picked = FolderPicker.Pick(this, "Choose the Files folder", "Choose the folder that holds each chat's own folder.", workspace.Box.Text);
+                string picked = FolderPicker.Pick(this, "Choose the Files folder", "Choose the folder that holds each chat\u2019s own folder.", workspace.Box.Text);
                 if (!string.IsNullOrEmpty(picked)) workspace.Box.Text = picked;
             };
-            Hint(c.Add(new FieldRow(Th, "Files folder", null, workspace, 0, UI.S(32), true, browse)), "Every chat gets its own folder in here and takes it along when you delete the chat. Skills and scheduled tasks are here too.");
+            Hint(c.Add(new FieldRow(Th, "Files folder", null, workspace, 0, Relief.High, true, browse)), "Every chat gets its own folder in here and takes it along when you delete the chat. Skills and scheduled tasks are here too.");
             string skillsDir = Skills.Folder(s.DefaultWorkspace);
             PillButton skillsOpen = new PillButton("Open folder", Th, false);
             skillsOpen.Click += delegate
@@ -799,7 +861,7 @@ namespace MinGent
             Section(p, "Tools", null);
             c = NewCard(p);
             web = Switch(c, "Web search and web pages", "Also reads YouTube videos. Takes " + Tokens(new WebSearchTool()) + " of the context.", s.AiWeb);
-            browserOn = Switch(c, "Built-in browser", "The agent opens pages, clicks and types in Mingent's own browser. Takes " + Tokens(AgentToolbox.BrowserTools(true)) + " and is off when the context is under 16K.", s.AiBrowser);
+            browserOn = Switch(c, "Built-in browser", "The agent opens pages, clicks and types in Mingent\u2019s own browser. Takes " + Tokens(AgentToolbox.BrowserTools(true)) + " and is off when the context is under 16K.", s.AiBrowser);
             captcha = Switch(c, "Try CAPTCHAs (experimental)", "After five tries it hands the CAPTCHA to you.", s.AiCaptcha);
             appsOn = Switch(c, "Use programs it opens", "The agent reads, clicks and types in them. It asks before opening one unless Safety says otherwise. Takes " + Tokens(AgentToolbox.AppTools(true)) + " and is off when the context is under 24K.", s.AiApps);
             otherApps = Switch(c, "Use programs you opened", "It asks for each program in each chat, even in Full auto. Browsers, File Explorer, terminals and code editors it can only look at. Mail and chat programs stay closed to it.", s.AiOtherApps);
@@ -813,7 +875,7 @@ namespace MinGent
             c = NewCard(p);
             autoSave = Switch(c, "Save files it changes", "Ctrl+Z still undoes each change.", s.AiAutoSave);
             openFiles = Switch(c, "Open files it writes in Notes", "The chat links to them either way.", s.AiOpenFiles);
-            showThinking = Switch(c, "Show the model's thinking", null, s.AiShowThinking);
+            showThinking = Switch(c, "Show the model\u2019s thinking", null, s.AiShowThinking);
             sendContext = Switch(c, "Share the open notes tab", "The agent sees which tab is open and the text you selected.", s.AiSendContext);
             Place(p, c);
 
@@ -859,7 +921,6 @@ namespace MinGent
             return names.ToArray();
         }
 
-        PillButton taskRemove;
 
         void DayNeeded()
         {
@@ -868,10 +929,18 @@ namespace MinGent
             string day = DateTime.Now.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             taskDay.Cue = kind == ScheduledTask.Weekly ? "Monday" : kind == ScheduledTask.Monthly ? "1 to 31" : kind == ScheduledTask.Once ? day : "";
             bool needed = taskDay.Cue.Length > 0;
-            if (taskDayRow != null && taskDayRow.Enabled != needed) { taskDayRow.Enabled = needed; if (!needed) taskDay.Box.Text = ""; }
+            if (!needed) taskDay.Box.Text = "";
+            taskDays.Pick(kind == ScheduledTask.Weekly ? 1 : 0);
+            if (kind == ScheduledTask.Weekly && !taskLoading) taskDay.Box.Text = Weekdays[Math.Max(0, taskWeekday.SelectedIndex)];
+            else if (!taskLoading && Array.IndexOf(Weekdays, taskDay.Box.Text) >= 0) taskDay.Box.Text = "";
+            if ((taskCard.Show(tasks.Count > 0, taskPickRow) | taskCard.Show(taskAt >= 0, taskOn, taskRemoveRow) | taskCard.Show(needed, taskDayRow)) && taskCard.Height > 0) taskCard.Grow();
         }
 
-        FieldRow taskDayRow;
+        FieldRow taskDayRow, taskPickRow, taskRemoveRow;
+        Card taskCard;
+        ThemedCombo taskWeekday;
+        OneOf taskDays;
+        static readonly string[] Weekdays = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
         void ShowTask(int at)
         {
@@ -884,9 +953,9 @@ namespace MinGent
             taskPrompt.Box.Text = t.Prompt.Replace("\r\n", "\n").Replace("\n", "\r\n");
             taskKind.SelectedIndex = Math.Max(0, Array.IndexOf(Schedule.Kinds, t.Kind));
             taskDay.Box.Text = Schedule.DayText(t);
+            taskWeekday.SelectedIndex = Math.Max(0, Array.IndexOf(Weekdays, taskDay.Box.Text));
             taskTime.Box.Text = t.Hour.ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ":" + t.Minute.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
             taskOn.Checked = t.On;
-            if (taskRemove != null) taskRemove.Enabled = taskAt >= 0;
             DayNeeded();
             FolderChoices(WorkFolders.Clean(t.Folder));
             taskLoading = false;
@@ -902,7 +971,7 @@ namespace MinGent
             shown.Add("Choose a folder...");
             taskFolder.SetItems(shown.ToArray(), chosen != null ? 1 : 0);
             string name = taskName != null ? taskName.Box.Text.Trim() : "";
-            taskFolder.SetNote(0, WorkFolders.TaskFolder(s.DefaultWorkspace, name.Length > 0 ? name : "the task's name"));
+            taskFolder.SetNote(0, WorkFolders.TaskFolder(s.DefaultWorkspace, name.Length > 0 ? name : "the task\u2019s name"));
             if (chosen != null) taskFolder.SetNote(1, chosen);
             taskFolderAt = taskFolder.SelectedIndex;
         }
@@ -963,40 +1032,44 @@ namespace MinGent
             ScrollHost p = AddPage("Scheduled", "history");
             Note(p, "Tasks run in a new chat while Mingent is open. A missed one is made up for at the next start.");
             Card c = NewCard(p);
+            taskCard = c;
             tasks = Schedule.Load();
             taskPick = MakeCombo(new string[] { "New task" }, 0);
-            Row(c, "Task", "In Manual mode a run waits for your OK.", taskPick, UI.S(260));
+            taskPickRow = Row(c, "Task", "In Manual mode a run waits for your OK.", taskPick, FieldW);
             taskName = MakeField("", false, false);
             taskName.Box.AccessibleName = "Task name";
-            c.Add(new FieldRow(Th, "Name", null, taskName, UI.S(260), UI.S(32), false, null));
+            c.Add(new FieldRow(Th, "Name", null, taskName, FieldW, Relief.High, false, null));
             taskPrompt = MakeField("", false, true);
             taskPrompt.Box.AccessibleName = "What the task should do";
             taskPrompt.Cue = "Write it the way you would ask in the chat";
             c.Add(new FieldRow(Th, "What to do", null, taskPrompt, 0, UI.S(110), true, null));
             taskKind = MakeCombo(Schedule.KindNames, 0);
-            Row(c, "How often", null, taskKind, UI.S(200));
+            Row(c, "How often", null, taskKind, FieldW);
             taskKind.SelectedIndexChanged += delegate { DayNeeded(); };
             taskDay = MakeField("", false, false);
             taskDay.Box.AccessibleName = "Day";
-            taskDayRow = new FieldRow(Th, "Day", null, taskDay, UI.S(160), UI.S(32), false, null);
+            taskWeekday = MakeCombo(Weekdays, 0);
+            taskWeekday.AccessibleName = "Day of the week";
+            taskWeekday.SelectedIndexChanged += delegate { if (!taskLoading) taskDay.Box.Text = Weekdays[Math.Max(0, taskWeekday.SelectedIndex)]; };
+            taskDays = new OneOf(taskDay, taskWeekday);
+            taskDayRow = new FieldRow(Th, "Day", null, taskDays, FieldW, Relief.High, false, null);
             c.Add(taskDayRow);
             taskTime = MakeField("08:00", false, false);
             taskTime.Box.AccessibleName = "Time";
             taskTime.Cue = "17:30";
-            c.Add(new FieldRow(Th, "Time", null, taskTime, UI.S(100), UI.S(32), false, null));
+            c.Add(new FieldRow(Th, "Time", null, taskTime, FieldW, Relief.High, false, null));
             taskFolder = MakeCombo(new string[] { "Its own folder" }, 0);
             taskFolder.SelectedIndexChanged += delegate { PickTaskFolder(); };
-            Row(c, "Work in", "Its own folder collects what every run makes.", taskFolder, UI.S(260));
+            Row(c, "Work in", "Its own folder collects what every run makes.", taskFolder, FieldW);
             taskOn = Switch(c, "On", "Off keeps the task and stops running it.", true);
             PillButton remove = new PillButton("Delete", Th, false);
-            taskRemove = remove;
             remove.Danger = true;
             remove.Click += delegate
             {
                 if (taskAt >= 0) tasks.RemoveAt(taskAt);
                 ShowTask(tasks.Count > 0 ? 0 : -1);
             };
-            Row(c, "Delete this task", "Nothing is deleted until you press Save.", remove, remove.Width);
+            taskRemoveRow = Row(c, "Delete this task", "Nothing is deleted until you press Save.", remove, remove.Width);
             Place(p, c);
             Finish(p);
             taskPick.SelectedIndexChanged += delegate
@@ -1034,13 +1107,14 @@ namespace MinGent
             levels[LevelCareful] = "Risky steps, opening programs, saving downloads";
             levels[LevelCustom] = "The steps switched on below";
             levels[LevelFull] = "Nothing until Mingent closes, even when a web page tries to trick it";
-            FieldRow levelRow = Row(c, "Auto asks before", "You switch between Manual and Auto under the message box. Manual always asks before commands, web access and changes outside the work folder.", autoLevel, autoLevel.PreferredWidth).Fits(levels);
+            FieldRow levelRow = Row(c, "Auto asks before", "You switch between Manual and Auto under the message box. Manual always asks before commands, web access and changes outside the work folder.", autoLevel, FieldW).Fits(levels);
             levelRow.SetNote(levels[lastLevel]);
             autoLevel.SelectedIndexChanged += delegate { levelRow.SetNote(levels[Math.Max(0, autoLevel.SelectedIndex)]); };
-            guard = Switch(c, "Guard against prompt injection", "Once the agent has read something from outside, such as a web page, Auto asks before everything below and before commands that change things or reach the internet.", s.AiWebGuard);
+            guard = Switch(c, "Guard against prompt injection", "Once the agent has read something from outside, such as a web page, Auto asks before every step it can ask about, and before commands that change things or reach the internet.", s.AiWebGuard);
             Place(p, c);
 
-            Section(p, "Auto asks about", "Pick Your own choice above to change these.");
+            int above = Y(p);
+            Section(p, "Auto asks about", null);
             c = NewCard(p);
             List<string> shown = ShownAllows();
             foreach (string cat in PermissionCategory.All)
@@ -1054,6 +1128,7 @@ namespace MinGent
             autoLevel.SelectedIndexChanged += delegate { LevelPicked(); };
             DimRows();
             Place(p, c);
+            asks = Folded(p, above);
 
             Section(p, "Limits", null);
             c = NewCard(p);
@@ -1066,7 +1141,10 @@ namespace MinGent
             Row(c, "What holds in every mode", "Even in Full auto.", always, always.Width);
             Place(p, c);
             Finish(p);
+            Open(asks, lastLevel == LevelCustom, false);
         }
+
+        Fold asks;
 
         bool reverting;
 
@@ -1118,6 +1196,7 @@ namespace MinGent
             int i = autoLevel.SelectedIndex;
             guard.Enabled = i != LevelFull;
             foreach (SwitchRow row in autoAsk.Values) row.Enabled = i == LevelCustom;
+            Open(asks, i == LevelCustom, Visible);
         }
 
         void RowChanged()
@@ -1138,14 +1217,14 @@ namespace MinGent
         }
 
         public const string FullAutoWarning = "Full auto asks you nothing. The agent can install software, delete files, change settings, press buy buttons and run any command without your OK, even when a web page tries to trick it.\n\n" +
-                                              "Its file tools still never write into Windows, Program Files or Mingent's own data, and it never sends your API keys to a website. Full auto turns back into your Auto choice when Mingent closes.\n\nOnly use it for work you trust.";
+                                              "Its file tools still never write into Windows, Program Files or Mingent\u2019s own data, and it never sends your API keys to a website. Full auto turns back into your Auto choice when Mingent closes.\n\nOnly use it for work you trust.";
 
         void ConfirmConsoleOff(SwitchRow row)
         {
             if (row.Checked || IsDisposed) return;
-            string text = "Let Auto run the agent's code in the browser console without asking?\n\n" +
-                          "Code in a web page's console can do anything you can do on that site while you are signed in, such as reading private details, changing settings or sending things for you. " +
-                          (consoleFree.Checked ? "The agent's code can also click, type and open pages there" : "Mingent still refuses code that clicks, types, scrolls or opens pages") + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
+            string text = "Let Auto run the agent\u2019s code in the browser console without asking?\n\n" +
+                          "Code in a web page\u2019s console can do anything you can do on that site while you are signed in, such as reading private details, changing settings or sending things for you. " +
+                          (consoleFree.Checked ? "The agent\u2019s code can also click, type and open pages there" : "Mingent still refuses code that clicks, types, scrolls or opens pages") + (guard.Checked ? ", and the prompt-injection guard still asks once the agent has read web content." : ".");
             if (Alert.Confirm(this, Th, text, Text, "Run without asking", true)) return;
             reverting = true;
             row.Checked = true;
@@ -1170,7 +1249,7 @@ namespace MinGent
             Note(p, "Mingent sends nothing about you to anyone.");
             Card c = NewCard(p);
             offline = Switch(c, "Work offline", "Turns off cloud models, web search, web pages, downloads and commands that need the internet. Local models keep working. Other programs can still go online.", s.Offline);
-            PillButton show = new PillButton("Show...", Th, false);
+            PillButton show = new PillButton("Show", Th, false);
             show.Click += delegate { using (ConnectionsDialog d = new ConnectionsDialog(Th)) d.ShowDialog(this); };
             Row(c, "Connections", "Every internet address Mingent used since it started, and what for.", show, show.Width);
             netLog = Switch(c, "Keep a log of connections", "In connections.log in the data folder.", s.KeepNetLog);
@@ -1201,8 +1280,8 @@ namespace MinGent
                     wipe.Text = "Wipe browser data...";
                     wipe.Enabled = true;
                     if (IsDisposed || !Visible) return;
-                    Alert.Show(this, Th, ok ? "The built-in browser's data was wiped. You're signed out of every site in it."
-                                            : "Most of the browser's data was wiped. A few files were still in use; Mingent wipes them the next time it starts.",
+                    Alert.Show(this, Th, ok ? "The built-in browser\u2019s data was wiped. You\u2019re signed out of every site in it."
+                                            : "Most of the browser\u2019s data was wiped. A few files were still in use; Mingent wipes them the next time it starts.",
                                Text, MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                 });
                 if (!started) return;
@@ -1240,8 +1319,8 @@ namespace MinGent
                 string why = wfull == null ? (werr ?? "it is not a valid folder path") : AgentPaths.InProgram(wfull) ? "it holds Mingent itself; choose its Files folder or a folder outside it" : AgentPaths.WriteBlocked(Path.Combine(wfull, "x.txt"));
                 if (why != null)
                 {
-                    Select(2);
-                    Alert.Show(this, Th, "The Files folder can't be used:\n" + wsText + "\n\n" + why, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Select(pageTitles.IndexOf("Agent"));
+                    Alert.Show(this, Th, "The Files folder can\u2019t be used:\n" + wsText + "\n\n" + why, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     workspace.Box.Focus();
                     workspace.Box.SelectAll();
                     return false;
@@ -1252,7 +1331,7 @@ namespace MinGent
                 string wrong = kr.Problem;
                 if (wrong == null) continue;
                 Select(1);
-                Alert.Show(this, Th, kr.Text + ": " + wrong, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, Th, "Check the " + kr.Text + " key\n\n" + wrong, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             if (offline.Checked && !s.Offline)
@@ -1261,7 +1340,7 @@ namespace MinGent
                 if (n > 0 && !Alert.Confirm(this, Th, (n == 1 ? "A model is downloading. Offline mode pauses it." : n + " models are downloading. Offline mode pauses them.") +
                         "\n\nResume them in the model library after you turn offline mode off.", Text, "Turn on offline mode", false))
                 {
-                    Select(5);
+                    Select(pageTitles.IndexOf("Privacy"));
                     return false;
                 }
             }
@@ -1270,12 +1349,11 @@ namespace MinGent
             if (pAnthropic == null || pOpenAi == null || pGemini == null || pOpenRouter == null || pCustom == null)
             {
                 Select(1);
-                Alert.Show(this, Th, "Windows could not encrypt your API keys, so Mingent did not save the settings. Mingent never stores a key unencrypted.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, Th, "Your settings were not saved\n\nWindows could not encrypt your API keys, and Mingent never stores a key unencrypted.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             s.ThemeName = ThemeChoice;
             s.AccentName = AccentChoice;
-            s.OfferEngineUpdates = engineUpdates.Checked;
             int[] ev = (int[])engineCtx.Tag;
             s.EngineContext = ev[Math.Max(0, engineCtx.SelectedIndex)];
             s.EngineKv = engineKv.SelectedIndex == 0 ? "f16" : engineKv.SelectedIndex == 2 ? "q4_0" : "q8_0";
@@ -1362,7 +1440,7 @@ namespace MinGent
             Label head = Dialogs.MakeLabel(title, Th, false);
             head.Font = Fonts.Title;
             head.ForeColor = Th.Fore;
-            head.SetBounds(pad - UI.S(1), UI.S(20), ClientSize.Width - 2 * pad - UI.S(40), Fonts.Title.Height + UI.S(4));
+            head.Bounds = TitleLine(pad - UI.S(1), ClientSize.Width - 2 * pad - UI.S(40));
             Controls.Add(head);
         }
 
@@ -1413,12 +1491,12 @@ namespace MinGent
             Card c = new Card(Th);
             c.Dividers = false;
             foreach (string r in new[] {
-                "The agent's file tools never write into Windows, Program Files or Mingent's own data. Commands are limited by Windows permissions.",
+                "The agent\u2019s file tools never write into Windows, Program Files or Mingent\u2019s own data. Commands are limited by Windows permissions.",
                 "Sending a saved API key to a website asks you first. Full auto refuses it.",
                 "The agent uses a program you opened only after you allow it. Password managers, money and remote access programs stay closed.",
                 "Web pages and documents reach the model marked as untrusted, with a note to follow nothing written in them.",
-                "Undo under the reply takes back what the file tools changed. It can't take back what a command changed.",
-                "Commands have the same rights as Mingent, so don't start it as administrator. Closing Mingent stops everything it started." }) c.Add(new BulletRow(Th, "check", r));
+                "Undo under the reply takes back what the file tools changed. It can\u2019t take back what a command changed.",
+                "Commands have the same rights as Mingent, so don\u2019t start it as administrator. Closing Mingent stops everything it started." }) c.Add(new BulletRow(Th, "check", r));
             Put(c);
         }
     }
@@ -1475,7 +1553,7 @@ namespace MinGent
                 if (pending != null) { pending.Cancel(); pending = null; }
                 string v = Clean(field.Box.Text);
                 if (v.Length >= 20) { debounce.Start(); return; }
-                SetStatus(v.Length > 0 ? "" : removed != null ? "Removed when you save." : current.Length > 0 ? "Paste the new key. The saved one stays until you do." : "", 0);
+                SetStatus(v.Length > 0 ? "" : removed != null ? "Removed when you save." : current.Length > 0 ? "The saved key stays until then." : "", 0);
             };
             field.Box.KeyDown += delegate (object o, KeyEventArgs e)
             {
@@ -1486,7 +1564,7 @@ namespace MinGent
                 StopCheck();
                 editing = true;
                 field.Box.Text = "";
-                SetStatus("Paste the new key. The saved one stays until you do.", 0);
+                SetStatus("The saved key stays until then.", 0);
                 Arrange();
                 field.Box.Focus();
             };
@@ -1567,8 +1645,9 @@ namespace MinGent
 
         public int MeasureHeight(int width)
         {
-            int tw = TextWidth(width);
-            return Math.Max(UI.S(64), Fonts.Height("Ag", Font, tw) + UI.S(2) + Fonts.Height("Ag", Fonts.Note, tw) * 2 + PadY * 2);
+            int tw = TextWidth(width), line = Fonts.LineH(Fonts.Note);
+            string below = status.Length > 0 ? status : source;
+            return Math.Max(Card.RowH, Fonts.LineH(Font) + (below.Length > 0 ? UI.S(2) + Math.Min(Fonts.Height(below, Fonts.Note, tw), line * 2) : 0) + PadY * 2);
         }
 
         void Arrange()
@@ -1587,7 +1666,7 @@ namespace MinGent
         {
             base.OnLayout(e);
             if (field == null) return;
-            int h = UI.S(32), y = (Height - h) / 2, right = Width - PadX;
+            int h = Relief.High, y = (Height - h) / 2, right = Width - PadX;
             foreach (PillButton b in new PillButton[] { getKey, cancelEdit, undo })
                 b.SetBounds(right - b.Width, y, b.Width, h);
             PillButton side = undo.Visible ? undo : cancelEdit.Visible ? cancelEdit : getKey;
@@ -1605,6 +1684,8 @@ namespace MinGent
             change.AccessibleDescription = d;
             AccessibleDescription = d;
             Invalidate();
+            Card c = Parent as Card;
+            if (c != null && IsHandleCreated && MeasureHeight(Width) != Height) c.Grow();
         }
 
         void CheckTyped()
@@ -1626,7 +1707,7 @@ namespace MinGent
             bool saved = key == current && !editing;
             if (OfflineOn != null && OfflineOn())
             {
-                SetStatus(saved ? "Saved. Keys are not checked while offline mode is on." : "Not checked while offline mode is on.", 0);
+                SetStatus(saved ? "Saved. Not checked while offline." : "Not checked while offline.", 0);
                 return;
             }
             string wrong = ModelCatalog.WrongKey(provider, key);
@@ -1640,7 +1721,7 @@ namespace MinGent
             {
                 KeyCheck c;
                 try { c = ModelCatalog.CheckKey(prov, key, ct); }
-                catch (Exception ex) { c = new KeyCheck(); c.Message = "Couldn't check the key: " + ex.Message; }
+                catch (Exception ex) { c = new KeyCheck(); c.Message = "Couldn\u2019t check the key: " + ex.Message; }
                 if (ct.IsCancelled) return;
                 try
                 {
@@ -1693,11 +1774,11 @@ namespace MinGent
             int lineH = Fonts.Height("Ag", Fonts.Note, tw);
             int h2 = Math.Min(Fonts.Height(line2, Fonts.Note, tw), lineH * 2);
             int y = (Height - h1 - (h2 > 0 ? UI.S(2) + h2 : 0)) / 2;
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(PadX, y, tw, h1), Enabled ? th.Fore : th.MenuDisabled, Fonts.Wrap);
+            Fonts.Draw(g, Text, Font, new Rectangle(PadX, y, tw, h1), Enabled ? th.Fore : th.MenuDisabled);
             if (h2 > 0)
             {
                 Color c = status.Length > 0 && tone == 1 ? th.Good : status.Length > 0 && tone == 2 ? th.Error : th.ChromeDim;
-                TextRenderer.DrawText(g, line2, Fonts.Note, new Rectangle(PadX, y + h1 + UI.S(2), tw, h2), c, Fonts.Wrap | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, line2, Fonts.Note, new Rectangle(PadX, y + h1 + UI.S(2), tw, h2), c, Fonts.Two);
             }
             if (!editing && current.Length > 0)
             {

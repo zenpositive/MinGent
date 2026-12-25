@@ -36,8 +36,9 @@ namespace MinGent
         public string Architecture = "";
         public int Layers, Context, HeadKv, Heads, Embed, KeyLength, ValueLength, Window, Interval, LoraRank, RopeDims, SwaPeriod = -1, KeyLengthSwa, ValueLengthSwa, SharedKv;
         public int[] HeadKvLayers, SwaLayers, RecurrentLayers;
-        public long Params;
-        public bool PerLayer;
+        public long Params, Vocab;
+        public int PerLayerDim;
+        public bool PerLayer, Whole;
 
         public bool Known
         {
@@ -365,6 +366,7 @@ namespace MinGent
             Dictionary<string, object> kv = new Dictionary<string, object>();
             string arch = null;
             bool perLayer = false;
+            long vocab = 0;
             try
             {
                 using (MemoryStream ms = new MemoryStream(data, false))
@@ -383,11 +385,15 @@ namespace MinGent
                         string key = Encoding.UTF8.GetString(br.ReadBytes((int)klen));
                         if (arch != null && key.StartsWith(arch + ".", StringComparison.Ordinal) && (key.EndsWith(".embedding_length_per_layer_input", StringComparison.Ordinal) || key.StartsWith(arch + ".ple.", StringComparison.Ordinal))) perLayer = true;
                         uint type = br.ReadUInt32();
+                        if (arch != null && key.StartsWith("tokenizer.", StringComparison.Ordinal))
+                        {
+                            g.Whole = true;
+                            if (type == 9) { br.ReadUInt32(); vocab = (long)Math.Min(1UL << 24, br.ReadUInt64()); break; }
+                        }
                         bool want = key == "general.architecture" || key == "general.parameter_count" || (arch != null && key.StartsWith(arch + ".", StringComparison.Ordinal));
                         object v = ShapeValue(br, ms, type, want);
                         if (want && v != null) kv[key] = v;
                         if (key == "general.architecture") arch = v as string;
-                        if (key.StartsWith("tokenizer.", StringComparison.Ordinal) && arch != null) break;
                     }
                 }
             }
@@ -400,6 +406,8 @@ namespace MinGent
             g.PerLayer = perLayer;
             string a = arch + ".";
             g.Params = (long)ShapeNum(kv, "general.parameter_count");
+            g.Vocab = vocab;
+            g.PerLayerDim = (int)ShapeNum(kv, a + "embedding_length_per_layer_input");
             g.Layers = (int)ShapeNum(kv, a + "block_count");
             g.Context = (int)ShapeNum(kv, a + "context_length");
             g.Embed = (int)ShapeNum(kv, a + "embedding_length");
@@ -605,7 +613,7 @@ namespace MinGent
     class LocalModel
     {
         public string Path = "", FileName = "", Folder = "", Publisher = "", Repo = "";
-        public string DisplayName = "", Quant = "", ParamsText = "", Architecture = "", SourceLabel = "";
+        public string DisplayName = "", Name = "", Quant = "", ParamsText = "", Architecture = "", SourceLabel = "";
         public long Bytes, TotalBytes, OffGpu, Lazy, ProjectorBytes, PartOffGpu, PartLazy;
         public int TrainContext, PartIndex, PartCount;
         public bool IsProjector, Thinking, NativeEffort, CanStopThinking, ToolTemplate, OwnDownload, Helper, Incomplete;
@@ -642,7 +650,7 @@ namespace MinGent
 
         public static void Apply(Settings st)
         {
-            EngineUpdates.Enabled = st.OfferEngineUpdates;
+            EngineUpdates.Enabled = st.UpdateCheck;
             lock (gate)
             {
                 customRoot = string.IsNullOrEmpty(st.ModelsFolder) ? null : st.ModelsFolder;
@@ -671,7 +679,7 @@ namespace MinGent
             try { full = System.IO.Path.GetFullPath(folder ?? ""); } catch { return "That is not a valid folder."; }
             if (full.TrimEnd('\\', '/').Length <= 2 || System.IO.Path.GetPathRoot(full).TrimEnd('\\', '/') == full.TrimEnd('\\', '/')) return "Pick a folder, not a whole drive.";
             string blocked = AgentPaths.WriteBlocked(full);
-            if (blocked != null) return "Windows and program folders can't hold models. Pick a folder of your own.";
+            if (blocked != null) return "Windows and program folders can\u2019t hold models. Pick a folder of your own.";
             string shell = ShellFolder(full);
             if (shell != null) return "Pick a folder of its own for models, for example a new folder inside " + shell + ", not " + shell + " itself.";
             foreach (KeyValuePair<string, string> other in OtherAppRoots())
@@ -684,7 +692,7 @@ namespace MinGent
                 File.WriteAllText(probe, "");
                 File.Delete(probe);
             }
-            catch (Exception ex) { return "Mingent can't write to that folder (" + ex.Message + ")."; }
+            catch (Exception ex) { return "Mingent can\u2019t write to that folder (" + ex.Message + ")."; }
             return null;
         }
 
@@ -809,6 +817,12 @@ namespace MinGent
             return unique;
         }
 
+        public static List<LocalModel> Latest()
+        {
+            lock (gate) if (cache != null) return new List<LocalModel>(cache);
+            return Scan(false);
+        }
+
         public static List<LocalModel> Scan(bool force)
         {
             lock (gate)
@@ -873,6 +887,19 @@ namespace MinGent
                         }
                     }
                 }
+            }
+            Dictionary<string, int> same = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (LocalModel m in found)
+            {
+                if (m.IsProjector || m.Helper || m.PartIndex > 1) continue;
+                int n;
+                same.TryGetValue(m.Name, out n);
+                same[m.Name] = n + 1;
+            }
+            foreach (LocalModel m in found)
+            {
+                int n;
+                m.DisplayName = same.TryGetValue(m.Name, out n) && n > 1 && m.Quant.Length > 0 ? m.Name + " " + m.Quant : m.Name;
             }
             found.Sort(delegate (LocalModel a, LocalModel b) { return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase); });
             lock (gate) { cache = found; cacheWhen = DateTime.UtcNow; }
@@ -953,12 +980,11 @@ namespace MinGent
                 m.EffortNames = m.NativeEffort ? ModelTraits.EffortNames(g.ChatTemplate) : null;
                 m.Temp = g.Temp; m.TopP = g.TopP; m.MinP = g.MinP; m.TopK = g.TopK;
                 string nm = !string.IsNullOrEmpty(g.Name) ? g.Name : null;
-                m.DisplayName = nm ?? CleanName(fi.Name);
+                m.Name = nm ?? CleanName(fi.Name);
             }
-            else m.DisplayName = CleanName(fi.Name);
+            else m.Name = CleanName(fi.Name);
             if (string.IsNullOrEmpty(m.Quant)) m.Quant = Gguf.QuantName(null, fi.Name);
-            if (m.DisplayName.Length > 0 && m.Quant.Length > 0 && m.DisplayName.IndexOf(m.Quant, StringComparison.OrdinalIgnoreCase) < 0 && !proj)
-                m.DisplayName = m.DisplayName + " " + m.Quant;
+            m.DisplayName = m.Name = ModelNames.Of(m.Name, m.Quant);
             lock (gate) parsed[path] = new KeyValuePair<long, LocalModel>(stamp, m);
             return m;
         }
@@ -967,7 +993,7 @@ namespace MinGent
         {
             string n = System.IO.Path.GetFileNameWithoutExtension(file);
             n = Part.Replace(n + ".gguf", "").Replace(".gguf", "");
-            return n.Replace('_', ' ').Trim();
+            return n.Trim();
         }
 
         static string FormatParams(long n)
@@ -992,7 +1018,7 @@ namespace MinGent
                     string r = System.IO.Path.GetFullPath(own).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
                     if (full.StartsWith(r, StringComparison.OrdinalIgnoreCase)) { root = r; break; }
                 }
-                if (root == null) { error = "That file is outside Mingent's model folders."; return false; }
+                if (root == null) { error = "That file is outside Mingent\u2019s model folders."; return false; }
                 List<string> victims = new List<string>();
                 if (m.PartCount > 1)
                 {
@@ -1331,6 +1357,42 @@ namespace MinGent
         }
     }
 
+    static class ModelNames
+    {
+        static readonly HashSet<string> Trims = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "it", "instruct", "qat", "imat", "bf16", "fp16", "f16", "hf", "unquantized", "ud", "text" };
+
+        public static string Plain(string name)
+        {
+            List<string> l = new List<string>();
+            string[] w = name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < w.Length; i++)
+            {
+                if (i > 0 && (Trims.Contains(w[i]) || Regex.IsMatch(w[i], "^i?q\\d$", RegexOptions.IgnoreCase))) { if (i + 1 < w.Length && w[i + 1] == "0") i++; continue; }
+                l.Add(Cased(w[i]));
+            }
+            return l.Count == 0 ? name : string.Join(" ", l.ToArray());
+        }
+
+        static readonly string[] Marks = { "GPT", "OSS", "GLM", "LFM", "VL", "MoE", "OCR", "NVIDIA", "OpenAI", "DeepSeek", "SmolLM", "MiniCPM", "MiniMax", "InternLM", "EXAONE", "OLMo", "OLMoE", "QwQ", "ERNIE", "MiMo" };
+
+        static string Cased(string s)
+        {
+            if (Regex.IsMatch(s, "^\\d+(\\.\\d+)?b$|^[a-uw-z]\\d+b?$")) return s.ToUpperInvariant();
+            Match m = Regex.Match(s, "^([a-z]+)(\\d.*)?$");
+            if (!m.Success || m.Groups[1].Value == "v") return s;
+            foreach (string k in Marks) if (string.Equals(k, m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) return k + m.Groups[2].Value;
+            return char.ToUpperInvariant(s[0]) + s.Substring(1);
+        }
+
+        public static string Of(string raw, string quant)
+        {
+            string n = raw.Substring(raw.LastIndexOf('/') + 1);
+            if (!string.IsNullOrEmpty(quant)) n = Regex.Replace(n, @"(?<![A-Za-z0-9])" + Regex.Escape(quant).Replace("_", "[-_. ]") + @"(?![A-Za-z0-9])", " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            n = n.Replace('_', ' ').Replace('-', ' ').Trim(' ', '.', ',');
+            return n.Length == 0 ? raw : Plain(n);
+        }
+    }
+
     static class ModelTraits
     {
         public static void FromTemplate(string template, out bool tools, out bool thinking, out bool nativeEffort)
@@ -1381,6 +1443,112 @@ namespace MinGent
         public List<HubFile> Files = new List<HubFile>();
         public HubFile Projector;
         public long TotalBytes, OffGpu, Lazy;
+
+        public HubVariant Copy() { return (HubVariant)MemberwiseClone(); }
+    }
+
+    class HubPage
+    {
+        public List<HubVariant> Variants = new List<HubVariant>();
+        public GgufShape Shape;
+        public string Error;
+        public DateTime When = DateTime.UtcNow;
+
+        public bool Same(HubPage o)
+        {
+            if (o == null || o.Variants.Count != Variants.Count) return false;
+            for (int i = 0; i < Variants.Count; i++)
+            {
+                HubVariant a = Variants[i], b = o.Variants[i];
+                if (a.Label != b.Label || a.TotalBytes != b.TotalBytes || a.Files.Count != b.Files.Count || (a.Projector == null ? "" : a.Projector.Sha256) != (b.Projector == null ? "" : b.Projector.Sha256)) return false;
+                for (int k = 0; k < a.Files.Count; k++) if (a.Files[k].Sha256 != b.Files[k].Sha256 || a.Files[k].Path != b.Files[k].Path) return false;
+            }
+            return true;
+        }
+
+        static object Flat(object o)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            foreach (System.Reflection.FieldInfo f in o.GetType().GetFields())
+            {
+                object v = f.GetValue(o);
+                int[] row = v as int[];
+                if (row != null) { List<object> l = new List<object>(); foreach (int x in row) l.Add(x); d[f.Name] = l; }
+                else if (v is int || v is long || v is bool || v is string) d[f.Name] = v;
+            }
+            return d;
+        }
+
+        static T Back<T>(object o) where T : class, new()
+        {
+            if (!(o is Dictionary<string, object>)) return null;
+            T made = new T();
+            foreach (System.Reflection.FieldInfo f in typeof(T).GetFields())
+            {
+                if (Json.Get(o, f.Name) == null) continue;
+                if (f.FieldType == typeof(int)) f.SetValue(made, Json.Int(o, f.Name));
+                else if (f.FieldType == typeof(long)) f.SetValue(made, Json.Long(o, f.Name));
+                else if (f.FieldType == typeof(bool)) f.SetValue(made, Json.Bool(o, f.Name));
+                else if (f.FieldType == typeof(string)) f.SetValue(made, Json.Str(o, f.Name));
+                else if (f.FieldType == typeof(int[])) f.SetValue(made, (Json.List(o, f.Name) ?? new List<object>()).ConvertAll(delegate(object x) { return Json.Int(x); }).ToArray());
+            }
+            return made;
+        }
+
+        static string File { get { return System.IO.Path.Combine(Program.DataDir ?? System.IO.Path.GetTempPath(), "Model pages.json"); } }
+
+        public static void Keep(Dictionary<string, HubPage> pages)
+        {
+            List<KeyValuePair<string, HubPage>> l = new List<KeyValuePair<string, HubPage>>(pages);
+            l.Sort(delegate(KeyValuePair<string, HubPage> a, KeyValuePair<string, HubPage> b) { return b.Value.When.CompareTo(a.Value.When); });
+            if (l.Count > 60) l.RemoveRange(60, l.Count - 60);
+            Dictionary<string, object> all = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, HubPage> p in l)
+            {
+                List<object> vs = new List<object>();
+                foreach (HubVariant v in p.Value.Variants)
+                {
+                    Dictionary<string, object> d = (Dictionary<string, object>)Flat(v);
+                    d["Files"] = v.Files.ConvertAll<object>(delegate(HubFile f) { return Flat(f); });
+                    if (v.Projector != null) d["Projector"] = Flat(v.Projector);
+                    vs.Add(d);
+                }
+                all[p.Key] = Json.O("when", p.Value.When.Ticks.ToString(CultureInfo.InvariantCulture), "shape", p.Value.Shape == null ? null : Flat(p.Value.Shape), "sizes", vs);
+            }
+            try
+            {
+                string tmp = File + ".tmp";
+                System.IO.File.WriteAllText(tmp, Json.Write(all), new UTF8Encoding(false));
+                if (System.IO.File.Exists(File)) System.IO.File.Replace(tmp, File, null, true); else System.IO.File.Move(tmp, File);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public static void Recall(Dictionary<string, HubPage> pages)
+        {
+            object o = null;
+            try { if (System.IO.File.Exists(File)) o = Json.TryParse(System.IO.File.ReadAllText(File)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            Dictionary<string, object> all = o as Dictionary<string, object>;
+            if (all == null) return;
+            foreach (KeyValuePair<string, object> p in all)
+            {
+                HubPage page = new HubPage { Shape = Back<GgufShape>(Json.Get(p.Value, "shape")) };
+                long at;
+                if (long.TryParse(Json.Str(p.Value, "when"), NumberStyles.Integer, CultureInfo.InvariantCulture, out at)) page.When = new DateTime(at, DateTimeKind.Utc);
+                foreach (object x in Json.List(p.Value, "sizes") ?? new List<object>())
+                {
+                    HubVariant v = Back<HubVariant>(x);
+                    if (v == null) continue;
+                    foreach (object f in Json.List(x, "Files") ?? new List<object>()) { HubFile one = Back<HubFile>(f); if (one != null) v.Files.Add(one); }
+                    v.Projector = Back<HubFile>(Json.Get(x, "Projector"));
+                    if (v.Files.Count > 0) page.Variants.Add(v);
+                }
+                if (page.Variants.Count > 0 && !pages.ContainsKey(p.Key)) pages[p.Key] = page;
+            }
+        }
     }
 
     static class Hub
@@ -1622,6 +1790,60 @@ namespace MinGent
             f.Good = size <= most && (f.Points > 0 ? size > 0 : Months(f.Best.Created) <= 15);
         }
 
+        static string PopularFile { get { return System.IO.Path.Combine(Program.DataDir ?? System.IO.Path.GetTempPath(), "Popular models.json"); } }
+
+        public static List<HubRepo> Remembered(out DateTime when)
+        {
+            when = DateTime.MinValue;
+            List<HubRepo> l = new List<HubRepo>();
+            object o = null;
+            try { if (File.Exists(PopularFile)) o = Json.TryParse(File.ReadAllText(PopularFile)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (o == null || Json.Str(o, "range") != ParamRange()) return l;
+            long at;
+            if (long.TryParse(Json.Str(o, "when"), NumberStyles.Integer, CultureInfo.InvariantCulture, out at)) when = new DateTime(at, DateTimeKind.Utc);
+            if ((DateTime.UtcNow - when).TotalDays > 21) return l;
+            foreach (object x in Json.List(o, "models") ?? new List<object>())
+            {
+                HubRepo r = new HubRepo { Id = Json.Str(x, "id") ?? "", Author = Json.Str(x, "author") ?? "", BaseModel = Json.Str(x, "base") ?? "", Pipeline = Json.Str(x, "pipeline") ?? "", MadeBy = Json.Str(x, "by") ?? "", Downloads = (long)Json.Num(x, "downloads"), Likes = (long)Json.Num(x, "likes"), Weights = (long)Json.Num(x, "weights"), Trend = Json.Num(x, "trend"), Score = Json.Num(x, "score") };
+                if (r.Id.Length == 0) continue;
+                long d;
+                if (long.TryParse(Json.Str(x, "modified"), NumberStyles.Integer, CultureInfo.InvariantCulture, out d)) r.Modified = new DateTime(d, DateTimeKind.Utc);
+                if (long.TryParse(Json.Str(x, "created"), NumberStyles.Integer, CultureInfo.InvariantCulture, out d)) r.Created = new DateTime(d, DateTimeKind.Utc);
+                string marks = Json.Str(x, "marks") ?? "";
+                r.Gated = marks.IndexOf('l') >= 0;
+                r.Official = marks.IndexOf('o') >= 0;
+                r.Verified = marks.IndexOf('v') >= 0;
+                r.GoodSize = marks.IndexOf('g') >= 0;
+                r.Vision = marks.IndexOf('s') >= 0;
+                r.Thinking = marks.IndexOf('t') >= 0;
+                r.TemplateKnown = marks.IndexOf('k') >= 0;
+                r.Tools = marks.IndexOf('w') >= 0;
+                foreach (object tag in Json.List(x, "tags") ?? new List<object>()) if (tag is string) r.Tags.Add((string)tag);
+                l.Add(r);
+            }
+            return l;
+        }
+
+        public static void Remember(List<HubRepo> l)
+        {
+            List<object> all = new List<object>();
+            foreach (HubRepo r in l)
+                all.Add(Json.O("id", r.Id, "author", r.Author, "base", r.BaseModel, "pipeline", r.Pipeline, "by", r.MadeBy, "downloads", r.Downloads, "likes", r.Likes, "weights", r.Weights, "trend", r.Trend, "score", r.Score,
+                    "modified", r.Modified.Ticks.ToString(CultureInfo.InvariantCulture), "created", r.Created.Ticks.ToString(CultureInfo.InvariantCulture),
+                    "marks", (r.Gated ? "l" : "") + (r.Official ? "o" : "") + (r.Verified ? "v" : "") + (r.GoodSize ? "g" : "") + (r.Vision ? "s" : "") + (r.Thinking ? "t" : "") + (r.TemplateKnown ? "k" : "") + (r.Tools ? "w" : ""),
+                    "tags", r.Tags.ConvertAll<object>(delegate(string x) { return x; })));
+            try
+            {
+                string file = PopularFile, tmp = file + ".tmp";
+                File.WriteAllText(tmp, Json.Write(Json.O("when", DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture), "range", ParamRange(), "models", all)), new UTF8Encoding(false));
+                if (File.Exists(file)) File.Replace(tmp, file, null, true); else File.Move(tmp, file);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         public static List<HubRepo> Suggested(CancelToken ct, out string error)
         {
             List<HubRepo> res = new List<HubRepo>();
@@ -1737,7 +1959,8 @@ namespace MinGent
             HubVariant probe = null;
             foreach (HubVariant v in MainOnes(vs)) if (v.Files.Count > 0 && (probe == null || v.TotalBytes < probe.TotalBytes)) probe = v;
             if (probe == null) return null;
-            GgufShape g = Gguf.ReadShape(Head(repo, probe.Files[0].Path, 1 << 20, ct));
+            GgufShape g = Gguf.ReadShape(Head(repo, probe.Files[0].Path, 64 << 10, ct));
+            if (!g.Known || !g.Whole) g = Gguf.ReadShape(Head(repo, probe.Files[0].Path, 1 << 20, ct));
             if (!g.Known) return null;
             lock (shapes) shapes[repo] = g;
             return g;
@@ -1784,6 +2007,41 @@ namespace MinGent
         static readonly Dictionary<string, GgufTensors> measured = new Dictionary<string, GgufTensors>(StringComparer.Ordinal);
         static readonly Dictionary<string, GgufTensors> layouts = new Dictionary<string, GgufTensors>(StringComparer.OrdinalIgnoreCase);
 
+        static double Bits(string quant)
+        {
+            Match m = Regex.Match((quant ?? "").ToUpperInvariant(), "(?:IQ|TQ|Q|F|BF|FP)(\\d+)");
+            int n;
+            return m.Success && int.TryParse(m.Groups[1].Value, out n) && n >= 1 && n <= 32 ? (n >= 16 ? n : n + 0.6) : 4.6;
+        }
+
+        public static bool Guess(List<HubVariant> vs, GgufShape shape)
+        {
+            double cells = (double)shape.Vocab * shape.PerLayerDim * shape.Layers;
+            if (cells < 1e6 || cells > 1e12) return false;
+            foreach (HubVariant v in vs)
+            {
+                long size = (long)Math.Min(v.TotalBytes * 0.6, cells * Bits(v.Quant) / 8);
+                v.OffGpu = size;
+                v.Lazy = size > (4L << 30) ? size : 0;
+            }
+            return true;
+        }
+
+        public static bool Settled(List<HubVariant> vs, GgufShape shape, double bytesPerElem, int wantCtx)
+        {
+            string first = null;
+            foreach (double share in new[] { 0, 0.6 })
+            {
+                List<HubVariant> l = vs.ConvertAll(delegate(HubVariant v) { HubVariant c = v.Copy(); c.OffGpu = (long)(v.TotalBytes * share); c.Lazy = c.OffGpu > (4L << 30) ? c.OffGpu : 0; return c; });
+                int room;
+                HubVariant best = Recommend(l, shape, bytesPerElem, wantCtx, out room);
+                string said = best == null ? "" : best.Label;
+                foreach (HubVariant v in l) said += "|" + Fit(Mem(v), shape, bytesPerElem);
+                if (first == null) first = said; else if (first != said) return false;
+            }
+            return true;
+        }
+
         public static void Measure(string repo, List<HubVariant> vs, CancelToken ct)
         {
             List<HubVariant> todo = new List<HubVariant>();
@@ -1794,7 +2052,7 @@ namespace MinGent
             object gate = new object();
             int next = 1;
             List<Thread> workers = new List<Thread>();
-            for (int w = 0; w < Math.Min(4, todo.Count - 1); w++)
+            for (int w = 0; w < Math.Min(8, todo.Count - 1); w++)
             {
                 Thread t = new Thread(delegate ()
                 {
@@ -2178,7 +2436,7 @@ namespace MinGent
 
         public string Download(string repo, HubVariant v, Action<Downloader> progress)
         {
-            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can't download models.";
+            if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can\u2019t download models.";
             List<HubFile> files = new List<HubFile>(v.Files);
             if (v.Projector != null) files.Add(v.Projector);
             Total = 0;
@@ -2384,7 +2642,7 @@ namespace MinGent
 
         static string Changed(string name)
         {
-            return "The size of " + name + " on Hugging Face doesn't match the list Mingent loaded, so the download was stopped. The file may have been updated: open the model again to load a fresh list.";
+            return "The size of " + name + " on Hugging Face doesn\u2019t match the list Mingent loaded, so the download was stopped. The file may have been updated: open the model again to load a fresh list.";
         }
 
         static long RangeTotal(string contentRange)

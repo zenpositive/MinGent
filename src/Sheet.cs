@@ -65,26 +65,27 @@ namespace MinGent
                 Rectangle r = new Rectangle(pad, pad, at.Width, at.Height);
                 Relief.Shadow(g, r, radius, th, kind);
                 Color edge = th.HighContrast ? th.Fore : th.Dark ? Theme.Blend(fill, Color.White, 0.1) : Theme.Blend(fill, Color.Black, 0.1);
-                bool more = split > 0 || face != null;
-                Relief.Fill(g, r, radius, fill, fill, more ? Color.Empty : edge, more ? Color.Empty : th.Shine);
-                if (!more) return b;
+                Relief.Fill(g, r, radius, fill, fill, split > 0 ? Color.Empty : edge, split > 0 ? Color.Empty : th.Shine);
                 if (split > 0)
+                {
                     using (GraphicsPath p = Relief.Shape(r, radius, radius, radius, radius))
                     using (Bitmap side = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppPArgb))
                     {
                         using (Graphics s = Graphics.FromImage(side)) { s.SmoothingMode = SmoothingMode.AntiAlias; s.PixelOffsetMode = PixelOffsetMode.Half; using (SolidBrush k = new SolidBrush(left)) s.FillPath(k, p); }
                         g.DrawImage(side, new Rectangle(0, 0, pad + split, b.Height), 0, 0, pad + split, b.Height, GraphicsUnit.Pixel);
                     }
+                    Relief.Fill(g, r, radius, Color.Transparent, Color.Transparent, edge, th.Shine);
+                }
                 if (face != null)
-                    using (TextureBrush k = new TextureBrush(face))
-                    using (GraphicsPath q = Relief.Shape(RectangleF.Inflate(r, -1, -1), radius - 1, radius - 1, radius - 1, radius - 1))
-                    {
-                        k.TranslateTransform(pad, pad);
-                        g.SmoothingMode = SmoothingMode.AntiAlias;
-                        g.PixelOffsetMode = PixelOffsetMode.Half;
-                        g.FillPath(k, q);
-                    }
-                Relief.Fill(g, r, radius, Color.Transparent, Color.Transparent, edge, th.Shine);
+                {
+                    IntPtr shape = CreateRoundRectRgn(pad + 1, pad + 1, pad + at.Width, pad + at.Height, 2 * radius - 1, 2 * radius - 1);
+                    using (Region cut = Region.FromHrgn(shape)) g.SetClip(cut, CombineMode.Replace);
+                    DeleteObject(shape);
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(face, new Rectangle(pad, pad, at.Width, at.Height), 0, 0, at.Width, at.Height, GraphicsUnit.Pixel);
+                    g.ResetClip();
+                }
             }
             return b;
         }
@@ -93,16 +94,18 @@ namespace MinGent
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr w, IntPtr dc);
         [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int rop);
 
-        public static Bitmap Face(IntPtr window, int w, int h)
+        public static Bitmap Face(Control window)
         {
+            int w = window.Width, h = window.Height;
             if (!Possible || w < 1 || h < 1) return null;
             Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppRgb);
             using (Graphics g = Graphics.FromImage(b))
             {
-                IntPtr to = g.GetHdc(), from = GetWindowDC(window);
+                IntPtr to = g.GetHdc(), from = GetWindowDC(window.Handle);
                 BitBlt(to, 0, 0, w, h, from, 0, 0, 0x00CC0020);
-                ReleaseDC(window, from);
+                ReleaseDC(window.Handle, from);
                 g.ReleaseHdc(to);
+                Stage.Edges(window, window, new Rectangle(0, 0, w, h), g);
             }
             return b;
         }
@@ -210,7 +213,7 @@ namespace MinGent
             opening = true;
             int pad;
             bool plays;
-            using (Bitmap f = Halo.Face(menu.Handle, menu.Width, menu.Height))
+            using (Bitmap f = Halo.Face(menu))
             using (Bitmap w = Whole(f, out pad))
                 plays = Veil.Play(Rectangle.Inflate(b, pad, pad), delegate(Layer top)
                 {
@@ -238,7 +241,7 @@ namespace MinGent
             if (Moving && !opening && menu.Visible && !menu.IsDisposed)
             {
                 int pad;
-                using (Bitmap f = Halo.Face(menu.Handle, menu.Width, menu.Height))
+                using (Bitmap f = Halo.Face(menu))
                 using (Bitmap w = Whole(f, out pad))
                     Veil.Play(Rectangle.Inflate(menu.Bounds, pad, pad), delegate(Layer top)
                     {
@@ -346,7 +349,7 @@ namespace MinGent
             Rectangle at = form.Bounds;
             int pad;
             bool plays;
-            using (Bitmap f = Halo.Face(form.Handle, form.Width, form.Height))
+            using (Bitmap f = Halo.Face(form))
             using (Bitmap w = Whole(f, out pad))
             {
                 Rectangle area = Rectangle.Inflate(at, pad, pad + UI.S(12));
@@ -380,7 +383,7 @@ namespace MinGent
             }
             Rectangle at = form.Bounds;
             int pad;
-            using (Bitmap f = Halo.Face(form.Handle, form.Width, form.Height))
+            using (Bitmap f = Halo.Face(form))
             using (Bitmap w = Whole(f, out pad))
             {
                 Rectangle area = Rectangle.Inflate(at, pad, pad);
@@ -455,6 +458,39 @@ namespace MinGent
 
         public static void Fade(Control host, int ms, Action change) { Fade(host, host.ClientRectangle, ms, change); }
 
+        public static void Swap(Control host, int ms, Action change) { Swap(host, host.ClientRectangle, ms, change); }
+
+        public static void Swap(Control host, Rectangle area, int ms, Action change)
+        {
+            Form f = host.FindForm();
+            Stage cover = f != null && area.Width > 0 && area.Height > 0 && Stage.Possible(f) && host.Visible ? Stage.Open(f) : null;
+            if (cover == null) { change(); return; }
+            Rectangle r = Rectangle.Intersect(f.RectangleToClient(host.RectangleToScreen(area)), f.ClientRectangle);
+            Bitmap before = Stage.Grab(f, r);
+            cover.Top.Add(before, r.X, r.Y);
+            if (!cover.Show()) { before.Dispose(); change(); return; }
+            cover.Settled();
+            Stage s = null;
+            try
+            {
+                change();
+                Native.PaintNow(host);
+                if ((s = Stage.Open(f)) != null)
+                    using (Bitmap after = Stage.Grab(f, r))
+                    using (Bitmap both = Stage.Shared(before, after, f.BackColor.GetBrightness() < 0.5f))
+                    {
+                        s.Top.Add(both, r.X, r.Y).Fade(1, 0, ms * 7 / 10, ms * 3 / 10, Curve.Out);
+                        s.Top.Add(before, r.X, r.Y).Fade(1, 0, ms * 2 / 5, 0, Curve.Out);
+                    }
+            }
+            finally
+            {
+                before.Dispose();
+                if (s != null) s.Play();
+                cover.End();
+            }
+        }
+
         public static void Rise(Control host, Func<Rectangle> part, int by, int ms, Action change)
         {
             Form f = host.FindForm();
@@ -515,6 +551,16 @@ namespace MinGent
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
 
+        protected override AccessibleObject CreateAccessibilityInstance() { return new Acc(this); }
+
+        sealed class Acc : ControlAccessibleObject
+        {
+            readonly CloseButton o;
+            public Acc(CloseButton b) : base(b) { o = b; }
+            public override string DefaultAction { get { return "Press"; } }
+            public override void DoDefaultAction() { if (o.Enabled) o.OnClick(EventArgs.Empty); }
+        }
+
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); glow.On = push.On = false; }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); push.On = true; }
@@ -524,11 +570,8 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
-            Glows.Shrink(g, ClientRectangle, push.Value, delegate
-            {
-                Glyphs.Hover(g, th, th.ButtonHover, ClientRectangle, Height / 2, glow.Value);
-                Glyphs.X(g, ClientRectangle, Theme.Blend(th.ChromeDim, th.Fore, glow.Value), UI.S(5));
-            });
+            Glyphs.Hover(g, th, th.ButtonHover, ClientRectangle, Height / 2, glow.Value, push.Value);
+            Glyphs.X(g, ClientRectangle, Theme.Blend(th.ChromeDim, th.Fore, glow.Value), UI.S(5));
         }
     }
 }

@@ -280,7 +280,7 @@ namespace MinGent
                 double k = big / (double)s;
                 float cx = seat.X + s / 2f, cy = seat.Y + s / 2f, dx = bot.X + bot.Width / 2f - cx, dy = bot.Y + bot.Height / 2f - cy;
                 Func<double, double> size = delegate(double t) { double e = Curve.Move(t); return (e < 0.52 ? k + (1 + (k - 1) * 0.5 - k) * e / 0.52 : 1 + (k - 1) * 0.5 * (1 - (e - 0.52) / 0.48)) / k; };
-                using (Bitmap p = Stage.Clear(big, big, delegate(Graphics q) { Glyphs.Bot(q, new Rectangle(0, 0, big, big), th, 0, 0, 0); }))
+                using (Bitmap p = Stage.Clear(big, big, delegate(Graphics q) { Cat.Draw(q, new Rectangle(0, 0, big, big), th, Mood.Open); }))
                     over.Group().At(0, Top).Group().Path(delegate(double t)
                     {
                         double e = Curve.Move(t);
@@ -289,7 +289,7 @@ namespace MinGent
                     }, 560, 0).Scale(size, cx, cy, 560, 0).Add(p, cx - big / 2f, cy - big / 2f);
             }
             else
-                using (Bitmap p = Stage.Clear(s, s, delegate(Graphics q) { Glyphs.Bot(q, new Rectangle(0, 0, s, s), th, 0, 0, 0); }))
+                using (Bitmap p = Stage.Clear(s, s, delegate(Graphics q) { Cat.Draw(q, new Rectangle(0, 0, s, s), th, Mood.Open); }))
                     view.Group().Scale(0.8, 1, seat.X + s / 2f, seat.Y + s / 2f, 260, 180, Curve.Out).Fade(0, 1, 260, 180, Curve.Out).Add(p, seat.X, seat.Y);
             string label = line.Said ?? LineText(line);
             int h = RollH, wide = Math.Min(ContentW - Seat, TextRenderer.MeasureText(label, fonts.Status, Size.Empty, Bare).Width + UI.S(2)), tx = ItemX(line) + Seat, ty = y + (LineRow - h) / 2, up = (int)Math.Round(h * 0.9), wait = first ? 300 : 220;
@@ -319,26 +319,37 @@ namespace MinGent
         }
 
         readonly Timer gaze = new Timer();
-        Point look, pointer;
+        readonly CatLife life = new CatLife();
+        public Func<Mood> Greeting;
+        Point pointer;
+        int typedAt, typedLength;
 
         void Gaze()
         {
-            if (Items.Count > 0 || !Visible || faceRect.IsEmpty) return;
+            if (Items.Count > 0 || !Visible || faceRect.IsEmpty || !Native.Animations) return;
             Point p = Cursor.Position;
-            if (p == pointer) return;
-            pointer = p;
-            p = PointToClient(p);
-            int x = p.X - faceRect.X - faceRect.Width / 2, y = p.Y - faceRect.Y - faceRect.Height / 2, near = UI.S(50);
-            LookAt(new Point(Math.Abs(x) < near ? 0 : Math.Abs(x) < UI.S(260) ? Math.Sign(x) : 2 * Math.Sign(x), Math.Abs(y) < near ? 0 : y < 0 ? -2 : 1));
+            Form f = FindForm();
+            if (p != pointer && f != null && (f.ContainsFocus || f.Bounds.Contains(p)))
+            {
+                pointer = p;
+                int x = PointToClient(p).X - faceRect.X - faceRect.Width / 2;
+                life.Look(Math.Abs(x) < UI.S(50) ? 0 : Math.Abs(x) < UI.S(260) ? Math.Sign(x) : 2 * Math.Sign(x));
+            }
+            if (life.Step(typedAt != 0 && unchecked(Environment.TickCount - typedAt) < 1600)) Invalidate(faceRect);
         }
 
-        public void LookDown() { if (Items.Count == 0) LookAt(new Point(0, 2)); }
-
-        void LookAt(Point p)
+        public void Typed(string text)
         {
-            if (p == look) return;
-            look = p;
-            if (!faceRect.IsEmpty) Invalidate(faceRect);
+            if (Items.Count > 0) return;
+            int was = typedLength;
+            typedLength = text.Length;
+            typedAt = Environment.TickCount;
+            life.Sign();
+            if (text.Length <= was || text.Length == 0 || char.IsLetterOrDigit(text[text.Length - 1])) return;
+            string t = text.Trim();
+            int at = t.Length;
+            for (int words = 0; words < 3 && at > 0; words++) at = t.LastIndexOf(' ', at - 1);
+            life.Show(Moods.Heard(at > 0 ? t.Substring(at) : t), 1500);
         }
     }
 }

@@ -246,30 +246,14 @@ namespace MinGent
 
         public static void Shrink(Graphics g, Rectangle r, float push, Action paint)
         {
-            if (push < 0.01f) { paint(); return; }
+            if (push < 0.01f || r.Width < 8 || r.Height < 8) { paint(); return; }
             GraphicsState s = g.Save();
-            float k = 1 - 0.03f * push, x = r.X + r.Width / 2f, y = r.Y + r.Height / 2f;
-            g.TranslateTransform(x, y);
-            g.ScaleTransform(k, k);
-            g.TranslateTransform(-x, -y);
+            float d = push * Math.Max(1, UI.S(1));
+            g.TranslateTransform(r.X + d, r.Y + d);
+            g.ScaleTransform(1 - 2 * d / r.Width, 1 - 2 * d / r.Height);
+            g.TranslateTransform(-r.X, -r.Y);
             paint();
             g.Restore(s);
-        }
-
-        public static void Shrink(Graphics g, Size z, float push, Action<Graphics> ground, Action<Graphics> paint)
-        {
-            if (push < 0.01f || z.Width < 2 || z.Height < 2) { paint(g); return; }
-            ground(g);
-            float k = 1 - 0.03f * push;
-            using (Bitmap b = new Bitmap(z.Width, z.Height, PixelFormat.Format32bppPArgb))
-            {
-                using (Graphics q = Graphics.FromImage(b)) paint(q);
-                GraphicsState s = g.Save();
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(b, new RectangleF(z.Width * (1 - k) / 2, z.Height * (1 - k) / 2, z.Width * k, z.Height * k), new RectangleF(0, 0, z.Width, z.Height), GraphicsUnit.Pixel);
-                g.Restore(s);
-            }
         }
     }
 
@@ -544,6 +528,25 @@ namespace MinGent
             }
         }
 
+        public static Color Rim(Theme th) { return th.HighContrast ? th.Border : Color.FromArgb(th.Dark ? 22 : 26, th.Dark ? Color.White : Color.Black); }
+
+        public static void Picture(Graphics g, Image pic, Rectangle r, float radius, Color rim)
+        {
+            SmoothingMode sm = g.SmoothingMode;
+            PixelOffsetMode pm = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (GraphicsPath p = Shape(r, radius, radius, radius, radius))
+            using (TextureBrush b = new TextureBrush(pic, WrapMode.Clamp))
+            {
+                b.TranslateTransform(r.X, r.Y);
+                g.FillPath(b, p);
+            }
+            g.SmoothingMode = sm;
+            g.PixelOffsetMode = pm;
+            if (!rim.IsEmpty) Fill(g, r, radius, Color.Transparent, Color.Transparent, rim, Color.Empty);
+        }
+
         public static GraphicsPath Shape(RectangleF r, float tl, float tr, float br, float bl)
         {
             GraphicsPath p = new GraphicsPath();
@@ -615,21 +618,61 @@ namespace MinGent
             g.PixelOffsetMode = pm;
         }
 
-        public static void Disc(Graphics g, Rectangle r, Color c, Theme th, double hot, bool flat)
+        public static int High { get { return UI.S(36); } }
+        public static int Round { get { return UI.S(10); } }
+
+        static double Light(Color c)
         {
-            if (th.HighContrast || flat) { Fill(g, r, r.Height / 2f, Theme.Blend(c, Color.White, 0.1 * hot), Theme.Blend(c, Color.White, 0.1 * hot), Color.Empty, Color.Empty); return; }
-            Shadow(g, r, r.Height / 2, th, Small);
-            double up = 0.11 + 0.09 * hot, down = 0.08 - 0.06 * hot;
-            Fill(g, r, r.Height / 2f, Theme.Blend(c, Color.White, up), Theme.Blend(c, Color.Black, down), Color.Empty, Color.FromArgb(70, 255, 255, 255));
+            double[] v = { c.R / 255.0, c.G / 255.0, c.B / 255.0 };
+            for (int i = 0; i < 3; i++) v[i] = v[i] <= 0.04045 ? v[i] / 12.92 : Math.Pow((v[i] + 0.055) / 1.055, 2.4);
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
         }
 
-        public static void Button(Graphics g, Rectangle r, int radius, Color c, Theme th, double hot, bool down)
+        static Color loudOf, loudOn, loud;
+
+        public static Color Loud(Color c, Color on)
         {
-            if (th.HighContrast) { Fill(g, r, radius, c, c, Color.Empty, Color.Empty); return; }
-            bool white = th.OnAccent.GetBrightness() > 0.5f;
-            Shadow(g, r, radius, th, Small);
-            Color a = white ? Theme.Blend(c, Color.Black, 0.1 + (-0.08) * hot) : Theme.Blend(c, Color.White, 0.12 + (0.12) * hot), b = white ? Theme.Blend(c, Color.Black, 0.22 + (-0.08) * hot) : Theme.Blend(c, Color.Black, 0.06 + (-0.06) * hot);
-            Fill(g, r, radius, down ? b : a, b, Color.Empty, Color.FromArgb(down ? 20 : 56, 255, 255, 255));
+            if (c == loudOf && on == loudOn) return loud;
+            Color to = Light(on) > 0.4 ? Color.Black : Color.White, now = c;
+            for (int i = 1; i <= 30; i++)
+            {
+                double a = Light(now) + 0.05, b = Light(on) + 0.05;
+                if (Math.Max(a, b) / Math.Min(a, b) >= 4.6) break;
+                now = Theme.Blend(c, to, i * 0.02);
+            }
+            loudOf = c;
+            loudOn = on;
+            return loud = now;
+        }
+
+        public static Color Lift(Color c, double by)
+        {
+            int most = Math.Max(Math.Max(1, (int)c.R), Math.Max((int)c.G, (int)c.B));
+            double m = Math.Min(1 + by, 255.0 / most);
+            return Theme.Blend(Color.FromArgb((int)Math.Round(c.R * m), (int)Math.Round(c.G * m), (int)Math.Round(c.B * m)), Color.White, 1 + by - m);
+        }
+
+        public static Color Strong(Color c, Theme th, double hot, double down)
+        {
+            return th.HighContrast ? c : Theme.Blend(Lift(Loud(c, th.OnAccent), 0.12 * hot), Color.Black, 0.16 * down);
+        }
+
+        public static Color Quiet(Theme th, double hot, double down)
+        {
+            Color c = Theme.Blend(th.Ctl, th.CtlHover, hot);
+            return th.HighContrast ? c : Theme.Blend(c, Color.Black, (th.Dark ? 0.22 : 0.05) * down);
+        }
+
+        public static void Disc(Graphics g, Rectangle r, Color c, Theme th, double hot, bool flat, double down)
+        {
+            Color k = th.HighContrast ? c : flat ? Theme.Blend(c, th.Back, 0.08 * hot + 0.1 * down) : Strong(c, th, hot, down);
+            Glows.Shrink(g, r, (float)down, delegate { Fill(g, r, r.Height / 2f, k, k, Color.Empty, Color.Empty); });
+        }
+
+        public static void Button(Graphics g, Rectangle r, int radius, Color c, Theme th, double hot, double down)
+        {
+            Color k = Strong(c, th, hot, down);
+            Glows.Shrink(g, r, (float)down, delegate { Fill(g, r, radius, k, k, Color.Empty, Color.Empty); });
         }
 
         public static void Fade(Graphics g, Rectangle r, Theme th, int top, bool fromTop, double strength)

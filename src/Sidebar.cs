@@ -87,7 +87,7 @@ namespace MinGent
         readonly ThemedTip tip = new ThemedTip();
         readonly List<ChatInfo> chats = new List<ChatInfo>();
         readonly List<Row> rows = new List<Row>();
-        bool running, listHover, archiveView, actionFocus;
+        bool running, listHover, archiveView, actionFocus, unseen;
         int archivedCount;
         string activePath, filter = "", hitsFor;
         HashSet<string> contentHits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -120,9 +120,12 @@ namespace MinGent
             search.LostFocus += delegate { search.BackColor = SearchFill; Invalidate(); };
             glow = Glows.Hover(this);
             dots = Glows.Hover(this);
+            push = Glows.Press(this);
             pill = new Tween(this, 0, Invalidate);
             shown = new Tween(this, 0, Invalidate);
             flip = new Tween(this, 1, Invalidate);
+            rise = new Tween(this, 0, Risen);
+            land = new Tween(this, 0, Invalidate);
             grip = new Grip(this, delegate { Rectangle l = ListRect; return new Rectangle(Width - UI.S(10), l.Y + UI.S(2), UI.S(10), Math.Max(0, l.Height - UI.S(4))); },
                 delegate { return Math.Max(0, contentH - ListRect.Height); }, delegate { return ListRect.Height; }, delegate { return scroll; }, delegate(int y) { scroll = y; ClampScroll(); });
             search.KeyDown += delegate (object s, KeyEventArgs e)
@@ -139,16 +142,16 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { searchTimer.Dispose(); searchGen++; tip.Dispose(); glow.Dispose(); dots.Dispose(); pill.Dispose(); shown.Dispose(); flip.Dispose(); grip.Dispose(); }
+            if (disposing) { searchTimer.Dispose(); searchGen++; tip.Dispose(); glow.Dispose(); dots.Dispose(); push.Dispose(); pill.Dispose(); shown.Dispose(); flip.Dispose(); rise.Dispose(); land.Dispose(); grip.Dispose(); }
             base.Dispose(disposing);
         }
 
-        readonly Tween pill, shown, flip;
+        readonly Tween pill, shown, flip, rise, land;
         readonly Dictionary<string, int> shift = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> coming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly List<Row> leaving = new List<Row>();
         readonly Grip grip;
-        readonly Glows glow, dots;
+        readonly Glows glow, dots, push;
         readonly Dictionary<string, Tween> pops = new Dictionary<string, Tween>(StringComparer.OrdinalIgnoreCase);
 
         static string Key(Row r) { return r.Chat != null ? r.Chat.Path ?? "" : "# " + r.Header; }
@@ -358,16 +361,40 @@ namespace MinGent
         public void SetUpdate(string text, string hint)
         {
             if (text == updateText && hint == updateHint) return;
+            if (text == null) { unseen = false; rise.To(0, 220, true, Curve.Ease); if (!rise.Moving) Clear(); return; }
+            bool first = updateText == null;
             Action change = delegate
             {
                 updateText = text;
                 updateHint = hint;
                 if (hoverZone == ZUpdate) hoverZone = 0;
-                PerformLayout();
                 Invalidate();
             };
-            if (updateText == null) Soft.Rise(this, delegate { return UpdateRect; }, UI.S(18), 420, change);
-            else Soft.Fade(this, UpdateRect, 160, change);
+            if (!first) { if (!unseen) rise.To(1, 220); Soft.Fade(this, UpdateRect, 160, change); return; }
+            change();
+            unseen = true;
+        }
+
+        void Clear()
+        {
+            updateText = updateHint = null;
+            if (hoverZone == ZUpdate) hoverZone = 0;
+            land.To(0, 0, false);
+        }
+
+        void Risen()
+        {
+            if (rise.Target == 0 && rise.Value == 0 && updateText != null) Clear();
+            ClampScroll();
+            Invalidate();
+        }
+
+        void Appear()
+        {
+            if (!unseen || IsDisposed) return;
+            unseen = false;
+            rise.To(1, 460, true, Curve.Out);
+            land.To(1, 1100, true, Curve.Flat);
         }
 
         int M { get { return UI.S(10); } }
@@ -378,7 +405,7 @@ namespace MinGent
         Rectangle LibraryRect { get { Rectangle s = SettingsRect; return new Rectangle(M, s.Top - UI.S(36), s.Width, UI.S(36)); } }
         bool ShowArchived { get { return archivedCount > 0 || archiveView; } }
         Rectangle ArchivedRect { get { Rectangle l = LibraryRect; return ShowArchived ? new Rectangle(M, l.Top - UI.S(36), l.Width, UI.S(36)) : Rectangle.Empty; } }
-        Rectangle UpdateRect { get { if (updateText == null) return Rectangle.Empty; int top = ShowArchived ? ArchivedRect.Top : LibraryRect.Top; return new Rectangle(M, top - UI.S(36), Width - M * 2, UI.S(36)); } }
+        Rectangle UpdateRect { get { if (updateText == null) return Rectangle.Empty; int top = ShowArchived ? ArchivedRect.Top : LibraryRect.Top; int h = (int)Math.Round(UI.S(36) * rise.Value); return new Rectangle(M, top - h, Width - M * 2, h); } }
         int ListBottom { get { return (updateText != null ? UpdateRect.Top : ShowArchived ? ArchivedRect.Top : LibraryRect.Top) - UI.S(10); } }
         Rectangle ListRect { get { return new Rectangle(0, ListTop, Width, Math.Max(0, ListBottom - ListTop)); } }
 
@@ -499,27 +526,34 @@ namespace MinGent
             Rectangle sr = SearchRect;
             Color sf = SearchFill;
             if (th.HighContrast) Glyphs.DrawRound(g, search.Focused ? SystemColors.Highlight : th.Border, new Rectangle(sr.X, sr.Y, sr.Width - 1, sr.Height - 1), UI.S(9));
-            else if (search.Focused) Relief.Fill(g, sr, UI.S(9), sf, sf, th.Dark ? Color.Empty : th.Edge, th.Shine);
+            else if (search.Focused) Relief.Fill(g, sr, Relief.Round, sf, sf, th.Dark ? Color.Empty : th.Edge, th.Shine);
             Glyphs.Draw("search", g, new Rectangle(sr.X + UI.S(9), sr.Y, UI.S(18), sr.Height), th.ChromeDim);
             PaintList(g);
             if (ShowArchived) PaintAction(g, ArchivedRect, archiveView ? "back" : "archive", archiveView ? "Back to chats" : "Archived chats", archiveView ? null : archivedCount.ToString(CultureInfo.CurrentCulture), hoverZone == ZArchived || actionFocus && Focused);
-            if (updateText != null) PaintUpdate(g, UpdateRect, hoverZone == ZUpdate);
+            if (updateText != null && rise.Value > 0) PaintUpdate(g, UpdateRect, hoverZone == ZUpdate);
             PaintAction(g, LibraryRect, "library", "Models", null, hoverZone == ZLibrary);
             PaintAction(g, SettingsRect, "gear", "Settings", null, hoverZone == ZSettings);
+            if (unseen && IsHandleCreated) try { BeginInvoke(new Action(Appear)); } catch { }
         }
 
         void PaintUpdate(Graphics g, Rectangle r, bool hot)
         {
             Color accent = th.HighContrast ? th.Fore : th.Accent;
-            Glyphs.FillRound(g, hot ? Theme.Blend(th.Side, accent, th.Dark ? 0.24 : 0.16) : Theme.Blend(th.Side, accent, th.Dark ? 0.16 : 0.1), r, UI.S(8));
-            Glyphs.Draw("arrowdown", g, new Rectangle(r.X + UI.S(8), r.Y, UI.S(18), r.Height), accent);
+            System.Drawing.Drawing2D.GraphicsState st = g.Save();
+            g.SetClip(r, System.Drawing.Drawing2D.CombineMode.Intersect);
+            r.Height = UI.S(36);
+            double fresh = 1 - Curve.Ease(land.Value), drop = Curve.Out(Math.Max(0, Math.Min(1, (land.Value - 0.22) / 0.4)));
+            Color fill = Theme.Blend(th.Side, accent, (hot ? th.Dark ? 0.24 : 0.16 : th.Dark ? 0.16 : 0.1) + (th.HighContrast ? 0 : 0.26 * fresh));
+            Glyphs.FillRound(g, fill, r, UI.S(8));
+            Glyphs.Draw("arrowdown", g, new Rectangle(r.X + UI.S(8), r.Y - (int)Math.Round(UI.S(14) * (1 - drop)), UI.S(18), r.Height), Theme.Blend(fill, accent, drop));
             int tx = r.X + UI.S(34);
             int hw = string.IsNullOrEmpty(updateHint) ? 0 : TextRenderer.MeasureText(g, updateHint, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
             TextRenderer.DrawText(g, updateText, Font, new Rectangle(tx, r.Y, Math.Max(0, r.Right - tx - UI.S(12) - hw), r.Height), th.Fore,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
             if (hw > 0)
                 TextRenderer.DrawText(g, updateHint, Font, new Rectangle(tx, r.Y, r.Right - tx - UI.S(10), r.Height), th.ChromeDim,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+            g.Restore(st);
         }
 
         string GlowKey(int row, int zone) { return row >= 0 && row < rows.Count && rows[row].Chat != null ? rows[row].Chat.Path : zone == 0 ? null : Zones[zone]; }
@@ -528,7 +562,8 @@ namespace MinGent
 
         void PaintAction(Graphics g, Rectangle r, string glyph, string text, string hint, bool hot)
         {
-            Glyphs.Hover(g, th, th.SideHover, r, UI.S(9), glow[glyph == "back" ? "archive" : glyph]);
+            string key = glyph == "back" ? "archive" : glyph;
+            Glyphs.Hover(g, th, th.SideHover, r, Relief.Round, glow[key], push[key]);
             Glyphs.Draw(glyph, g, new Rectangle(r.X + UI.S(9), r.Y, UI.S(18), r.Height), th.ChromeFore);
             int tx = r.X + UI.S(38);
             TextRenderer.DrawText(g, text, Font, new Rectangle(tx, r.Y, r.Right - tx - UI.S(8), r.Height), th.Fore,
@@ -576,13 +611,13 @@ namespace MinGent
             {
                 string msg = filter.Length > 0 ? (searching ? "Searching your chats..." : "No chats match \u201C" + filter + "\u201D.") : archiveView ? "No archived chats." : "Your chats will show up here.";
                 int below = rows.Count > 0 ? RowRect(rows.Count - 1).Bottom - lr.Y + UI.S(4) : 0;
-                TextRenderer.DrawText(g, msg, Font, new Rectangle(UI.S(18), lr.Y + below + UI.S(4), Width - UI.S(36), UI.S(60)), th.ChromeDim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+                Fonts.Draw(g, msg, Font, new Rectangle(UI.S(18), lr.Y + below + UI.S(4), Width - UI.S(36), UI.S(60)), th.ChromeDim, Fonts.Set | TextFormatFlags.PreserveGraphicsClipping);
             }
             if (shown.Value > 0.01f)
             {
                 Rectangle at = new Rectangle(M, ListTop + (int)Math.Round(pill.Value) - scroll, Width - 2 * M, UI.S(36));
                 Color fill = Theme.Blend(th.Side, th.SideSel, shown.Value);
-                if (at.Bottom > lr.Top && at.Top < lr.Bottom) Relief.Fill(g, at, UI.S(9), fill, fill, th.Dark || th.HighContrast ? Color.Empty : Theme.Blend(th.Side, th.Edge, shown.Value), shown.Value > 0.5f ? th.Shine : Color.Empty);
+                if (at.Bottom > lr.Top && at.Top < lr.Bottom) Relief.Fill(g, at, Relief.Round, fill, fill, th.Dark || th.HighContrast ? Color.Empty : Theme.Blend(th.Side, th.Edge, shown.Value), shown.Value > 0.5f ? th.Shine : Color.Empty);
             }
             if (flip.Moving && flip.Value < 0.6f)
                 foreach (Row r in leaving)
@@ -590,7 +625,7 @@ namespace MinGent
                     Rectangle box = new Rectangle(M + UI.S(10), ListTop + r.Top - scroll, Width - 2 * M - UI.S(20), r.H);
                     if (box.Bottom > lr.Top && box.Top < lr.Bottom) TitleText(g, r.Chat.Title.Length > 0 ? Whole(r.Chat.Title) : "Untitled chat", box, Theme.Blend(th.Fore, th.Side, flip.Value / 0.6f));
                 }
-            using (Font small = new Font(UI.Font.FontFamily, UI.Font.Size * 0.9f))
+            using (Font small = new Font(UI.Font.FontFamily, UI.Font.Size * 0.86f))
             {
                 for (int i = 0; i < rows.Count; i++)
                 {
@@ -613,7 +648,7 @@ namespace MinGent
                     bool active = IsActive(row.Chat);
                     bool chosen = menuFor != null && menuFor == row.Chat.Path, hot = menuFor != null ? chosen : i == hoverRow;
                     float heat = active ? 0 : chosen ? 1 : glow[row.Chat.Path];
-                    Glyphs.Hover(g, th, th.SideHover, r, UI.S(9), heat);
+                    Glyphs.Hover(g, th, th.SideHover, r, Relief.Round, heat, active ? 0 : push[row.Chat.Path]);
                     if (i == focusRow && Focused && ShowFocusCues) Glyphs.Ring(g, active && th.HighContrast ? SystemColors.HighlightText : th.Accent, r, UI.S(9), Glyphs.FocusWidth);
                     Color fg = th.HighContrast ? (active ? SystemColors.HighlightText : th.Fore) : active || hot ? th.ChromeFore : th.Fore;
                     int right = r.Right - UI.S(10);
@@ -628,7 +663,7 @@ namespace MinGent
                     {
                         bool moreHot = chosen || hoverZone == ZMore;
                         if (moreHot && th.HighContrast) Glyphs.DrawRound(g, active ? SystemColors.HighlightText : SystemColors.Highlight, new Rectangle(mr.X, mr.Y, mr.Width - 1, mr.Height - 1), UI.S(6));
-                        else if (!th.HighContrast) Glyphs.Hover(g, th, Theme.Blend(active ? th.SideSel : th.SideHover, th.ChromeFore, 0.1), mr, UI.S(6), chosen ? 1 : dots[row.Chat.Path]);
+                        else if (!th.HighContrast) Glyphs.Hover(g, th, Theme.Blend(active ? th.SideSel : th.SideHover, th.ChromeFore, 0.1), mr, UI.S(6), chosen ? 1 : dots[row.Chat.Path], push[row.Chat.Path + "|"]);
                         Glyphs.Draw("more", g, mr, th.HighContrast ? (active ? SystemColors.HighlightText : th.ChromeFore) : moreHot ? th.ChromeFore : th.ChromeDim);
                     }
                     else if (Working(row.Chat) || Waiting(row.Chat) || Finished(row.Chat))
@@ -638,6 +673,7 @@ namespace MinGent
                     }
                 }
             }
+            if (!th.HighContrast) Glyphs.Soften(g, lr, th.Side, scroll, Math.Max(0, contentH - lr.Height) - scroll);
             g.Restore(st);
             grip.Paint(g, th, listHover);
         }
@@ -703,7 +739,7 @@ namespace MinGent
         {
             base.OnMouseLeave(e);
             grip.Leave();
-            if (hoverRow >= 0 || hoverZone != 0 || listHover) { hoverRow = -1; hoverZone = 0; listHover = false; glow.To(null); dots.To(null); Invalidate(); }
+            if (hoverRow >= 0 || hoverZone != 0 || listHover) { hoverRow = -1; hoverZone = 0; listHover = false; glow.To(null); dots.To(null); push.To(null); Invalidate(); }
             RowTip(-1, 0);
         }
 
@@ -716,6 +752,7 @@ namespace MinGent
             if (grip.Down(e)) return;
             HitTest(e.Location, out pressRow, out pressZone);
             pressPath = RowPath(pressRow);
+            if (e.Button == MouseButtons.Left) push.To(pressZone == ZMore ? pressPath + "|" : GlowKey(pressRow, pressZone));
             if (pressRow >= 0) { focusRow = pressRow; actionFocus = false; Focus(); }
         }
 
@@ -729,6 +766,7 @@ namespace MinGent
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            push.To(null);
             if (grip.Up()) return;
             int row, zone;
             HitTest(e.Location, out row, out zone);
@@ -795,7 +833,6 @@ namespace MinGent
             ChatInfo c = rows[row].Chat;
             if (c == null) return;
             ContextMenuStrip m = Menus.Create(th);
-            m.ShowCheckMargin = false;
             menuFor = c.Path;
             if (archiveView)
             {
@@ -918,21 +955,10 @@ namespace MinGent
         {
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            Label l = Dialogs.MakeLabel(label, Th, false);
-            l.ForeColor = Th.Fore;
-            l.SetBounds(UI.S(22), UI.S(18), ClientSize.Width - UI.S(44), UI.S(22));
             input = MakeField(value, false, false);
-            input.SetBounds(UI.S(20), UI.S(46), ClientSize.Width - UI.S(40), UI.S(34));
             box = input.Box;
-            Button ok = Dialogs.MakeButton("Save", Th, true);
-            Button cancel = Dialogs.MakeButton("Cancel", Th, false);
-            cancel.Location = new Point(ClientSize.Width - UI.S(20) - cancel.Width, ClientSize.Height - UI.S(18) - cancel.Height);
-            ok.Location = new Point(cancel.Left - UI.S(8) - ok.Width, cancel.Top);
-            ok.DialogResult = DialogResult.OK;
-            cancel.DialogResult = DialogResult.Cancel;
-            AcceptButton = ok;
-            CancelButton = cancel;
-            Controls.AddRange(new Control[] { l, input, ok, cancel });
+            box.AccessibleName = label;
+            Lay(input, "Save", null);
         }
 
         protected override void OnShown(EventArgs e)

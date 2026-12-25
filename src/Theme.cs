@@ -62,7 +62,7 @@ namespace MinGent
             t.Dark = false;
             t.Back = C(0xFFFFFF); t.Fore = C(0x1C1E1C);
             t.LineNum = C(0x9A9A9A); t.LineNumActive = C(0x2B2B2B);
-            t.CurLine = C(0xEFF3F9); t.Sel = C(0xADD6FF); t.SelInactive = C(0xCFDDEE); t.SelFore = Color.Empty;
+            t.CurLine = C(0xF4F4F4); t.Sel = C(0xADD6FF); t.SelInactive = C(0xCFDDEE); t.SelFore = Color.Empty;
             t.Caret = C(0x000000);
             t.FindHi = C(0xFFE28A); t.WordHi = C(0xD5ECCB);
             t.BraceBack = C(0xDCEFD9); t.BraceBorder = C(0x8E8E8E);
@@ -382,7 +382,7 @@ namespace MinGent
             if (!it.IsOnDropDown) { base.OnRenderMenuItemBackground(e); return; }
             if (!it.Selected || it.Owner is ThemedMenu) return;
             Rectangle hr = new Rectangle(UI.S(3), 0, it.Width - UI.S(6), it.Height);
-            if (it.Enabled) Glyphs.FillRound(e.Graphics, t.MenuHover, hr, UI.S(9));
+            if (it.Enabled) Glyphs.FillRound(e.Graphics, t.MenuHover, hr, Relief.Round);
             else Glyphs.DrawRound(e.Graphics, t.HighContrast ? t.MenuFore : t.Border, new Rectangle(hr.X, hr.Y, hr.Width - 1, hr.Height - 1), UI.S(9));
         }
 

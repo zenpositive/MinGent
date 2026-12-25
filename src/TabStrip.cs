@@ -117,6 +117,14 @@ namespace MinGent
             else FillRound(g, strength >= 1 ? fill : Color.FromArgb((int)Math.Round(fill.A * strength), fill), r, radius);
         }
 
+        public static void Hover(Graphics g, Theme th, Color fill, Rectangle r, int radius, float strength, float down)
+        {
+            strength = Math.Max(strength, down);
+            if (strength < 0.01f) return;
+            Color c = th.HighContrast ? fill : Theme.Blend(fill, th.Fore, 0.065 * down);
+            Glows.Shrink(g, r, down, delegate { Hover(g, th, c, r, radius, strength); });
+        }
+
         public static void DrawRound(Graphics g, Color c, Rectangle r, int radius)
         {
             if (r.Width <= 0 || r.Height <= 0) return;
@@ -169,7 +177,6 @@ namespace MinGent
     class ThemedTip : ToolTip
     {
         public Theme Th;
-        const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromDC(IntPtr dc);
 
         public ThemedTip()
@@ -179,8 +186,8 @@ namespace MinGent
             ReshowDelay = 100;
             Popup += delegate(object s, PopupEventArgs e)
             {
-                Size sz = TextRenderer.MeasureText(GetToolTip(e.AssociatedControl), UI.Font, new Size(UI.S(420), 2000), Wrap);
-                e.ToolTipSize = new Size(sz.Width + UI.S(24), sz.Height + UI.S(14));
+                Size sz = Fonts.Measure(GetToolTip(e.AssociatedControl), UI.Font, UI.S(420));
+                e.ToolTipSize = new Size(sz.Width + UI.S(26), sz.Height + UI.S(14));
             };
             Draw += delegate(object s, DrawToolTipEventArgs e)
             {
@@ -191,7 +198,7 @@ namespace MinGent
                 Rectangle r = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
                 if (own != IntPtr.Zero) Halo.Cut(own, r, UI.S(9));
                 Relief.Fill(e.Graphics, r, UI.S(9), t.MenuBack, t.MenuBack, t.HighContrast ? t.Border : t.EdgeTop, Color.Empty);
-                TextRenderer.DrawText(e.Graphics, e.ToolTipText, UI.Font, new Rectangle(UI.S(12), UI.S(7), Math.Max(1, r.Width - UI.S(24)), Math.Max(1, r.Height - UI.S(14))), t.MenuFore, Wrap);
+                TextRenderer.DrawText(e.Graphics, Fonts.Fold(e.ToolTipText, UI.Font, UI.S(420)), UI.Font, new Rectangle(UI.S(12), UI.S(7), Math.Max(1, r.Width - UI.S(24)), Math.Max(1, r.Height - UI.S(14))), t.MenuFore, Fonts.Set);
             };
         }
     }
@@ -222,11 +229,16 @@ namespace MinGent
             AccessibleRole = AccessibleRole.PageTabList;
             Height = UI.S(52);
             Font = UI.Font;
+            glow = Glows.Hover(this);
+            cross = Glows.Hover(this);
+            push = Glows.Press(this);
         }
+
+        readonly Glows glow, cross, push;
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) tip.Dispose();
+            if (disposing) { tip.Dispose(); glow.Dispose(); cross.Dispose(); push.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -312,7 +324,7 @@ namespace MinGent
             Calc();
             Backdrop.Behind(g, this, th);
             int n = Docs.Count;
-            int tall = UI.S(34), top = (Height - tall) / 2, radius = UI.S(9);
+            int tall = UI.S(34), top = (Height - tall) / 2, radius = Relief.Round;
             g.SetClip(new Rectangle(0, 0, visW, Height));
             for (int i = 0; i < n; i++)
             {
@@ -322,8 +334,8 @@ namespace MinGent
                 Rectangle tr = new Rectangle(r.Left + UI.S(1), top, r.Width - UI.S(3), tall);
                 if (act && th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(tr.X, tr.Y, tr.Width - 1, tr.Height - 1), radius);
                 else if (act) Relief.Fill(g, tr, radius, th.ButtonHover, th.ButtonHover, Color.Empty, th.Shine);
-                else if (hov) Glyphs.Hover(g, th, th.TabHover, tr, radius);
-                else if (i + 1 != Active && i != hover - 1 && i + 1 < n)
+                else Glyphs.Hover(g, th, th.TabHover, tr, radius, glow["t" + i], push["t" + i]);
+                if (!act && !hov && i + 1 != Active && i != hover - 1 && i + 1 < n)
                 {
                     using (Pen p = new Pen(th.TabBorder))
                         g.DrawLine(p, r.Right - 1, top + UI.S(9), r.Right - 1, top + tall - UI.S(9));
@@ -335,19 +347,19 @@ namespace MinGent
 
                 Rectangle cr = CloseRect(i);
                 bool overClose = hov && hoverClose;
-                if (overClose) Glyphs.Hover(g, th, th.ButtonHover, cr, UI.S(4));
+                Glyphs.Hover(g, th, act ? Theme.Blend(th.ButtonHover, th.Fore, 0.1) : th.ButtonHover, cr, UI.S(6), cross["t" + i], push["x" + i]);
                 if (Docs[i].Modified && !overClose) Glyphs.Dot(g, cr, act ? th.Fore : th.ChromeDim, UI.S(8));
                 else if (act || hov) Glyphs.X(g, cr, act ? th.Fore : th.ChromeDim, UI.S(4));
             }
             g.ResetClip();
 
             Rectangle pr = PlusRect();
-            if (hoverBtn == 1) Glyphs.Hover(g, th, th.ButtonHover, pr, UI.S(4));
+            Glyphs.Hover(g, th, th.ButtonHover, pr, UI.S(6), glow["+"], push["+"]);
             Glyphs.Plus(g, pr, th.ChromeFore, UI.S(6));
             if (overflow)
             {
                 Rectangle lr = ListRect();
-                if (hoverBtn == 2) Glyphs.Hover(g, th, th.ButtonHover, lr, UI.S(4));
+                Glyphs.Hover(g, th, th.ButtonHover, lr, UI.S(6), glow["v"], push["v"]);
                 Glyphs.Chevron(g, lr, th.ChromeFore, UI.S(5), false);
             }
         }
@@ -390,6 +402,8 @@ namespace MinGent
             if (h != hover || hc != hoverClose || hb != hoverBtn)
             {
                 hover = h; hoverClose = hc; hoverBtn = hb;
+                glow.To(h >= 0 ? "t" + h : hb == 1 ? "+" : hb == 2 ? "v" : null);
+                cross.To(hc ? "t" + h : null);
                 Invalidate();
                 UpdateTip();
             }
@@ -399,6 +413,9 @@ namespace MinGent
         {
             base.OnMouseLeave(e);
             hover = -1; hoverBtn = 0; hoverClose = false;
+            glow.To(null);
+            cross.To(null);
+            push.To(null);
             Invalidate();
             UpdateTip();
         }
@@ -409,6 +426,7 @@ namespace MinGent
             int i = TabAt(e.Location);
             if (e.Button == MouseButtons.Left)
             {
+                push.To(PlusRect().Contains(e.Location) ? "+" : overflow && ListRect().Contains(e.Location) ? "v" : i < 0 ? null : (CloseRect(i).Contains(e.Location) ? "x" : "t") + i);
                 if (PlusRect().Contains(e.Location))
                 {
                     if (JustClosedHere(e.Location)) return;
@@ -430,6 +448,7 @@ namespace MinGent
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            push.To(null);
             int i = TabAt(e.Location);
             if (e.Button == MouseButtons.Left && closePress >= 0)
             {

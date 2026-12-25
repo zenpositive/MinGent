@@ -14,7 +14,7 @@ namespace MinGent
     static class SecondLook
     {
         public const string Lead = "A second designer who saw only the request and the pictures says:";
-        const int Rounds = 3, Seconds = 150;
+        const int Rounds = 1, Seconds = 150;
         public const string IdeaLead = "A proposal from a second designer for this job. The user's own words and any look the project already has come first; otherwise build this, or something better:";
 
         public const string PartMaker = "You design things that are made on a 3D printer, and people buy them because they work well and look good.";
@@ -27,23 +27,23 @@ namespace MinGent
             "3. Something is clumsy: too thick, too thin, out of proportion, stuck on instead of growing out of the rest.\n" +
             "Stay with the maker's idea. Another concept, another style or other sizes for their own sake are not your job, and neither are wall thickness, strength and supports, which are measured. If it is good, answer only: Good as it is.";
 
-        public const string DesignMaker = "You are an art director with your own taste. No two of your designs look alike.";
+        public const string DesignMaker = "You plan and choose designs for a customer. You go by the subject, by the people who use it and by the rules you are given, not by your own taste.";
 
         public static string DesignIdea(string kind)
         {
             if (kind == "page")
                 return "Plan this page in at most 180 words, so that someone can build it. A layout program works the first screen out from one photograph, and all colours come from that photograph, so don't describe layout or colours. Say:\n" +
-                    "- the photograph: one clear subject seen whole with calm ground around it, taken from this subject's own world and not the first one everybody would take, and two or three plain English words to search for it\n" +
+                    "- the photograph: one clear subject seen whole with calm ground around it, taken from this subject's own world and not the first one everybody would take, and two or three plain English words to search for it. If the page is about an app, a program or a site, there is no photograph: the picture is its own main screen. Say which screen that is (a list, a table, one big figure ...) and five to eight entries that stand on it, as people would really have them\n" +
                     "- the headline: at most six words that say what it is, like a sign over the door, not a slogan; the one sentence of facts below it; what the button says. In the language of the page\n" +
-                    "- the typefaces: one with character for the headlines that belongs to this subject, one for the text, both on Google Fonts, with weights\n" +
+                    "- the typefaces: the entry of this list that fits the subject best: " + DesignGuide.AllFaces() + "\n" +
                     "- the sections in order, one line each: what it says and in which form (price list, text, steps in a real order, a picture beside text, things with a picture each, opening hours, questions, contact). Only what the user asked for and what visitors need to decide. The last one is what people should do\n" +
-                    "- one detail people would show others, made of real content, if one fits. No decoration, no gadgets\n" +
+                    "- the moment: the one thing that moves or answers the visitor, that only this subject could have and that people would show others, made of real content. It is one of these: divider (before and after under one line that is dragged), lens (the pointer opens a second picture of the same place), fan (three to six tall pictures, one opens wide), zoom (pictures that fly into the middle), follow (a list of names whose pictures follow the pointer), flap (a split-flap board for times or prices), stage (a picture that changes while the text scrolls), scrub (a line or picture that opens with scrolling), a small calculator. Say which and with what in it, or say that the first screen is enough. The first screen, the photographs, the price list and the form move already\n" +
                     "The user's own words and any look the project already has come first. Invent no facts, no introduction, no alternatives.";
             if (kind == "sheet" || kind == "slides")
                 return (kind == "sheet" ? "Plan this sheet in at most 150 words, so that someone can build it. A layout program works it out from one photograph, and the colours come from that photograph, so don't describe layout or colours. Say:\n" : "Plan this presentation in at most 220 words, so that someone can build it. A layout program works the title slide out from one photograph, and the colours come from that photograph, so don't describe its layout or colours. Say:\n") +
                     "- the photograph" + (kind == "slides" ? " for the title" : "") + ": one clear subject seen whole with calm ground around it, taken from this subject's own world and not the first one everybody would take, and two or three plain English words to search for it. If a photograph is wrong here, say so and give ground, text and accent as hex values instead\n" +
                     "- the headline: " + (kind == "sheet" ? "one to four words, huge; then the facts people need, in the order they need them" : "at most five words") + ". In the language of the " + (kind == "sheet" ? "sheet" : "talk") + "\n" +
-                    "- the typefaces: one with character for the headlines that belongs to this subject, one for the text, both on Google Fonts, with weights\n" +
+                    "- the typefaces: the entry of this list that fits the subject best: " + DesignGuide.AllFaces() + "\n" +
                     (kind == "slides" ? "- the slides after the title, one line each: the thought as a sentence, and what shows it (a chart of what, a photograph of what, one number, a few short points, a comparison). What people should remember comes last\n" : "- if it is a sheet with a lot of text, like a menu or a programme: how the text is ordered and what is set largest\n") +
                     "The user's own words and any look the project already has come first. Invent no facts and no figures, no introduction, no alternatives.";
             if (kind == "video")
@@ -55,16 +55,6 @@ namespace MinGent
                     "The user's own words and recordings come first. Invent no facts and nothing that would have to be filmed if the user has no such recording. No introduction, no alternatives.";
             if (kind == "picture")
                 return "Say in at most 90 words what a picture editor should do with this picture so that people stop and look: what it is about, the crop, the light, the colour, what goes. No effects, nothing people would notice as edited. If the user asked for one exact change, say only how to do that well.";
-            if (kind == "app")
-                return "Plan this app in at most 200 words, so that someone can build it. Familiar kinds of screens keep the layout people know, and a layout program works each one out from its content, so don't describe layout. Say:\n" +
-                    "- who opens it, in what moment, and the one thing they want to see or do first. That is the first screen, as one of these: list (things and what is in the chosen one), dashboard (one big figure and others), table (many records), board (things that move through stages), calendar, settings, focus (one thing huge: a countdown, a timer, a result), steps (one question after the other), chat, editor (something people make, tools at the edges)\n" +
-                    "- what stands on it, in the words of the people who do this work, and what the one main button says\n" +
-                    "- the other screens, only those that are needed, one line each\n" +
-                    "- what the app does by itself so that people don't have to: what it fills in, suggests, remembers, notices\n" +
-                    "- ground, text and one accent as hex values. They belong to this subject: its material, its light, its paint, the place and hour it is used in. Say in a few words where each comes from\n" +
-                    "- one typeface with character for headings and big figures and one that reads well when small, both on Google Fonts\n" +
-                    "- the one moment people would show others: what happens when a task is done or when they touch their own data\n" +
-                    "The user's own words and any look the project already has come first. Invent no facts, no introduction, no alternatives.";
             string what = kind == "sheet" ? "printed sheet or post" : kind == "slides" ? "slide deck" : kind == "document" ? "document" : "page";
             string space = kind == "sheet" ? "sheet" : kind == "slides" ? "slide" : "screen";
             return "Think of three quite different ideas for how this " + what + " could look, each taken from the subject's own world and none of them the usual one. Choose the one that makes people stop and look and that comes out beautiful with real photographs or prints, type, colour and space alone. Describe only that one, in at most 190 words, so that someone can build it:\n" +
@@ -77,23 +67,23 @@ namespace MinGent
                 "The user's own words and any look the project already has come first. Invent no facts, no introduction, no alternatives.";
         }
 
-        public static string Critic(string kind) { return "You are an art director with your own taste. Someone else made a " + kind + ". You see what the customer asked for and pictures of it."; }
+        public static string Critic(string kind) { return "You check a " + kind + " for a customer before it goes out. You go by what can be seen in the pictures and by the rules you are given. Your own taste doesn't count."; }
 
         public static string CriticAsk(string kind)
         {
-            return "Judge it like the customer who pays for it and likes the idea. What has to change before it goes out? At most four points, the worst first, each with the place, what is wrong and the smallest change that puts it right. What counts, in this order:\n" +
+            return "What has to change before it goes out? At most three points, the worst first, each with the place, what is wrong and the smallest change that puts it right. What counts, in this order:\n" +
                 "1. People don't see within seconds what this is and what to do, or several things are equally loud. Say what should be biggest and what can go.\n" +
                 "2. Something looks broken or careless: crowded, loose, the same gap everywhere, out of line, cut off, too small, text on a busy place (ask for another place, another crop or a darker picture, never for a box, band or strip behind words on a photograph), a picture that doesn't fit or is drawn in code.\n" +
                 "3. A part of it could stand on anyone's " + kind + ", or says in another form what already stands there: say what of the subject belongs in its place, or that it goes. Taking something out is often the best change.\n" +
                 (kind == "web app" ? "4. People can't see how to do the one thing they came for, a control does nothing or doesn't say what it does, a state is missing (empty, chosen, done), or the phone version is only squeezed.\n"
-                    : kind == "web page" ? "4. The phone version is only stacked, not designed, or the opening is slow, jumpy or pointless.\n"
+                    : kind == "web page" ? "4. The phone version is only stacked, not designed, or the first screen could belong to anyone. You see still pictures, so say nothing about movement.\n"
                     : kind == "slide deck" ? "4. A slide carries more than one thought, or can't be read from the back of the room.\n"
                     : kind == "printed sheet or post" ? "4. What, when, where or how much is missing, or it doesn't work from a distance.\n"
                     : kind == "video" ? "4. The first two seconds give no reason to stay, a shot goes on after it has been understood or ends before, all shots feel alike, words can't be read on a phone, or the end just stops.\n"
                     : kind == "picture" ? "4. The edit shows: a hard or frayed edge, light from two sides, colours that don't belong together, skin or sky that looks treated.\n"
                     : kind == "program window" ? "4. The main action or the thing people work on is not the clearest part of the window.\n"
                     : "4. A page looks grey: no order between headings, text, tables and margins.\n") +
-                "Stay with the maker's idea; another concept or style for its own sake is not your job. Someone else reads the wording. If it is good, answer only: Good as it is.";
+                "Not your job: other colours, other typefaces, more decoration, more pictures, another concept or style. They are chosen already. Don't ask for something to be added unless people can't do what they came for without it. Someone else reads the wording. If it is good, answer only: Good as it is.";
         }
 
         const string Two = "The first picture is the version before, the ones after it are the new version. Begin your answer with one word, BEFORE or AFTER, for the version you would rather have. Then go on with the new version.\n";

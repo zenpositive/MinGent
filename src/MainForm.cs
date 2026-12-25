@@ -59,12 +59,12 @@ namespace MinGent
         public bool LmUnloadOthers = true;
         public int EngineContext;
         public string EngineKv = "q8_0";
-        public bool OfferEngineUpdates;
         public bool UpdateCheck = true, Animations = true, BigCards = true;
         public bool BrowserVisible;
         public int BrowserWidth = 560;
         public int BrowserConsoleHeight;
         public string ModelsFolder = "", ModelsOldFolders = "";
+        public string CatNotes = "";
         public bool Offline, KeepNetLog, KeepErrorLog;
         public bool GeminiWeb;
         public string GeminiBrowser = "";
@@ -89,7 +89,7 @@ namespace MinGent
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
             "ModelsFolder", "ModelsOldFolders", "AiModel", "RouterRecent", "AiLastLmModel", "AiLastChat",
             "Bounds", "Maximized", "NotesVisible", "AgentVisible", "SidebarCollapsed", "NotesWidth", "BrowserWidth", "BrowserVisible", "BrowserConsoleHeight",
-            "AiAutoExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
+            "CatNotes", "AiAutoExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
 
         public void ResetPreferences()
         {
@@ -195,6 +195,7 @@ namespace MinGent
                         case "aiWorkspace": s.AiWorkspace = Program.FromStored(v); break;
                         case "oneDriveNoted": s.OneDriveNoted = v == "1"; break;
                         case "quickKey": s.QuickKey = QuickEntry.Clean(v); break;
+                        case "cat": if (v.Length < 80) s.CatNotes = v; break;
                         case "aiLastChat": if (v.IndexOfAny(Path.GetInvalidFileNameChars()) < 0) s.AiLastChat = v; break;
                         case "chatFontSize":
                             if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out fv) && fv >= 7 && fv <= 20 && fv != 10) s.ChatFontSize = fv;
@@ -223,7 +224,6 @@ namespace MinGent
                         case "lmUnloadOthers": s.LmUnloadOthers = v != "0"; break;
                         case "engineContext": if (int.TryParse(v, out iv) && (iv == 0 || (iv >= 2048 && iv <= 4194304))) s.EngineContext = iv; break;
                         case "engineKv": if (v == "f16" || v == "q8_0" || v == "q4_0") s.EngineKv = v; break;
-                        case "engineUpdates": s.OfferEngineUpdates = v == "1"; break;
                         case "updateCheck": s.UpdateCheck = v != "0"; break;
                         case "animations": s.Animations = v != "0"; break;
                         case "bigCards": s.BigCards = v != "0"; break;
@@ -325,6 +325,7 @@ namespace MinGent
                 if (OneDriveNoted) w("oneDriveNoted", "1");
                 w("quickKey", QuickKey);
                 w("aiLastChat", AiLastChat);
+                w("cat", CatNotes);
                 w("chatFontSize", ChatFontSize.ToString(CultureInfo.InvariantCulture));
                 if (KeyAnthropic.Length > 0) w("keyAnthropic", KeyAnthropic);
                 if (KeyOpenAi.Length > 0) w("keyOpenAi", KeyOpenAi);
@@ -350,7 +351,6 @@ namespace MinGent
                 w("lmUnloadOthers", LmUnloadOthers ? "1" : "0");
                 w("engineContext", EngineContext.ToString(CultureInfo.InvariantCulture));
                 w("engineKv", EngineKv);
-                w("engineUpdates", OfferEngineUpdates ? "1" : "0");
                 w("updateCheck", UpdateCheck ? "1" : "0");
                 w("animations", Animations ? "1" : "0");
                 w("bigCards", BigCards ? "1" : "0");
@@ -517,6 +517,7 @@ namespace MinGent
         void CheckForUpdate()
         {
             nextUpdateCheck = DateTime.UtcNow.AddHours(12);
+            EngineUpdates.CheckSoon();
             if (!settings.UpdateCheck || Net.Offline || updateChecking || appUpdate != null) return;
             updateChecking = true;
             System.Threading.Thread t = new System.Threading.Thread(delegate ()
@@ -553,8 +554,18 @@ namespace MinGent
 
         void UpdateClicked()
         {
-            if (appUpdate == null) { ShowModelLibrary(); return; }
+            if (appUpdate == null) { UpdateEngine(); return; }
             UpdateFlow.Run(this, theme, delegate (string version) { InstallUpdate(version); });
+        }
+
+        public void UpdateEngine()
+        {
+            EngineRelease r = EngineUpdates.Available;
+            if (Engine.Instance.OlderThanTested && (r == null || Engine.TagNumber(r.Tag) <= Engine.TagNumber(Engine.BuildTag))) r = Engine.Tested(Engine.Instance.InstalledBackend);
+            if (r == null) { ShowModelLibrary(); return; }
+            bool busy = false;
+            foreach (AiPanel p in panels) if (p.OnEngine) busy = true;
+            if (UpdateFlow.Engine(this, theme, r, busy)) RefreshUpdateRow();
         }
 
         void InstallUpdate(string version)
@@ -564,7 +575,7 @@ namespace MinGent
             if (!closedForGood)
             {
                 updateTo = null;
-                Alert.Show(this, theme, "Mingent stayed open, so Mingent " + version + " was not installed. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Alert.Show(this, theme, "Mingent " + version + " is not installed yet\n\nMingent stayed open. Check for updates again when you want it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -753,7 +764,7 @@ namespace MinGent
 
         static ToolStripMenuItem Item(string text, Keys keys, string display, EventHandler click)
         {
-            ToolStripMenuItem mi = new ToolStripMenuItem(text);
+            ToolStripMenuItem mi = new ToolStripMenuItem(Fonts.Dots(text));
             if (keys != Keys.None) mi.ShortcutKeys = keys;
             if (display != null) mi.ShortcutKeyDisplayString = display;
             if (click != null) mi.Click += click;
@@ -763,7 +774,6 @@ namespace MinGent
         void ShowNotesMenu(Control anchor)
         {
             ContextMenuStrip m = Menus.Create(theme);
-            m.ShowCheckMargin = true;
             m.Items.Add(Item("New tab", Keys.None, "Ctrl+N", delegate { NewTab(); }));
             m.Items.Add(Item("Open...", Keys.None, "Ctrl+O", delegate { OpenDialog(); }));
             m.Items.Add(Item("Save", Keys.None, "Ctrl+S", delegate { SaveDoc(CurDoc, false); }));
@@ -1114,11 +1124,25 @@ namespace MinGent
             AppHighlight.SetColors(t.Accent, t.OnAccent);
         }
 
+        Mood face = Mood.Smug;
+        Mood? came;
+
+        void ShowFace()
+        {
+            if (Form.ActiveForm == this) came = null;
+            bool waits = false, busy = false;
+            foreach (AiPanel p in panels) { if (p.WaitsForUser) waits = true; else if (p.Running) busy = true; }
+            Mood m = waits ? Mood.Surprised : busy ? Mood.Focused : came ?? Mood.Smug;
+            if (m == face) return;
+            face = m;
+            ApplyIcons();
+        }
+
         void ApplyIcons()
         {
             try
             {
-                Native.SetIcons(this, Glyphs.AppIcon(UI.S(16)), Glyphs.AppIcon(UI.S(24)));
+                Native.SetIcons(this, Cat.Icon(UI.S(16), face), Cat.Icon(UI.S(24), face));
             }
             catch { }
         }
@@ -1236,6 +1260,19 @@ namespace MinGent
 
         bool NotesShown { get { return shell.NotesOn; } }
 
+        bool notesWait, browserWaits;
+
+        void TakeTurns(bool notes, bool show)
+        {
+            if (show && shell.Cramped && (notes ? shell.BrowserOn : shell.NotesOn))
+            {
+                if (notes) { browserWaits = true; notesWait = false; browser.Visible = shell.BrowserOn = settings.BrowserVisible = false; }
+                else { notesWait = true; browserWaits = false; contentPanel.Visible = shell.NotesOn = settings.NotesVisible = false; }
+            }
+            else if (!show && notes && browserWaits && browser != null) { browserWaits = false; browser.Visible = shell.BrowserOn = settings.BrowserVisible = true; }
+            else if (!show && !notes && notesWait) { notesWait = false; contentPanel.Visible = shell.NotesOn = settings.NotesVisible = true; }
+        }
+
         void ShowNotes(bool show, bool focus)
         {
             if (!show && !shell.AgentOn) ShowAgent(true, focus);
@@ -1243,6 +1280,7 @@ namespace MinGent
             {
                 shell.Swing(delegate
                 {
+                    TakeTurns(true, show);
                     shell.NotesOn = show;
                     contentPanel.Visible = show;
                     shell.PerformLayout();
@@ -1264,6 +1302,7 @@ namespace MinGent
             {
                 shell.Swing(delegate
                 {
+                    TakeTurns(false, show);
                     browser.Visible = show;
                     if (!show) browser.MarkClosed();
                     shell.BrowserOn = show;
@@ -1357,11 +1396,41 @@ namespace MinGent
         Form parking;
         readonly HashSet<AiPanel> asked = new HashSet<AiPanel>();
 
+        BrowserPane backstage;
+
+        BrowserPane Backstage()
+        {
+            BrowserPane b = null;
+            Invoke(new Action(delegate
+            {
+                if (backstage == null || backstage.IsDisposed)
+                {
+                    backstage = NewPane();
+                    backstage.BackstageWanted = null;
+                    if (theme != null) backstage.SetTheme(theme);
+                }
+                Park(backstage);
+                b = backstage;
+            }));
+            return b;
+        }
+
+        public void RunOver()
+        {
+            BeginInvoke(new Action(delegate
+            {
+                if (backstage == null || AnyRunning()) return;
+                backstage.Dispose();
+                backstage = null;
+            }));
+        }
+
         BrowserPane NewPane()
         {
             BrowserPane b = new BrowserPane();
             b.Visible = false;
             b.AppShortcut = BrowserShortcut;
+            b.BackstageWanted = Backstage;
             b.ConsoleHeight = settings.BrowserConsoleHeight > 0 ? UI.S(settings.BrowserConsoleHeight) : 0;
             b.ConsoleHeightChanged += delegate (int h) { settings.BrowserConsoleHeight = (int)Math.Round(h / UI.Scale); };
             b.ShowRequested += delegate { if (b == browser) ShowBrowser(true, false); else Park(b); };
@@ -1427,7 +1496,7 @@ namespace MinGent
         AiPanel HandOff(AiPanel from)
         {
             if (from != aiPanel || IsDisposed) return null;
-            if (from.IsTemporary || from.ActiveChatPath == null) { from.HandOffNote = "A temporary chat can't keep working in the background, since it isn't in your chat list."; return null; }
+            if (from.IsTemporary || from.ActiveChatPath == null) { from.HandOffNote = "A temporary chat can\u2019t keep working in the background, since it isn\u2019t in your chat list."; return null; }
             int working = 0;
             foreach (AiPanel p in panels) if (p.Running) working++;
             if (working >= MaxWorking) { from.HandOffNote = MaxWorking + " chats are working already, the most at once."; return null; }
@@ -1490,6 +1559,7 @@ namespace MinGent
                 if (!show) now.MarkClosed();
                 shell.BrowserOn = show;
                 settings.BrowserVisible = show;
+                browserWaits = false;
                 now.ParentMoved();
             }
             shell.PerformLayout();
@@ -1515,6 +1585,8 @@ namespace MinGent
             b.ParentMoved();
         }
 
+        readonly HashSet<AiPanel> worked = new HashSet<AiPanel>();
+
         void PanelState(AiPanel p)
         {
             if (p == aiPanel)
@@ -1522,7 +1594,10 @@ namespace MinGent
                 sidebar.SetActive(p.ActiveChatPath, p.Running);
                 UpdateTitle();
             }
+            if (p.Running) worked.Add(p);
+            else if (worked.Remove(p) && Form.ActiveForm != this) came = p.EndedAs;
             UpdateWork();
+            ShowFace();
             if (p == aiPanel) return;
             if (p.WaitsForUser)
             {
@@ -1546,6 +1621,24 @@ namespace MinGent
             }
             sidebar.SetWork(busy, waits, finished);
             shell.ShowList.Badge = sidebar.Sign;
+            StayUp();
+        }
+
+        volatile bool up;
+
+        void StayUp()
+        {
+            bool work = ModelDownloads.Active().Count > 0;
+            foreach (AiPanel p in panels) if (p.Running && !p.WaitsForUser) work = true;
+            if (work == up) return;
+            up = work;
+            Native.StayUp(work);
+        }
+
+        void DownloadsMoved(DownloadJob j)
+        {
+            if (up && !j.Finished || closing || !IsHandleCreated) return;
+            BeginInvoke(new Action(StayUp));
         }
 
         void Retire(AiPanel p)
@@ -1578,7 +1671,7 @@ namespace MinGent
         {
             if (browser == null || browser.Wiping) return false;
             bool busy = AnyRunning();
-            string text = "Wipe the built-in browser's data?\n\nYou'll be signed out of every site in Mingent's browser, and its history, cache, cookies and site data are erased from this PC. Your other browsers are not affected." +
+            string text = "Wipe the built-in browser\u2019s data?\n\nYou\u2019ll be signed out of every site in Mingent\u2019s browser, and its history, cache, cookies and site data are erased from this PC. Your other browsers are not affected." +
                           (busy ? "\n\nThe agent is working right now; it will be stopped first." : "");
             if (!Alert.Confirm(owner, theme, text, Program.AppName, busy ? "Stop and wipe" : "Wipe", true)) return false;
             Action go = delegate { RetireBackground(); if (!browser.IsDisposed) browser.WipeAll(done); };
@@ -1589,8 +1682,8 @@ namespace MinGent
         string DeleteAllPrompt()
         {
             List<string> unsaved = UnsavedNotes(null);
-            return "Delete all chats?\n\nThey're erased from this PC, archived ones too, and can't be brought back. Each chat's own folder in Files goes with it; other folders the agent worked in stay" +
-                   (Schedule.InChatFolders(settings.DefaultWorkspace) ? ", and so does a chat's folder that a scheduled task works in" : "") +
+            return "Delete all chats?\n\nThey\u2019re erased from this PC, archived ones too, and can\u2019t be brought back. Each chat\u2019s own folder in Files goes with it; other folders the agent worked in stay" +
+                   (Schedule.InChatFolders(settings.DefaultWorkspace) ? ", and so does a chat\u2019s folder that a scheduled task works in" : "") +
                    ". What the agent remembered from them is forgotten; facts you added yourself in Settings > Memory stay." + (unsaved.Count > 0 ? "\n\nTheir notes close too, and unsaved changes in " + AiPanel.NoteNames(unsaved) + " are lost." : "");
         }
 
@@ -1629,7 +1722,7 @@ namespace MinGent
             wait.MaximizeBox = false;
             bool done = false;
             wait.FormClosing += delegate (object o, FormClosingEventArgs e) { if (!done) e.Cancel = true; };
-            Label l = Dialogs.MakeLabel("Erasing Mingent's data. This takes a few seconds...", theme, false);
+            Label l = Dialogs.MakeLabel("Erasing Mingent\u2019s data. This takes a few seconds...", theme, false);
             l.ForeColor = theme.Fore;
             l.SetBounds(UI.S(24), UI.S(24), wait.ClientSize.Width - UI.S(48), wait.ClientSize.Height - UI.S(48));
             wait.Controls.Add(l);
@@ -1706,7 +1799,7 @@ namespace MinGent
                           (Eraser.KeepsProgram(Program.AppDir) ? "\n\nMingent runs from a git checkout, so its program files stay in " + Program.AppDir + "." :
                            "\n\nWhen Mingent closes, it removes itself from " + Program.AppDir + "." + (kept.Count > 0 || Directory.Exists(Program.FilesDir ?? "") ? " The folder stays with what you kept." : "")) +
                           (helperIn != null ? "\n\nThe Gemini helper is still on the Extensions page of " + helperIn + ", now without its files. Remove it there." : "") +
-                          "\n\nWindows keeps a few traces of any program you run, such as recent files in its Open and Save dialogs. Mingent can't remove those.";
+                          "\n\nWindows keeps a few traces of any program you run, such as recent files in its Open and Save dialogs. Mingent can\u2019t remove those.";
             Alert.Show(this, theme, text, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Eraser.AfterExit(result);
             Environment.Exit(0);
@@ -1718,7 +1811,7 @@ namespace MinGent
             if (d == null) return;
             if (d.Path == null)
             {
-                Alert.Show(this, theme, "Save this tab as a file first (for example page.html), then preview it.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Alert.Show(this, theme, "Save this tab as a file first\n\nThen Mingent can preview it, for example page.html.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (!browser.Available)
@@ -1951,7 +2044,7 @@ namespace MinGent
             if (a == b)
             {
                 label = d.DisplayName;
-                return "[The user's active tab is " + (d.Path != null ? d.Path : "\"" + name + "\" (an unsaved tab)") + ", " + d.Lines.Count + " lines" +
+                return "[The user\u2019s active tab is " + (d.Path != null ? d.Path : "\"" + name + "\" (an unsaved tab)") + ", " + d.Lines.Count + " lines" +
                        (d.Modified && d.Path != null ? ", with unsaved changes" : "") + ", cursor on line " + (d.Caret.Line + 1) + ". Read it with read_file if the request is about it.]";
             }
             int from = a.Line + 1, to = b.Col == 0 && b.Line > a.Line ? b.Line : b.Line + 1;
@@ -2276,7 +2369,7 @@ namespace MinGent
                 settings.QuickKey = oldQuick;
                 settings.Save();
                 ApplyQuickEntry();
-                Alert.Show(this, theme, "Windows did not give Mingent the shortcut " + refused + ", most likely because another program uses it. Choose another one.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Alert.Show(this, theme, refused + " is taken\n\nAnother program on this PC uses this shortcut. Choose a different one.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ShowSettings("Shortcut");
             }
         }
@@ -2407,7 +2500,7 @@ namespace MinGent
             }
             byte[] bytes;
             try { bytes = Document.Encode(d.AllText(d.Eol), d.EncKind); }
-            catch (EncoderFallbackException) { return "it now has characters its ANSI encoding can't store"; }
+            catch (EncoderFallbackException) { return "it now has characters its ANSI encoding can\u2019t store"; }
             try { WriteFile(d.Path, bytes); }
             catch (Exception ex) { return ex.Message; }
             d.RefreshDiskInfo();
@@ -2686,21 +2779,21 @@ namespace MinGent
                     FileInfo fi = new FileInfo(path);
                     if (fi.Exists && (fi.LastWriteTimeUtc != d.DiskTime || fi.Length != d.DiskSize))
                     {
-                        if (!Alert.Confirm(this, theme, path + "\n\nThis file was changed by another program since you opened it.\nSave your version over it?", Program.AppName, "Save over it", true)) return false;
+                        if (!Alert.Confirm(this, theme, "Save over the changed file?\n\nAnother program changed " + Path.GetFileName(path) + " after you opened it. Saving replaces its version with yours.", Program.AppName, "Save over it", true)) return false;
                     }
                 }
                 catch { }
             }
             if (d.Lossy)
             {
-                if (!Alert.Confirm(this, theme, "When this file was opened, some of its bytes were not valid text in its encoding and are shown as \uFFFD.\n\nSaving replaces those bytes for good. Save anyway?", Program.AppName, "Save anyway", true)) return false;
+                if (!Alert.Confirm(this, theme, "Save this file anyway?\n\nSome of its bytes were not valid text and are shown as \uFFFD. Saving replaces them for good.", Program.AppName, "Save anyway", true)) return false;
             }
             string text = d.AllText(d.Eol);
             byte[] bytes;
             try { bytes = Document.Encode(text, d.EncKind); }
             catch (EncoderFallbackException)
             {
-                DialogResult r = Alert.Show(this, theme, "Some characters in this file can't be stored as ANSI.\n\nSave it as UTF-8 instead?",
+                DialogResult r = Alert.Show(this, theme, "Some characters in this file can\u2019t be stored as ANSI.\n\nSave it as UTF-8 instead?",
                     Program.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (r != DialogResult.Yes) return false;
                 d.EncKind = 0;
@@ -2744,7 +2837,7 @@ namespace MinGent
             int i = docs.IndexOf(d);
             if (i >= 0 && i != active) SelectTab(i);
             DialogResult r = Alert.Choose(this, theme, "Do you want to save changes to " + d.DisplayName + "?", Program.AppName, MessageBoxIcon.None,
-                new string[] { "Save", "Don't save", "Cancel" }, new DialogResult[] { DialogResult.Yes, DialogResult.No, DialogResult.Cancel }, 0, 2);
+                new string[] { "Save", "Don\u2019t save", "Cancel" }, new DialogResult[] { DialogResult.Yes, DialogResult.No, DialogResult.Cancel }, 0, 2);
             if (r == DialogResult.Cancel) return false;
             if (r == DialogResult.Yes) return SaveDoc(d, false);
             return true;
@@ -2832,7 +2925,7 @@ namespace MinGent
                 if (!d.Modified) ReloadDoc(d);
                 else
                 {
-                    if (Alert.Confirm(this, theme, d.Path + "\n\nThis file was changed by another program.\nReload it? Your unsaved changes here are replaced, and Undo (Ctrl+Z) brings them back.", Program.AppName, "Reload", true)) ReloadDoc(d);
+                    if (Alert.Confirm(this, theme, "Reload " + Path.GetFileName(d.Path) + "?\n\nAnother program changed this file. Reloading replaces your unsaved changes here, and Undo (Ctrl+Z) brings them back.", Program.AppName, "Reload", true)) ReloadDoc(d);
                     else { d.DiskTime = fi.LastWriteTimeUtc; d.DiskSize = fi.Length; }
                 }
             }
@@ -3301,7 +3394,7 @@ namespace MinGent
             {
                 List<string> names = new List<string>();
                 foreach (Document d in asked) names.Add(d.DisplayName);
-                DialogResult r = Alert.Choose(this, theme, "Keep the notes from the temporary chat?\n\n" + AiPanel.NoteNames(names) + (asked.Count == 1 ? " has" : " have") + " changes that aren't saved. Keep them in your notes, or discard them with the chat.",
+                DialogResult r = Alert.Choose(this, theme, "Keep the notes from the temporary chat?\n\n" + AiPanel.NoteNames(names) + (asked.Count == 1 ? " has" : " have") + " changes that aren\u2019t saved. Keep them in your notes, or discard them with the chat.",
                     Program.AppName, MessageBoxIcon.Question, new string[] { "Keep", "Discard" }, new DialogResult[] { DialogResult.Yes, DialogResult.No }, 0, 0);
                 keep = r != DialogResult.No;
                 editor.SyncDocState();
@@ -3618,6 +3711,12 @@ namespace MinGent
             ShowAgent(true, true);
         }
 
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (browser != null) browser.Rest(WindowState == FormWindowState.Minimized && !AnyRunning());
+        }
+
         protected override void OnMove(EventArgs e)
         {
             base.OnMove(e);
@@ -3627,6 +3726,7 @@ namespace MinGent
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            ModelDownloads.Changed += DownloadsMoved;
             Dictation.Apply(settings);
             editor.EnsureCaretVisible();
             editor.Invalidate();
@@ -3635,6 +3735,7 @@ namespace MinGent
             EngineUpdates.CheckSoon();
             if (primary)
             {
+                Ready.Soon();
                 StartUpdateChecks();
                 string[] update = Updater.TakeResult();
                 Updater.CleanUp(update);
@@ -3657,7 +3758,7 @@ namespace MinGent
                 settings.Save();
                 BeginInvoke(new Action(delegate
                 {
-                    Alert.Show(this, theme, "Your saved API keys for " + AiPanel.NoteNames(locked) + " can't be opened on this PC or Windows account, because Windows locks saved keys to the account that saved them. Add them again in Settings > Models.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Alert.Show(this, theme, "Add your API keys again\n\nWindows locks saved keys to the account that saved them, so the ones for " + AiPanel.NoteNames(locked) + " can\u2019t be opened here. You add them in Settings > Models.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }));
             }
             if (primary && OneDriveFolder() && !settings.OneDriveNoted)
@@ -3666,13 +3767,13 @@ namespace MinGent
                 settings.Save();
                 BeginInvoke(new Action(delegate
                 {
-                    Alert.Show(this, theme, "Mingent's folder is in OneDrive:\n" + Program.AppDir + "\n\nMingent keeps its chats, browser data and downloaded models in this folder, so OneDrive will sync them all the time, and models are several gigabytes each. To avoid that, close Mingent and move its folder somewhere OneDrive doesn't sync, such as " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Mingent") + ". Keeping it here works too.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Alert.Show(this, theme, "Mingent\u2019s folder is in OneDrive:\n" + Program.AppDir + "\n\nMingent keeps its chats, browser data and downloaded models in this folder, so OneDrive will sync them all the time, and models are several gigabytes each. To avoid that, close Mingent and move its folder somewhere OneDrive doesn\u2019t sync, such as " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Mingent") + ". Keeping it here works too.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }));
             }
             if (Program.Elevated && primary)
                 BeginInvoke(new Action(delegate
                 {
-                    Alert.Show(this, theme, "Mingent is running as administrator, so the commands the agent runs have administrator rights too.\n\nUnless you need that, close Mingent and start it normally.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Alert.Show(this, theme, "Mingent is running as administrator\n\nCommands the agent runs have administrator rights too. Unless you need that, close Mingent and start it normally.", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }));
         }
 
@@ -3680,6 +3781,7 @@ namespace MinGent
         {
             base.OnActivated(e);
             if (closing) return;
+            ShowFace();
             if (theme != null && !theme.HighContrast && settings.ThemeName == "system" && Theme.SystemUsesDark() != theme.Dark) ApplyTheme();
             if (aiPanel != null) aiPanel.RefreshConnection(false);
             Document d = CurDoc;
@@ -3866,7 +3968,7 @@ namespace MinGent
             if (Program.Erased) return;
             int downloading = ModelDownloads.Active().Count;
             if (downloading > 0 && e.CloseReason == CloseReason.UserClosing &&
-                !Alert.Confirm(this, theme, (downloading == 1 ? "A model is still downloading." : downloading + " models are still downloading.") + " Close Mingent anyway?\n\nA download that stops picks up where it left off when you start it again.", Program.AppName, "Close anyway", false)) { e.Cancel = true; return; }
+                !Alert.Confirm(this, theme, "Close Mingent anyway?\n\n" + (downloading == 1 ? "A model is still downloading. It picks" : downloading + " models are still downloading. They pick") + " up where " + (downloading == 1 ? "it" : "they") + " left off when you start " + (downloading == 1 ? "it" : "them") + " again.", Program.AppName, "Close anyway", false)) { e.Cancel = true; return; }
             if (primary && notesStarted && notesKey.StartsWith("~temp:"))
             {
                 editor.SyncDocState();
@@ -3883,7 +3985,7 @@ namespace MinGent
             {
                 if (!SaveSession(true) && e.CloseReason == CloseReason.UserClosing)
                 {
-                    if (!Alert.Confirm(this, theme, "Mingent could not store your open tabs:\n" + lastSessionError + "\n\nClose anyway? Unsaved changes may be lost.", Program.AppName, "Close anyway", true)) { e.Cancel = true; return; }
+                    if (!Alert.Confirm(this, theme, "Close without saving your open tabs?\n\nMingent could not store them: " + lastSessionError + "\n\nUnsaved changes may be lost.", Program.AppName, "Close anyway", true)) { e.Cancel = true; return; }
                 }
             }
             else
@@ -3996,7 +4098,7 @@ namespace MinGent
         public string ActiveContext(out string label) { if (Front) return main.ActiveContext(out label); label = null; return null; }
         public string WorkspaceFolder(out bool isDefault) { return main.WorkspaceFolder(out isDefault); }
         public void RunStarted(int runId) { main.RunStarted(runId); }
-        public void RunEnded() { if (Pane != null) Pane.AgentRunEnded(); }
+        public void RunEnded() { if (Pane != null) Pane.AgentRunEnded(); main.RunOver(); }
         public List<string> RunFiles(int runId, RunChangeLog log) { return main.RunFiles(runId, log); }
         public string UndoRun(int runId, RunChangeLog log, out int reverted, out int kept)
         {
@@ -4008,6 +4110,7 @@ namespace MinGent
         public void ShowSettings() { main.ShowSettings(); }
         public void ShowSettings(string page) { main.ShowSettings(page); }
         public void ShowModelLibrary() { main.ShowModelLibrary(); }
+        public void UpdateEngine() { main.UpdateEngine(); }
         public void ShowBrowser() { if (Front) main.ShowBrowser(); }
         public void OpenLink(string target) { main.OpenLink(target); }
         public void RevealAssistant() { if (Front) main.RevealAssistant(); }

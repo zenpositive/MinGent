@@ -477,6 +477,19 @@ namespace MinGent
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr w, IntPtr dc);
         [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int rop);
 
+        public static void Edges(Control window, Control at, Rectangle area, Graphics g)
+        {
+            foreach (Control c in at.Controls)
+            {
+                if (!c.Visible) continue;
+                EdgeFade f = c as EdgeFade;
+                if (f == null) { if (c.HasChildren) Edges(window, c, area, g); continue; }
+                Rectangle r = window.RectangleToClient(f.RectangleToScreen(f.ClientRectangle));
+                r.Offset(-area.X, -area.Y);
+                if (r.Right > 0 && r.Bottom > 0 && r.X < area.Width && r.Y < area.Height) f.Onto(g, r);
+            }
+        }
+
         public static Bitmap Grab(Control window, Rectangle area)
         {
             Bitmap b = new Bitmap(Math.Max(1, area.Width), Math.Max(1, area.Height), PixelFormat.Format32bppRgb);
@@ -488,6 +501,7 @@ namespace MinGent
                 BitBlt(to, 0, 0, b.Width, b.Height, from, area.X + dx, area.Y + dy, 0x00CC0020);
                 ReleaseDC(window.Handle, from);
                 g.ReleaseHdc(to);
+                Edges(window, window, area, g);
             }
             return Solid(b);
         }
@@ -558,6 +572,27 @@ namespace MinGent
             b.UnlockBits(s);
             c.UnlockBits(d);
             b.Dispose();
+            return c;
+        }
+
+        static int Weight(int c) { return (c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255); }
+
+        public static Bitmap Shared(Bitmap a, Bitmap b, bool dark)
+        {
+            Bitmap c = new Bitmap(a.Width, a.Height, PixelFormat.Format32bppPArgb);
+            Rectangle r = new Rectangle(0, 0, a.Width, a.Height);
+            BitmapData x = a.LockBits(r, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb), y = b.LockBits(r, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb), z = c.LockBits(r, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            int[] p = new int[r.Width], q = new int[r.Width];
+            for (int i = 0; i < r.Height; i++)
+            {
+                Marshal.Copy(new IntPtr(x.Scan0.ToInt64() + (long)i * x.Stride), p, 0, p.Length);
+                Marshal.Copy(new IntPtr(y.Scan0.ToInt64() + (long)i * y.Stride), q, 0, q.Length);
+                for (int k = 0; k < p.Length; k++) if (p[k] != q[k] && Weight(p[k]) > Weight(q[k]) == dark) p[k] = q[k];
+                Marshal.Copy(p, 0, new IntPtr(z.Scan0.ToInt64() + (long)i * z.Stride), p.Length);
+            }
+            a.UnlockBits(x);
+            b.UnlockBits(y);
+            c.UnlockBits(z);
             return c;
         }
 

@@ -18,8 +18,9 @@ namespace MinGent
         readonly float[] past = new float[Kept];
         long slot = -1;
         float mine, its, speaks, works, hears, filled;
-        double last, born = -1, due = -1, blink, blinked, spoke;
+        double last, born = -1, due = -1, blink, blinked, spoke, felt = -10000, noise;
         int mode, mouth;
+        Mood feel = Mood.Open;
         bool talk, over;
         Motion run;
         Theme th = Theme.Light(Color.SteelBlue);
@@ -63,8 +64,17 @@ namespace MinGent
                 last = Motion.Now;
                 slot = (long)(last / Slot);
                 blink = last + 1800;
+                noise = last;
                 born = -1;
             }
+        }
+
+        public void React(Mood m)
+        {
+            if (m == Mood.Open) return;
+            feel = m;
+            felt = Motion.Now;
+            noise = felt;
         }
 
         public double Due { get { return due; } set { due = value; } }
@@ -82,7 +92,7 @@ namespace MinGent
         {
             at = Face;
             Rectangle r = at;
-            return Stage.Clear(r.Width, r.Height, delegate(Graphics q) { Glyphs.Bot(q, new Rectangle(0, 0, r.Width, r.Height), th, 0, 0, 0); });
+            return Stage.Clear(r.Width, r.Height, delegate(Graphics q) { Cat.Draw(q, new Rectangle(0, 0, r.Width, r.Height), th, Mood.Open); });
         }
 
         void Wake()
@@ -113,6 +123,7 @@ namespace MinGent
             long to = (long)(now / Slot);
             if (to - slot > Kept) slot = to - Kept;
             while (slot < to) { slot++; past[slot & Kept - 1] = mine * Grain(slot * (double)Slot / 46); }
+            if (mine > 0.12f || mode != Listening) noise = now;
             if (now > blink) { blinked = now + 120; blink = now + 2600 + dice.Next(3600); }
             int open = its > 0.4f ? 2 : its > 0.13f ? 1 : 0;
             if (open != mouth && now - spoke > 60) { mouth = open; spoke = now; }
@@ -156,8 +167,8 @@ namespace MinGent
         {
             get
             {
-                int u = Unit, s = 24 * u;
-                return new Rectangle((Width - s) / 2, Height / 2 - (int)Math.Round(14.5 * u), s, s);
+                int u = Unit, s = 32 * u;
+                return new Rectangle((Width - s) / 2, Height / 2 - (int)Math.Round(16.5 * u), s, s);
             }
         }
 
@@ -222,8 +233,8 @@ namespace MinGent
         void DrawTalk(Graphics g)
         {
             Rectangle face = Face;
-            int u = Unit, pitch = Pitch, room = (Width - 18 * u) / 2 - UI.S(16), n = Math.Max(0, room / pitch);
-            float mid = face.Y + 14.5f * u, tall = Math.Min(Height - UI.S(20), 17 * u);
+            int u = Unit, pitch = Pitch, room = (Width - 32 * u) / 2 - UI.S(10), n = Math.Max(0, room / pitch);
+            float mid = Height / 2f, tall = Math.Min(Height - UI.S(28), 22 * u);
             double age = Age, now = last;
             Color rest = Rested, you = You, its = Its;
             float loud = Math.Max(mine, 0), said = this.its;
@@ -246,26 +257,35 @@ namespace MinGent
                         c = Theme.Blend(c, its, lit);
                     }
                     c = Theme.Blend(th.InputBack, c, born * (0.1f + 0.9f * end) * (0.45f + 0.55f * hears));
-                    int off = 9 * u + UI.S(14) + i * pitch, cx = Width / 2;
+                    int off = 16 * u + UI.S(8) + i * pitch, cx = Width / 2;
                     Bar(g, b, cx + off, mid, h * born, c);
                     Bar(g, b, cx - off - u, mid, h * born, c);
                 }
             DrawFace(g, face, age, now);
         }
 
+        Pose Look(double age, double now)
+        {
+            bool shut = now < blinked;
+            if (mode == Speaking) return new Pose(ReadAloud.Feeling) { Mouth = mouth, Shut = shut };
+            if (now - felt < 2200) return new Pose(feel) { Shut = shut };
+            if (mode == Working)
+            {
+                int beat = (int)(age / 700) % 9;
+                return beat == 4 || beat == 5 ? new Pose(Mood.Tongue, 1) { Shut = shut } : new Pose(Mood.Open, beat < 4 ? -Math.Min(2, beat) : beat == 8 ? 0 : 2) { Shut = shut };
+            }
+            if (filled > 0.5f) return new Pose(Mood.Smug) { Shut = shut };
+            if (mine > 0.2f) return new Pose(Mood.Curious) { Shut = shut };
+            double quiet = now - noise;
+            if (quiet > 60000) return new Pose(Mood.Asleep) { Beat = (int)(now / 700) % 4 };
+            return new Pose(quiet > 25000 ? Mood.Bored : Mood.Open) { Shut = shut, Twitch = (int)(now / 170) % 61 == 0 };
+        }
+
         void DrawFace(Graphics g, Rectangle r, double age, double now)
         {
-            int eyes = now < blinked ? 1 : 0, dx = 0, dy = 0;
-            if (mode == Working) { int beat = (int)(age / 850) % 4; dx = beat == 0 ? -1 : beat == 2 ? 1 : 0; dy = beat == 1 || beat == 3 ? 0 : -1; }
-            else if (mode == Listening && filled > 0.5f) eyes = 2;
-            bool lit = mode == Listening && mine > 0.22f;
-            int key = eyes + 3 * (dx + 1) + 9 * (dy + 1) + 27 * mouth + (lit ? 81 : 0);
+            Pose p = Look(age, now);
             Bitmap b;
-            if (!faces.TryGetValue(key, out b))
-            {
-                int m = mouth;
-                faces[key] = b = Stage.Clear(r.Width, r.Height, delegate(Graphics q) { Glyphs.Bot(q, new Rectangle(0, 0, r.Width, r.Height), th, dx, dy, eyes, m, lit); });
-            }
+            if (!faces.TryGetValue(p.Key, out b)) faces[p.Key] = b = Stage.Clear(r.Width, r.Height, delegate(Graphics q) { Cat.Draw(q, new Rectangle(0, 0, r.Width, r.Height), th, p); });
             double t = Math.Max(0, Math.Min(1, age / 300));
             if (t >= 1) { g.DrawImageUnscaled(b, r.X, r.Y); return; }
             float k = (float)(0.62 + 0.38 * Curve.Out(t));
@@ -274,9 +294,9 @@ namespace MinGent
                 ColorMatrix cm = new ColorMatrix();
                 cm.Matrix33 = (float)Math.Min(1, t * 2.2);
                 ia.SetColorMatrix(cm);
-                float cx = r.X + r.Width / 2f, cy = r.Y + 14.5f * Unit, w = r.Width * k, h = r.Height * k;
+                float cx = r.X + r.Width / 2f, cy = r.Y + 16.5f * Unit, w = r.Width * k, h = r.Height * k;
                 g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                PointF at = new PointF(cx - w / 2, cy - 14.5f * Unit * k);
+                PointF at = new PointF(cx - w / 2, cy - 16.5f * Unit * k);
                 g.DrawImage(b, new[] { at, new PointF(at.X + w, at.Y), new PointF(at.X, at.Y + h) }, new RectangleF(0, 0, b.Width, b.Height), GraphicsUnit.Pixel, ia);
             }
         }

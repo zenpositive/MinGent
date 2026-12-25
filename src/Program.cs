@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.26.0.0")]
-[assembly: AssemblyFileVersion("1.26.0.0")]
-[assembly: AssemblyInformationalVersion("1.26.0")]
+[assembly: AssemblyVersion("1.27.0.0")]
+[assembly: AssemblyFileVersion("1.27.0.0")]
+[assembly: AssemblyInformationalVersion("1.27.0")]
 
 namespace MinGent
 {
@@ -373,6 +373,9 @@ namespace MinGent
         public const int WM_IME_COMPOSITION = 0x010F;
         public const int IpcMagic = 0x4A504144;
 
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint state);
+        public static void StayUp(bool on) { SetThreadExecutionState(on ? 0x80000001u : 0x80000000u); }
+
         [StructLayout(LayoutKind.Sequential)]
         public struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
         [StructLayout(LayoutKind.Sequential)]
@@ -457,6 +460,15 @@ namespace MinGent
         static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
         [DllImport("user32.dll")]
         static extern bool SystemParametersInfo(int action, int param, ref int value, int winIni);
+
+        public static bool WindowsMoves
+        {
+            get
+            {
+                int on = 1;
+                return !SystemParametersInfo(0x1042, 0, ref on, 0) || on != 0;
+            }
+        }
         [DllImport("shell32.dll")]
         static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
 

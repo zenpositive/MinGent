@@ -28,6 +28,7 @@ namespace MinGent
         DateTime blendFrom;
         readonly System.Windows.Forms.Timer fade = new System.Windows.Forms.Timer();
         int want = 1, hover = -1;
+        readonly Glows glow, push;
         bool closed, moved;
         Point last;
         MouseButtons drag;
@@ -46,6 +47,8 @@ namespace MinGent
             MinimumSize = new Size(UI.S(360), UI.S(300));
             AddClose();
             tip.Th = th;
+            glow = Glows.Hover(this);
+            push = Glows.Press(this);
             fade.Interval = 15;
             fade.Tick += delegate { Invalidate(); };
         }
@@ -87,6 +90,8 @@ namespace MinGent
                 Forget();
                 fade.Dispose();
                 tip.Dispose();
+                glow.Dispose();
+                push.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -106,7 +111,7 @@ namespace MinGent
                     lock (gate) { if (!moved) view = v; scene = s; }
                 }
             }
-            catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; }
+            catch (Exception ex) { problem = "Mingent can\u2019t show this model: " + ex.Message; }
             if (scene == null) { Post(null, false); return; }
             Color tone = ModelShot.Tone(th.Accent);
             int seen = 0, level = Smooth, late = 0;
@@ -138,7 +143,7 @@ namespace MinGent
                 DateTime t = DateTime.UtcNow;
                 Bitmap b = null;
                 try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, now == Smooth, tone, th.Back); }
-                catch (Exception ex) { problem = "Mingent can't show this model: " + ex.Message; Post(null, false); return; }
+                catch (Exception ex) { problem = "Mingent can\u2019t show this model: " + ex.Message; Post(null, false); return; }
                 double ms = (DateTime.UtcNow - t).TotalMilliseconds, one = now == Smooth ? ms / 3 : now == Half ? ms * 3.2 : ms;
                 plain = plain == 0 || rest ? one : plain * 0.7 + one * 0.3;
                 if (!rest && level > Half && ms > 65 && ++late >= 3) { level--; late = 0; }
@@ -258,15 +263,16 @@ namespace MinGent
             for (int i = 0; i < Icons.Length; i++)
             {
                 Rectangle r = IconRect(i);
-                if (hover == i) Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8));
-                Glyphs.Draw(Icons[i], g, r, hover == i ? th.Fore : th.ChromeDim);
+                Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8), glow[Icons[i]], push[Icons[i]]);
+                Glyphs.Draw(Icons[i], g, r, Theme.Blend(th.ChromeDim, th.Fore, glow[Icons[i]]));
             }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (IconAt(e.Location) >= 0) return;
+            int on = IconAt(e.Location);
+            if (on >= 0) { if (e.Button == MouseButtons.Left) push.To(Icons[on]); return; }
             drag = e.Button;
             last = e.Location;
         }
@@ -279,9 +285,9 @@ namespace MinGent
                 int h = IconAt(e.Location);
                 if (h == hover) return;
                 hover = h;
+                glow.To(h < 0 ? null : Icons[h]);
                 Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
                 tip.SetToolTip(this, h >= 0 ? Tips[h] : null);
-                Invalidate();
                 return;
             }
             int dx = e.X - last.X, dy = e.Y - last.Y;
@@ -302,6 +308,7 @@ namespace MinGent
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            push.To(null);
             bool was = drag != MouseButtons.None;
             drag = MouseButtons.None;
             int i = IconAt(e.Location);
@@ -311,9 +318,10 @@ namespace MinGent
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            push.To(null);
             if (hover < 0) return;
             hover = -1;
-            Invalidate();
+            glow.To(null);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)

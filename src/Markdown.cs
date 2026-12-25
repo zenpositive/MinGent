@@ -653,8 +653,8 @@ namespace MinGent
             Bold = new Font(family, size, FontStyle.Bold);
             Italic = new Font(family, size, FontStyle.Italic);
             BoldItalic = new Font(family, size, FontStyle.Bold | FontStyle.Italic);
-            Small = new Font(family, size * 0.9f);
-            SmallBold = new Font(family, size * 0.9f, FontStyle.Bold);
+            Small = new Font(family, size * 0.93f);
+            SmallBold = new Font(family, size * 0.93f, FontStyle.Bold);
             H1 = new Font(family, size * 1.32f, FontStyle.Bold);
             H2 = new Font(family, size * 1.16f, FontStyle.Bold);
             H3 = new Font(family, size * 1.04f, FontStyle.Bold);
@@ -663,9 +663,9 @@ namespace MinGent
             catch { Mono = new Font(FontFamily.GenericMonospace, size * 0.92f); }
             MonoSmall = new Font(Mono.FontFamily, size * 0.85f);
             Status = new Font(family, size * 1.067f);
-            Step = new Font(family, size * 0.935f);
-            Time = new Font(family, size * 0.867f);
-            Tiny = new Font(family, size * 0.835f);
+            Step = new Font(family, size * 0.93f);
+            Time = new Font(family, size * 0.86f);
+            Tiny = new Font(family, size * 0.86f);
             Title = Fonts.Semibold(size * 1.067f);
             Semi = Fonts.Semibold(size);
             StatusH = Status.Height;
@@ -741,7 +741,7 @@ namespace MinGent
         public bool NoSelect;
         public MBox Box;
         public int Base;
-        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KHeaderBand = 9, KMath = 10, KBar = 11, KSeg = 12, KDot = 13, KPicture = 14;
+        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KMath = 10, KBar = 11, KSeg = 12, KDot = 13, KPicture = 14;
         public const int RFore = 0, RDim = 1, RLink = 2, RCodeFore = 3, RAccent = 4, RError = 5, RAdded = 6, RRemoved = 7, RSyntax = 100;
     }
 
@@ -804,6 +804,16 @@ namespace MinGent
 
     static class MdRenderer
     {
+        static bool Numbered(MdBlock b) { return b.Marker != null && b.Marker.Length > 0 && char.IsDigit(b.Marker[0]); }
+
+        static int[] Marks(Graphics g, List<MdBlock> blocks, int from, ChatFonts f)
+        {
+            int[] w = new int[8];
+            for (int i = from; i < blocks.Count && blocks[i].Kind == MdKind.Item; i++)
+                if (Numbered(blocks[i])) { int l = Math.Min(blocks[i].Level, w.Length - 1); w[l] = Math.Max(w[l], f.Width(g, blocks[i].Marker, f.Body)); }
+            return w;
+        }
+
         public static MdLayout Layout(Graphics g, List<MdBlock> blocks, int width, ChatFonts f, Theme th, bool dim)
         {
             MdLayout L = new MdLayout();
@@ -811,16 +821,22 @@ namespace MinGent
             int gap = (int)(f.LineH * 0.55);
             MdKind prev = MdKind.Para;
             bool first = true;
-            foreach (MdBlock b in blocks)
+            MdBlock last = null;
+            int[] marks = null;
+            for (int at = 0; at < blocks.Count; at++)
             {
+                MdBlock b = blocks[at];
+                if (b.Kind != MdKind.Item) marks = null;
+                else if (marks == null) marks = Marks(g, blocks, at, f);
                 if (!first)
                 {
-                    if (b.Kind == MdKind.Item && prev == MdKind.Item) y += UI.S(3);
+                    if (b.Kind == MdKind.Item && prev == MdKind.Item) y += b.Level == last.Level && b.Task < 0 && last.Task < 0 && Numbered(b) != Numbered(last) ? gap : UI.S(3);
                     else if (b.Kind == MdKind.Heading) y += gap + UI.S(4);
                     else y += gap;
                 }
                 first = false;
                 prev = b.Kind;
+                last = b;
                 switch (b.Kind)
                 {
                     case MdKind.Heading:
@@ -859,13 +875,14 @@ namespace MinGent
                             else
                             {
                                 string m = b.Marker ?? "\u2022";
-                                markerW = Math.Max(UI.S(16), f.Width(g, m, f.Body) + UI.S(7));
+                                int own = f.Width(g, m, f.Body), wide = Numbered(b) ? Math.Max(own, marks[Math.Min(b.Level, marks.Length - 1)]) : own;
+                                markerW = Math.Max(UI.S(18), wide + UI.S(7));
                                 DrawOp mo = new DrawOp();
                                 mo.Kind = DrawOp.KText;
                                 mo.Text = m;
                                 mo.Font = f.Body;
                                 mo.Role = DrawOp.RDim;
-                                mo.R = new Rectangle(ind + (m == "\u2022" ? UI.S(3) : 0), y, f.Width(g, m, f.Body), f.LineH);
+                                mo.R = new Rectangle(ind + (m == "\u2022" ? UI.S(3) : wide - own), y, own, f.LineH);
                                 mo.Brk = 2;
                                 L.Ops.Add(mo);
                             }
@@ -1391,11 +1408,43 @@ namespace MinGent
             }
         }
 
+        static string Spoken(string lang)
+        {
+            string l = lang.ToLowerInvariant();
+            switch (l)
+            {
+                case "": return "Code";
+                case "text": case "txt": case "plain": case "plaintext": return "Text";
+                case "cs": case "csharp": case "c#": return "C#";
+                case "js": case "javascript": case "node": return "JavaScript";
+                case "ts": case "typescript": return "TypeScript";
+                case "py": case "python": return "Python";
+                case "htm": case "html": return "HTML";
+                case "md": case "markdown": return "Markdown";
+                case "yml": case "yaml": return "YAML";
+                case "sh": case "bash": case "shell": case "zsh": return "Shell";
+                case "ps1": case "pwsh": case "powershell": return "PowerShell";
+                case "bat": case "cmd": case "batch": return "Batch";
+                case "cc": case "cpp": case "c++": return "C++";
+                case "golang": return "Go";
+                case "rs": return "Rust";
+                case "rb": return "Ruby";
+                case "kt": return "Kotlin";
+                case "vb": case "vbnet": return "Visual Basic";
+                case "vbs": case "vbscript": return "VBScript";
+                case "scad": case "openscad": return "OpenSCAD";
+                case "tex": case "latex": return "LaTeX";
+                case "patch": return "Diff";
+                case "css": case "scss": case "xml": case "xaml": case "svg": case "json": case "toml": case "sql": case "php": case "csv": case "ini": case "jsx": case "tsx": case "stl": case "gcode": return l == "gcode" ? "G-code" : l.ToUpperInvariant();
+            }
+            return char.ToUpperInvariant(lang[0]) + lang.Substring(1);
+        }
+
         static int CodeBlock(Graphics g, MdBlock b, int width, int y, ChatFonts f, Theme th, MdLayout L)
         {
             int idx = L.CodeBlocks.Count;
             L.CodeBlocks.Add(b.Code);
-            int pad = UI.S(10), head = f.SmallLineH + UI.S(8);
+            int pad = UI.S(12), head = f.SmallLineH + UI.S(14);
             int top = y;
             DrawOp bg = new DrawOp();
             bg.Kind = DrawOp.KCodeBlock;
@@ -1403,18 +1452,18 @@ namespace MinGent
             L.Ops.Add(bg);
             DrawOp lang = new DrawOp();
             lang.Kind = DrawOp.KText;
-            lang.Text = b.Lang.Length > 0 ? b.Lang : "code";
+            lang.Text = Spoken(b.Lang);
             lang.Font = f.Small;
             lang.Role = DrawOp.RDim;
-            lang.R = new Rectangle(pad, y + UI.S(4), width / 2, f.SmallLineH);
             lang.NoSelect = true;
             L.Ops.Add(lang);
             DrawOp copy = new DrawOp();
             copy.Kind = DrawOp.KCopy;
             copy.Tag = idx;
-            int cw = Math.Max(f.Width(g, f.CopyWord, f.Small), f.Width(g, f.CopiedWord, f.Small)) + UI.S(26);
-            copy.R = new Rectangle(width - cw - UI.S(4), y + UI.S(2), cw, f.SmallLineH + UI.S(4));
+            int cw = Math.Max(f.Width(g, f.CopyWord, f.Small), f.Width(g, f.CopiedWord, f.Small)) + UI.S(30);
+            copy.R = new Rectangle(width - cw - UI.S(5), y + UI.S(5), cw, f.SmallLineH + UI.S(6));
             L.Ops.Add(copy);
+            lang.R = new Rectangle(pad, copy.R.Y + (copy.R.Height - f.Small.Height) / 2, width / 2, f.SmallLineH);
             y += head;
             Lang syn = null;
             string ext = ExtFor(b.Lang);
@@ -1482,7 +1531,7 @@ namespace MinGent
                 L.Ops.Add(more);
                 y += f.SmallLineH;
             }
-            y += UI.S(8);
+            y += pad;
             bg.R = new Rectangle(0, top, width, y - top);
             return y;
         }
@@ -1528,15 +1577,15 @@ namespace MinGent
                 }
                 cells.Add(row);
             }
-            int cellPad = UI.S(8);
-            int total = 0;
+            int half = UI.S(11), total = 0;
+            Func<int, int> lead = delegate(int c) { return c == 0 ? 0 : half; }, around = delegate(int c) { return (c == 0 ? 0 : half) + (c == cols - 1 ? 0 : half); };
             int[] minW = new int[cols];
             int minTotal = 0;
             for (int c = 0; c < cols; c++)
             {
-                natural[c] += cellPad * 2;
+                natural[c] += around(c);
                 total += natural[c];
-                minW[c] = Math.Min(natural[c], Math.Max(UI.S(48), word[c] + UI.S(2) + cellPad * 2));
+                minW[c] = Math.Min(natural[c], Math.Max(UI.S(48), word[c] + UI.S(2) + around(c)));
                 minTotal += minW[c];
             }
             if (minTotal > width && minTotal > 0)
@@ -1556,37 +1605,34 @@ namespace MinGent
             }
             int tableW = 0;
             foreach (int w in colW) tableW += w;
-            for (int ri = bare ? 1 : 0; ri < cells.Count; ri++)
+            int top = bare ? 1 : 0;
+            for (int ri = top; ri < cells.Count; ri++)
             {
-                int x = 0;
+                int x = 0, above = ri == top ? 0 : UI.S(6), below = ri == cells.Count - 1 ? 0 : UI.S(6);
                 int rowBottom = y;
                 for (int c = 0; c < cols; c++)
                 {
                     List<MdRun> runs = cells[ri][c];
-                    int before = L.Ops.Count;
-                    int end = Flow(g, runs, x + cellPad, colW[c] - cellPad * 2, y + UI.S(4), f, L.Ops, null, DrawOp.RFore, (byte)(c > 0 ? 6 : ri == 0 ? 3 : 2));
-                    rowBottom = Math.Max(rowBottom, end + UI.S(4));
+                    int before = L.Ops.Count, left = x + lead(c), room = colW[c] - around(c);
+                    int end = Flow(g, runs, left, room, y + above, f, L.Ops, null, DrawOp.RFore, (byte)(c > 0 ? 6 : ri == 0 ? 3 : 2));
+                    rowBottom = Math.Max(rowBottom, end + below);
                     char align = b.Align != null && c < b.Align.Count ? b.Align[c] : 'l';
                     if (align != 'l')
                     {
                         int used = 0;
-                        for (int k = before; k < L.Ops.Count; k++) used = Math.Max(used, L.Ops[k].R.Right - (x + cellPad));
-                        int shift = align == 'r' ? colW[c] - cellPad * 2 - used : (colW[c] - cellPad * 2 - used) / 2;
+                        for (int k = before; k < L.Ops.Count; k++) used = Math.Max(used, L.Ops[k].R.Right - left);
+                        int shift = align == 'r' ? room - used : (room - used) / 2;
                         if (shift > 0) for (int k = before; k < L.Ops.Count; k++) L.Ops[k].R.X += shift;
                     }
                     x += colW[c];
                 }
-                DrawOp line = new DrawOp();
-                line.Kind = DrawOp.KTableBorder;
-                line.R = new Rectangle(0, rowBottom, tableW, 1);
-                line.Tag = ri == 0 ? 1 : 0;
-                L.Ops.Add(line);
-                if (ri == 0)
+                if (ri < cells.Count - 1)
                 {
-                    DrawOp band = new DrawOp();
-                    band.Kind = DrawOp.KHeaderBand;
-                    band.R = new Rectangle(0, y, tableW, rowBottom - y);
-                    L.Ops.Insert(0, band);
+                    DrawOp line = new DrawOp();
+                    line.Kind = DrawOp.KTableBorder;
+                    line.R = new Rectangle(0, rowBottom, tableW, 1);
+                    line.Tag = ri == 0 ? 1 : 0;
+                    L.Ops.Add(line);
                 }
                 y = rowBottom + 1;
             }
@@ -1692,6 +1738,8 @@ namespace MinGent
         public static Color CodeBack(Theme th) { return th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x17, 0x17, 0x17) : Color.FromArgb(0xF5, 0xF5, 0xF4); }
         public static Color CodeBorder(Theme th) { return th.HighContrast ? th.Border : th.Dark ? Color.FromArgb(0x33, 0x33, 0x33) : Color.FromArgb(0xE3, 0xE3, 0xE0); }
         public static Color SpanBack(Theme th) { return th.HighContrast ? th.Back : th.Dark ? Color.FromArgb(0x30, 0x30, 0x30) : Color.FromArgb(0xEE, 0xEE, 0xEC); }
+
+        public static Func<int, float> Heat, Down;
 
         public static void Paint(Graphics g, MdLayout L, int ox, int oy, Rectangle clip, Theme th, bool dimAll, string hoverLink, int hoverCopy, int copiedIdx, ChatFonts f)
         {
@@ -1850,13 +1898,14 @@ namespace MinGent
                         break;
                     case DrawOp.KCopy:
                         {
-                            bool hot = hoverCopy == op.Tag;
+                            float heat = Heat != null ? Heat(op.Tag) : hoverCopy == op.Tag ? 1 : 0;
+                            Color ink = Theme.Blend(th.ChromeDim, th.Fore, heat);
                             bool copied = copiedIdx == op.Tag;
-                            if (hot) Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(4));
+                            Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6), heat, Down != null ? Down(op.Tag) : 0);
                             Rectangle ic = new Rectangle(r.X + UI.S(4), r.Y, UI.S(16), r.Height);
                             int kind = Charts.CopyKind(op.Tag);
-                            Glyphs.Draw(copied ? "check" : kind == 1 ? "image" : kind == 2 ? "table" : "copy", g, ic, th.ChromeDim);
-                            TextRenderer.DrawText(g, copied ? f.CopiedWord : op.Text ?? f.CopyWord, f.Small, new Rectangle(r.X + UI.S(22), r.Y, r.Width - UI.S(22), r.Height), th.ChromeDim,
+                            Glyphs.Draw(copied ? "check" : kind == 1 ? "image" : kind == 2 ? "table" : "copy", g, ic, ink);
+                            TextRenderer.DrawText(g, copied ? f.CopiedWord : op.Text ?? f.CopyWord, f.Small, new Rectangle(r.X + UI.S(22), r.Y, r.Width - UI.S(22), r.Height), ink,
                                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
                             break;
                         }
@@ -1893,9 +1942,6 @@ namespace MinGent
                     case DrawOp.KTableBorder:
                         using (Pen p = new Pen(op.Tag == 1 ? th.ChromeDim : th.Border)) g.DrawLine(p, r.X, r.Y, r.Right, r.Y);
                         break;
-                    case DrawOp.KHeaderBand:
-                        using (SolidBrush b = new SolidBrush(SpanBack(th))) g.FillRectangle(b, r);
-                        break;
                     case DrawOp.KCheck:
                         {
                             Glyphs.DrawRound(g, th.ChromeDim, r, UI.S(3));
@@ -1905,21 +1951,8 @@ namespace MinGent
                     case DrawOp.KPicture:
                         {
                             Image pic = ChatPictures.Get(op.Text, r.Size, th.Accent);
-                            SmoothingMode was = g.SmoothingMode;
-                            g.SmoothingMode = SmoothingMode.AntiAlias;
-                            using (GraphicsPath clipPath = Glyphs.RoundF(new RectangleF(r.X, r.Y, r.Width, r.Height), UI.S(6)))
-                            {
-                                if (pic != null) using (TextureBrush tb = new TextureBrush(pic, WrapMode.Clamp))
-                                {
-                                    tb.TranslateTransform(r.X, r.Y);
-                                    g.FillPath(tb, clipPath);
-                                }
-                                else using (SolidBrush b = new SolidBrush(SpanBack(th))) g.FillPath(b, clipPath);
-                            }
-                            using (GraphicsPath outline = Glyphs.RoundF(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), UI.S(6)))
-                            using (Pen pen = new Pen(op.Link == hoverLink ? th.ChromeDim : th.Border))
-                                g.DrawPath(pen, outline);
-                            g.SmoothingMode = was;
+                            Color rim = op.Link == hoverLink ? th.ChromeDim : Relief.Rim(th);
+                            if (pic != null) Relief.Picture(g, pic, r, UI.S(6), rim); else Relief.Fill(g, r, UI.S(6), SpanBack(th), SpanBack(th), rim, Color.Empty);
                             break;
                         }
                 }

@@ -2,12 +2,27 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text;
 using System.Windows.Forms;
 
 namespace MinGent
 {
     static partial class Glyphs
     {
+        public static void Soften(Graphics g, Rectangle area, Color ground, int above, int below)
+        {
+            int h = UI.S(26);
+            if (area.Height < h * 3) return;
+            for (int side = 0; side < 2; side++)
+            {
+                int a = 255 * Math.Max(0, Math.Min(h, side == 0 ? above : below)) / h;
+                if (a == 0) continue;
+                Rectangle at = new Rectangle(area.X, side == 0 ? area.Y : area.Bottom - h, area.Width, h);
+                Color full = Color.FromArgb(a, ground), none = Color.FromArgb(0, ground);
+                using (System.Drawing.Drawing2D.LinearGradientBrush b = new System.Drawing.Drawing2D.LinearGradientBrush(Rectangle.Inflate(at, 0, 1), side == 0 ? full : none, side == 0 ? none : full, 90f)) { b.WrapMode = System.Drawing.Drawing2D.WrapMode.TileFlipXY; g.FillRectangle(b, at); }
+            }
+        }
+
         static Pen StrokePen(Color c, float w)
         {
             Pen p = new Pen(c, w);
@@ -76,269 +91,6 @@ namespace MinGent
             }
         }
 
-        public const int FaceIdle = 0, FaceThinking = 1, FaceWorking = 2, FaceWaiting = 3;
-
-        static readonly string[] FaceBig = {
-            "................................",
-            ".......................GGGG.....",
-            "......................GLLGGG....",
-            "......................GLGGGG....",
-            "......................GGGGGG....",
-            ".....................KGGGGGD....",
-            "....................KKKGGGD.....",
-            "...................KKK..........",
-            "..................KKK...........",
-            ".................KKK............",
-            "..........KKKKKKKKKKKK..........",
-            "........KKKKKKKKKKKKKKKK........",
-            ".......KKKWWWWWWWWWWWWKKK.......",
-            "......KKKWWWWWWWWWWWWWWKKK......",
-            "......KKWWWWWWWWWWWWWWWWKK......",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKWWWWWWWWWWWWWWWWWWKK.....",
-            ".....KKCCCWWWMWWWWMWWWCCCKK.....",
-            "......KCCCWWWWMMMMWWWWCCCK......",
-            "......KKKWWWWWWWWWWWWWWKKK......",
-            ".......KKKWWWWWWWWWWWWKKK.......",
-            "........KKKKKKKKKKKKKKKK........",
-            "..........KKKKKKKKKKKK..........",
-            "................................",
-            "................................"
-        };
-
-        static readonly string[] FaceMid = {
-            "........................",
-            "..................GGG...",
-            ".................GLLGG..",
-            ".................GLGGG..",
-            ".................GGGGD..",
-            "................KKGGD...",
-            "...............KK.......",
-            ".......KKKKKKKKKK.......",
-            ".....KKKKKKKKKKKKKK.....",
-            "....KKWWWWWWWWWWWWKK....",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKWWWWWWWWWWWWWWKK...",
-            "...KKCCWWWMWWMWWWCCKK...",
-            "....KCCWWWWMMWWWWCCK....",
-            "....KKKWWWWWWWWWWKKK....",
-            ".....KKKKKKKKKKKKKK.....",
-            ".......KKKKKKKKKK.......",
-            "........................"
-        };
-
-        static readonly string[] EyeBig = { ".GG.", "GLGG", "GLGG", "GGGG", "GGGG", "GGGG", ".GG." };
-        static readonly string[] EyeMid = { "GGG", "LGG", "LGG", "GGG", "GGG" };
-
-        static Color FaceColor(char c, Theme th)
-        {
-            if (th.HighContrast) return c == 'W' || c == 'C' ? th.Back : th.Fore;
-            switch (c)
-            {
-                case 'K': return th.Dark ? Color.FromArgb(0xF1, 0xF1, 0xF1) : Color.FromArgb(0x14, 0x17, 0x1A);
-                case 'W': return th.Dark ? Color.FromArgb(0xDE, 0xDE, 0xDE) : Color.White;
-                case 'G': return Color.FromArgb(0x16, 0xA3, 0x4A);
-                case 'L': return Color.FromArgb(0x4A, 0xDE, 0x80);
-                case 'D': return Color.FromArgb(0x0E, 0x7A, 0x36);
-                case 'C': return th.Dark ? Color.FromArgb(0xF4, 0x8F, 0xA2) : Color.FromArgb(0xFF, 0x9F, 0xB0);
-                default: return Color.FromArgb(0x14, 0x17, 0x1A);
-            }
-        }
-
-        static void PaintPixels(Graphics g, string[] rows, int col, int row, float x0, float y0, float u, Theme th, Dictionary<char, SolidBrush> brushes)
-        {
-            for (int y = 0; y < rows.Length; y++)
-            {
-                string line = rows[y];
-                int x = 0;
-                while (x < line.Length)
-                {
-                    char c = line[x];
-                    if (c == '.') { x++; continue; }
-                    int run = x;
-                    while (x < line.Length && line[x] == c) x++;
-                    SolidBrush b;
-                    if (!brushes.TryGetValue(c, out b)) { b = new SolidBrush(FaceColor(c, th)); brushes[c] = b; }
-                    g.FillRectangle(b, x0 + (col + run) * u, y0 + (row + y) * u, (x - run) * u, u);
-                }
-            }
-        }
-
-        public static void Face(Graphics g, RectangleF r, Theme th, int mood, int phase, bool blink)
-        {
-            float s = Math.Min(r.Width, r.Height);
-            int ub = (int)(s / 32f), um = (int)(s / 24f);
-            string[] grid, eye;
-            int top, blinkAt;
-            int[] lefts;
-            float u;
-            if (32 * ub >= 24 * um) { grid = FaceBig; eye = EyeBig; top = 15; lefts = new[] { 10, 18 }; blinkAt = 4; u = ub; }
-            else { grid = FaceMid; eye = EyeMid; top = 11; lefts = new[] { 7, 14 }; blinkAt = 3; u = um; }
-            float size = grid.Length * u;
-            float x0 = (float)Math.Round(r.X + (r.Width - size) / 2f), y0 = (float)Math.Round(r.Y + (r.Height - size) / 2f);
-            int dx = 0, dy = 0;
-            if (mood == FaceThinking)
-            {
-                int c = phase % 36;
-                if (c < 11) { dx = -1; dy = -1; }
-                else if (c >= 18 && c < 29) { dx = 1; dy = -1; }
-            }
-            else if (mood == FaceWorking) { dx = 1; dy = 1; }
-            else if (mood == FaceWaiting) { dx = 1; dy = -1; }
-            SmoothingMode oldSmooth = g.SmoothingMode;
-            PixelOffsetMode oldOffset = g.PixelOffsetMode;
-            g.SmoothingMode = SmoothingMode.None;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            Dictionary<char, SolidBrush> brushes = new Dictionary<char, SolidBrush>();
-            try
-            {
-                PaintPixels(g, grid, 0, 0, x0, y0, u, th, brushes);
-                if (blink)
-                {
-                    string[] shut = new string[grid == FaceBig ? 2 : 1];
-                    for (int i = 0; i < shut.Length; i++) shut[i] = new string('G', eye[0].Length);
-                    eye = shut;
-                    dy += blinkAt;
-                }
-                foreach (int left in lefts)
-                    PaintPixels(g, eye, left + dx, top + dy, x0, y0, u, th, brushes);
-            }
-            finally
-            {
-                foreach (SolidBrush b in brushes.Values) b.Dispose();
-                g.SmoothingMode = oldSmooth;
-                g.PixelOffsetMode = oldOffset;
-            }
-        }
-
-        static readonly string[] NapBig = { "GGGG", "GGGG" }, JoyBig = { ".GG.", "GGGG", "G..G" };
-        static readonly string[] NapMid = { "GGG" }, JoyMid = { ".G.", "G.G" };
-
-        static readonly string[][] MouthBig = { null, new[] { "MMMMMM", ".MMMM." }, new[] { "MMMMMM", "MCCCCM", ".MMMM." } };
-        static readonly string[][] MouthMid = { null, new[] { "MMMM", ".MM." }, new[] { "MMMM", "MCCM", ".MM." } };
-        static readonly string[] BallBig = { ".LLLL.", "LLLLLL", "LLLLLL", "LLLLLG", ".LLLG." }, BallMid = { ".LLL.", "LLLLL", "LLLLL", "LLLLG" };
-
-        public static void Bot(Graphics g, Rectangle r, Theme th, int dx, int dy, int eyes) { Bot(g, r, th, dx, dy, eyes, 0, false); }
-
-        public static void Bot(Graphics g, Rectangle r, Theme th, int dx, int dy, int eyes, int mouth, bool lit)
-        {
-            int s = Math.Min(r.Width, r.Height), ub = s / 32, um = s / 24, u;
-            bool big = 32 * ub >= 24 * um;
-            string[] grid = big ? FaceBig : FaceMid;
-            u = Math.Max(1, big ? ub : um);
-            int size = grid.Length * u, x0 = r.X + (r.Width - size) / 2, y0 = r.Y + (r.Height - size) / 2;
-            if (!big) { dx = Math.Sign(dx); dy = Math.Sign(dy); }
-            string[] eye = eyes == 1 ? big ? NapBig : NapMid : eyes == 2 ? big ? JoyBig : JoyMid : big ? EyeBig : EyeMid;
-            int top = (big ? 15 : 11) + (eyes == 1 ? big ? 4 : 3 : eyes == 2 ? big ? 2 : 1 : 0);
-            SmoothingMode sm = g.SmoothingMode;
-            PixelOffsetMode pm = g.PixelOffsetMode;
-            g.SmoothingMode = SmoothingMode.None;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            Dictionary<char, SolidBrush> brushes = new Dictionary<char, SolidBrush>();
-            PaintPixels(g, grid, 0, 0, x0, y0, u, th, brushes);
-            foreach (int left in big ? new[] { 10, 18 } : new[] { 7, 14 }) PaintPixels(g, eye, left + dx, top + dy, x0, y0, u, th, brushes);
-            if (mouth > 0) PaintPixels(g, (big ? MouthBig : MouthMid)[Math.Min(2, mouth)], big ? 13 : 10, big ? 24 : 18, x0, y0, u, th, brushes);
-            if (lit) PaintPixels(g, big ? BallBig : BallMid, big ? 22 : 17, 1, x0, y0, u, th, brushes);
-            foreach (SolidBrush b in brushes.Values) b.Dispose();
-            g.SmoothingMode = sm;
-            g.PixelOffsetMode = pm;
-        }
-
-        static readonly Dictionary<string, Bitmap> logos = new Dictionary<string, Bitmap>();
-
-        public static void Logo(Graphics g, Rectangle r, Theme th, int mood, int phase, bool blink)
-        {
-            int s = Math.Min(r.Width, r.Height);
-            if (s % 32 == 0) { Face(g, r, th, mood, phase, blink); return; }
-            int look = mood == FaceThinking ? (phase % 36 < 11 ? 0 : phase % 36 >= 18 && phase % 36 < 29 ? 18 : 12) : 0;
-            string key = s + "|" + mood + "|" + look + "|" + blink + "|" + th.Dark + "|" + th.HighContrast + "|" + th.Fore.ToArgb() + "|" + th.Back.ToArgb();
-            Bitmap b;
-            if (!logos.TryGetValue(key, out b))
-            {
-                if (logos.Count > 60) { foreach (Bitmap old in logos.Values) old.Dispose(); logos.Clear(); }
-                logos[key] = b = Scaled(s, th, mood, look, blink, false);
-            }
-            g.DrawImageUnscaled(b, r.X + (r.Width - s) / 2, r.Y + (r.Height - s) / 2);
-        }
-
-        static Bitmap Scaled(int s, Theme th, int mood, int phase, bool blink, bool full)
-        {
-            const int Fine = 256;
-            using (Bitmap big = new Bitmap(Fine, Fine, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-            {
-                using (Graphics g = Graphics.FromImage(big)) { g.Clear(Color.Transparent); Face(g, new Rectangle(0, 0, Fine, Fine), th, mood, phase, blink); }
-                Bitmap b = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (Graphics g = Graphics.FromImage(b))
-                {
-                    g.Clear(Color.Transparent);
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.DrawImage(big, new Rectangle(0, 0, s, s), full ? new Rectangle(16, 8, 232, 232) : new Rectangle(0, 0, Fine, Fine), GraphicsUnit.Pixel);
-                }
-                return b;
-            }
-        }
-
-        static readonly Dictionary<int, Icon> appIcons = new Dictionary<int, Icon>();
-        static readonly int[] IconSizes = { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96 };
-
-        public static Icon AppIcon()
-        {
-            return AppIcon(0);
-        }
-
-        public static Icon AppIcon(int size)
-        {
-            lock (appIcons)
-            {
-                Icon ic;
-                if (appIcons.TryGetValue(size, out ic)) return ic;
-                Theme th = Theme.DarkTheme(Theme.Brand(true));
-                int[] sizes = size > 0 ? new[] { size } : IconSizes;
-                byte[][] images = new byte[sizes.Length][];
-                for (int i = 0; i < sizes.Length; i++) images[i] = IconImage(sizes[i], th);
-                using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
-                {
-                    System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
-                    w.Write((short)0);
-                    w.Write((short)1);
-                    w.Write((short)sizes.Length);
-                    int offset = 6 + 16 * sizes.Length;
-                    for (int i = 0; i < sizes.Length; i++)
-                    {
-                        w.Write((byte)sizes[i]);
-                        w.Write((byte)sizes[i]);
-                        w.Write((byte)0);
-                        w.Write((byte)0);
-                        w.Write((short)1);
-                        w.Write((short)32);
-                        w.Write(images[i].Length);
-                        w.Write(offset);
-                        offset += images[i].Length;
-                    }
-                    foreach (byte[] b in images) w.Write(b);
-                    w.Flush();
-                    ms.Position = 0;
-                    ic = new Icon(ms);
-                }
-                appIcons[size] = ic;
-                return ic;
-            }
-        }
-
         static Icon blankIcon;
 
         public static Icon BlankIcon()
@@ -376,52 +128,6 @@ namespace MinGent
                 blankIcon = new Icon(ms);
             }
             return blankIcon;
-        }
-
-        static byte[] IconImage(int s, Theme th)
-        {
-            using (Bitmap bm = s < 24 ? Scaled(s, th, FaceIdle, 0, false, true) : new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-            {
-                if (s >= 24)
-                    using (Graphics g = Graphics.FromImage(bm))
-                    {
-                        g.Clear(Color.Transparent);
-                        Face(g, new Rectangle(0, 0, s, s), th, FaceIdle, 0, false);
-                    }
-                int maskRow = (s + 31) / 32 * 4;
-                using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
-                {
-                    System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);
-                    w.Write(40);
-                    w.Write(s);
-                    w.Write(s * 2);
-                    w.Write((short)1);
-                    w.Write((short)32);
-                    w.Write(0);
-                    w.Write(s * s * 4 + maskRow * s);
-                    w.Write(0);
-                    w.Write(0);
-                    w.Write(0);
-                    w.Write(0);
-                    for (int y = s - 1; y >= 0; y--)
-                        for (int x = 0; x < s; x++)
-                        {
-                            Color c = bm.GetPixel(x, y);
-                            w.Write(c.B);
-                            w.Write(c.G);
-                            w.Write(c.R);
-                            w.Write(c.A);
-                        }
-                    for (int y = s - 1; y >= 0; y--)
-                    {
-                        byte[] row = new byte[maskRow];
-                        for (int x = 0; x < s; x++) if (bm.GetPixel(x, y).A == 0) row[x >> 3] |= (byte)(0x80 >> (x & 7));
-                        w.Write(row);
-                    }
-                    w.Flush();
-                    return ms.ToArray();
-                }
-            }
         }
 
         public const int Still = 14;
@@ -546,309 +252,42 @@ namespace MinGent
         }
     }
 
-    class ToggleChip : Control
+    static class Ready
     {
-        bool on, hover, keyDown, compact;
-        Theme th = Theme.Light(Color.SteelBlue);
-        public Color Surface = Color.Empty;
-        public string Icon;
-        public event EventHandler Changed;
-
-        public ToggleChip(string text, string icon)
+        public static void Soon()
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            SetStyle(ControlStyles.StandardDoubleClick, false);
-            TabStop = true;
-            Text = text;
-            Icon = icon;
-            Font = UI.Font;
-            Cursor = Cursors.Hand;
-            AccessibleRole = AccessibleRole.CheckButton;
-            AccessibleDescription = "Off";
-        }
-
-        public bool On
-        {
-            get { return on; }
-            set
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
-                if (on == value) return;
-                on = value;
-                AccessibleDescription = on ? "On" : "Off";
-                Invalidate();
-                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
-            }
+                System.Threading.Thread.Sleep(1800);
+                foreach (Type k in new[] { typeof(ThemedForm), typeof(SettingsDialog), typeof(Sheet), typeof(Halo), typeof(Veil), typeof(Stage), typeof(Layer), typeof(Compositor), typeof(Card), typeof(SwitchRow), typeof(FieldRow), typeof(Segmented), typeof(NavList), typeof(ScrollHost), typeof(EdgeFade), typeof(ThemedCombo), typeof(InputBox), typeof(CueTextBox), typeof(PillButton), typeof(ApiKeyRow), typeof(CloseButton), typeof(PageTurn), typeof(Soft), typeof(Relief), typeof(Fonts), typeof(Words), typeof(ModelLibraryDialog), typeof(RowList), typeof(PopupSkin), typeof(Menus), typeof(ChoicePopup), typeof(ChoiceList), typeof(Alert), typeof(UpdateWindow), typeof(TextPrompt) }) Prepare(k);
+            });
+            t.IsBackground = true;
+            t.Priority = System.Threading.ThreadPriority.Lowest;
+            t.Start();
         }
 
-        public void Flip()
+        static void Prepare(Type t)
         {
-            On = !on;
-            if (Changed != null) Changed(this, EventArgs.Empty);
-        }
-
-        public void SetTheme(Theme t) { th = t; Invalidate(); }
-
-        public int PreferredWidth { get { return UI.S(32) + TextRenderer.MeasureText(Text, Font).Width + UI.S(8); } }
-
-        public const int CompactWidth = 32;
-
-        public bool Compact
-        {
-            get { return compact; }
-            set { if (compact == value) return; compact = value; Invalidate(); }
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnClick(EventArgs e) { base.OnClick(e); Flip(); }
-        protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Space || keyData == Keys.Enter || base.IsInputKey(keyData); }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if ((e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) && e.Modifiers == Keys.None) { keyDown = true; e.Handled = e.SuppressKeyPress = true; }
-        }
-
-        protected override void OnKeyUp(KeyEventArgs e)
-        {
-            base.OnKeyUp(e);
-            if ((e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) && keyDown) { keyDown = false; Flip(); e.Handled = true; }
-        }
-
-        protected override void OnLeave(EventArgs e) { base.OnLeave(e); keyDown = false; }
-
-        protected override AccessibleObject CreateAccessibilityInstance() { return new Acc(this); }
-
-        class Acc : ControlAccessibleObject
-        {
-            readonly ToggleChip o;
-            public Acc(ToggleChip t) : base(t) { o = t; }
-            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
-            public override string Name { get { return o.Text; } set { } }
-            public override AccessibleStates State
+            const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.DeclaredOnly | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            foreach (System.Reflection.MemberInfo i in t.GetMembers(all))
             {
-                get
-                {
-                    AccessibleStates s = base.State;
-                    if (o.on) s |= AccessibleStates.Checked;
-                    return s;
-                }
+                System.Reflection.MethodBase m = i as System.Reflection.MethodBase;
+                if (m == null || m.IsAbstract || m.ContainsGenericParameters) continue;
+                try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle); } catch (Exception) { }
             }
-            public override string DefaultAction { get { return o.on ? "Turn off" : "Turn on"; } }
-            public override void DoDefaultAction() { o.Flip(); }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            Color surface = !Surface.IsEmpty ? Surface : Parent != null ? Parent.BackColor : th.Chrome;
-            g.Clear(surface);
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color fg;
-            if (th.HighContrast)
-            {
-                if (on) Glyphs.FillRound(g, th.Accent, r, UI.S(8));
-                else if (hover) Glyphs.DrawRound(g, th.Fore, r, UI.S(8));
-                fg = on ? SystemColors.HighlightText : th.Fore;
-            }
-            else
-            {
-                if (on)
-                {
-                    Glyphs.FillRound(g, Theme.Blend(surface, th.Accent, hover ? (th.Dark ? 0.30 : 0.18) : (th.Dark ? 0.22 : 0.12)), r, UI.S(8));
-                    Glyphs.DrawRound(g, Theme.Blend(surface, th.Accent, th.Dark ? 0.55 : 0.40), r, UI.S(8));
-                }
-                else if (hover) Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8));
-                fg = on ? (th.Dark ? Theme.Blend(th.Accent, Color.White, 0.25) : th.Accent) : hover ? th.Fore : th.ChromeDim;
-            }
-            if (compact) Glyphs.Draw(Icon, g, new Rectangle((Width - UI.S(18)) / 2, r.Y, UI.S(18), r.Height), fg);
-            else
-            {
-                Glyphs.Draw(Icon, g, new Rectangle(UI.S(7), r.Y, UI.S(18), r.Height), fg);
-                TextRenderer.DrawText(g, Text, Font, new Rectangle(UI.S(27), r.Y, Math.Max(1, Width - UI.S(29)), r.Height), fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-            }
-            if (Focused && ShowFocusCues) Glyphs.Ring(g, th.Accent, Rectangle.Inflate(r, -UI.S(1), -UI.S(1)), UI.S(8), Glyphs.FocusWidth);
-        }
-    }
-
-    class ToggleSwitch : Control
-    {
-        bool on, hover, danger, chevron, downOnMenu, overMenu;
-        Theme th = Theme.Light(Color.SteelBlue);
-        readonly Tween knob;
-        public Color Surface = Color.Empty;
-        public string DangerText = "";
-        public event EventHandler Changed, MenuRequested;
-
-        public bool Danger
-        {
-            get { return danger; }
-            set { if (danger == value) return; danger = value; AccessibleDescription = danger ? "On, " + DangerText : on ? "On" : "Off"; Invalidate(); }
-        }
-
-        public bool Chevron
-        {
-            get { return chevron; }
-            set { if (chevron == value) return; chevron = value; Invalidate(); }
-        }
-
-        int ChevronW { get { return chevron ? UI.S(18) : 0; } }
-        string Label { get { return danger && DangerText.Length > 0 ? DangerText : Text; } }
-
-        public ToggleSwitch(string text)
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            SetStyle(ControlStyles.StandardDoubleClick, false);
-            TabStop = true;
-            Text = text;
-            Font = UI.Font;
-            AccessibleRole = AccessibleRole.CheckButton;
-            Cursor = Cursors.Hand;
-            knob = new Tween(this, 0f, Invalidate);
-        }
-
-        public bool On
-        {
-            get { return on; }
-            set { Set(value, false); }
-        }
-
-        void Set(bool v, bool animate)
-        {
-            if (on == v) return;
-            on = v;
-            AccessibleDescription = on ? "On" : "Off";
-            knob.To(on ? 1f : 0f, 170, animate && IsHandleCreated && Visible);
-            AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
-        }
-
-        public void SetTheme(Theme t) { th = t; Invalidate(); }
-
-        static Size TrackSize { get { return new Size(UI.S(34), UI.S(18)); } }
-
-        public int PreferredWidth { get { return TrackSize.Width + UI.S(8) + TextRenderer.MeasureText(Label, Font).Width + UI.S(6) + ChevronW; } }
-
-        int MenuLeft { get { return UI.S(2) + TrackSize.Width + UI.S(4); } }
-
-        bool InMenu(int x) { return chevron && x >= MenuLeft; }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            downOnMenu = InMenu(e.X);
-            if (e.Button == MouseButtons.Right && chevron && MenuRequested != null) MenuRequested(this, EventArgs.Empty);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            bool m = InMenu(e.X);
-            if (m != overMenu) { overMenu = m; Invalidate(); }
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; overMenu = false; Invalidate(); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-
-        protected override void OnClick(EventArgs e)
-        {
-            base.OnClick(e);
-            MouseEventArgs me = e as MouseEventArgs;
-            if (me != null && me.Button == MouseButtons.Right) return;
-            if (downOnMenu && MenuRequested != null) { downOnMenu = false; MenuRequested(this, EventArgs.Empty); return; }
-            Flip();
-        }
-
-        void Flip()
-        {
-            Set(!on, true);
-            if (Changed != null) Changed(this, EventArgs.Empty);
-        }
-
-        bool spaceDown;
-
-        protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Space || (chevron && (keyData == Keys.Down || keyData == (Keys.Alt | Keys.Down))) || base.IsInputKey(keyData); }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Space && e.Modifiers == Keys.None) { spaceDown = true; e.Handled = e.SuppressKeyPress = true; }
-            else if (chevron && e.KeyCode == Keys.Down && MenuRequested != null) { e.Handled = e.SuppressKeyPress = true; MenuRequested(this, EventArgs.Empty); }
-        }
-
-        protected override void OnKeyUp(KeyEventArgs e)
-        {
-            base.OnKeyUp(e);
-            if (e.KeyCode == Keys.Space && spaceDown) { spaceDown = false; Flip(); e.Handled = true; }
-        }
-
-        protected override void OnLeave(EventArgs e) { base.OnLeave(e); spaceDown = false; }
-
-        protected override AccessibleObject CreateAccessibilityInstance() { return new Acc(this); }
-
-        class Acc : ControlAccessibleObject
-        {
-            readonly ToggleSwitch o;
-            public Acc(ToggleSwitch t) : base(t) { o = t; }
-            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
-            public override string Name { get { return o.Text; } set { } }
-            public override AccessibleStates State
-            {
-                get
-                {
-                    AccessibleStates s = base.State;
-                    if (o.on) s |= AccessibleStates.Checked;
-                    return s;
-                }
-            }
-            public override string DefaultAction { get { return o.on ? "Turn off" : "Turn on"; } }
-            public override void DoDefaultAction() { o.Flip(); }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            g.Clear(!Surface.IsEmpty ? Surface : Parent != null ? Parent.BackColor : th.Chrome);
-            Size ts = TrackSize;
-            Rectangle track = new Rectangle(UI.S(2), (Height - ts.Height) / 2, ts.Width, ts.Height);
-            Color red = th.HighContrast ? SystemColors.Highlight : th.Error;
-            bool menuHot = hover && overMenu, trackHot = hover && !overMenu;
-            if (menuHot && !th.HighContrast) Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(MenuLeft, UI.S(2), Width - MenuLeft, Height - UI.S(4)), UI.S(6));
-            if (danger)
-            {
-                System.Drawing.Drawing2D.SmoothingMode old = g.SmoothingMode;
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                RectangleF tf = new RectangleF(track.X + 0.5f, track.Y + 0.5f, track.Width - 1f, track.Height - 1f);
-                using (System.Drawing.Drawing2D.GraphicsPath p = Glyphs.Pill(tf))
-                using (SolidBrush b = new SolidBrush(trackHot ? Theme.Blend(red, th.Dark ? Color.White : Color.Black, 0.12) : red))
-                    g.FillPath(b, p);
-                float h = track.Height, d = h - UI.S(6) + (trackHot ? UI.S(1) : 0), cx = track.Right - h / 2f, cy = track.Y + h / 2f;
-                using (SolidBrush kb = new SolidBrush(Color.White)) g.FillEllipse(kb, cx - d / 2f, cy - d / 2f, d, d);
-                g.SmoothingMode = old;
-            }
-            else SwitchPaint.Draw(g, track, knob.Value, chevron ? trackHot : hover, Enabled, th);
-            Rectangle tr = new Rectangle(track.Right + UI.S(8), 0, Math.Max(1, Width - track.Right - UI.S(8) - ChevronW), Height);
-            TextRenderer.DrawText(g, Label, Font, tr, danger ? red : on || menuHot ? th.ChromeFore : th.ChromeDim, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-            if (chevron) Glyphs.Chevron(g, new Rectangle(Width - ChevronW - UI.S(1), 0, ChevronW, Height), danger ? red : menuHot ? th.ChromeFore : th.ChromeDim, UI.S(3), false);
-            if (Focused && ShowFocusCues)
-            {
-                Rectangle ring = Rectangle.Inflate(track, UI.S(2), UI.S(2));
-                Glyphs.Ring(g, th.Accent, ring, ring.Height / 2, Glyphs.FocusWidth);
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) knob.Dispose();
-            base.Dispose(disposing);
+            foreach (Type n in t.GetNestedTypes(all)) if (!n.ContainsGenericParameters) Prepare(n);
         }
     }
 
     static class Menus
     {
+        public static void Open(ToolStripDropDown m, Control chip, int gap, bool down)
+        {
+            try { down &= (m.AutoSize ? m.GetPreferredSize(Size.Empty).Height : m.Height) <= Screen.FromControl(chip).WorkingArea.Bottom - chip.PointToScreen(new Point(0, chip.Height + gap)).Y; }
+            catch (Exception) { down = false; }
+            m.Show(chip, new Point(chip.Width, down ? chip.Height + gap : -gap), down ? ToolStripDropDownDirection.BelowLeft : ToolStripDropDownDirection.AboveLeft);
+        }
+
         public static ContextMenuStrip Create(Theme t)
         {
             ContextMenuStrip m = new ThemedMenu();
@@ -856,7 +295,14 @@ namespace MinGent
             m.BackColor = t.MenuBack;
             m.Font = UI.Font;
             m.ShowImageMargin = false;
-            m.ShowCheckMargin = true;
+            m.ShowCheckMargin = false;
+            m.ItemAdded += delegate (object o, ToolStripItemEventArgs e)
+            {
+                ToolStripMenuItem mi = e.Item as ToolStripMenuItem;
+                if (mi == null) return;
+                if (mi.Checked) m.ShowCheckMargin = true;
+                mi.CheckedChanged += delegate { if (mi.Checked) m.ShowCheckMargin = true; };
+            };
             Prepare(m);
             return m;
         }
@@ -907,7 +353,7 @@ namespace MinGent
 
         public static ToolStripMenuItem Item(string text, bool check, EventHandler click)
         {
-            ToolStripMenuItem mi = new ToolStripMenuItem(text);
+            ToolStripMenuItem mi = new ToolStripMenuItem(Fonts.Dots(text));
             mi.Checked = check;
             if (click != null) mi.Click += click;
             return mi;
@@ -915,7 +361,7 @@ namespace MinGent
 
         public static ToolStripMenuItem Detail(string text, string detail, bool check, EventHandler click)
         {
-            DetailMenuItem mi = new DetailMenuItem(text, detail);
+            DetailMenuItem mi = new DetailMenuItem(Fonts.Dots(text), detail);
             mi.Checked = check;
             if (click != null) mi.Click += click;
             return mi;
@@ -923,7 +369,7 @@ namespace MinGent
 
         public static ToolStripMenuItem Choice(string text, string below, bool check, EventHandler click)
         {
-            ChoiceMenuItem mi = new ChoiceMenuItem(text, below);
+            ChoiceMenuItem mi = new ChoiceMenuItem(Fonts.Dots(text), below);
             mi.Checked = check;
             if (click != null) mi.Click += click;
             return mi;
@@ -936,7 +382,7 @@ namespace MinGent
 
         public static ToolStripItem Header(string text, string detail, Theme t)
         {
-            NoteMenuItem l = new NoteMenuItem(text, detail, true);
+            NoteMenuItem l = new NoteMenuItem(Fonts.Dots(text), detail, true);
             l.ForeColor = t.ChromeDim;
             l.Font = Fonts.SmallSemi;
             return l;
@@ -1068,7 +514,7 @@ namespace MinGent
             Rectangle r = new Rectangle(UI.S(6), (int)Math.Round(top.Value), Width - UI.S(12), (int)Math.Round(tall.Value));
             Color c = Theme.Blend(t.MenuBack, t.MenuHover, seen.Value);
             if (lit != null && !lit.Enabled) Glyphs.DrawRound(g, t.HighContrast ? t.MenuFore : t.Border, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), UI.S(9));
-            else Glyphs.FillRound(g, c, r, UI.S(9));
+            else Glyphs.FillRound(g, c, r, Relief.Round);
         }
 
         protected override void Dispose(bool disposing) { if (disposing) { top.Dispose(); tall.Dispose(); seen.Dispose(); } base.Dispose(disposing); }
@@ -1085,7 +531,7 @@ namespace MinGent
             b.UseMnemonic = false;
             b.BackColor = SystemColors.ButtonFace;
             b.ForeColor = SystemColors.ControlText;
-            b.Height = UI.S(32);
+            b.Height = Relief.High;
             b.Width = Math.Max(UI.S(80), TextRenderer.MeasureText(text, UI.Font).Width + UI.S(32));
             return b;
         }

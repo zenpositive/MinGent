@@ -155,8 +155,14 @@ static class MinGentRun
             if (File.Exists(exe)) return null;
             errors = Errors(output);
             try { Directory.Delete(dir, true); } catch (Exception) { }
-            return "The program did not compile.";
+            string other = Foreign.IsMatch(code) ? "Python" : Script.IsMatch(code) ? "JavaScript" : null;
+            if (other == null) return "The program did not compile.";
+            errors = null;
+            return "That is " + other + ", and run_code runs C# 5 only. Write the same in C#.";
         }
+
+        static readonly Regex Foreign = new Regex(@"^\s*(?:import [a-z_][\w., ]*|from [\w.]+ import .+|def \w+\(.*\)\s*(?:->.*)?:)\s*(?:#.*)?$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        static readonly Regex Script = new Regex(@"^\s*(?:(?:const|let) \w+\s*=|console\.log\(|function \w+\()", RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
         static string Errors(string output)
         {

@@ -10,6 +10,11 @@ namespace MinGent
 {
     static class UpdateFlow
     {
+        public static bool Engine(IWin32Window owner, Theme th, EngineRelease r, bool busy)
+        {
+            using (UpdateWindow w = new UpdateWindow(th, r, busy)) { w.ShowDialog(owner); return w.Installed != null; }
+        }
+
         public static void Run(IWin32Window owner, Theme th, Action<string> ready)
         {
             string version;
@@ -23,7 +28,9 @@ namespace MinGent
         enum Page { Look, News, Work, Ready, Text }
 
         Page page = Page.Look;
-        string title = "Looking for a new version", text = "", step = "", link, linkText = "";
+        bool sad;
+        string title = "Looking for a new version", text = "", step = "", lead = "", link, linkText = "";
+        int drop;
         readonly List<string> news = new List<string>();
         readonly List<Button> buttons = new List<Button>();
         readonly CancelToken ct = new CancelToken();
@@ -34,12 +41,20 @@ namespace MinGent
         Motion clock;
         public string Installed;
 
-        public UpdateWindow(Theme t) : base(t, "Update", 440, 440)
+        readonly EngineRelease engine;
+        readonly bool busy;
+
+        public UpdateWindow(Theme t) : this(t, null, false) { }
+
+        public UpdateWindow(Theme t, EngineRelease release, bool answering) : base(t, "Update", 440, release == null ? 480 : 400)
         {
+            engine = release;
+            busy = answering;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             AddClose();
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            Shown += delegate { born = last = Motion.Now; Beat(); Look(); };
+            if (engine != null) Offer();
+            Shown += delegate { born = last = Motion.Now; if (engine != null) joy = born; Beat(); if (engine == null) Look(); };
         }
 
         readonly System.Windows.Forms.Timer slow = new System.Windows.Forms.Timer();
@@ -68,28 +83,39 @@ namespace MinGent
             if (page == Page.Look || page == Page.Work) Invalidate(new Rectangle(0, Below, ClientSize.Width, UI.S(80)));
         }
 
-        Rectangle Robot { get { int s = 32 * Math.Max(1, (int)Math.Round(3 * UI.Scale)); return new Rectangle((ClientSize.Width - s) / 2, UI.S(44), s, s); } }
-        int TitleTop { get { return UI.S(160); } }
+        Rectangle Robot { get { int s = 32 * Math.Max(1, (int)Math.Round(3 * UI.Scale)); return new Rectangle((ClientSize.Width - s) / 2, UI.S(44) + drop, s, s); } }
+        int TitleTop { get { return UI.S(160) + drop; } }
         int Below { get { return TitleTop + UI.S(48); } }
         int Side { get { return UI.S(44); } }
 
-        void Turn(Action change)
+        int Lower(Page to, string words)
+        {
+            if (to == Page.Look || to == Page.News) return 0;
+            int h = to == Page.Work ? UI.S(52) : words.Length > 0 ? Fonts.Height(words, Font, ClientSize.Width - 2 * Side) : 0;
+            int room = ClientSize.Height - (to == Page.Ready ? UI.S(44) : UI.S(28) + UI.S(36) + UI.S(24)) - UI.S(208) - h;
+            return Math.Max(0, Math.Min(UI.S(56), room / 2));
+        }
+
+        void Turn(Page to, string words, Action change)
         {
             if (IsDisposed) return;
-            int top = Robot.Bottom + UI.S(8);
+            int low = Lower(to, words), top = low == drop ? Robot.Bottom + UI.S(8) : 0;
+            if (top == 0 && joy >= 0) joy = Motion.Now + 300;
             Action all = delegate
             {
                 foreach (Button b in buttons) { Controls.Remove(b); b.Dispose(); }
                 buttons.Clear();
                 news.Clear();
-                text = "";
+                text = lead = "";
                 link = null;
+                page = to;
+                drop = low;
                 change();
                 Place();
                 Invalidate(true);
-                AccessibleDescription = (title + "\n" + string.Join("\n", news.ToArray()) + "\n" + text).Trim();
+                AccessibleDescription = (title + "\n" + lead + "\n" + string.Join("\n", news.ToArray()) + "\n" + text).Trim();
             };
-            PageTurn.Go(this, new Rectangle(0, top, ClientSize.Width, ClientSize.Height - top), null, 1, all);
+            PageTurn.Go(this, new Rectangle(0, top, ClientSize.Width, ClientSize.Height - top), top == 0 ? Shut : null, 1, all);
         }
 
         Button Add(string name, bool primary, Action act)
@@ -135,14 +161,39 @@ namespace MinGent
         void Answer(string err, UpdateOffer found)
         {
             offer = found;
-            if (err != null) { Say("Couldn\u2019t check for updates", err, null); return; }
-            if (found == null) { joy = Motion.Now; Say("You have the newest version", "Mingent " + ReleaseVersion.Display(Updater.Current), null); return; }
+            if (err != null)
+            {
+                Turn(Page.Text, err, delegate
+                {
+                    title = "Couldn\u2019t check for updates";
+                    text = err;
+                    Add("Close", false, Close);
+                    Add("Try again", true, delegate { Turn(Page.Look, "", delegate { title = "Looking for a new version"; }); Look(); });
+                });
+                return;
+            }
+            if (found == null)
+            {
+                joy = Motion.Now;
+                UpdateOffer mine = Updater.Mine;
+                string name = "Mingent " + ReleaseVersion.Display(Updater.Current);
+                if (mine == null || mine.News.Count == 0) { Say("You have the newest version", name, null); return; }
+                Turn(Page.News, "", delegate
+                {
+                    title = "You have the newest version";
+                    lead = "New in " + name;
+                    news.AddRange(mine.News);
+                    link = mine.Page;
+                    linkText = "All changes";
+                    Add("OK", true, Close);
+                });
+                return;
+            }
             if (found.Problem != null) { Say("Don\u2019t install the new release", "There is a newer release on GitHub, but it isn\u2019t clear that it comes from the developer: " + found.Problem + ". If that was a mistake, a fixed release will show up here.", null); return; }
             if (found.Blocked != null) { Say("Mingent " + found.Version + " can\u2019t install itself here", Sentence(found.Blocked) + ".", "Open the release page"); return; }
             joy = Motion.Now;
-            Turn(delegate
+            Turn(Page.News, "", delegate
             {
-                page = Page.News;
                 title = "Mingent " + ReleaseVersion.Display(found.Version) + " is here";
                 news.AddRange(found.News);
                 if (news.Count == 0) text = "Your chats, notes and settings stay as they are.";
@@ -153,15 +204,28 @@ namespace MinGent
             });
         }
 
+        void Offer()
+        {
+            page = Page.News;
+            title = engine.Daily ? "A newer engine is here" : "llama.cpp " + engine.Version + " is here";
+            text = (engine.Daily ? "llama.cpp " + engine.Version + ", " + ModelCatalog.Size(engine.Bytes) + ". It\u2019s a daily build: your model needs something the last release doesn\u2019t have yet." : "The new engine for the models on this PC, " + ModelCatalog.Size(engine.Bytes) + ".") + (busy ? " Updating stops the answer it is writing right now." : "") + "\n\nIf it runs worse, you can go back in Models.";
+            link = "https://github.com/ggml-org/llama.cpp/releases/tag/" + (engine.Daily ? "" : "v") + engine.Version;
+            linkText = "All changes";
+            Add("Later", false, Close);
+            Add("Update now", true, Install);
+            Place();
+            AccessibleDescription = title + "\n" + text;
+        }
+
         static string Sentence(string s) { return s.Length > 0 ? char.ToUpperInvariant(s[0]) + s.Substring(1) : s; }
 
         void Say(string head, string body, string open)
         {
-            Turn(delegate
+            Turn(Page.Text, body, delegate
             {
-                page = Page.Text;
                 title = head;
                 text = body;
+                sad = !head.StartsWith("You have", StringComparison.Ordinal);
                 if (open != null) Add(open, false, delegate { OpenPage(offer.Page); });
                 Add(open == null ? "OK" : "Close", true, Close);
             });
@@ -169,10 +233,9 @@ namespace MinGent
 
         void Install()
         {
-            Turn(delegate
+            Turn(Page.Work, "", delegate
             {
-                page = Page.Work;
-                title = "Updating Mingent";
+                title = engine != null ? "Updating the engine" : "Updating Mingent";
                 step = "Downloading";
                 shown = goal = 0;
                 Add("Cancel", false, Close);
@@ -180,9 +243,21 @@ namespace MinGent
             Later(delegate
             {
                 string err;
-                try { err = Updater.Prepare(offer, Now, ct); }
+                try { err = engine != null ? MinGent.Engine.Instance.Install(engine, Fetched, ct) : Updater.Prepare(offer, Now, ct); }
                 catch (Exception ex) { err = ex.Message; }
                 Back(delegate { Done(err); });
+            });
+        }
+
+        void Fetched(string what, long done, long total)
+        {
+            bool fetching = !what.StartsWith("Unpacking", StringComparison.Ordinal);
+            double part = fetching && total > 0 ? Math.Min(1, done / (double)total) : 1;
+            Back(delegate
+            {
+                string now = fetching ? "Downloading" : "Unpacking";
+                if (step != now) { step = now; stepped = Motion.Now; }
+                goal = Math.Max(goal, 0.92 * part);
             });
         }
 
@@ -202,16 +277,16 @@ namespace MinGent
             over = true;
             building = -1;
             if (ct.IsCancelled || err == "Cancelled.") { Close(); return; }
-            if (err != null) { Say("The update didn\u2019t work", err + "\n\nYour Mingent is unchanged.", null); return; }
+            if (err != null) { Say("The update didn\u2019t work", err + (engine != null ? "\n\nThe engine you had still works." : "\n\nYour Mingent is unchanged."), null); return; }
             goal = 1;
             joy = Motion.Now;
-            Turn(delegate
+            string soon = engine != null ? "Your next message uses the new engine." : "Mingent opens again in a moment.";
+            Turn(Page.Ready, soon, delegate
             {
-                page = Page.Ready;
                 title = "Done";
-                text = "Mingent opens again in a moment.";
+                text = soon;
             });
-            Motion.Run(this, 1500, Curve.Flat, delegate { }, delegate { Installed = offer.Version; Close(); });
+            Motion.Run(this, engine != null ? 1900 : 1500, Curve.Flat, delegate { }, delegate { Installed = engine != null ? engine.Version : offer.Version; Close(); });
         }
 
         static void OpenPage(string url) { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { } }
@@ -232,7 +307,7 @@ namespace MinGent
             base.Dispose(disposing);
         }
 
-        const TextFormatFlags Middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix, Wrapped = Middle | TextFormatFlags.WordBreak;
+        const TextFormatFlags Middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix;
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -240,16 +315,15 @@ namespace MinGent
             g.Clear(BackColor);
             double now = Motion.Now, age = now - born;
             Rectangle r = Robot;
-            int eyes = age > blink ? 1 : 0, dx = 0;
-            if (page == Page.Look) dx = (int)Math.Round(2 * Math.Sin(age / 520));
+            Pose face = page == Page.Look ? new Pose(Mood.Open, (int)Math.Round(2 * Math.Sin(age / 520))) : page == Page.Work ? new Pose(Mood.Focused, new[] { 0, 1, 0, -1 }[(int)(age / 700) % 4]) : new Pose(page == Page.News ? Mood.Curious : page == Page.Ready ? Mood.Cool : sad ? Mood.Sorry : Mood.Smug);
+            face.Shut = age > blink;
             if (joy >= 0 && now - joy < 1100)
             {
                 double k = Math.Min(1, (now - joy) / 420);
                 r.Y -= (int)Math.Round(UI.S(9) * Math.Sin(Math.PI * k));
-                eyes = 2;
-                dx = 0;
+                face = new Pose(Mood.Happy);
             }
-            Glyphs.Bot(g, r, Th, dx, 0, eyes, 0, page == Page.Work && (int)(age / 620) % 2 == 0);
+            Cat.Draw(g, r, Th, face);
             int w = ClientSize.Width;
             TextRenderer.DrawText(g, title, Fonts.Title, new Rectangle(UI.S(20), TitleTop, w - UI.S(40), Fonts.Title.Height + UI.S(4)), Th.Fore, Middle | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             int y = Below;
@@ -263,20 +337,26 @@ namespace MinGent
                 double fresh = Math.Min(1, (now - stepped) / 240);
                 TextRenderer.DrawText(g, step, Font, new Rectangle(0, bar.Bottom + UI.S(14) + (int)Math.Round(UI.S(5) * (1 - Curve.Out(fresh))), w, Font.Height + UI.S(4)), Theme.Blend(BackColor, Th.ChromeDim, fresh), Middle | TextFormatFlags.SingleLine);
             }
+            if (lead.Length > 0)
+            {
+                TextRenderer.DrawText(g, lead, Font, new Rectangle(Side, y - UI.S(6), w - 2 * Side, Font.Height + UI.S(4)), Th.ChromeDim, Middle | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                y += UI.S(30);
+            }
             if (news.Count > 0)
             {
                 int room = w - 2 * Side - UI.S(20), wide = 0;
-                foreach (string s in news) wide = Math.Max(wide, TextRenderer.MeasureText(s, Font, new Size(room, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width);
-                int x = (w - wide - UI.S(20)) / 2;
+                foreach (string s in news) wide = Math.Max(wide, Fonts.Measure(s, Font, room).Width);
+                int x = (w - wide - UI.S(20)) / 2, end = LinkAt.Top - UI.S(6);
                 foreach (string s in news)
                 {
                     int h = Fonts.Height(s, Font, room), d = UI.S(5);
+                    if (y + h > end) break;
                     Glyphs.Dot(g, new Rectangle(x, y + (Font.Height - d) / 2, d, d), Th.Accent, d);
-                    TextRenderer.DrawText(g, s, Font, new Rectangle(x + UI.S(20), y, room, h + 2), Th.Fore, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    Fonts.Draw(g, s, Font, new Rectangle(x + UI.S(20), y, room, h + 2), Th.Fore);
                     y += h + UI.S(9);
                 }
             }
-            if (text.Length > 0) TextRenderer.DrawText(g, text, Font, new Rectangle(Side, y, w - 2 * Side, ClientSize.Height - y - UI.S(80)), Th.ChromeDim, Wrapped | TextFormatFlags.EndEllipsis);
+            if (text.Length > 0) Fonts.Draw(g, text, Font, Fonts.Even(text, Font, new Rectangle(Side, y, w - 2 * Side, ClientSize.Height - y - UI.S(80))), Th.ChromeDim, Fonts.Mid);
             if (link != null) TextRenderer.DrawText(g, linkText, Font, LinkAt, linkHot ? Th.Fore : Th.ChromeDim, Middle | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
 
@@ -310,6 +390,19 @@ namespace MinGent
 
         protected override int DragH { get { return UI.S(40); } }
 
+        static string Brief(string t)
+        {
+            Match m = Regex.Match(t, "[.;](?=\\s)");
+            if (m.Success) t = t.Substring(0, m.Index);
+            t = t.TrimEnd('.');
+            if (t.Length <= 52) return t;
+            m = Regex.Match(t, "^[^:]{20,}?(?=, | \\(|: | so that | which | because )");
+            if (m.Success && m.Length <= 90) return m.Value;
+            if (t.Length <= 90) return t;
+            int sp = t.LastIndexOf(' ', 86);
+            return Regex.Replace(t.Substring(0, sp > 40 ? sp : 86), "([, ]+(and|or|with|the|a|of|in|to|for))*[, ]*$", "") + "\u2026";
+        }
+
         public static List<string> Highlights(string body)
         {
             List<string> l = new List<string>();
@@ -318,10 +411,7 @@ namespace MinGent
                 string t = raw.Trim();
                 if (!t.StartsWith("- ", StringComparison.Ordinal) && !t.StartsWith("* ", StringComparison.Ordinal)) continue;
                 t = Regex.Replace(t.Substring(2).Trim(), "\\[([^\\]]*)\\]\\([^)]*\\)", "$1").Replace("**", "").Replace("`", "");
-                int end = t.IndexOf(". ", StringComparison.Ordinal);
-                if (end > 0) t = t.Substring(0, end);
-                t = t.TrimEnd('.');
-                if (t.Length > 90) { int sp = t.LastIndexOf(' ', 86); t = t.Substring(0, sp > 40 ? sp : 86).TrimEnd(',', ' ') + "\u2026"; }
+                t = Brief(t);
                 if (t.Length > 0) l.Add(t);
                 if (l.Count == 4) break;
             }

@@ -18,6 +18,7 @@ namespace MinGent
         public readonly object Found;
         public readonly double Height;
         public Bitmap Sheet;
+        public string Screen = "";
         public double Scale = 1;
         public List<double[]> Papers;
         List<double[]> cells;
@@ -190,6 +191,49 @@ namespace MinGent
         }
 
         public void Dispose() { if (Sheet != null) { Sheet.Dispose(); Sheet = null; } }
+
+        public static List<Bitmap> Together(List<PageLook> looks)
+        {
+            List<Bitmap> all = new List<Bitmap>();
+            foreach (bool phone in new[] { true, false })
+            {
+                List<PageLook> l = looks.FindAll(delegate(PageLook k) { return k.Phone == phone && k.Sheet != null; });
+                if (l.Count == 0) continue;
+                const int Head = 26, Wide = 1560;
+                double w = 0, h = 0, best = 0;
+                foreach (PageLook k in l) { w = Math.Max(w, k.Sheet.Width); h = Math.Max(h, k.Sheet.Height); }
+                int columns = 1, high = phone ? 1180 : 1500;
+                for (int n = 1; n <= l.Count; n++)
+                {
+                    int rows = (l.Count + n - 1) / n;
+                    double s = Math.Min(1, Math.Min((Wide - (n - 1) * Gutter) / (n * w), (high - (rows - 1) * Gutter - rows * Head) / (rows * h)));
+                    if (s > best * 1.02) { best = s; columns = n; }
+                }
+                int cw = (int)Math.Ceiling(w * best), down = (l.Count + columns - 1) / columns;
+                int[] tall = new int[down];
+                for (int i = 0; i < l.Count; i++) tall[i / columns] = Math.Max(tall[i / columns], (int)Math.Ceiling(l[i].Sheet.Height * best));
+                int full = (down - 1) * Gutter;
+                foreach (int t in tall) full += t + Head;
+                Bitmap b = new Bitmap(columns * cw + (columns - 1) * Gutter, full, PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(b))
+                using (Font f = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel))
+                {
+                    g.Clear(Color.FromArgb(120, 124, 130));
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    int y = 0;
+                    for (int i = 0; i < l.Count; i++)
+                    {
+                        int x = i % columns * (cw + Gutter);
+                        g.DrawString(l[i].Screen, f, Brushes.White, x, y + 3);
+                        g.DrawImage(l[i].Sheet, new Rectangle(x, y + Head, (int)Math.Round(l[i].Sheet.Width * best), (int)Math.Round(l[i].Sheet.Height * best)));
+                        if (i % columns == columns - 1) y += tall[i / columns] + Head + Gutter;
+                    }
+                }
+                all.Add(b);
+            }
+            return all;
+        }
     }
 
     static class PageReport
@@ -199,11 +243,13 @@ namespace MinGent
             public string Text, Key;
             public int Rank;
             public bool Phone, Desktop;
+            public readonly List<string> On = new List<string>();
             public readonly List<KeyValuePair<PageLook, double[]>> Spots = new List<KeyValuePair<PageLook, double[]>>();
         }
 
-        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "broken", "image", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "lines", "sizes", "edges", "moving", "h1", "skip", "alt", "lack" };
-        const int Serious = 23;
+        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
+        const int Serious = 32;
+        static readonly string[] Taste = { "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes" };
 
         static double[] Rect(object o)
         {
@@ -260,7 +306,19 @@ namespace MinGent
                 case "bent": return "the text of a button breaks into two lines: " + who;
                 case "tight": return "a heading stands closer to what is above it than to its own text: " + who;
                 case "corner": return "the inner corner is as round as the outer one: " + who;
-                case "sizes": return n + " different text sizes (" + who + " px): five or six from one scale are enough";
+                case "sizes": return n + " different text sizes (" + who + " px): take the text and the headings from one scale, 13.5, 16, 24, 36, 54, 81, and use as few as the page needs. The big headline of the opening is fitted to the screen: leave its size alone";
+                case "cream": return "cream or beige ground (" + who + "): people take it for a generated page. Make it #fff, a real black or a full colour of the subject";
+                case "letter": return "a letter stands in for the logo (" + who + "): " + (Json.Bool(i, "tab") ? "let the icon in the browser tab show the thing itself, or use the real logo" : "take it out and let the name stand there in its typeface, or use the real logo");
+                case "mud": return "a muddy brown ground (" + who + "): people take it for a generated page. Make it a real black, #fff or a clear colour of the subject";
+                case "wash": return "a large area is almost white but not quite (" + who + "): make it #fff, a plain grey like #f2f2f2 or a clear colour";
+                case "violet": return "indigo or violet carries the page (" + who + "): that is what generated pages wear. Take the colour of the subject itself";
+                case "still": return "nothing on this page moves, things only appear and disappear: give it an opening, answers to the hand, movement that shows what changed, and one moment, as the guide describes";
+                case "torn": return "a heading is torn at a hyphen: " + who + ". Write it with a non-breaking hyphen (&#8209;) or break the line somewhere else";
+                case "again": return "the same picture stands twice on the page (" + who + "): put another one in one of the two places, or leave one out";
+                case "twice": return "the same fact stands in several sections (" + who + "): keep it where people look for it and take it out everywhere else";
+                case "faded": return "the darkest text is only " + who + ": set headings and text in a real black (#0c0c0d)";
+                case "aifont": return "typeface most generated pages use: " + who + ". Choose another one with fonts";
+                case "drawn": return "a thing drawn in code: " + who + ". Drawn boats, animals, people and tools look generated. Take a photograph with pictures (layers cuts it out), or leave it out. Flat shapes, charts and small icons may stay";
                 case "lines": return "the left edges don't agree (" + who + "): start all three on one line";
                 case "edges": return "things start at " + n + " different left edges in " + who + ": move them onto two or three";
                 case "mute": return "buttons or links that say nothing to a screen reader (add aria-label): " + who;
@@ -283,14 +341,15 @@ namespace MinGent
             Line l = lines.Find(delegate(Line x) { return x.Key == key; });
             if (l == null) lines.Add(l = new Line { Text = text, Key = key, Rank = Array.IndexOf(Order, k) });
             if (look.Phone) l.Phone = true; else l.Desktop = true;
+            if (!l.On.Contains(look.Screen)) l.On.Add(look.Screen);
             List<object> many = Json.List(issue, "rs");
             if (many != null) { foreach (object r in many) if (l.Spots.Count < 8) l.Spots.Add(new KeyValuePair<PageLook, double[]>(look, Rect(r))); }
             else if (Rect(Json.Get(issue, "r")) != null) l.Spots.Add(new KeyValuePair<PageLook, double[]>(look, Rect(Json.Get(issue, "r"))));
         }
 
-        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "broken", "image", "font", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
+        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "faded", "aifont", "broken", "image", "font", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
 
-        public static string Of(string name, List<PageLook> looks, object paper, out int faults)
+        public static string Of(string name, List<PageLook> looks, object paper, bool mine, out int faults, out string left)
         {
             List<Line> lines = new List<Line>();
             List<string> generated = new List<string>(), fonts = new List<string>(), craft = new List<string>();
@@ -309,7 +368,7 @@ namespace MinGent
                         if (lack.Count > 0) Add(lines, look, Json.O("who", lack), "lack", null);
                         continue;
                     }
-                    Add(lines, look, i, k, k == "contrast" ? k + Json.Str(i, "fg") + Json.Str(i, "bg") : k == "focus" || k == "tiny" || k == "long" || k == "anchor" || k == "nolink" || k == "label" || k == "mute" || k == "h1" || k == "css" || k == "broken" || k == "alone" || k == "bent" || k == "tight" || k == "corner" || k == "sizes" || k == "edges" ? k : null);
+                    Add(lines, look, i, k, k == "contrast" ? k + Json.Str(i, "fg") + Json.Str(i, "bg") : k == "focus" || k == "tiny" || k == "long" || k == "anchor" || k == "nolink" || k == "label" || k == "mute" || k == "h1" || k == "css" || k == "broken" || k == "alone" || k == "bent" || k == "tight" || k == "corner" || k == "edges" || Array.IndexOf(Taste, k) >= 0 ? k : null);
                 }
                 if (alts.Count > 0) Add(lines, look, Json.O("who", alts.GetRange(0, Math.Min(4, alts.Count)), "n", alts.Count), "alt", "alt");
                 foreach (object o in Json.List(look.Found, "over") ?? new List<object>())
@@ -342,12 +401,24 @@ namespace MinGent
                 if (hollow.Count > 0) lines.Add(new Line { Text = "the drawing on slide " + string.Join(", ", hollow.ToArray()) + " fills less than half of its frame: cut its viewBox down to what is drawn, or draw it larger", Key = "hollow", Rank = Array.IndexOf(Order, "thin"), Phone = true, Desktop = true });
                 craft.Clear();
             }
+            if (!mine)
+            {
+                foreach (Line l in lines) if (l.Rank >= 0 && Array.IndexOf(Taste, Order[l.Rank]) >= 0) generated.Add(l.Text);
+                lines.RemoveAll(delegate(Line l) { return l.Rank >= 0 && Array.IndexOf(Taste, Order[l.Rank]) >= 0; });
+            }
             lines.Sort(delegate(Line a, Line b) { return a.Rank != b.Rank ? a.Rank.CompareTo(b.Rank) : string.CompareOrdinal(a.Key, b.Key); });
-            bool both = looks.Count > 1;
-            Func<Line, string> where = delegate(Line l) { return !both || l.Phone && l.Desktop ? "" : l.Phone ? "phone: " : "desktop: "; };
-            StringBuilder sb = new StringBuilder("Checked " + name + (paper != null ? ": " + Papers(paper) : " at " + string.Join(" and ", looks.ConvertAll(delegate(PageLook l) { return l.Width + " px (" + (l.Phone ? "phone" : "desktop") + ", " + Math.Round(l.Height) + " px long)"; }).ToArray())) + ".\n");
+            List<string> screens = new List<string>();
+            foreach (PageLook k in looks) if (k.Screen.Length > 0 && !screens.Contains(k.Screen)) screens.Add(k.Screen);
+            bool both = looks.Exists(delegate(PageLook k) { return k.Phone; }) && looks.Exists(delegate(PageLook k) { return !k.Phone; });
+            Func<Line, string> where = delegate(Line l)
+            {
+                string on = screens.Count < 2 || l.On.Count == 0 ? "" : l.On.Count == screens.Count ? "every screen" : string.Join(" and ", l.On.ToArray()), at = !both || l.Phone && l.Desktop ? "" : l.Phone ? "phone" : "desktop";
+                return on.Length + at.Length == 0 ? "" : on + (on.Length > 0 && at.Length > 0 ? ", " : "") + at + ": ";
+            };
+            StringBuilder sb = new StringBuilder("Checked " + name + (paper != null ? ": " + Papers(paper) : " at " + string.Join(" and ", looks.FindAll(delegate(PageLook l) { return l.Screen == looks[0].Screen; }).ConvertAll(delegate(PageLook l) { return l.Width + " px (" + (l.Phone ? "phone" : "desktop") + (screens.Count > 1 ? "" : ", " + Math.Round(l.Height) + " px long") + ")"; }).ToArray())) + (screens.Count > 1 ? ", all " + screens.Count + " screens: " + string.Join(", ", screens.ToArray()) : "") + ".\n");
             List<Line> first = lines.FindAll(delegate(Line l) { return l.Rank < Serious; }), rest = lines.FindAll(delegate(Line l) { return l.Rank >= Serious; });
             faults = first.Count;
+            left = first.Count == 0 ? null : "- " + string.Join("\n- ", first.GetRange(0, Math.Min(8, first.Count)).ConvertAll(delegate(Line l) { return where(l) + l.Text; }).ToArray());
             if (first.Count == 0) sb.Append("The checks found nothing that has to be fixed.\n");
             else
             {
@@ -371,7 +442,7 @@ namespace MinGent
                 for (int i = 0; i < generated.Count && i < 12; i++) sb.Append("- ").Append(generated[i]).Append('\n');
                 if (generated.Count > 12) sb.Append("- and ").Append(generated.Count - 12).Append(" more\n");
             }
-            if (paper == null && !looks.Exists(delegate(PageLook l) { return Json.Int(l.Found, "pictures") > 0; }) && looks.Exists(delegate(PageLook l) { return l.Height > 1700; })) sb.Append("There is no photograph on it. If the subject can be seen in the real world, look for one with pictures.\n");
+            if (paper == null && !looks.Exists(delegate(PageLook l) { return Json.Int(l.Found, "pictures") > 0 || Json.Bool(l.Found, "app"); }) && looks.Exists(delegate(PageLook l) { return l.Height > 1700; })) sb.Append("There is no photograph on it. If the subject can be seen in the real world, look for one with pictures.\n");
             if (looks.Exists(delegate(PageLook l) { return Json.Bool(l.Found, "rooted"); })) sb.Append("Addresses that start with / only work on a server. Use relative ones, or check the page at the address where it runs.\n");
             if (fonts.Count > 0) sb.Append("Typefaces on the page: ").Append(string.Join(", ", fonts.ToArray())).Append('\n');
             return sb.ToString();
@@ -413,7 +484,8 @@ namespace MinGent
                     foreach (int w in widths)
                     {
                         bool phone = w < 700;
-                        err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", phone ? 844 : 900, "deviceScaleFactor", 1, "mobile", phone), ct, out res);
+                        int most = phone ? 2400 : 2000, normal = phone ? 844 : 900;
+                        err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", normal, "deviceScaleFactor", 1, "mobile", phone), ct, out res);
                         if (err != null) return err;
                         CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", phone), ct, out res);
                         CdpCall("Emulation.setEmulatedMedia", Json.O("features", Json.A(Json.O("name", "prefers-reduced-motion", "value", phone ? "reduce" : "no-preference"))), ct, out res);
@@ -427,29 +499,45 @@ namespace MinGent
                         if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
                         if (err != null) return err;
                         if (userDialogOpen) return "the page opened a dialog that waits for an answer (\"" + userDialogText + "\"), so it can't be checked";
-                        if (!phone) strip = Opening(w, ct);
-                        err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Check + ")(" + (phone ? "true" : "false") + "," + Json.Write(close ?? "") + ")", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
+                        err = Frames(ct);
                         if (err != null) return err;
-                        object found = Json.Get(res, "result", "value");
-                        if (!(found is Dictionary<string, object>)) return "the page could not be checked: " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
-                        PageLook look = new PageLook(w, phone, found);
-                        looks.Add(look);
-                        string failed = null;
-                        PageShot shot = delegate(double x, double y, double wide, double high, double scale)
+                        if (!phone) { strip = Opening(w, ct); Share(url, w, normal, ct); }
+                        List<object> screens = CdpCall("Runtime.evaluate", Json.O("expression", PageScript.Rooms, "returnByValue", true), ct, out res) == null ? Json.Get(res, "result", "value") as List<object> : null;
+                        for (int s = 0; s < Math.Max(1, screens == null ? 0 : screens.Count); s++)
                         {
-                            object pic;
-                            failed = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 90, "captureBeyondViewport", true, "clip", Json.O("x", x, "y", y, "width", wide, "height", high, "scale", scale)), 40000, ct, out pic);
-                            string data = failed == null ? Json.Str(pic, "data") : null;
-                            if (string.IsNullOrEmpty(data)) return null;
-                            using (MemoryStream ms = new MemoryStream(Convert.FromBase64String(data))) using (Image img = Image.FromStream(ms)) return new Bitmap(img);
-                        };
-                        look.Shoot(shot);
-                        if (failed != null) return failed;
-                        double[] at = Box(Json.List(found, "close"));
-                        if (at != null && near == null)
-                        {
-                            double x0 = Math.Max(0, at[0] - 24), y0 = Math.Max(0, at[1] - 24), wide = Math.Min(w - x0, Math.Max(at[2] + 48, 320)), high = Math.Min(Math.Max(at[3] + 48, 200), 1600);
-                            using (Bitmap b = shot(x0, y0, wide, high, Math.Min(2, 1500 / Math.Max(wide, high)))) if (b != null) near = ImageTools.Encode(b, 1500);
+                            object room = screens == null || screens.Count == 0 ? null : screens[s];
+                            if (s > 0)
+                            {
+                                if (CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Enter + ")(" + Json.Write(Json.Str(room, "id") ?? "") + ")", "awaitPromise", true, "returnByValue", true), ct, out res) != null || !(Json.Get(res, "result", "value") is bool) || !(bool)Json.Get(res, "result", "value")) continue;
+                            }
+                            double more = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Deeper + ")()", "returnByValue", true), ct, out res) == null ? Json.Num(res, "result", "value") : 0;
+                            bool longer = more > 40;
+                            if (longer) CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", Math.Min(most, normal + (int)Math.Ceiling(more)), "deviceScaleFactor", 1, "mobile", phone), ct, out res);
+                            err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Check + ")(" + (phone ? "true" : "false") + "," + Json.Write(close ?? "") + ")", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
+                            if (err != null) return err;
+                            object found = Json.Get(res, "result", "value");
+                            if (!(found is Dictionary<string, object>)) return "the page could not be checked: " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
+                            PageLook look = new PageLook(w, phone, found);
+                            look.Screen = room == null ? "" : Json.Str(room, "name") ?? "";
+                            looks.Add(look);
+                            string failed = null;
+                            PageShot shot = delegate(double x, double y, double wide, double high, double scale)
+                            {
+                                object pic;
+                                failed = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 90, "captureBeyondViewport", true, "clip", Json.O("x", x, "y", y, "width", wide, "height", high, "scale", scale)), 40000, ct, out pic);
+                                string data = failed == null ? Json.Str(pic, "data") : null;
+                                if (string.IsNullOrEmpty(data)) return null;
+                                using (MemoryStream ms = new MemoryStream(Convert.FromBase64String(data))) using (Image img = Image.FromStream(ms)) return new Bitmap(img);
+                            };
+                            look.Shoot(shot);
+                            if (failed != null) return failed;
+                            double[] at = Box(Json.List(found, "close"));
+                            if (at != null && near == null)
+                            {
+                                double x0 = Math.Max(0, at[0] - 24), y0 = Math.Max(0, at[1] - 24), wide = Math.Min(w - x0, Math.Max(at[2] + 48, 320)), high = Math.Min(Math.Max(at[3] + 48, 200), 1600);
+                                using (Bitmap b = shot(x0, y0, wide, high, Math.Min(2, 1500 / Math.Max(wide, high)))) if (b != null) near = ImageTools.Encode(b, 1500);
+                            }
+                            if (longer) CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", normal, "deviceScaleFactor", 1, "mobile", phone), ct, out res);
                         }
                     }
                     return null;
@@ -503,6 +591,7 @@ namespace MinGent
                         if (hr < 0) p.Fail("the page could not be opened (0x" + hr.ToString("X8") + ")"); else p.Ok(null);
                     }, 8000, ct, out note);
                     if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
+                    if (err == null) err = Frames(ct);
                     if (err == null) err = Evaluate(script, ct, out value);
                     if (err != null || !shoot) return err;
                     err = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 92, "captureBeyondViewport", true, "clip", Json.O("x", 0, "y", 0, "width", width, "height", height, "scale", 1)), 60000, ct, out res);
@@ -520,6 +609,28 @@ namespace MinGent
         }
 
         const string Freeze = "(t=>{const l=document.getAnimations().filter(a=>a.effect&&a.effect.getComputedTiming().endTime<20000);for(const a of l){a.pause();a.currentTime=t;}return l.length?Math.max(...l.map(a=>a.effect.getComputedTiming().endTime)):0;})";
+
+        void Share(string url, int width, int height, CancelToken ct)
+        {
+            object res;
+            if (!url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return;
+            if (CdpCall("Runtime.evaluate", Json.O("expression", "document.querySelector('meta[property=\"og:image\"]')?.content||''", "returnByValue", true), ct, out res) != null || Json.Str(res, "result", "value") != PageComposer.Shared) return;
+            try
+            {
+                string file = Path.Combine(Path.GetDirectoryName(new Uri(url).LocalPath), PageComposer.Shared);
+                if (CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", 1200, "height", 630, "deviceScaleFactor", 1, "mobile", false), ct, out res) == null
+                    && CdpCall("Runtime.evaluate", Json.O("expression", "new Promise(r=>setTimeout(r,120))", "awaitPromise", true), ct, out res) == null
+                    && CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 90, "clip", Json.O("x", 0, "y", 0, "width", 1200, "height", 630, "scale", 1)), 20000, ct, out res) == null)
+                {
+                    string data = Json.Str(res, "data");
+                    if (!string.IsNullOrEmpty(data)) File.WriteAllBytes(file, Convert.FromBase64String(data));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (UriFormatException) { }
+            CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", width, "height", height, "deviceScaleFactor", 1, "mobile", false), ct, out res);
+        }
 
         ImageData Opening(int width, CancelToken ct)
         {

@@ -1500,6 +1500,7 @@ namespace MinGent
             public short[] Pcm;
             public long From;
             public object About;
+            public Mood Mood;
         }
 
         readonly Queue<Block> playing = new Queue<Block>();
@@ -1521,7 +1522,7 @@ namespace MinGent
             }
         }
 
-        public string Write(short[] pcm, int hz, int ch, Func<bool> live, object about = null)
+        public string Write(short[] pcm, int hz, int ch, Func<bool> live, object about = null, Mood mood = Mood.Smug)
         {
             if (pcm == null || pcm.Length == 0) return null;
             if (h != IntPtr.Zero && (hz != rate || ch != channels)) { Drain(live); Close(); }
@@ -1541,7 +1542,7 @@ namespace MinGent
             }
             Wait(1, live);
             if (!live()) return null;
-            Block b = new Block { Data = Marshal.AllocHGlobal(pcm.Length * 2), Header = Marshal.AllocHGlobal(HdrSize), Pcm = pcm, About = about };
+            Block b = new Block { Data = Marshal.AllocHGlobal(pcm.Length * 2), Header = Marshal.AllocHGlobal(HdrSize), Pcm = pcm, About = about, Mood = mood };
             WAVEHDR w = new WAVEHDR();
             w.lpData = b.Data;
             w.dwBufferLength = pcm.Length * 2;
@@ -1618,6 +1619,20 @@ namespace MinGent
         }
 
         public bool Playing { get { lock (gate) return h != IntPtr.Zero && Position() > 0; } }
+
+        public Mood Mood
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (h == IntPtr.Zero) return Mood.Smug;
+                    long at = Position();
+                    foreach (Block b in playing) if (b.From + b.Pcm.Length / Math.Max(1, channels) > at) return b.Mood;
+                    return Mood.Smug;
+                }
+            }
+        }
 
         void Wait(int most, Func<bool> live)
         {
@@ -1777,8 +1792,9 @@ namespace MinGent
             public int State;
             public Clip Clip;
             public object About;
+            public Mood Mood;
 
-            public Part Again() { return new Part { Text = Text, Model = Model, Voice = Voice, Key = Key, Lang = Lang, Cloud = Cloud, Last = Last, About = About, State = State == 2 ? 2 : 0, Clip = Clip }; }
+            public Part Again() { return new Part { Mood = Mood, Text = Text, Model = Model, Voice = Voice, Key = Key, Lang = Lang, Cloud = Cloud, Last = Last, About = About, State = State == 2 ? 2 : 0, Clip = Clip }; }
         }
 
         const int Ahead = 3;
@@ -1787,6 +1803,7 @@ namespace MinGent
         static int generation;
         static bool speaking, told, soft;
         static volatile bool windows;
+        static Mood feeling;
         static object owner;
         static PcmStream stream;
         static string model = VoiceModels.Default, voice = "", key = "";
@@ -1805,6 +1822,16 @@ namespace MinGent
                 if (s != null) return s.Level;
                 if (!windows) return 0;
                 return 0.35 + 0.25 * Math.Sin(Environment.TickCount / 90.0) * Math.Sin(Environment.TickCount / 210.0);
+            }
+        }
+
+        public static Mood Feeling
+        {
+            get
+            {
+                PcmStream s;
+                lock (gate) { if (!speaking) return Mood.Smug; s = stream; if (s == null) return feeling; }
+                return s.Mood;
             }
         }
 
@@ -1907,8 +1934,12 @@ namespace MinGent
         {
             bool own;
             lock (gate) own = LocalVoice.Is(model);
-            List<string> text = SpeechText.Chunks(markdown, own);
+            List<string> text = new List<string>();
+            List<Mood> moods = new List<Mood>();
+            foreach (KeyValuePair<Mood?, string> run in Moods.Runs(markdown))
+                foreach (string s in SpeechText.Chunks(run.Value, own)) { text.Add(s); moods.Add(run.Key ?? Moods.Said(s)); }
             if (text.Count == 0) return;
+            markdown = Moods.Clean(markdown, false);
             if (!after || !Mine(who)) Stop();
             string note = null, lang = Phrases.Of(markdown);
             bool start = false;
@@ -1929,7 +1960,7 @@ namespace MinGent
                     note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Name(model) + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
                 }
                 string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "";
-                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1, About = about });
+                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1, About = about, Mood = moods[i] });
                 owner = who;
                 start = !speaking;
                 if (start) soft = false;
@@ -1983,6 +2014,7 @@ namespace MinGent
                     if (!p.Cloud)
                     {
                         if (s != null) { s.Drain(live); lock (gate) stream = null; s.Dispose(); s = null; }
+                        lock (gate) feeling = p.Mood;
                         windows = true;
                         try { err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live, Softened); }
                         finally { windows = false; }
@@ -2001,7 +2033,7 @@ namespace MinGent
                     }
                     if (p.Clip.Error != null) { err = p.Clip.Error; break; }
                     if (s == null) { s = new PcmStream(); lock (gate) { stream = s; s.Soften(soft); } }
-                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live, p.About);
+                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live, p.About, p.Mood);
                     Next(gen, p);
                 }
             }

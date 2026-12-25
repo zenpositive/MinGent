@@ -105,46 +105,156 @@ namespace MinGent
         public static string GeminiBase = "https://generativelanguage.googleapis.com";
         public static string OpenRouterBase = "https://openrouter.ai/api/v1";
 
-        public static CatalogSnapshot Refresh(ProviderKeys k, bool includeCloud, CancelToken ct)
+        sealed class Probe
         {
-            CatalogSnapshot snap = new CatalogSnapshot();
-            CustomUrl = k.CustomUrl ?? "";
-            List<Thread> threads = new List<Thread>();
-            List<ModelEntry> lm = new List<ModelEntry>(), eng = new List<ModelEntry>(), an = new List<ModelEntry>(), oa = new List<ModelEntry>(), ge = new List<ModelEntry>(), ro = new List<ModelEntry>(), cu = new List<ModelEntry>(), gw = new List<ModelEntry>();
-            ProviderState sLm = snap.State("lmstudio"), sEng = snap.State("engine"), sAn = snap.State("anthropic"), sOa = snap.State("openai"), sGe = snap.State("gemini"), sOr = snap.State("openrouter"), sCu = snap.State("custom");
-            threads.Add(Start(delegate { ProbeLmStudio(k, lm, sLm, ct); }));
-            threads.Add(Start(delegate { ProbeEngine(k, eng, sEng); }));
-            string wAn = WrongKey("anthropic", k.Anthropic), wOa = WrongKey("openai", k.OpenAi), wGe = WrongKey("gemini", k.Gemini), wOr = WrongKey("openrouter", k.OpenRouter);
-            if (wAn != null) sAn.Status = wAn;
-            else if (!string.IsNullOrEmpty(k.Anthropic) && includeCloud) threads.Add(Start(delegate { ProbeAnthropic(k.Anthropic, an, sAn, ct); }));
-            else { sAn.Status = "Add an API key in Settings to use Claude models"; }
-            if (wOa != null) sOa.Status = wOa;
-            else if (!string.IsNullOrEmpty(k.OpenAi) && includeCloud) threads.Add(Start(delegate { ProbeOpenAi(k.OpenAi, oa, sOa, ct); }));
-            else { sOa.Status = "Add an API key in Settings to use OpenAI models"; }
-            if (wGe != null) sGe.Status = wGe;
-            else if (!string.IsNullOrEmpty(k.Gemini) && includeCloud) threads.Add(Start(delegate { ProbeGemini(k.Gemini, ge, sGe, ct); }));
-            else { sGe.Status = "Add an API key in Settings to use Gemini models"; }
-            if (wOr != null) sOr.Status = wOr;
-            else if (!string.IsNullOrEmpty(k.OpenRouter) && includeCloud) threads.Add(Start(delegate { ProbeOpenRouter(k.OpenRouter, ro, sOr, ct); }));
-            else { sOr.Status = "Add an API key in Settings to use OpenRouter models"; }
-            ProviderState sGw = snap.State(GeminiWeb.Provider);
-            if (k.GeminiWeb && includeCloud) threads.Add(Start(delegate { GeminiWeb.Probe(gw, sGw, ct); }));
-            else if (k.GeminiWeb) gw.AddRange(GeminiWeb.Entries(GeminiWeb.Known ?? GeminiHelper.LoadModels()));
-            if (!string.IsNullOrEmpty(k.CustomUrl)) threads.Add(Start(delegate { ProbeCustom(k, cu, sCu, ct); }));
-            else { sCu.Status = "No custom server set"; }
-            foreach (Thread t in threads) t.Join(15000);
-            lock (snap)
+            public readonly string Provider;
+            public readonly List<ModelEntry> Found = new List<ModelEntry>();
+            public readonly ProviderState State = new ProviderState();
+            public readonly ThreadStart Go;
+            public bool Done;
+
+            public Probe(string provider, string status, Action<Probe> go)
             {
-                snap.Models.AddRange(lm);
-                snap.Models.AddRange(eng);
-                snap.Models.AddRange(an);
-                snap.Models.AddRange(oa);
-                snap.Models.AddRange(ge);
-                snap.Models.AddRange(ro);
-                snap.Models.AddRange(gw);
-                snap.Models.AddRange(cu);
+                Provider = State.Provider = provider;
+                if (go == null) { State.Status = status ?? ""; Done = true; }
+                else Go = delegate { go(this); };
             }
-            return snap;
+        }
+
+        public static CatalogSnapshot Refresh(ProviderKeys k, bool includeCloud, CancelToken ct) { return Refresh(k, includeCloud, null, null, null, ct); }
+
+        public static CatalogSnapshot Refresh(ProviderKeys k, bool includeCloud, string only, CatalogSnapshot before, Action<CatalogSnapshot> part, CancelToken ct)
+        {
+            CustomUrl = k.CustomUrl ?? "";
+            string wAn = WrongKey("anthropic", k.Anthropic), wOa = WrongKey("openai", k.OpenAi), wGe = WrongKey("gemini", k.Gemini), wOr = WrongKey("openrouter", k.OpenRouter);
+            Func<string, string, string, Action<Probe>, Probe> cloud = delegate(string provider, string key, string wrong, Action<Probe> go)
+            {
+                bool asked = wrong == null && !string.IsNullOrEmpty(key);
+                return new Probe(provider, wrong ?? "Add an API key in Settings to use " + (provider == "anthropic" ? "Claude" : provider == "openai" ? "OpenAI" : provider == "gemini" ? "Gemini" : "OpenRouter") + " models", asked && (includeCloud || before != null) ? go : null);
+            };
+            List<Probe> all = new List<Probe>
+            {
+                new Probe("lmstudio", null, delegate(Probe p) { ProbeLmStudio(k, p.Found, p.State, ct); }),
+                new Probe("engine", null, delegate(Probe p) { ProbeEngine(k, p.Found, p.State); }),
+                cloud("anthropic", k.Anthropic, wAn, delegate(Probe p) { ProbeAnthropic(k.Anthropic, p.Found, p.State, ct); }),
+                cloud("openai", k.OpenAi, wOa, delegate(Probe p) { ProbeOpenAi(k.OpenAi, p.Found, p.State, ct); }),
+                cloud("gemini", k.Gemini, wGe, delegate(Probe p) { ProbeGemini(k.Gemini, p.Found, p.State, ct); }),
+                cloud("openrouter", k.OpenRouter, wOr, delegate(Probe p) { ProbeOpenRouter(k.OpenRouter, p.Found, p.State, ct); }),
+                new Probe(GeminiWeb.Provider, null, k.GeminiWeb ? delegate(Probe p) { if (includeCloud) GeminiWeb.Probe(p.Found, p.State, ct); else p.Found.AddRange(GeminiWeb.Entries(GeminiWeb.Known ?? GeminiHelper.LoadModels())); } : (Action<Probe>)null),
+                new Probe("custom", "No custom server set", string.IsNullOrEmpty(k.CustomUrl) ? (Action<Probe>)null : delegate(Probe p) { ProbeCustom(k, p.Found, p.State, ct); })
+            };
+            object gate = new object();
+            Func<CatalogSnapshot> now = delegate
+            {
+                CatalogSnapshot s = new CatalogSnapshot();
+                foreach (Probe p in all)
+                {
+                    ProviderState was = null;
+                    if (before != null) before.States.TryGetValue(p.Provider, out was);
+                    List<ModelEntry> kept = before == null ? new List<ModelEntry>() : before.Models.FindAll(delegate(ModelEntry x) { return x.Provider == p.Provider; });
+                    bool lost = p.Done && p.Found.Count == 0 && p.State.Error != null && !p.State.NeedsKey && ModelEntry.IsCloud(p.Provider);
+                    s.States[p.Provider] = p.Done ? p.State : was ?? new ProviderState { Provider = p.Provider, Configured = ModelEntry.IsCloud(p.Provider), Status = ModelEntry.IsCloud(p.Provider) ? "Loading" : "" };
+                    s.Models.AddRange(p.Done && !lost ? p.Found : kept);
+                }
+                return s;
+            };
+            List<Thread> threads = new List<Thread>();
+            foreach (Probe p in all)
+            {
+                if (p.Done || only != null && only != p.Provider || !includeCloud && ModelEntry.IsCloud(p.Provider) && p.Provider != GeminiWeb.Provider) continue;
+                Probe one = p;
+                threads.Add(Start(delegate
+                {
+                    try { one.Go(); }
+                    finally
+                    {
+                        lock (gate)
+                        {
+                            one.Done = true;
+                            if (part != null) part(now());
+                        }
+                    }
+                }));
+            }
+            DateTime until = DateTime.UtcNow.AddSeconds(15);
+            foreach (Thread t in threads) t.Join(Math.Max(0, (int)(until - DateTime.UtcNow).TotalMilliseconds));
+            lock (gate) return now();
+        }
+
+        public static string Spoken(string id)
+        {
+            string s = id.Substring(id.LastIndexOf('/') + 1);
+            int variant = s.IndexOf(':');
+            if (variant > 0) s = s.Substring(0, variant);
+            return string.Join(" ", Array.ConvertAll(s.Split(new[] { '-', '_' }, StringSplitOptions.RemoveEmptyEntries), delegate(string w) { return w.Length < 4 && w != "pro" && w != "max" && char.IsLetter(w[0]) && w.IndexOfAny("aeiou".ToCharArray()) < 0 ? w.ToUpperInvariant() : char.ToUpperInvariant(w[0]) + w.Substring(1); }));
+        }
+
+        static string MemoryFile { get { return System.IO.Path.Combine(Program.DataDir ?? System.IO.Path.GetTempPath(), "Models.json"); } }
+        static string remembered;
+
+        public static void Remember(CatalogSnapshot s)
+        {
+            List<object> l = new List<object>();
+            foreach (ModelEntry m in s.Models)
+            {
+                if (m.Provider == "lmstudio" || m.Provider == GeminiWeb.Provider || m.Id.Length == 0) continue;
+                Dictionary<string, object> o = Json.O("p", m.Provider, "id", m.Id, "name", m.Display, "context", m.Context, "out", m.MaxOutput);
+                if (!string.IsNullOrEmpty(m.Detail)) o["detail"] = m.Detail;
+                if (!string.IsNullOrEmpty(m.Path)) o["path"] = m.Path;
+                string marks = (m.Vision ? "v" : "") + (m.ToolUse ? "t" : "") + (m.BudgetThinking ? "b" : "") + (m.AnthropicAdaptive ? "a" : "") + (m.AnthropicDisable ? "d" : "") + (m.AnthropicBetweenTools ? "w" : "") + (m.AnthropicEnabled ? "e" : "") + (m.AnthropicBinding ? "n" : "") + (m.AnthropicInterleaved ? "i" : "");
+                o["marks"] = marks;
+                if (m.ReasoningOptions != null) o["thinking"] = m.ReasoningOptions.ConvertAll<object>(delegate(string x) { return x; });
+                if (m.EffortLevels != null) o["levels"] = m.EffortLevels.ConvertAll<object>(delegate(string x) { return x; });
+                l.Add(o);
+            }
+            if (l.Count == 0) return;
+            string text = Json.Write(Json.O("models", l));
+            lock (cacheGate)
+            {
+                if (text == remembered) return;
+                try
+                {
+                    string file = MemoryFile, tmp = file + ".tmp";
+                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                    if (File.Exists(file)) File.Replace(tmp, file, null, true); else File.Move(tmp, file);
+                    remembered = text;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        public static CatalogSnapshot Recall(ProviderKeys k)
+        {
+            string text;
+            try { if (!File.Exists(MemoryFile)) return null; text = File.ReadAllText(MemoryFile); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            CustomUrl = k.CustomUrl ?? "";
+            CatalogSnapshot s = new CatalogSnapshot { When = DateTime.MinValue };
+            foreach (object o in Json.List(Json.TryParse(text), "models") ?? new List<object>())
+            {
+                ModelEntry m = new ModelEntry { Provider = Json.Str(o, "p") ?? "", Id = Json.Str(o, "id") ?? "", Display = Json.Str(o, "name") ?? "", Detail = Json.Str(o, "detail") ?? "", Path = Json.Str(o, "path"), Context = Json.Int(o, "context"), MaxOutput = Json.Int(o, "out") };
+                string key = m.Provider == "anthropic" ? k.Anthropic : m.Provider == "openai" ? k.OpenAi : m.Provider == "gemini" ? k.Gemini : m.Provider == "openrouter" ? k.OpenRouter : m.Provider == "custom" ? k.CustomUrl : m.Provider == "engine" && m.Path != null && File.Exists(m.Path) ? m.Path : null;
+                if (string.IsNullOrEmpty(key) || m.Id.Length == 0 || WrongKey(m.Provider, key) != null) continue;
+                string marks = Json.Str(o, "marks") ?? "";
+                m.Vision = marks.IndexOf('v') >= 0;
+                m.ToolUse = marks.IndexOf('t') >= 0;
+                m.BudgetThinking = marks.IndexOf('b') >= 0;
+                m.AnthropicAdaptive = marks.IndexOf('a') >= 0;
+                m.AnthropicDisable = marks.IndexOf('d') >= 0;
+                m.AnthropicBetweenTools = marks.IndexOf('w') >= 0;
+                m.AnthropicEnabled = marks.IndexOf('e') >= 0;
+                m.AnthropicBinding = marks.IndexOf('n') >= 0;
+                m.AnthropicInterleaved = marks.IndexOf('i') >= 0;
+                if (Json.List(o, "thinking") != null) m.ReasoningOptions = Strings(Json.List(o, "thinking"));
+                if (Json.List(o, "levels") != null) m.EffortLevels = Strings(Json.List(o, "levels"));
+                s.Models.Add(m);
+                ProviderState st = s.State(m.Provider);
+                st.Configured = st.Reachable = m.Provider != "engine" || Engine.Instance.Installed;
+                if (ModelEntry.IsCloud(m.Provider)) st.Status = "Connected";
+            }
+            return s.Models.Count == 0 ? null : s;
         }
 
         public static string KeyOwner(string key)
@@ -689,8 +799,8 @@ namespace MinGent
         {
             double pin, pout;
             if (!PerToken(Json.Get(o, "pricing", "prompt"), out pin) || !PerToken(Json.Get(o, "pricing", "completion"), out pout) || pin < 0 || pout < 0) return "";
-            if (pin == 0 && pout == 0) return " · free";
-            return " · $" + Dollars(pin * 1e6) + " / $" + Dollars(pout * 1e6) + " per M tokens";
+            if (pin == 0 && pout == 0) return ", free";
+            return ", $" + Dollars(pin * 1e6) + " / $" + Dollars(pout * 1e6) + " per M tokens";
         }
 
         static bool PerToken(object v, out double d)
