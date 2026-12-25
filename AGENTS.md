@@ -40,7 +40,8 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `AiPanel.cs`, `MessageBar.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
 | `ChatLook.cs`, `ChatScene.cs`, `PanelScene.cs`, `ChatNames.cs` | How the chat looks, the movements inside it and on the way from the start page to a chat, the names of chats |
 | `Motion.cs`, `Stage.cs`, `Sheet.cs` | Movement: the frame clock, curves and scroll bars; pictures that Windows' DirectComposition moves; how windows, menus and small parts come and go |
-| `AppShell.cs`, `WindowFrame.cs`, `LineIcons.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, the robot and the wave of voice mode and dictation |
+| `AppShell.cs`, `WindowFrame.cs`, `LineIcons.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, and the wave of voice mode and dictation |
+| `Cat.cs`, `Moods.cs` | The cat: its pixels in two sizes and all icon sizes, its expressions, which one fits what is happening or being said, and how it lives on the start page |
 | `Phrases.cs` | Labels next to answers and the lines read aloud, in 19 languages |
 | `ChatFiles.cs`, `ModelViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer |
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
@@ -83,6 +84,7 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
 | `DesignTool.cs`, `DesignGuide.cs`, `DesignParts.cs` | The `design` tool: plan, pictures, typefaces, ready blocks and the check of pages, sheets, slides, documents and program windows; the guide for each kind; the blocks |
 | `PageComposer.cs`, `ComposeScript.cs` | First screens, posters and title slides worked out from a photograph: the script measures the picture and the typeface in the browser pane and lays them out, the composer cuts the subject out, shows the layouts to the second designer and writes the file |
+| `AppScreens.cs`, `Signs.cs`, `Tongues.cs` | Screens of web apps and windows of Windows programs from the same script, their symbols, and the words on their buttons: `ComposeScript.Words` has eleven languages, any other is translated once by the model and kept in Data\words |
 | `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
 | `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
 | `Wording.cs` | The copy editor for the words of finished pieces |

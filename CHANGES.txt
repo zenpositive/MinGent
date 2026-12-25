@@ -1,6 +1,60 @@
 Mingent - what changed
 ======================
 
+Version 1.27.0
+- Mingent is a cat now, and a smug one. It shows what is going on: it reads,
+  searches, thinks and builds, puts its ears down after an error, gets bored
+  while it waits for you, and puts on sunglasses after a big job. Its face in
+  the taskbar changes too, so you see whether it works, needs you or is done.
+- In voice mode the cat makes the face that fits what you say and what it says.
+- The design tool makes screens for things people work with: tables, boards,
+  calendars, timers, forms, plans, sign-in pages, sixteen kinds in all. Search,
+  sorting, menus, dialogs and undo work from the first minute, and the phone
+  gets a layout of its own.
+- Tables count what is late, finish an entry with one click and know real days
+  and times. Write "tomorrow 17:00" or "2 Jan" and it counts down by itself,
+  with a calendar to choose from. Things that are lent out are handed out and
+  taken back with one button.
+- A page about an app shows the app's own screen.
+- Movement belongs to every design now: how a page opens, how things answer
+  when you touch them, what happens when something changes.
+- Colours, typefaces and pictures come from the subject. Mingent knows what
+  gives generated designs away, checks every design for it, and keeps working
+  while something is still open.
+- Websites can take bookings: a calendar with the free days, the times, the sum
+  and a ticket at the end.
+- Windows programs it makes have pages, a symbol and a typeface of their own.
+  They can remind you every day, also while their window is closed, and their
+  windows fit small screens.
+- Screens and programs speak the language you want them in. Eleven languages
+  are built in, any other is translated once and kept.
+- Every window of Mingent went through the same rules as the designs it makes:
+  one kind of button, one scale of text sizes, sharp words, even gaps, calm
+  loading.
+- The model browser opens at once, remembers what it has seen and says which
+  quantization each download is.
+- New llama.cpp releases are offered like updates of Mingent: in the list on
+  the left, when it starts and twice a day. The setting for it is gone.
+- A job carries on by itself after a lost connection, a busy server or an
+  answer that broke off. Mingent waits until the model can be reached again.
+- Your PC stays awake while Mingent works or downloads a model. The screen may
+  still switch off.
+- Jobs need fewer steps: changes that belong together are made in one go.
+- When a model can't answer, the message says what to do: when today's limit
+  starts again, that a model is gone, or that the connection is missing.
+- In a narrow window, Notes and the browser take turns.
+- Fixed: a model whose picture file is newer than the engine didn't open at
+  all. Now it answers. Mingent offers the engine build that knows the model,
+  also when llama.cpp's last release doesn't, and then it sees pictures too.
+- Fixed: a program that was open already was started a second time when you
+  asked Mingent to use it. Now it asks for the open one.
+- Fixed: clicks in the browser could miss while a page was still moving.
+- Fixed: when Windows draws no pages, as with the screen off, Mingent says so
+  at once instead of trying again and again.
+- Fixed: the text in the update window ran into the line below it.
+- Fixed: the soft edge at the bottom of a settings page came in late.
+- Fixed: "Stopped" could stand twice under an answer.
+
 Version 1.26.0
 - New: a design tool for everything people look at. Websites, posters, posts,
   presentations, app screens, Windows programs and documents.

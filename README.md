@@ -1,4 +1,4 @@
-# Mingent
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset=".github/mingent-dark.svg"><img src=".github/mingent.svg" alt="Mingent" width="286" height="96"></picture></h1>
 
 An AI agent for Windows that can run on models on your own PC. You build it yourself from the source in this repository, with the C# compiler that comes with Windows.
 

@@ -20,13 +20,15 @@ works on and downloaded models, stays in its own folder. Copy the folder to
 move Mingent; delete it to remove it.
 Mingent itself has no third-party code. You compile it yourself from the
 source in the "src" folder with the C# compiler that is part of Windows, so
-the program you run is the code you can read. One small data file comes from
+the program you run is the code you can read. Two small data files come from
 elsewhere: the trained numbers Mingent uses to tell speech from noise (Silero
-VAD, MIT license, in src\voice). The optional built-in engine is llama.cpp's
-prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards), downloaded when
-you set it up, and the built-in browser is Microsoft Edge WebView2.
+VAD, MIT license, in src\voice) and the outlines of the symbols the design
+tool gives to apps and programs (Phosphor Icons, MIT license, src\signs.bin).
+The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
+runtime on NVIDIA cards), downloaded with your first model, and the built-in
+browser is Microsoft Edge WebView2.
 
-This is version 1.26.0. Report problems at
+This is version 1.27.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -91,15 +93,15 @@ sign-ins. Mingent has none of that.
   server), is pinned to one release and checked against SHA-256 checksums
   written in the source before it is unpacked. Models are checked against the
   SHA-256 checksum Hugging Face lists for each file, when it lists one.
-- Newer llama.cpp releases are only offered if you switch that on (Settings >
-  Models). They are checked against the checksums GitHub lists for them,
-  which protects the download but can't vouch for the release itself.
+- Newer llama.cpp releases are offered as well and installed only when you
+  click Update now. They are checked against the checksums GitHub lists for
+  them, which protects the download but can't vouch for the release itself.
 - The agent asks before it installs software (pip, npm, winget and the
   rest), also in Auto mode, unless you switch that off in Settings > Safety.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.26.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.27.0.zip
 
 
 THE WINDOW
@@ -331,9 +333,9 @@ Gemini, then OpenRouter. When a provider has more models than fit on the
 screen, the menu shows the first few (and the one you use) plus "All N
 models..." for the full list.
 
-- Built-in engine: runs GGUF models on this PC with llama.cpp b13145. Open
-  Models in the sidebar and click "Set up the engine" once - Mingent picks the
-  right build for your graphics card (NVIDIA CUDA, Vulkan or CPU; the CPU
+- Built-in engine: runs GGUF models on this PC with llama.cpp b13145. It comes
+  with the first model you download under Models in the sidebar. Mingent picks
+  the right build for your graphics card (NVIDIA CUDA, Vulkan or CPU; the CPU
   build for NVIDIA cards with less than about 3.5 GB of memory, where the
   processor is faster). It also finds GGUF models LM Studio already
   downloaded, so you do not need two copies. The "Engine" button at the top of
@@ -342,11 +344,16 @@ models..." for the full list.
   itself (the CUDA builds use the NVIDIA cards, Vulkan every card except
   graphics built into the processor), and the model library adds up their
   memory when it says what fits.
-- Newer llama.cpp releases: off by default. With Settings > Models > "Offer
-  newer llama.cpp releases" on, Mingent asks GitHub for llama.cpp's latest
-  stable release when it starts and when you open Models, and offers it there
-  (with the CUDA runtime that comes with it). Nothing is installed until you
-  click Update, and the Engine button goes back to the tested release.
+- Newer llama.cpp releases: when it starts and twice a day, Mingent asks
+  GitHub for llama.cpp's latest stable release and offers it like its own
+  updates: in the list on the left, with the CUDA runtime that comes with it.
+  Nothing is installed until you click Update now, and the Engine button in
+  Models goes back to the tested release. "Look for updates by itself" in
+  Settings > General switches both off.
+- A model that is newer than the engine still opens when only its picture file
+  is too new: it answers, and can't see pictures until the engine is updated.
+  For a model like that Mingent offers llama.cpp's newest daily build, because
+  the last release often doesn't know it yet.
 - When a Mingent update moves to a newer tested llama.cpp, the engine you
   have keeps working, and Models offers the new one with an Update button.
   If a model is newer than the engine you have, the error says so and takes
@@ -568,6 +575,13 @@ Made for local models
   strict user / assistant turns (Mistral Small 3.2, Ministral 3) work after
   tool results, and tool output too dense for the context is cut to fit using
   the server's own token count.
+- A lost connection or a busy server doesn't end a job. The status line says
+  what Mingent is waiting for, and it carries on as soon as the model can be
+  reached again, for up to a quarter of an hour. A limit that only starts
+  again later ends the wait: the message then says when.
+- While Mingent works or downloads a model, this PC doesn't go to sleep by
+  itself. The screen may still switch off. When Windows draws no pages then,
+  the agent tells you that it could not check how something looks.
 
 Data, PDFs, pictures and programs
 - Nothing gets installed for any of this: it uses parts of Windows and
@@ -605,9 +619,16 @@ Data, PDFs, pictures and programs
   out and the colours taken from the picture, and a second designer chooses
   one. Sections and slides that follow the same lines are ready to be filled.
   Screens of web apps and windows of Windows programs are worked out from what
-  will stand on them, in several looks: a list, a dashboard, a table, a board,
-  a calendar, settings, a timer, a booking, a chat or an editor. Menus and
-  price lists are fitted to their pages.
+  will stand on them, in several looks: a list, a dashboard, a table, people, a
+  board, a calendar, settings, a timer, a form, a plan, a sign-in page, steps,
+  a chat, an editor. Tables count what is late, finish an entry with one click
+  and know real days. Programs can remind you every day: they then start with
+  Windows and sit beside the clock, after asking you. Buttons, dates and
+  messages come in the language of the page. Finnish, Swedish, Norwegian,
+  Danish, German, Dutch, French, Spanish, Italian, Portuguese and Polish are
+  built in; for any other language Mingent asks your model once and keeps the
+  answer. Websites can take bookings with a calendar. Menus and price lists are
+  fitted to their pages.
   Typefaces from Google Fonts are saved beside the page, so the finished page
   doesn't contact Google.
   It checks what it made: it opens a page on a phone and a desktop size,
@@ -835,6 +856,9 @@ Programs on your PC
   allowed earlier, Mingent asks once more. The agent always says which of
   your windows it means, and Mingent doesn't rearrange them. Switching this
   off ends what you allowed in open chats.
+- When you name a program that is open already, the agent asks for that one
+  and works with what is in it. It starts a program only when it isn't
+  running, or when you want a second one.
 - It can open its own terminal window (Windows Terminal, or a console where
   that is missing) and type commands there while you watch, for example to
   manage a server over ssh. Before Enter, and before any other key or click
@@ -1398,22 +1422,22 @@ SECURITY / ATTACK SURFACE
   automatic updates, telemetry, plugins, macros or scripting engine, and it
   never needs administrator rights. The optional engine is llama.cpp's own
   build and the browser is Microsoft's WebView2.
-- Mingent itself connects only to: the model you chose (the built-in engine
-  or LM Studio on 127.0.0.1, or api.anthropic.com / api.openai.com /
-  generativelanguage.googleapis.com / openrouter.ai / your custom server),
-  the providers you saved an API key for (to check the key and list their
-  models), Google, Bing or DuckDuckGo when the agent searches (and Google
-  once per result, to look up its real address), the pages and YouTube
-  videos it reads, the sites you or it open in the browser, huggingface.co
-  and its download servers when you search or download models or set up
-  dictation, openrouter.ai for the scores in the model browser, github.com and its download server when you set up, switch or
-  update the engine or dictation or install a Mingent update, OpenRouter's
-  speech models when you dictate through OpenRouter, gemini.google.com through your own browser
-  when you use Gemini web, and api.github.com when Mingent looks for an update
-  (when it starts and twice a day, unless you switched that off), with "Offer
-  newer llama.cpp releases" on, or when you click "Check for updates". Notes itself
-  makes no network connections. Settings > Privacy > Connections shows each
-  one.
+- Mingent itself connects only to: the model you chose (the built-in engine or
+  LM Studio on 127.0.0.1, or api.anthropic.com / api.openai.com /
+  generativelanguage.googleapis.com / openrouter.ai / your custom server), the
+  providers you saved an API key for (to check the key and list their models),
+  Google, Bing or DuckDuckGo when the agent searches (and Google once per
+  result, to look up its real address), the pages and YouTube videos it reads,
+  the sites you or it open in the browser, huggingface.co and its download
+  servers when you search or download models or set up dictation,
+  openrouter.ai for the scores in the model browser, github.com and its
+  download server when you set up, switch or update the engine or dictation or
+  install a Mingent update, OpenRouter's speech models when you dictate
+  through OpenRouter, gemini.google.com through your own browser when you use
+  Gemini web, and api.github.com when Mingent looks for an update for itself
+  or the engine (when it starts and twice a day, unless you switched that
+  off), or when you click "Check for updates". Notes itself makes no network
+  connections. Settings > Privacy > Connections shows each one.
 - Gemini web, off until you set it up: Mingent listens on one port on
   127.0.0.1 only, for its helper extension. A connection has to come from a
   browser extension and prove it knows the secret in the helper's folder,
