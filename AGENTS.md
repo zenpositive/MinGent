@@ -81,6 +81,11 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `Strength.cs`, `Assembly.cs` | The strength check (finite elements on a grid, with finer zooms at the weakest spots), how parts fit, and whether a moving part hits anything |
 | `Render3D.cs`, `ModelShot.cs` | 3D pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
 | `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
+| `DesignTool.cs`, `DesignGuide.cs`, `DesignParts.cs` | The `design` tool: plan, pictures, typefaces, ready blocks and the check of pages, sheets, slides, documents and program windows; the guide for each kind; the blocks |
+| `PageComposer.cs`, `ComposeScript.cs` | First screens, posters and title slides worked out from a photograph: the script measures the picture and the typeface in the browser pane and lays them out, the composer cuts the subject out, shows the layouts to the second designer and writes the file |
+| `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
+| `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
+| `Wording.cs` | The copy editor for the words of finished pieces |
 | `MediaFoundation.cs`, `MediaEdit.cs`, `MediaTool.cs` | The `edit_media` tool: decoding, composing and encoding video and sound with Windows Media Foundation |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |

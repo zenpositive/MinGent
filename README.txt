@@ -26,7 +26,7 @@ VAD, MIT license, in src\voice). The optional built-in engine is llama.cpp's
 prebuilt server (with NVIDIA's CUDA runtime on NVIDIA cards), downloaded when
 you set it up, and the built-in browser is Microsoft Edge WebView2.
 
-This is version 1.25.0. Report problems at
+This is version 1.26.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -99,7 +99,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.25.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.26.0.zip
 
 
 THE WINDOW
@@ -351,9 +351,12 @@ models..." for the full list.
   have keeps working, and Models offers the new one with an Update button.
   If a model is newer than the engine you have, the error says so and takes
   you to Models.
-- Downloading models: Models > Download first suggests models that are popular
-  right now and sized for this PC (for a 32 GB graphics card, roughly 13B to
-  38B parameters), one copy of each from a trusted publisher. Type in the
+- Downloading models: Models > Download first shows the best models that run on
+  this PC, ranked by their score on the Artificial Analysis Intelligence Index
+  (artificialanalysis.ai, through OpenRouter's public model list). Below them
+  come the ones that are popular right now and sized for this PC (for a 32 GB
+  graphics card, roughly 13B to 38B parameters), one copy of each from a
+  trusted publisher. Models without a score don't get a rank. Type in the
   search box to search Hugging Face as you type; models that suit this PC come
   first and say "Suits this PC". Pick one and Mingent shows a single Download
   button for the size that fits best: it reads the start of the model file to
@@ -592,6 +595,28 @@ Data, PDFs, pictures and programs
   total with the formulas following, and gives charts new data. Charts in
   the documents and decks it writes are real charts you can edit in Office.
   Decks can use a light, dark, warm or ocean theme with an accent color.
+- Design: websites, app screens, Windows programs, posters, flyers, social
+  posts, slides and documents. The agent gets a design guide and a proposal
+  from a second designer first. It finds free photographs and old prints on
+  Wikimedia Commons, in the WordPress Photo Directory, on Openverse, in the
+  Cleveland Museum of Art and at NASA, and puts the credit where the license
+  asks for it. From the photograph Mingent works out several layouts for the
+  first screen of a website, a poster or a title slide, with the subject cut
+  out and the colours taken from the picture, and a second designer chooses
+  one. Sections and slides that follow the same lines are ready to be filled.
+  Screens of web apps and windows of Windows programs are worked out from what
+  will stand on them, in several looks: a list, a dashboard, a table, a board,
+  a calendar, settings, a timer, a booking, a chat or an editor. Menus and
+  price lists are fitted to their pages.
+  Typefaces from Google Fonts are saved beside the page, so the finished page
+  doesn't contact Google.
+  It checks what it made: it opens a page on a phone and a desktop size,
+  measures contrast, sizes, spacing and alignment, and looks at it. A second
+  designer and a copy editor (separate requests to the same model) say what
+  is still wrong. It does the same for finished videos, PDFs, pictures, Word
+  and PowerPoint files. Posters and slides are saved as PDF or PNG in their real
+  size, reports as PDF with page numbers. If your project has its own look,
+  the agent stays inside it.
 - 3D models: it designs parts in an OpenSCAD-style language with BOSL2's
   common parts built in, and saves STL, 3MF or STEP (SVG or DXF for flat
   shapes). It rounds or chamfers any edges of a finished part exactly, inside
@@ -1381,7 +1406,7 @@ SECURITY / ATTACK SURFACE
   once per result, to look up its real address), the pages and YouTube
   videos it reads, the sites you or it open in the browser, huggingface.co
   and its download servers when you search or download models or set up
-  dictation, github.com and its download server when you set up, switch or
+  dictation, openrouter.ai for the scores in the model browser, github.com and its download server when you set up, switch or
   update the engine or dictation or install a Mingent update, OpenRouter's
   speech models when you dictate through OpenRouter, gemini.google.com through your own browser
   when you use Gemini web, and api.github.com when Mingent looks for an update

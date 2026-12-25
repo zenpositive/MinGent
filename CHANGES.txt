@@ -1,6 +1,71 @@
 Mingent - what changed
 ======================
 
+Version 1.26.0
+- New: a design tool for everything people look at. Websites, posters, posts,
+  presentations, app screens, Windows programs and documents.
+- It starts from a real photograph: free ones with their credits, or your own.
+  Mingent measures the picture, finds its subject, and works out several first
+  screens from it: letters behind the subject, the subject stepping out of the
+  picture, a calm place for the headline, or the subject alone on one loud
+  colour. Colours and type sizes come from the picture and the typeface. A
+  second designer chooses the best one.
+- The rest of a website or presentation is built from finished sections and
+  slides that follow the same lines, sizes and colours. Text comes from what
+  you said. What the agent doesn't know, like a price, stays visibly open.
+- Web apps and other things people work with: an inbox, a dashboard, a table, a
+  board, a calendar, settings, a timer, a booking, a chat, an editor. Each
+  screen is worked out from what will really stand on it, in several looks, for
+  computers and phones. Menus, search, sorting and moving cards work from the
+  first minute. Further screens go into the same app in the same look.
+- Windows programs get the same: a finished window in light and dark with its
+  own controls, in one file that Windows can compile without anything else.
+- Menus, price lists and programmes to print are fitted to their pages, with
+  every name and price easy to find.
+- It checks what it made: it opens the page on a phone and a computer, measures
+  contrast, spacing, alignment and sizes, looks at it, and lets a second
+  designer and a copy editor find what is still wrong. Posters, slides and
+  reports are saved as PDF or PNG in their real size.
+- It looks at finished videos, PDFs, pictures, Word and PowerPoint files too and
+  says what is hard to read, cut off, empty or too long.
+- Captions in videos are white letters with a soft shadow, without a box, and
+  stay clear of the buttons that phone apps put over a video.
+- Text for people reads like a person wrote it. The copy editor takes out the
+  phrases that give machine text away, in documents and slides too.
+- The image tool cuts out the subject of a photograph.
+- Web pages, posters and programs show a picture of themselves in the chat.
+  Point at the picture of a website and it runs through the whole page. Photos
+  and fonts that belong to a page stay out of the way.
+- The model browser starts with the best models that run on your PC, ranked by
+  their Artificial Analysis score, and says how they score. Below them comes
+  what is popular right now. New companies show up by themselves, old and
+  altered models stay out.
+- Downloaded models show what they can do: use tools, see pictures, think. After
+  a click on Use the model says "In use".
+- Fixed: words you said could get lost in voice mode and dictation: while a
+  question waited for Allow, when Mingent started to talk in the middle of your
+  sentence, when the speech model failed for a moment, and text you had typed
+  before saying yes. What you say during a question now goes to the agent, and
+  Mingent lets you finish before it asks.
+- A finished 3D part is always one card with its picture. If it was saved in
+  more than one format, they are all in that card, and Save a copy lets you
+  pick. STEP files with flat faces open in the viewer too.
+- The plan above the message box has a new look, and the greys no longer lean
+  towards green.
+- Fixed: Mingent went on reading a question aloud after you had clicked Allow.
+- The line under your message says in words what the agent is doing, never a raw
+  command.
+- Setting up the engine shows how far it is, and you can cancel it.
+- Answers are plainer and shorter.
+- Fixed: PDF cards in the chat showed the second page or nothing, pictures of 3D
+  parts were cut off, and files of an earlier try of a part stayed behind.
+- Fixed: a chat that waits for you has its yellow dot also while it is open.
+- Fixed: a chat that was cut off when Mingent closed said "Finished".
+- Fixed: the big gap under Limits in Settings, the three dots of a chat that
+  went away when you opened them, and chat names that lost a bit of their
+  first letter.
+- The helper for your browser has the current logo.
+
 Version 1.25.0
 - New look. Everything on the screen is redrawn: one line to write in, the
   chat list next to a work area that fills the window, round menus and

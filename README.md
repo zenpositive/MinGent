@@ -4,6 +4,8 @@ An AI agent for Windows that can run on models on your own PC. You build it your
 
 It works in your files, runs commands, searches the web and has its own browser, and you can follow every step. It also designs parts for your 3D printer: it calculates how much a part holds, tries out whether lids and hinges move, and tells you when something won't print.
 
+Websites, app screens, posters, slides and documents go through a design tool of their own. It finds real photographs and typefaces, looks at the result on a phone and a desktop, and has a second designer and a copy editor go over it.
+
 ## Models
 
 Mingent downloads open models and runs them on your PC with llama.cpp, offline if you like. Claude, OpenAI, Gemini and OpenRouter work with your own key. There is also an experimental way to use the models of your Gemini account without a key, through a small helper extension in your own browser.
