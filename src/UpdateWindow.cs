@@ -8,11 +8,126 @@ using System.Windows.Forms;
 
 namespace MinGent
 {
+    sealed class UpdateJob
+    {
+        public static UpdateJob OfApp { get; private set; }
+        public static UpdateJob OfEngine { get; private set; }
+        public static event Action Changed;
+
+        public readonly EngineRelease Release;
+        public readonly UpdateOffer Offer;
+        readonly Func<Action<string, double>, CancelToken, string> work;
+        readonly CancelToken ct = new CancelToken();
+        readonly object gate = new object();
+        Thread thread;
+        string step = "Downloading", error;
+        double goal, building = -1;
+        int told;
+        bool over;
+
+        UpdateJob(EngineRelease r, UpdateOffer o, Func<Action<string, double>, CancelToken, string> how)
+        {
+            Release = r;
+            Offer = o;
+            work = how;
+        }
+
+        public static UpdateJob Start(EngineRelease r)
+        {
+            return OfEngine = Begin(new UpdateJob(r, null, delegate(Action<string, double> say, CancelToken c)
+            {
+                return Engine.Instance.Install(r, delegate(string what, long done, long total)
+                {
+                    if (what.StartsWith("Downloading", StringComparison.Ordinal)) say("Downloading", total > 0 ? 0.92 * Math.Min(1, done / (double)total) : 0);
+                    else say(what.StartsWith("Unpacking", StringComparison.Ordinal) ? "Unpacking" : what, 0.94);
+                }, c);
+            }));
+        }
+
+        public static UpdateJob Start(UpdateOffer o)
+        {
+            return OfApp = Begin(new UpdateJob(null, o, delegate(Action<string, double> say, CancelToken c)
+            {
+                return Updater.Prepare(o, delegate(string what, double part) { say(what, part >= 0 ? 0.4 * Math.Min(1, part) : what == Updater.Building ? -1 : what == Updater.Testing ? 0.95 : 0.45); }, c);
+            }));
+        }
+
+        static UpdateJob Begin(UpdateJob j)
+        {
+            j.thread = new Thread(j.Go);
+            j.thread.IsBackground = true;
+            j.thread.Name = "Mingent update";
+            j.thread.Start();
+            Fire();
+            return j;
+        }
+
+        public bool Over { get { lock (gate) return over; } }
+        public bool Stopped { get { return ct.IsCancelled; } }
+        public string Error { get { lock (gate) return error; } }
+        public string Step { get { lock (gate) return step; } }
+        public bool Ready { get { lock (gate) return over && error == null && !ct.IsCancelled; } }
+        public double Goal { get { lock (gate) return over && error == null ? 1 : building < 0 ? goal : Math.Max(goal, 0.45 + 0.45 * (1 - Math.Exp(-(Motion.Now - building) / 9000))); } }
+        public int Percent { get { return (int)(100 * Goal); } }
+
+        void Go()
+        {
+            string err;
+            try { err = work(Say, ct); }
+            catch (Exception ex) { err = ex.Message; }
+            lock (gate)
+            {
+                over = true;
+                building = -1;
+                error = ct.IsCancelled || err == "Cancelled." ? null : err;
+                if (err != null && error == null) ct.Cancel();
+            }
+            if (Stopped || Release != null && error == null) Drop(this);
+            Fire();
+        }
+
+        void Say(string what, double part)
+        {
+            bool tell;
+            lock (gate)
+            {
+                tell = step != what;
+                step = what;
+                if (part < 0) { if (building < 0) building = Motion.Now; }
+                else { building = -1; goal = Math.Max(goal, part); }
+                int now = (int)(100 * goal);
+                if (now != told) { told = now; tell = true; }
+            }
+            if (tell) Fire();
+        }
+
+        static void Fire() { Action c = Changed; if (c != null) try { c(); } catch (Exception) { } }
+
+        public void Cancel() { ct.Cancel(); }
+
+        public static void Drop(UpdateJob j)
+        {
+            if (OfApp == j) OfApp = null;
+            if (OfEngine == j) OfEngine = null;
+            Fire();
+        }
+
+        public static void Quit()
+        {
+            foreach (UpdateJob j in new[] { OfApp, OfEngine })
+            {
+                if (j == null || j.Over) continue;
+                j.Cancel();
+                j.thread.Join(1500);
+            }
+        }
+    }
+
     static class UpdateFlow
     {
-        public static bool Engine(IWin32Window owner, Theme th, EngineRelease r, bool busy)
+        public static bool Engine(IWin32Window owner, Theme th, EngineRelease r)
         {
-            using (UpdateWindow w = new UpdateWindow(th, r, busy)) { w.ShowDialog(owner); return w.Installed != null; }
+            using (UpdateWindow w = new UpdateWindow(th, r)) { w.ShowDialog(owner); return w.Installed != null; }
         }
 
         public static void Run(IWin32Window owner, Theme th, Action<string> ready)
@@ -36,25 +151,51 @@ namespace MinGent
         readonly CancelToken ct = new CancelToken();
         readonly Random dice = new Random();
         UpdateOffer offer;
-        double shown, goal, last, born, blink = 1800, joy = -1, building = -1, stepped;
+        double shown, goal, last, born, blink = 1800, joy = -1, stepped;
         bool linkHot, over;
         Motion clock;
         public string Installed;
 
         readonly EngineRelease engine;
-        readonly bool busy;
+        UpdateJob job;
+        bool stopping;
 
-        public UpdateWindow(Theme t) : this(t, null, false) { }
+        public UpdateWindow(Theme t) : this(t, null) { }
 
-        public UpdateWindow(Theme t, EngineRelease release, bool answering) : base(t, "Update", 440, release == null ? 480 : 400)
+        public UpdateWindow(Theme t, EngineRelease release) : base(t, "Update", 440, release == null ? 480 : 400)
         {
-            engine = release;
-            busy = answering;
+            job = release == null ? UpdateJob.OfApp : UpdateJob.OfEngine;
+            engine = job != null ? job.Release : release;
+            offer = job != null ? job.Offer : null;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             AddClose();
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            if (engine != null) Offer();
-            Shown += delegate { born = last = Motion.Now; if (engine != null) joy = born; Beat(); if (engine == null) Look(); };
+            if (job != null) Rejoin(); else if (engine != null) Offer();
+            Shown += delegate { born = last = Motion.Now; if (engine != null && job == null) joy = born; Beat(); if (engine == null && job == null) Look(); };
+        }
+
+        string Working { get { return engine != null ? "Updating the engine" : "Updating Mingent"; } }
+
+        void Rejoin()
+        {
+            page = Page.Work;
+            title = Working;
+            step = job.Step;
+            shown = goal = job.Goal;
+            Add("Cancel", false, Stop);
+            drop = Lower(page, "");
+            Place();
+            AccessibleDescription = title;
+        }
+
+        void Stop()
+        {
+            if (stopping) return;
+            stopping = true;
+            job.Cancel();
+            step = "Stopping";
+            stepped = Motion.Now;
+            foreach (Button b in buttons) b.Enabled = false;
         }
 
         readonly System.Windows.Forms.Timer slow = new System.Windows.Forms.Timer();
@@ -75,7 +216,13 @@ namespace MinGent
         {
             double now = Motion.Now, dt = Math.Min(100, now - last);
             last = now;
-            if (building >= 0) goal = Math.Max(goal, 0.45 + 0.45 * (1 - Math.Exp(-(now - building) / 9000)));
+            if (page == Page.Work && job != null && !over)
+            {
+                goal = Math.Max(goal, job.Goal);
+                string at = job.Step;
+                if (!stopping && step != at) { step = at; stepped = now; }
+                if (job.Over) { Done(job.Error); if (IsDisposed || !Visible) return; }
+            }
             shown += (goal - shown) * (1 - Math.Exp(-dt / 220));
             if (now - born > blink + 130) blink = now - born + 2400 + dice.Next(3600);
             Rectangle r = Rectangle.Inflate(Robot, UI.S(4), UI.S(14));
@@ -208,7 +355,7 @@ namespace MinGent
         {
             page = Page.News;
             title = engine.Daily ? "A newer engine is here" : "llama.cpp " + engine.Version + " is here";
-            text = (engine.Daily ? "llama.cpp " + engine.Version + ", " + ModelCatalog.Size(engine.Bytes) + ". It\u2019s a daily build: your model needs something the last release doesn\u2019t have yet." : "The new engine for the models on this PC, " + ModelCatalog.Size(engine.Bytes) + ".") + (busy ? " Updating stops the answer it is writing right now." : "") + "\n\nIf it runs worse, you can go back in Models.";
+            text = (engine.Daily ? "llama.cpp " + engine.Version + ", " + ModelCatalog.Size(engine.Bytes) + ". It\u2019s a daily build: your model needs something the last release doesn\u2019t have yet." : "The new engine for the models on this PC, " + ModelCatalog.Size(engine.Bytes) + ".") + (MinGent.Engine.Held() ? " It waits until the answer it is writing is finished." : "") + "\n\nIf it runs worse, you can go back in Models.";
             link = "https://github.com/ggml-org/llama.cpp/releases/tag/" + (engine.Daily ? "" : "v") + engine.Version;
             linkText = "All changes";
             Add("Later", false, Close);
@@ -233,50 +380,20 @@ namespace MinGent
 
         void Install()
         {
+            job = engine != null ? UpdateJob.Start(engine) : UpdateJob.Start(offer);
             Turn(Page.Work, "", delegate
             {
-                title = engine != null ? "Updating the engine" : "Updating Mingent";
-                step = "Downloading";
+                title = Working;
+                step = job.Step;
                 shown = goal = 0;
-                Add("Cancel", false, Close);
-            });
-            Later(delegate
-            {
-                string err;
-                try { err = engine != null ? MinGent.Engine.Instance.Install(engine, Fetched, ct) : Updater.Prepare(offer, Now, ct); }
-                catch (Exception ex) { err = ex.Message; }
-                Back(delegate { Done(err); });
-            });
-        }
-
-        void Fetched(string what, long done, long total)
-        {
-            bool fetching = !what.StartsWith("Unpacking", StringComparison.Ordinal);
-            double part = fetching && total > 0 ? Math.Min(1, done / (double)total) : 1;
-            Back(delegate
-            {
-                string now = fetching ? "Downloading" : "Unpacking";
-                if (step != now) { step = now; stepped = Motion.Now; }
-                goal = Math.Max(goal, 0.92 * part);
-            });
-        }
-
-        void Now(string what, double part)
-        {
-            Back(delegate
-            {
-                if (step != what) { step = what; stepped = Motion.Now; }
-                if (part >= 0) goal = Math.Max(goal, 0.4 * Math.Min(1, part));
-                else if (what == Updater.Building) { if (building < 0) building = Motion.Now; }
-                else { building = -1; goal = Math.Max(goal, what == Updater.Testing ? 0.95 : 0.45); }
+                Add("Cancel", false, Stop);
             });
         }
 
         void Done(string err)
         {
             over = true;
-            building = -1;
-            if (ct.IsCancelled || err == "Cancelled.") { Close(); return; }
+            if (job.Stopped) { Close(); return; }
             if (err != null) { Say("The update didn\u2019t work", err + (engine != null ? "\n\nThe engine you had still works." : "\n\nYour Mingent is unchanged."), null); return; }
             goal = 1;
             joy = Motion.Now;
@@ -295,10 +412,8 @@ namespace MinGent
         {
             base.OnFormClosing(e);
             ct.Cancel();
-            if (page != Page.Work || over) return;
-            e.Cancel = true;
-            step = "Stopping";
-            foreach (Button b in buttons) b.Enabled = false;
+            if (stopping && !job.Over) e.Cancel = true;
+            else if (job != null && job.Error != null) UpdateJob.Drop(job);
         }
 
         protected override void Dispose(bool disposing)
