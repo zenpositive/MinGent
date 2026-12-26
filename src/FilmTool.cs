@@ -227,6 +227,9 @@ namespace MinGent
                 object look;
                 if (e.TryGetValue("look", out look) || e.TryGetValue("grade", out look)) c.Grade = Grade.Read(look);
                 Camera(e, c, false);
+                object wide;
+                double[] near = e.TryGetValue("zoom", out wide) && wide != null ? Pair(wide, 0.01, 6) : null;
+                if (near != null && Array.Exists(near, delegate(double z) { return z < 0.97; })) trouble.Add(where + "zoom begins at 1, which fills the film's shape; to show more of a wide recording in an upright film use fit: blur");
                 Touches(ctx, e, s, i, count, trouble, where);
                 string top = Str(e, "page", "html");
                 if (top != null) s.Top = FileFor(ctx, top, trouble, where);

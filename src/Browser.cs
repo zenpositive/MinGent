@@ -1643,7 +1643,7 @@ namespace MinGent
             agentSite = userSite = "";
             consoleLog.Clear();
             pdfUrl = pdfRead = null;
-            if (!userTouched && Visible && CloseRequested != null) CloseRequested(this, EventArgs.Empty);
+            userTouched = agentOpened = false;
             if (wv == null) return;
             resetHistory = true;
             resetNavId = 0;
@@ -2928,6 +2928,39 @@ namespace MinGent
                 }));
             }
             catch (InvalidOperationException) { }
+        }
+
+        public bool HasPage { get { return wv != null && currentUrl.Length > 0 && !currentUrl.Equals("about:blank", StringComparison.OrdinalIgnoreCase); } }
+        public string Address { get { return currentUrl; } }
+
+        public void Doze()
+        {
+            if (wv == null) return;
+            ClosePopups();
+            WvScriptDone done = null;
+            done = new WvScriptDone(delegate(int hr, string json) { keep.Remove(done); });
+            keep.Add(done);
+            try { wv.ExecuteScript("for (const m of document.querySelectorAll('video,audio')) m.pause()", done); } catch (Exception) { }
+            Hush(true);
+        }
+
+        public void Hush(bool on)
+        {
+            ICoreWebView2_13 w = wv as ICoreWebView2_13;
+            if (w != null) try { w.SetIsMuted(on ? 1 : 0); } catch (Exception) { }
+        }
+
+        public void Load(string address)
+        {
+            try
+            {
+                string bare, suffix;
+                LocalUrl.Split(address, out bare, out suffix);
+                Uri u = new Uri(bare);
+                if (u.IsFile) allowedFolder = Path.GetDirectoryName(u.LocalPath);
+                if (wv != null) wv.Navigate(u.AbsoluteUri + suffix); else pendingUrl = u.AbsoluteUri + suffix;
+            }
+            catch (Exception) { }
         }
 
         bool resting;

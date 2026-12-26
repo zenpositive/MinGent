@@ -12,7 +12,7 @@ namespace MinGent
 {
     class OutFile
     {
-        public string Path, Name = "", Shot, Kept, Title;
+        public string Path, Name = "", Shot, Kept, Title, Was;
         public int Beside;
         public double Pan;
         public bool Runs;
@@ -58,6 +58,7 @@ namespace MinGent
                 if (f.Shot != null) o["x"] = System.IO.Path.GetFileName(f.Shot);
                 if (f.Kept != null) o["k"] = System.IO.Path.GetFileName(f.Kept);
                 if (f.Seconds > 0) o["d"] = f.Seconds;
+                if (f.Was != null) o["w"] = Program.ToStored(f.Was) ?? f.Was;
                 if (!string.IsNullOrEmpty(f.Title)) o["tt"] = f.Title;
                 if (f.Beside > 0) o["bs"] = f.Beside;
                 if (f.Also != null) o["al"] = ToJson(f.Also);
@@ -80,6 +81,8 @@ namespace MinGent
                 f.Shot = OutFiles.Kept(pictures, Json.Str(o, "x"));
                 f.Kept = OutFiles.Kept(pictures, Json.Str(o, "k"));
                 f.Title = Json.Str(o, "tt");
+                f.Was = Program.FromStored(Json.Str(o, "w"));
+                if (f.Was != null && !File.Exists(f.Was)) f.Was = null;
                 f.Beside = Json.Int(o, "bs");
                 f.Also = FromJson(Json.Get(o, "al"), pictures);
                 r.Add(f);
@@ -344,6 +347,41 @@ namespace MinGent
                 if (i + 1 < lines.Length) sb.Append('\n');
             }
             return sb.ToString().TrimEnd();
+        }
+
+        static readonly Regex Alone = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?(!?\[(?:[^\[\]]|\[[^\]]*\])*\]\((?<url>(?:[^()\n]|\([^()\n]*\))+)\))(?:\*\*|__|\*|_)?\s*[.:]?\s*$", RegexOptions.CultureInvariant);
+
+        static readonly Regex Row = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)", RegexOptions.CultureInvariant);
+
+        public static string Bare(string text, Func<string, bool, bool> carded)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf("](", StringComparison.Ordinal) < 0) return text;
+            List<string> keep = new List<string>();
+            bool fence = false, gone = false;
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            Predicate<string> only = delegate(string s) { Match q = Alone.Match(s); return q.Success && carded(Markdown.Destination(q.Groups["url"].Value), s.IndexOf("![", StringComparison.Ordinal) >= 0); };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.TrimStart().StartsWith("```", StringComparison.Ordinal)) fence = !fence;
+                bool drop = !fence && only(line);
+                if (drop && Row.IsMatch(line))
+                {
+                    for (int j = i - 1; j >= 0 && drop && lines[j].Trim().Length > 0 && (Row.IsMatch(lines[j]) || lines[j].StartsWith(" ", StringComparison.Ordinal)); j--) drop = only(lines[j]);
+                    for (int j = i + 1; j < lines.Length && drop && lines[j].Trim().Length > 0; j++) drop = only(lines[j]);
+                }
+                if (drop)
+                {
+                    gone = true;
+                    int last = keep.FindLastIndex(delegate(string x) { return x.Trim().Length > 0; });
+                    if (last >= 0 && keep[last].TrimEnd().EndsWith(":", StringComparison.Ordinal) && !keep[last].TrimStart().StartsWith("#", StringComparison.Ordinal)) keep[last] = keep[last].TrimEnd().TrimEnd(':') + ".";
+                    continue;
+                }
+                if (line.Trim().Length == 0 && keep.Count > 0 && keep[keep.Count - 1].Trim().Length == 0 && !fence) continue;
+                keep.Add(line);
+            }
+            string less = string.Join("\n", keep.ToArray()).Trim();
+            return gone && less.Length > 0 ? less : text;
         }
 
         static string Ext(string f) { return (System.IO.Path.GetExtension(f) ?? "").ToLowerInvariant(); }

@@ -252,7 +252,7 @@ namespace MinGent
             return null;
         }
 
-        static string DownloadOnce(string url, string target, long expected, Action<long, long> progress, CancelToken ct)
+        internal static string DownloadOnce(string url, string target, long expected, Action<long, long> progress, CancelToken ct)
         {
             if (ct != null && ct.IsCancelled) return "Cancelled.";
             try

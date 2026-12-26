@@ -79,6 +79,8 @@ namespace MinGent
             }
             v = First(e, "follow", "track");
             if (v != null) t.Led = Marked(v is List<object> && ((List<object>)v).Count == 1 ? ((List<object>)v)[0] : v, false, trouble, where);
+            Photographic(e, t, trouble, where);
+            if (t.Fix != null && t.Fix.Tones.Exists(delegate(string x) { return x.StartsWith("auto", StringComparison.OrdinalIgnoreCase); }) && c.Grade != null) c.Grade.Auto = false;
             if (t.Any) c.Touch = t;
             c.Disguise = Flag(e, "disguise", "change_voice");
             c.Back = Flag(e, "backwards", "backward", "reverse", "reversed");
@@ -237,6 +239,14 @@ namespace MinGent
                 }
         }
 
+        static bool Inside(FilmJob job, MediaPlan.Clip c, Hidden h, string where)
+        {
+            double end = c.From + c.Length * c.Speed;
+            if (h.What != "box" || h.Stays || h.At < 0 || h.At > c.From - 0.6 && h.At < end + 1.2) return true;
+            job.Trouble.Add(where + "the box was measured at " + MediaSheet.Stamp(h.At) + ", but this clip uses " + MediaSheet.Stamp(c.From) + " to " + MediaSheet.Stamp(end) + " of the recording. at counts from the start of the recording: look at a moment inside that part and measure the box there");
+            return false;
+        }
+
         static void Studied(FilmJob job, MediaPlan.Clip c, string where)
         {
             Touch t = c.Touch;
@@ -246,6 +256,10 @@ namespace MinGent
             string key = Mark(c, from, length) + (c.Crop == null ? "" : string.Join(",", Array.ConvertAll(c.Info.Crop ?? new double[0], Sec))) + "|" + t.Spec;
             Touch had;
             lock (studied) if (studied.TryGetValue(key, out had)) { c.Touch = had; t = had; foreach (string s in had.Told) job.Notes.Add(where + s + "."); return; }
+            foreach (Hidden h in t.Hides) if (h.How != "gone") Inside(job, c, h, where);
+            if (t.Led != null) Inside(job, c, t.Led, where);
+            if (job.Trouble.Count > 0) return;
+            if (t.Fix != null) { Mend(job, c, where); if (job.Trouble.Count > 0 || job.Stop()) return; }
             object gate = new object();
             int busy = 0, hands = Math.Max(1, Math.Min(4, Environment.ProcessorCount - 1));
             Action finish = delegate { lock (gate) while (busy > 0) Monitor.Wait(gate); };

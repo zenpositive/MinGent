@@ -138,8 +138,8 @@ namespace MinGent
             "\u0430\u0431\u0432\u0433\u0491\u0434\u0435\u0454\u0436\u0437\u0438\u0456\u0457\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044C\u044E\u044F"
         };
 
-        static readonly Regex Skip = new Regex(@"```[\s\S]*?(?:```|$)|`[^`\n]*`|https?://\S+|\]\([^)\n]*\)|[\w.-]*[\\/][\w.\\/-]+", RegexOptions.CultureInvariant);
-        static readonly Regex Word = new Regex(@"\p{L}[\p{L}\p{M}']*", RegexOptions.CultureInvariant);
+        static readonly Regex Skip = new Regex(@"```[\s\S]*?(?:```|$)|`[^`\n]*`|https?://\S+|\]\([^)\n]*\)|[\w.-]*[\\/][\w.\\/-]+|(?<![\w.])[\w-]+\.(?:[a-z]{2,4}\d?)(?![\w.])", RegexOptions.CultureInvariant);
+        static readonly Regex Word = new Regex(@"(?<![\p{N}_])\p{L}[\p{L}\p{M}']*(?![\p{L}\p{M}\p{N}_])", RegexOptions.CultureInvariant);
         public const string SourceWords = "sources|references|citations|l\u00E4hteet|k\u00E4llor|kilder|quellen|bronnen|sources consult\u00E9es|r\u00E9f\u00E9rences|fuentes|fontes|fonti|\u017Ar\u00F3d\u0142a|zdroje|kaynaklar|\u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438|\u0434\u0436\u0435\u0440\u0435\u043B\u0430|\u51FA\u5178|\u6765\u6E90|\u4F86\u6E90|\u51FA\u5904|\uCD9C\uCC98|\u03C0\u03B7\u03B3\u03AD\u03C2|sumber|ngu\u1ED3n";
 
         static readonly Regex Danish = new Regex(@"\b(?:af|hvad|efter|blev|blive|bliver|nogle|noget|mig|dig|sig|nu|ud|op|meget|uge\w*)\b|tion|hed(?:en|er)?\b|ej(?:e|en|er|et)?\b|ede\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

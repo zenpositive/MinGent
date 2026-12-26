@@ -441,7 +441,8 @@ var c = Chart.From(t, ""hbar"", ""product"", ""units"");
 c.Title = ""Top 10 products by units sold"";
 c.Save(""top-products.png"");";
 
-        const string Images = @"Picture (reads PNG, JPEG, GIF, BMP, TIFF, ICO, and through Windows also WebP, HEIC, AVIF, JPEG XL and camera RAW)
+        const string Images = @"For single pictures the image tool does all of this and more (light, cut-outs, icons, WebP, a size limit) and shows the result. This is for what it can't do, or for drawing and counting.
+Picture (reads PNG, JPEG, GIF, BMP, TIFF, ICO, and through Windows also WebP, HEIC, AVIF, JPEG XL and camera RAW)
 using (Picture p = Picture.Load(""photo.heic"")) { ... }   Picture.New(w, h, ""#ffffff""), p.Clone(), p.Width, p.Height, p.Info()
 Each change returns the picture, so they chain:
   Resize(w, h) exact, Fit(maxW, maxH) keeps the shape, Cover(w, h) fills and crops the middle, Scale(f), Crop(x, y, w, h), Trim() cuts a plain border
@@ -450,7 +451,7 @@ Each change returns the picture, so they chain:
   Text(text, x, y, size, color[, font, bold]), Measure(text, size, font, bold) -> Size, Rect(x, y, w, h, color, fill[, line, radius]), Ellipse(...), Line(x1, y1, x2, y2, color, width)
   Paste(other, x, y[, opacity]), Pixel(x, y)
 Colors: ""#rrggbb"", ""#aarrggbb"", ""rgb(r,g,b)"", names like ""white"", ""transparent"".
-Save(path[, jpegQuality]) picks the format from the extension: .png .jpg .bmp .gif .tif .ico (icon with sizes 16-256), and through Windows .heic .jxl .jxr. SaveIcon(path, 16, 32, 48, 256) for chosen icon sizes. WebP can be read but not written.
+Save(path[, jpegQuality]) picks the format from the extension: .png .jpg .bmp .gif .tif .ico (icon with sizes 16-256), and through Windows .heic .jxl .jxr. SaveIcon(path, 16, 32, 48, 256) for chosen icon sizes. WebP can only be read here.
 p.Bitmap is the System.Drawing.Bitmap for anything else.
 Example:
 foreach (string f in Directory.GetFiles(""photos"", ""*.heic""))

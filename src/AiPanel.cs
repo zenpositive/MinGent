@@ -30,6 +30,10 @@ namespace MinGent
         void OpenLink(string target);
         void RevealAssistant();
         void ResetBrowser();
+        bool SidesDiffer(string from, string to);
+        void InOneGo(Action act);
+        void TurnTo(string from, string to);
+        void ChatGone(string path);
         void ClearBrowserHistory();
         List<string> UnsavedNotes(string chatKey);
     }
@@ -138,7 +142,7 @@ namespace MinGent
                 string kept = OutFiles.ModelOf(file), now = kept == null ? null : ChatPicture(url);
                 if (kept != null) ShowModel(now != null && OutFiles.SameContent(kept, now) ? now : kept, FileNameOf(url), now);
                 else if (Workspace.ModelShot.Tints(file)) OpenChatLink(url);
-                else ShowPicture(file, PictureTitle(url, file));
+                else ShowPicture(file, PictureTitle(url, file), ChatPicture(url));
             };
             chat.FileClicked += OnFileClicked;
             chat.FontsChanged += delegate (float size) { settings.ChatFontSize = size; };
@@ -174,7 +178,7 @@ namespace MinGent
             composer.MicTip = delegate { return Dictation.Tip; };
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             Dictation.Changed += OnDictationState;
-            ReadAloud.Configure(settings);
+            ReadAloud.Configure(settings); PictureModels.Configure(settings);
             composer.SpeakOn = settings.ReadAloud;
             composer.SpeakClicked += delegate { SetReadAloud(!settings.ReadAloud); };
             ReadAloud.Changed += OnSpeechState;
@@ -883,9 +887,9 @@ namespace MinGent
             bool had = chatFile != null || chat.Items.Count > 0;
             StashDraft();
             SaveChat();
+            string left = chatFile;
             ClearView(false, false);
-            BrowserPane pane = host.Browser;
-            if (had && (pane == null || !pane.UserIsUsing)) host.ResetBrowser();
+            if (had) host.TurnTo(left, null);
             string folder = WorkFolders.Clean(t.Folder) ?? "";
             if (folder.Length > 0 && WorkFolders.Check(folder) != null)
             {
@@ -930,6 +934,7 @@ namespace MinGent
         public event EventHandler NotesChatChanged;
         public event Action ChatLeft;
         public int Conversation { get { return conversation; } }
+        public string WindowKey { get { return chatFile ?? "~" + conversation.ToString(CultureInfo.InvariantCulture); } }
         public string NotesKey { get { return temporary ? "~temp:" + conversation.ToString(CultureInfo.InvariantCulture) : chatFile != null ? Path.GetFileName(chatFile) : "~new"; } }
 
         public bool HasChat(string name)
@@ -2349,8 +2354,8 @@ namespace MinGent
         void OpenVersion(string then, string name, string now)
         {
             if (Workspace.ModelShot.CanDraw(then)) ShowModel(then, name, now);
-            else if (VideoShots.IsVideo(then)) ShowVideo(then, name, now, 0, Size.Empty);
-            else if (ToolKit.IsImagePath(then)) ShowPicture(then, name);
+            else if (VideoShots.IsVideo(then)) ShowVideo(then, name, now);
+            else if (ToolKit.IsImagePath(then)) ShowPicture(then, name, now);
             else
             {
                 string copy = OutFiles.Earlier(then, name, now, PictureDir);
@@ -2390,24 +2395,47 @@ namespace MinGent
             catch (Exception) { }
         }
 
-        void ShowPicture(string file, string title)
+        PictureShown Shown(string file, string name, string now, string was, string plain = null)
         {
-            string err;
-            ImageData img = null;
+            PictureShown p = new PictureShown { Path = file, Name = name, Was = was };
+            p.Folder = delegate { ShowInFolder(now ?? file); };
+            p.Save = delegate { SaveCopy(file, plain ?? Path.GetFileName(now ?? file)); };
+            p.Other = delegate { if (!OpenInDefaultApp(file)) ShowInFolder(now ?? file); };
+            return p;
+        }
+
+        void ShowPicture(string file, string title, string now = null)
+        {
+            string was = session.OriginalOf(now ?? file);
+            PictureShown p = Shown(file, title, now, was != null && File.Exists(was) ? was : null);
             if (Workspace.ModelShot.Tints(file))
             {
                 Size s = ChatPictures.Measure(file);
                 Image tinted = s.IsEmpty ? null : ChatPictures.Get(file, s, th.Accent);
                 if (tinted != null)
-                    using (Bitmap flat = new Bitmap(s.Width, s.Height))
-                    {
-                        using (Graphics g = Graphics.FromImage(flat)) { g.Clear(th.Back); g.DrawImage(tinted, 0, 0, s.Width, s.Height); }
-                        img = ImageTools.Encode(flat, 1568);
-                    }
+                {
+                    Bitmap flat = new Bitmap(s.Width, s.Height);
+                    using (Graphics g = Graphics.FromImage(flat)) { g.Clear(th.Back); g.DrawImage(tinted, 0, 0, s.Width, s.Height); }
+                    p.Ready = flat;
+                }
             }
-            else img = ToolKit.LoadImage(file, out err);
-            if (img != null) ImagePreview.Show(FindForm(), th, img, title);
-            else chat.ShowTip("Mingent can\u2019t open " + title + ".");
+            PictureViewer.Show(FindForm(), th, new List<PictureShown> { p }, 0);
+        }
+
+        void ShowPictures(ChatItem it, OutFile first)
+        {
+            List<PictureShown> l = new List<PictureShown>();
+            int at = -1;
+            foreach (OutFile f in it.Files ?? new List<OutFile> { first })
+            {
+                if (!ToolKit.IsImagePath(f.Path)) continue;
+                string now = File.Exists(f.Path) ? f.Path : Elsewhere(f.Path), file = Then(f, now) ?? now ?? (f.Shot != null && File.Exists(f.Shot) ? f.Shot : null);
+                if (file == null) continue;
+                if (f == first) at = l.Count;
+                l.Add(Shown(file, Titled(file, f.Name, now), now, f.Was, f.Name));
+            }
+            if (at < 0) chat.ShowTip("Mingent can\u2019t find " + first.Name + ". It may have been moved or deleted.");
+            else PictureViewer.Show(FindForm(), th, l, at);
         }
 
         static string PictureTitle(string url, string file)
@@ -2419,9 +2447,10 @@ namespace MinGent
         void OnFileClicked(ChatItem it, OutFile f, int act)
         {
             bool def;
+            if (act == ChatView.FileWas) return;
             if (act == ChatView.FileAll) { ShowInFolder(WorkFolder(out def)); return; }
             string full = File.Exists(f.Path) ? f.Path : Elsewhere(f.Path);
-            if (act == ChatView.FileOpen && ToolKit.IsImagePath(f.Path) && f.Shot != null) { ShowPicture(f.Shot, f.Name); return; }
+            if (act == ChatView.FileOpen && ToolKit.IsImagePath(f.Path)) { ShowPictures(it, f); return; }
             string then = act == ChatView.FileFolder ? null : Then(f, full), shown = then ?? full;
             Action save = delegate
             {
@@ -2437,7 +2466,7 @@ namespace MinGent
             if (act == ChatView.FileSave) { save(); return; }
             if (shown == null) { chat.ShowTip("Mingent can\u2019t find " + f.Name + ". It may have been moved or deleted."); return; }
             if (act == ChatView.FileFolder) ShowInFolder(full);
-            else if (f.Video && f.Shot != null) chat.PlayHere(it, f, shown, delegate(double at) { ShowVideo(shown, f.Name, full, at, f.At.Size); }, delegate { if (!OpenInDefaultApp(shown)) ShowInFolder(shown); });
+            else if (f.Video && f.Shot != null) chat.PlayHere(it, f, shown, delegate { if (!OpenInDefaultApp(shown)) ShowInFolder(shown); });
             else if (f.Model && Workspace.ModelShot.CanDraw(shown)) ShowModel(shown, f.Name, full, save);
             else if (then != null) OpenVersion(then, f.Name, full);
             else OpenPath(full, "");
@@ -2450,10 +2479,10 @@ namespace MinGent
             ModelViewer.Show(FindForm(), th, full, Titled(full, name, now), delegate { ShowInFolder(now ?? full); }, save ?? delegate { SaveCopy(full, name); }, delegate { if (!OpenInDefaultApp(full)) ShowInFolder(now ?? full); });
         }
 
-        void ShowVideo(string full, string name, string now, double at, Size shape)
+        void ShowVideo(string full, string name, string now)
         {
             chat.StopVideo();
-            VideoViewer.Show(FindForm(), th, full, Titled(full, name, now), at, shape, delegate { ShowInFolder(now ?? full); }, delegate { SaveCopy(full, name); }, delegate { if (!OpenInDefaultApp(full)) ShowInFolder(now ?? full); });
+            VideoViewer.Show(FindForm(), th, full, Titled(full, name, now), delegate { ShowInFolder(now ?? full); }, delegate { SaveCopy(full, name); }, delegate { if (!OpenInDefaultApp(full)) ShowInFolder(now ?? full); });
         }
 
         void SaveCopy(string from, string name) { SaveCopy(new List<string> { from }, new List<string> { name }); }
@@ -2624,8 +2653,13 @@ namespace MinGent
                 List<string> links = OutFiles.LinkUrls(it.Text).ConvertAll<string>(ChatPicture).FindAll(delegate(string f) { return VideoShots.IsVideo(f); });
                 if (links.Count <= 3) films.AddRange(links);
                 foreach (string u in OutFiles.LinkUrls(it.Text)) { string f = ChatPicture(u); if (f != null) here.Add(f); }
-                foreach (string f in OutFiles.Named(it.Text, created)) if (!here.Contains(f)) here.Add(f);
+                foreach (string f in OutFiles.Named(it.Text, created)) if (!here.Contains(f) && (log == null || !log.WasUsed(f))) here.Add(f);
                 linked.InsertRange(0, here);
+            }
+            if (log != null)
+            {
+                Predicate<string> raw = delegate(string f) { return log.WasUsed(f) && (log.IsPart(f) || fresh.Exists(delegate(string x) { return string.Equals(x, f, StringComparison.OrdinalIgnoreCase); })); };
+                if (linked.Exists(delegate(string f) { return !raw(f); })) { linked.RemoveAll(raw); films.RemoveAll(raw); }
             }
             changed = new List<string>(changed);
             List<string> made = fresh.FindAll(delegate(string f) { return linked.Exists(delegate(string x) { return string.Equals(x, f, StringComparison.OrdinalIgnoreCase); }); });
@@ -2635,15 +2669,31 @@ namespace MinGent
             foreach (string f in made) if (!changed.Exists(delegate(string x) { return string.Equals(x, f, StringComparison.OrdinalIgnoreCase); })) changed.Add(f);
             List<string> touchedHere = new List<string>(changed);
             touchedHere.AddRange(created);
-            List<OutFile> files = OutFiles.Pick(changed, created, linked, shown, OutFiles.Parts(changed, log));
+            HashSet<string> parts = OutFiles.Parts(changed, log);
+            foreach (string f in changed)
+            {
+                string from = ToolKit.IsImagePath(f) ? session.OriginalOf(f) : null;
+                if (from != null && !linked.Exists(delegate(string x) { return string.Equals(x, f, StringComparison.OrdinalIgnoreCase); }) && linked.Exists(delegate(string x) { return string.Equals(session.OriginalOf(x), from, StringComparison.OrdinalIgnoreCase); })) parts.Add(f);
+            }
+            List<OutFile> files = OutFiles.Pick(changed, created, linked, shown, parts);
             if (files.Count == 0) return;
             if (files.Count > OutFiles.Max)
             {
                 foot.MoreFiles = files.Count - OutFiles.Max;
                 files.RemoveRange(OutFiles.Max, foot.MoreFiles);
             }
-            foreach (OutFile f in files) OutFiles.Describe(f, touchedHere);
+            foreach (OutFile f in files) { OutFiles.Describe(f, touchedHere); if (ToolKit.IsImagePath(f.Path)) { f.Was = session.OriginalOf(f.Path); if (f.Was != null && !File.Exists(f.Was)) f.Was = null; } }
             foot.Files = files;
+            for (int i = chat.Items.Count - 1; i >= 0; i--)
+            {
+                ChatItem it = chat.Items[i];
+                if (it.Kind == ChatKind.User && !it.MidRun) break;
+                if (it.Kind != ChatKind.Assistant || it.Hidden || it.Draft) continue;
+                string bare = OutFiles.Bare(it.Text, delegate(string u, bool put) { string f = ChatPicture(u); return f != null && !(put && ToolKit.IsImagePath(f)) && files.Exists(delegate(OutFile x) { return string.Equals(x.Path, f, StringComparison.OrdinalIgnoreCase) || x.Also != null && x.Also.Exists(delegate(OutFile y) { return string.Equals(y.Path, f, StringComparison.OrdinalIgnoreCase); }); }); });
+                if (bare == it.Text) continue;
+                it.Text = bare;
+                chat.Changed(it);
+            }
             foreach (KeyValuePair<ChatItem, string> p in placed)
             {
                 string f = ChatPicture(p.Value);
@@ -2745,12 +2795,11 @@ namespace MinGent
                 if (Directory.Exists(full)) { ShowInFolder(full); return; }
                 if (BrowserPane.IsPage(full) && line.Length == 0 && BrowserPane.OpenPage(full)) return;
                 if (Workspace.ModelShot.CanDraw(full)) { ShowModel(full, Path.GetFileName(full), full); return; }
-                if (VideoShots.IsVideo(full)) { ShowVideo(full, Path.GetFileName(full), full, 0, Size.Empty); return; }
+                if (VideoShots.IsVideo(full)) { ShowVideo(full, Path.GetFileName(full), full); return; }
                 if (Array.IndexOf(PictureExts, (Path.GetExtension(full) ?? "").ToLowerInvariant()) >= 0)
                 {
-                    string err;
-                    ImageData img = ToolKit.LoadImage(full, out err);
-                    if (img != null) { ImagePreview.Show(FindForm(), th, img, Path.GetFileName(full)); return; }
+                    ShowPicture(full, Path.GetFileName(full), full);
+                    return;
                 }
                 if (DocExport.CanWrite(full) || (!Attachments.NotText(full) && !Binary(full))) { host.OpenLink(full + line); return; }
                 if (OpenInDefaultApp(full)) return;
@@ -2761,7 +2810,7 @@ namespace MinGent
 
         static bool OpenInDefaultApp(string path)
         {
-            if (!Attachments.Plays(path)) return false;
+            if (!Attachments.Plays(path) && !ToolKit.IsImagePath(path)) return false;
             try
             {
                 System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(path);
@@ -2777,9 +2826,13 @@ namespace MinGent
             if (a == null) return;
             if (a.Picture && !a.Video)
             {
-                string err;
-                ImageData full = a.Image ?? (a.Path != null && File.Exists(a.Path) ? ToolKit.LoadImage(a.Path, out err) : null);
-                ImagePreview.Show(FindForm(), th, full ?? a.Shown, a.Name);
+                if (a.Path != null && File.Exists(a.Path)) { ShowPicture(a.Path, a.Name, a.Path); return; }
+                ImageData data = a.Image ?? a.Shown;
+                if (data == null) return;
+                PictureShown p = new PictureShown { Name = string.IsNullOrEmpty(a.Name) ? "Picture" : a.Name };
+                try { using (MemoryStream ms = new MemoryStream(Convert.FromBase64String(data.Base64))) using (Image raw = Image.FromStream(ms)) p.Ready = new Bitmap(raw); }
+                catch (Exception) { return; }
+                PictureViewer.Show(FindForm(), th, new List<PictureShown> { p }, 0);
                 return;
             }
             if (a.Path == null) return;
@@ -2792,7 +2845,7 @@ namespace MinGent
             {
                 if (a.Folder) System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "\"" + a.Path + "\"");
                 else if (DocExport.CanWrite(a.Path) || Attachments.Opens(a)) host.OpenLink(a.Path);
-                else if (a.Video) ShowVideo(a.Path, a.Name, a.Path, 0, Size.Empty);
+                else if (a.Video) ShowVideo(a.Path, a.Name, a.Path);
                 else if (!OpenInDefaultApp(a.Path)) System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + a.Path + "\"");
             }
             catch (Exception) { }
@@ -4242,8 +4295,9 @@ namespace MinGent
                 if (active)
                 {
                     ClearView(false, false);
-                    host.ResetBrowser();
+                    host.TurnTo(null, null);
                 }
+                host.ChatGone(path);
                 File.Move(path, target);
                 MovePictures(path, target);
                 SecureFile.Erase(path + ".tmp");
@@ -4288,9 +4342,10 @@ namespace MinGent
         void NewChatFile(string firstText)
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            string path = Path.Combine(ChatDir, stamp + ".json");
+            string path = Path.Combine(ChatDir, stamp + ".json"), was = WindowKey;
             for (int n = 2; File.Exists(path) && n < 100; n++) path = Path.Combine(ChatDir, stamp + "-" + n + ".json");
             chatFile = path;
+            ChatWindows.Rename(was, path);
             chatStamp = DateTime.MinValue;
             savedJson = null;
             cutOff = false;
@@ -4499,19 +4554,27 @@ namespace MinGent
             }
         }
 
+        void Turn(string to, Action change)
+        {
+            string from = temporary ? null : chatFile;
+            if (host.SidesDiffer(from, to)) { host.InOneGo(delegate { change(); host.TurnTo(from, to); }); return; }
+            Transit(change, false);
+            host.TurnTo(from, to);
+        }
+
         void StartFresh()
         {
             bool had = chatFile != null || chat.Items.Count > 0;
             StashDraft();
             SaveChat();
             if (had && ChatLeft != null) ChatLeft();
-            Transit(delegate
+            Action change = delegate
             {
                 ClearView(false, false);
                 RestoreDraft();
-            }, false);
+            };
+            if (had) Turn(null, change); else Transit(change, false);
             Changed();
-            if (had) host.ResetBrowser();
             composer.FocusInput();
         }
 
@@ -4549,18 +4612,17 @@ namespace MinGent
             if (!File.Exists(path)) { Changed(); return; }
             if (ChatLeft != null) ChatLeft();
             StashDraft();
-            Transit(delegate
+            Turn(path, delegate
             {
                 LoadChat(path);
                 RestoreDraft();
                 UpdateEmptyState();
                 PerformLayout();
                 savedShape = Shape();
-            }, false);
+            });
             Changed();
             settings.AiLastChat = Path.GetFileName(path);
             settings.Save();
-            host.ResetBrowser();
             composer.FocusInput();
         }
 
@@ -4643,8 +4705,9 @@ namespace MinGent
             if (active)
             {
                 ClearView(false, false);
-                host.ResetBrowser();
+                host.TurnTo(null, null);
             }
+            host.ChatGone(path);
             SecureFile.Erase(path + ".tmp");
             bool gone = SecureFile.Erase(path);
             if (gone) { ChatPictures.Forget(PicturesOf(path)); DropFolder(PicturesOf(path)); }
@@ -4733,7 +4796,8 @@ namespace MinGent
             titleCache.Clear();
             settings.AiLastChat = "";
             settings.Save();
-            host.ResetBrowser();
+            host.TurnTo(null, null);
+            host.ChatGone(null);
             host.ClearBrowserHistory();
             NotesChanged();
             Changed();
@@ -4975,6 +5039,8 @@ namespace MinGent
                 hist.Add(o);
             }
             root["history"] = hist;
+            Dictionary<string, object> from = session.Originals();
+            if (from.Count > 0) root["madefrom"] = from;
             return Json.Write(root);
         }
 
@@ -5150,6 +5216,7 @@ namespace MinGent
                 }
             AddActivities(loaded);
             chat.Items.AddRange(loaded);
+            session.Originals(Json.Get(root, "madefrom") as Dictionary<string, object>);
             List<object> hist = Json.List(root, "history");
             if (hist != null)
                 foreach (object o in hist)
@@ -5779,8 +5846,9 @@ namespace MinGent
         {
             if (chatFile != null || chat.Items.Count > 0) StashDraft();
             SaveChat();
+            string left = chatFile;
             ClearView(true, false);
-            host.ResetBrowser();
+            host.TurnTo(left, null);
             temporary = true;
             UpdateTemporaryUi();
             UpdateEmptyState();
@@ -5937,7 +6005,7 @@ namespace MinGent
             composer.Level = level;
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             if (!composer.MicVisible) { StopHandsFree(); AbortDictation(); }
-            ReadAloud.Configure(settings);
+            ReadAloud.Configure(settings); PictureModels.Configure(settings);
             composer.SpeakOn = settings.ReadAloud;
             composer.UpdateMicTimer();
             UpdateEmptyState();

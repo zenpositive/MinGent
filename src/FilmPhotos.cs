@@ -151,7 +151,7 @@ namespace MinGent
                     using (Graphics g = Graphics.FromImage(pic)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; g.DrawImage(all, new Rectangle(0, 0, pic.Width, pic.Height)); }
                     double[] box = PictureSearch.Inside(pic) ?? SecondLook.Box(ctx, ImageTools.Encode(pic, 1024)) ?? new[] { 0.03, 0.03, 0.94, 0.94 };
                     double share;
-                    if (Workspace.Cutout.Run(pic, box[0], box[1], box[2], box[3], out share) != null || share < 0.015 || share > 0.92) return null;
+                    if (Workspace.Cutout.Best(pic, box[0], box[1], box[2], box[3], delegate(string phase) { if (ctx.Ui != null) ctx.Ui.Phase(phase); }, ctx.Ct, out share) != null || share < 0.015 || share > 0.92) return null;
                     int W = pic.Width, H = pic.Height, x0 = W, y0 = H, x1 = -1, y1 = -1, side = 0, top = 0;
                     System.Drawing.Imaging.BitmapData d = pic.LockBits(new Rectangle(0, 0, W, H), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                     int[] p = new int[W * H];

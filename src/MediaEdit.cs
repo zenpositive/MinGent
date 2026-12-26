@@ -1051,6 +1051,7 @@ namespace MinGent
                         Place(sg, f, rotation, bw / 2.0, bh / 2.0, sw * cs, sh * cs);
                         sg.FillRectangle(dim, 0, 0, bw, bh);
                     }
+                    Haze(small, Math.Max(2, Math.Min(bw, bh) / 14));
                     Put(on, small, 0, new RectangleF(0.5f, 0.5f, bw - 1, bh - 1), area, shown, alpha);
                 }
                 else
@@ -1066,6 +1067,31 @@ namespace MinGent
                     }
                 }
                 Put(on, f, rotation, all, to, shown, alpha);
+            }
+
+            static void Haze(Bitmap b, int r)
+            {
+                int w = b.Width, h = b.Height;
+                int[] p = MinGent.Pixels.Read(b), o = new int[p.Length];
+                for (int pass = 0; pass < 6; pass++)
+                {
+                    bool across = pass % 2 == 0;
+                    int n = across ? w : h, lines = across ? h : w, step = across ? 1 : w, next = across ? w : 1;
+                    for (int l = 0; l < lines; l++)
+                    {
+                        int at = l * next, R = 0, G = 0, B = 0;
+                        for (int k = -r; k <= r; k++) { int c = p[at + Math.Max(0, Math.Min(n - 1, k)) * step]; R += c >> 16 & 255; G += c >> 8 & 255; B += c & 255; }
+                        for (int i = 0; i < n; i++)
+                        {
+                            int m = 2 * r + 1;
+                            o[at + i * step] = (R + r) / m << 16 | (G + r) / m << 8 | (B + r) / m;
+                            int a = p[at + Math.Min(n - 1, i + r + 1) * step], z = p[at + Math.Max(0, i - r) * step];
+                            R += (a >> 16 & 255) - (z >> 16 & 255); G += (a >> 8 & 255) - (z >> 8 & 255); B += (a & 255) - (z & 255);
+                        }
+                    }
+                    int[] t = p; p = o; o = t;
+                }
+                MinGent.Pixels.Write(b, p);
             }
 
             static void Place(Graphics gr, Bitmap f, int rotation, double cx, double cy, double dw, double dh)

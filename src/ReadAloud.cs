@@ -148,8 +148,12 @@ namespace MinGent
         static readonly Regex Ie = new Regex(@"\bi\.\s?e\.(?=[\s,:;)]|$)", OI);
         static readonly Regex EtcEnd = new Regex(@"\betc\.(?=\s+\p{Lu}|\s*$)", O);
         static readonly Regex Etc = new Regex(@"\betc\b\.?", O);
-        static readonly Regex Abbrev = new Regex(@"\bvs\.?(?=\s)|\bw/o\b|\bw/(?=\s)|\ba\.?k\.?a\.?(?=\s)|\bapprox\.?(?=\s)|\bincl\.(?=\s)|\bN/A\b|\bNo\.\s?(?=\d)|\b(?:YoY|MoM|QoQ)\b", O);
+        static readonly Regex Abbrev = new Regex(@"\bvs\.?(?=\s)|\bmax\.?\s?(?=\d)|\bmin\.\s?(?=\d)|\bw/o\b|\bw/(?=\s)|\ba\.?k\.?a\.?(?=\s)|\bapprox\b\.?|\bincl\.(?=\s)|\bN/A\b|\bNo\.\s?(?=\d)|\b(?:YoY|MoM|QoQ)\b", O);
         static readonly Regex IsoDate = new Regex(@"(?<![\w.-])(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s?(Z|UTC|[+-]\d{2}:?\d{2})?)?(?![\w-])", O);
+        static readonly Regex MenuWords = new Regex(@"\b(?:open|go|click|select|choose|press|under|tap|pick|menu|settings|options|tools|preferences|panel)\b", OI);
+        static readonly Regex DayDate = new Regex(@"(?<![\w./])(\d{1,2})([./])(\d{1,2})\2(\d{4})(?![\w/]|\.\d)", O);
+        static readonly Regex AtSign = new Regex(@"(?<![^\s(])@\s?(?=\d)|(?<=\s)@(?=\s)", O);
+        static readonly Regex TimesSign = new Regex(@"(?<=[\w)\]])\s+\*\s+(?=[\w(])", O);
         static readonly Regex Version = new Regex(@"(?<![\w.])(v)?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
         static readonly Regex VShort = new Regex(@"(?<![\w.-])v(\d+)(?:\.(\d+))?(?![\w]|\.\d)", O);
         static readonly Regex MoneyBefore = new Regex(@"(?<![\w.$])([\u20AC$\u00A3\u00A5])\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(k|K|M|B|bn|thousand|million|billion)\b)?", O);
@@ -169,7 +173,8 @@ namespace MinGent
         static readonly Regex Unit = new Regex(@"(?<![\w.,])(\d+(?:[.,]\d+)?)(\s?)(km/h|kph|mph|m/s|km\u00B2|m\u00B2|cm\u00B2|mm\u00B2|m\u00B3|cm\u00B3|kWh|Wh|mAh|kW|MW|GHz|MHz|kHz|Hz|Gbps|Mbps|kbps|TiB|GiB|MiB|KiB|TB|GB|MB|KB|kB|km|cm|mm|nm|\u00B5m|kg|mg|g|lbs|lb|oz|ml|mL|L|ms|\u00B5s|ns|secs|sec|mins|min|hrs|hr|h|s|px|pt|mA|W|V|A|m)(?![\w\u00B2\u00B3/])", O);
         static readonly Regex Big = new Regex(@"(?<![\w.,])(\d+(?:\.\d+)?)(k|M|B|bn)(?!\w)", O);
         static readonly Regex UniFrac = new Regex(@"(\d)?\s?([\u00BD\u00BC\u00BE\u2153\u2154])", O);
-        static readonly Regex Slash = new Regex(@"(?<![\w./])(\d+)/(\d+)(?![\w/]|\.\d)", O);
+        static readonly Regex Slash = new Regex(@"(?<![\w./])(\d+(?:\.\d+)?)/(\d+)(?![\w/]|\.\d)", O);
+        static readonly Regex PerSecond = new Regex(@"(?<=\d\s?(?:[KkMGT]i?[Bb]|[kMG]bit|k?g|m?[lL]))\s?/\s?s\b", O);
         static readonly Regex About = new Regex(@"(?<![\w~])~\s?(?=\d)|\u2248", O);
         static readonly Regex Compare = new Regex(@"(?<![<>=!\w-])(<=|>=|<|>)\s?(?=[\d$\u20AC\u00A3])|!=|\u2260|\u2264|\u2265|\u00B1|\u00F7|\u221A|\u221E", O);
         static readonly Regex Sign = new Regex(@"(?<![\w.)\]%])([+\u2212]|-)(?=\d)", O);
@@ -178,7 +183,7 @@ namespace MinGent
         static readonly Regex Super = new Regex(@"([\w)])([\u00B2\u00B3\u00B9\u2070\u2074-\u2079]+)", O);
         static readonly Regex Caret = new Regex(@"(?<=[\w)])\^(\(-?\w+\)|-?\w+)", O);
         static readonly Regex NumberSign = new Regex(@"(?<![\w&#])#(\d+)\b", O);
-        static readonly Regex Amp = new Regex(@"(?<=\S)\s*&\s*(?=\S)", O);
+        static readonly Regex Amp = new Regex(@"(?<=\S)\s*&+\s*(?=\S)", O);
         static readonly Regex SlashWords = new Regex(@"(?<![\w/.])[A-Za-z]+(?:/[A-Za-z]+)+(?![\w/])", O);
         static readonly Regex Domain = new Regex(@"(?<![\w@./-])((?:[a-z0-9][a-z0-9-]*\.)+)(com|org|net|io|ai|dev|app|gg|fi|co|uk|de|eu|edu|gov|info|tv|xyz|ly|ca|nl|se|fr|jp)(?![\w-]|\.\w)", OI);
         static readonly Regex FileName;
@@ -194,7 +199,7 @@ namespace MinGent
         static readonly Regex CommaEnd = new Regex(@"[,;:]\s*([.!?])", O);
         static readonly Regex EndComma = new Regex(@"([.!?])\s*[,;]+", O);
         static readonly Regex LeadPunct = new Regex(@"^[\s,;:.]+", O);
-        static readonly Regex Sentence = new Regex(@"(?<=[.!?\u2026])[""'\u201D\u2019)]*\s+(?=[\p{Lu}\p{N}""'\u201C(])", O);
+        static readonly Regex Sentence = new Regex(@"(?<=[.!?\u2026])[""'\u201D\u2019)]*\s+(?=[\p{Lu}""'\u201C(]|(?<!(?<!\p{L})\p{L}{1,3}\.\s+)\p{N})(?<!\b(?:Dr|Mrs?|Ms|St|Prof|No|Nr|vs|z\.\s?B)\.\s+)", O);
         static readonly Regex Words = new Regex(@"\p{L}+", O);
 
         static readonly string[] Months = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
@@ -492,6 +497,7 @@ namespace MinGent
 
         static bool LooksLikePath(string p)
         {
+            if (Regex.IsMatch(p, @"^[\d/]+$")) return false;
             if (p.IndexOf('\\') >= 0 || p.StartsWith("./") || p.StartsWith("../") || p.EndsWith("/")) return true;
             Match f = FileName.Match(LastPart(p));
             if (f.Success && f.Length == LastPart(p).Length) return true;
@@ -786,6 +792,12 @@ namespace MinGent
             return Regex.Replace(tex, @"\\([a-zA-Z]+)", " $1 ").Replace("{", " ").Replace("}", " ");
         }
 
+        static string Per(Match m)
+        {
+            string u = m.Groups[1].Value;
+            return " per " + (u == "mo" ? "month" : u == "yr" ? "year" : u == "hr" ? "hour" : u == "wk" ? "week" : u == "sec" ? "second" : u);
+        }
+
         static string EnglishWords(string s)
         {
             s = Tech.Replace(s, delegate(Match m)
@@ -803,10 +815,12 @@ namespace MinGent
             {
                 string v = m.Value.ToLowerInvariant().Replace(".", "").Trim();
                 if (v == "vs") return "versus";
+                if (v == "max") return "at most ";
+                if (v == "min") return "at least ";
                 if (v == "w/o") return "without";
                 if (v == "w/") return "with";
                 if (v == "aka") return "also known as";
-                if (v == "approx") return "about";
+                if (v == "approx") return "approximately";
                 if (v == "incl") return "including";
                 if (v == "n/a") return "not available";
                 if (v == "yoy") return "year over year";
@@ -815,6 +829,14 @@ namespace MinGent
                 return "number ";
             });
             s = IsoDate.Replace(s, DateWords);
+            s = DayDate.Replace(s, delegate(Match m)
+            {
+                int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[3].Value);
+                bool flip = m.Groups[2].Value == "/" && a <= 12;
+                if (flip && b <= 12) return m.Value;
+                int day = flip ? b : a, month = flip ? a : b;
+                return day < 1 || day > 31 || month < 1 || month > 12 ? m.Value : day + " " + System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month) + " " + m.Groups[4].Value;
+            });
             s = FileName.Replace(s, FileWords);
             s = Version.Replace(s, VersionWords);
             s = VShort.Replace(s, delegate(Match m) { return "version " + m.Groups[1].Value + (m.Groups[2].Success ? " point " + m.Groups[2].Value : ""); });
@@ -823,7 +845,8 @@ namespace MinGent
             s = MoneyAfter.Replace(s, delegate(Match m) { return MoneyWords(m.Groups[3].Value, m.Groups[1].Value, m.Groups[2].Value, null) ?? m.Value; });
             s = MoneyCode.Replace(s, delegate(Match m) { return MoneyWords(m.Groups[3].Value, m.Groups[1].Value, m.Groups[2].Value, null) ?? m.Value; });
             s = MoneyRange.Replace(s, "$1 to ");
-            s = Dim.Replace(s, delegate(Match m) { return m.Groups[1].Value == "0" && m.Value.IndexOf(' ') < 0 ? m.Value : m.Groups[1].Value + " by "; });
+            string sum = s;
+            s = Dim.Replace(s, delegate(Match m) { return m.Groups[1].Value == "0" && m.Value.IndexOf(' ') < 0 ? m.Value : m.Groups[1].Value + (Regex.IsMatch(sum.Substring(m.Index + m.Length), @"^[\d.,\s\u00D7x]+=") ? " times " : " by "); });
             s = Factor.Replace(s, "$1 times");
             string text = s;
             s = NumRange.Replace(s, delegate(Match m)
@@ -859,13 +882,11 @@ namespace MinGent
                 }
                 return " per " + u;
             });
+            s = PerSecond.Replace(s, " per second");
+            s = PerAfterWord.Replace(s, Per);
             string before = s;
             s = Unit.Replace(s, delegate(Match m) { return UnitWords(m, before); });
-            s = PerAfterWord.Replace(s, delegate(Match m)
-            {
-                string u = m.Groups[1].Value;
-                return " per " + (u == "mo" ? "month" : u == "yr" ? "year" : u == "hr" ? "hour" : u == "wk" ? "week" : u == "sec" ? "second" : u);
-            });
+            s = PerAfterWord.Replace(s, Per);
             s = Regex.Replace(s, @"(?<=\bhours?\s)(\d+)m\b|\b(\d+)m(?=\s?\d+\s?seconds?\b)", delegate(Match m)
             {
                 string n = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
@@ -892,6 +913,7 @@ namespace MinGent
                 }
                 return m.Groups[1].Success ? m.Groups[1].Value + " and " + f : " " + f;
             });
+            s = Regex.Replace(s, @"\b(Windows|Android|iOS|macOS|Python|Java) (\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\b", "$1 $2 and $3", O);
             s = Slash.Replace(s, delegate(Match m)
             {
                 string a = m.Groups[1].Value, b = m.Groups[2].Value;
@@ -899,9 +921,12 @@ namespace MinGent
                 return Fraction(a, b) ?? a + " out of " + b;
             });
             s = About.Replace(s, delegate(Match m) { return m.Value == "\u2248" ? " about " : "about "; });
+            s = Regex.Replace(s, @"\s*(?<![<>=!-])([<>])=\s*(?=[\w$\u20AC\u00A3(-])", delegate(Match m) { return m.Groups[1].Value == ">" ? " at least " : " at most "; }, O);
+            string all = s;
             s = Compare.Replace(s, delegate(Match m)
             {
                 string v = m.Groups[1].Success ? m.Groups[1].Value : m.Value;
+                if (m.Groups[1].Success && v.Length == 1 && Regex.IsMatch(all.Substring(0, m.Index), @"[\w)\]] $")) return v == "<" ? "is under " : "is over ";
                 switch (v)
                 {
                     case "<=": case "\u2264": return " at most ";
@@ -941,6 +966,9 @@ namespace MinGent
             });
             s = NumberSign.Replace(s, "number $1");
             s = Amp.Replace(s, " and ");
+            s = AtSign.Replace(s, "at ");
+            s = TimesSign.Replace(s, " times ");
+            s = s.Replace(" || ", " or ");
             s = SlashWords.Replace(s, delegate(Match m)
             {
                 string[] p = m.Value.Split('/');
@@ -1032,7 +1060,16 @@ namespace MinGent
             s = Emoticon.Replace(s, delegate(Match m) { return Pause(e, m); });
             int arrows = Arrow.Matches(s).Count + Menu.Matches(s).Count;
             s = Regex.Replace(s, @"^\s*(?:" + Arrow + ")", "");
-            s = Arrow.Replace(s, !en ? ", " : arrows >= 2 ? ", then " : " to ");
+            string line = s;
+            s = Arrow.Replace(s, delegate(Match m)
+            {
+                if (!en) return ", ";
+                int next = m.Index + m.Length;
+                if (next < line.Length && char.IsDigit(line[next])) return " to ";
+                int from = Math.Max(line.LastIndexOf(". ", m.Index, StringComparison.Ordinal), 0), end = line.IndexOf(". ", next, StringComparison.Ordinal);
+                string part = line.Substring(from, m.Index - from);
+                return arrows >= 2 && Arrow.Matches(line.Substring(from, (end < 0 ? line.Length : end) - from)).Count >= 2 || MenuWords.IsMatch(part) ? ", then " : " to ";
+            });
             s = Menu.Replace(s, en ? ", then " : ", ");
             s = BackArrow.Replace(s, ", ");
             s = Regex.Replace(s, @"(?<=\S)\s+/\s+(?=\S)", en ? " or " : ", ");
@@ -1046,12 +1083,23 @@ namespace MinGent
             return Tidy(s);
         }
 
-        public static string Plain(string markdown)
+        public static string Tongue(string text, string before)
+        {
+            string found = Phrases.Of(text);
+            if (found.Length > 0) return found;
+            if (before.Length > 0) return before;
+            foreach (char c in text) if (c > 0x7F && char.IsLetter(c)) return IsEnglish(text) ? "en" : "";
+            return "en";
+        }
+
+        public static string Plain(string markdown) { return Plain(markdown, ""); }
+
+        public static string Plain(string markdown, string lang)
         {
             string all = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
             string[] lines = all.Split('\n');
             Reading r = new Reading();
-            string found = Phrases.Of(all);
+            string found = lang.Length > 0 ? lang : Tongue(all, "");
             r.English = found.Length > 0 ? found == "en" : IsEnglish(all);
             r.Lang = r.English ? "en" : found;
             r.Marks = YesMark.IsMatch(all) && NoMark.IsMatch(all);
@@ -1149,17 +1197,24 @@ namespace MinGent
 
         public static List<string> Chunks(string markdown) { return Chunks(markdown, false); }
 
+        public static List<string> Chunks(string markdown, bool small) { return Chunks(markdown, small, ""); }
+
         static int Break(string s, int from, int to)
         {
             for (int i = Math.Min(to, s.Length - 2); i >= from; i--)
+                if (s[i + 1] == ' ' && ".!?".IndexOf(s[i]) >= 0 && i > 2 && s[i - 2] != ' ') return i;
+            for (int i = Math.Min(to, s.Length - 2); i >= from; i--)
                 if (s[i + 1] == ' ' && ",;:\u2013\u2014\u3001\uFF0C".IndexOf(s[i]) >= 0) return i;
+            for (int turn = 0; turn < 2; turn++)
+                for (int i = Math.Min(to, s.Length - 2); i > from; i--)
+                    if (s[i] == ' ' && char.IsLetter(s[i + 1]) && !char.IsDigit(s[i - 1]) && string.CompareOrdinal(s, i + 1, "point ", 0, 6) != 0 && string.CompareOrdinal(s, i + 1, "dot ", 0, 4) != 0 && (turn > 0 || s.LastIndexOf(' ', i - 1) < i - 4)) return i;
             int sp = s.LastIndexOf(' ', Math.Min(to, s.Length - 1));
             return sp >= from ? sp : Math.Min(to, s.Length - 1);
         }
 
-        public static List<string> Chunks(string markdown, bool small)
+        public static List<string> Chunks(string markdown, bool small, string lang)
         {
-            string plain = Plain(markdown);
+            string plain = Plain(markdown, lang);
             List<string> parts = new List<string>();
             if (plain.Length == 0) return parts;
             string[] sentences = Sentence.Split(plain);
@@ -1176,6 +1231,7 @@ namespace MinGent
                 }
                 while (small && cur.Length + s.Length > limit + 35)
                 {
+                    if (cur.Length >= least) { parts.Add(cur.ToString()); cur.Length = 0; limit = parts.Count == 1 ? 85 : 120; continue; }
                     if (cur.Length > 0) { s = cur + " " + s; cur.Length = 0; }
                     int at = Break(s, 25, limit + 5);
                     parts.Add(s.Substring(0, at + 1).Trim());
@@ -1977,18 +2033,28 @@ namespace MinGent
 
         static bool Live(int gen) { lock (gate) return gen == generation; }
 
+        static object talker;
+        static string tongue = "";
+
         public static void Speak(string markdown, object who, bool after, object about = null)
         {
             bool own;
-            lock (gate) own = LocalVoice.Is(model);
+            string lang;
+            lock (gate)
+            {
+                own = LocalVoice.Is(model);
+                if (talker != who || !after) tongue = "";
+                talker = who;
+                tongue = lang = SpeechText.Tongue(Moods.Clean(markdown, false), tongue);
+            }
             List<string> text = new List<string>();
             List<Mood> moods = new List<Mood>();
             foreach (KeyValuePair<Mood?, string> run in Moods.Runs(markdown))
-                foreach (string s in SpeechText.Chunks(run.Value, own)) { text.Add(s); moods.Add(run.Key ?? Moods.Said(s)); }
+                foreach (string s in SpeechText.Chunks(run.Value, own, lang)) { text.Add(s); moods.Add(run.Key ?? Moods.Said(s)); }
             if (text.Count == 0) return;
             markdown = Moods.Clean(markdown, false);
             if (!after || !Mine(who)) Stop();
-            string note = null, lang = Phrases.Of(markdown);
+            string note = null;
             bool start = false;
             int gen;
             lock (gate)

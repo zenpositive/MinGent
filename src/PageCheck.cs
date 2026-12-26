@@ -739,6 +739,10 @@ namespace MinGent
                     {
                         if (sheets.Count == 0) return "only a page with .sheet or .slide sections can be saved as .png; save this one as .pdf";
                         double scale = Json.Bool(paper, "mm") ? 300 / 96.0 : 1;
+                        bool clear = CdpCall("Runtime.evaluate", Json.O("expression", "[...document.querySelectorAll('.sheet,.slide')].every(e=>{const c=getComputedStyle(e);return c.backgroundImage!=='none'||!/^rgba\\(.*, 0\\)$|^transparent$/.test(c.backgroundColor)})", "returnByValue", true), 10000, ct, out res) == null && true.Equals(Json.Get(res, "result", "value"));
+                        if (clear) CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O("color", Json.O("r", 0, "g", 0, "b", 0, "a", 0)), 10000, ct, out res);
+                        try
+                        {
                         foreach (double[] p in look.Papers)
                         {
                             double s = Math.Min(scale, Math.Min(12000 / Math.Max(p[2], p[3]), Math.Sqrt(90e6 / (p[2] * p[3]))));
@@ -746,6 +750,8 @@ namespace MinGent
                             if (d == null) return failed ?? "the picture could not be made";
                             pictures.Add(d);
                         }
+                        }
+                        finally { if (clear) CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O(), 10000, ct, out res); }
                     }
                     if (save == ".pdf" || sheets.Count == 0)
                     {

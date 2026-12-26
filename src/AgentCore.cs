@@ -818,6 +818,7 @@ namespace MinGent
                 Created.Clear();
                 CreatedDirs.Clear();
                 parts.Clear();
+                used.Clear();
             }
         }
 
@@ -853,11 +854,15 @@ namespace MinGent
         readonly Dictionary<string, bool> parts = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         public void Part(string full, bool fetched) { lock (gate) parts[full] = fetched; }
         public bool IsPart(string full) { lock (gate) return parts.ContainsKey(full); }
+        readonly HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public bool WasUsed(string full) { lock (gate) return used.Contains(full); }
+
         public void Used(string full)
         {
             if (string.IsNullOrEmpty(full)) return;
             lock (gate)
             {
+                used.Add(full);
                 string mine = Created.Find(delegate(string f) { return string.Equals(f, full, StringComparison.OrdinalIgnoreCase); });
                 if (mine != null && !parts.ContainsKey(mine)) parts[mine] = false;
             }
@@ -1249,6 +1254,33 @@ namespace MinGent
 
     class AgentSession
     {
+        readonly Dictionary<string, string> originals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public void MadeFrom(string made, string from)
+        {
+            string first;
+            lock (originals)
+            {
+                if (originals.TryGetValue(from, out first)) from = first;
+                if (string.Equals(made, from, StringComparison.OrdinalIgnoreCase)) originals.Remove(made); else originals[made] = from;
+            }
+        }
+
+        public Dictionary<string, object> Originals()
+        {
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            lock (originals) foreach (KeyValuePair<string, string> k in originals) o[Program.ToStored(k.Key) ?? k.Key] = Program.ToStored(k.Value) ?? k.Value;
+            return o;
+        }
+
+        public void Originals(Dictionary<string, object> o)
+        {
+            if (o == null) return;
+            lock (originals) foreach (KeyValuePair<string, object> k in o) { string made = Program.FromStored(k.Key), from = Program.FromStored(k.Value as string); if (!string.IsNullOrEmpty(made) && !string.IsNullOrEmpty(from)) originals[made] = from; }
+        }
+
+        public string OriginalOf(string made) { string s; lock (originals) return originals.TryGetValue(made ?? "", out s) ? s : null; }
+
         Dictionary<string, string> refNames = new Dictionary<string, string>(), appRefNames = new Dictionary<string, string>();
         string site, inApp;
         static readonly Regex RefToken = new Regex(@"\[(e\d+) ([a-z-]+)(?: ""([^""]*)"")?", RegexOptions.CultureInvariant);

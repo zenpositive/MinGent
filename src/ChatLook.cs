@@ -641,9 +641,10 @@ namespace MinGent
                 }
                 bx = CardIcon(g, it, idx, "download", BtnFileSave + i, bx, by, y);
                 bx = CardIcon(g, it, idx, "folder", BtnFileFolder + i, bx, by, y);
+                if (whole && f.Was != null) bx = CardIcon(g, it, idx, "compare", BtnFileWas + i, bx, by, y);
                 if (whole && UndoInCard(it) && it.Action != null) bx = CardIcon(g, it, idx, "undo", BtnUndo, bx, by, y);
                 int tx = low.X + (card ? UI.S(18) : UI.S(48)), tw = bx - tx - UI.S(6);
-                string title = !string.IsNullOrEmpty(f.Title) ? f.Title : f.Name, note = f.Note;
+                string title = !string.IsNullOrEmpty(f.Title) ? f.Title : f.Name, note = f == peek && peekT.Target > 0 ? "Original" : f.Note;
                 int nh = fonts.Semi.Height, mh = fonts.Tiny.Height, ty = low.Y + (low.Height - nh - mh - UI.S(1)) / 2;
                 TextRenderer.DrawText(g, Middle(g, title, fonts.Semi, tw), fonts.Semi, new Rectangle(tx, ty, tw, nh), th.Fore, OneLine);
                 TextRenderer.DrawText(g, note, fonts.Tiny, new Rectangle(tx, ty + nh + UI.S(1), tw, mh), th.ChromeDim, OneLine);
@@ -674,6 +675,68 @@ namespace MinGent
         }
 
         Rectangle shotAt;
+        OutFile peek;
+        Bitmap peekPic;
+        string peekOf;
+        Tween peekT;
+
+        void Peek(OutFile f)
+        {
+            if (peekT == null) peekT = new Tween(this, 0, delegate { Invalidate(); });
+            if (f == null) { if (peek != null) peekT.To(0, 90, Motion.Allowed(this)); return; }
+            Fetch(f);
+            peek = f;
+            peekT.To(1, 110, Motion.Allowed(this));
+        }
+
+        void Fetch(OutFile f)
+        {
+            if (f.Was == null || peekOf == f.Was) return;
+            string path = peekOf = f.Was;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                Bitmap b = null;
+                try
+                {
+                    using (Workspace.Picture p = Workspace.Picture.Load(path))
+                    {
+                        double k = Math.Min(1, Math.Min(1800.0 / p.Width, 1000.0 / p.Height));
+                        b = new Bitmap(Math.Max(1, (int)Math.Round(p.Width * k)), Math.Max(1, (int)Math.Round(p.Height * k)), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (Graphics g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(p.Bitmap, new Rectangle(0, 0, b.Width, b.Height), 0, 0, p.Width, p.Height, GraphicsUnit.Pixel); }
+                    }
+                }
+                catch (Exception) { }
+                if (b == null) return;
+                Action put = delegate
+                {
+                    if (IsDisposed || peekOf != path) { b.Dispose(); return; }
+                    if (peekPic != null) peekPic.Dispose();
+                    peekPic = b;
+                    Invalidate();
+                };
+                try { BeginInvoke(put); } catch (InvalidOperationException) { b.Dispose(); }
+            });
+        }
+
+        void PaintPeek(Graphics g, OutFile f, GraphicsPath room, Rectangle r, Color ground)
+        {
+            if (f != peek || peekPic == null || peekOf != f.Was || peekT.Value <= 0) return;
+            bool same = Math.Abs(peekPic.Width / (double)peekPic.Height / (shotAt.Width / (double)shotAt.Height) - 1) < 0.015;
+            double k = Math.Min(1, Math.Min(r.Width / (double)peekPic.Width, r.Height / (double)peekPic.Height));
+            Rectangle to = shotAt;
+            if (!same) { to.Size = new Size(Math.Max(1, (int)Math.Round(peekPic.Width * k)), Math.Max(1, (int)Math.Round(peekPic.Height * k))); to.Location = new Point(r.X + (r.Width - to.Width) / 2, r.Y + (r.Height - to.Height) / 2); }
+            GraphicsState st = g.Save();
+            g.SetClip(room, CombineMode.Intersect);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(peekT.Value * 255), ground))) g.FillRectangle(b, r);
+            g.InterpolationMode = peekT.Moving ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
+            using (System.Drawing.Imaging.ImageAttributes a = new System.Drawing.Imaging.ImageAttributes())
+            {
+                a.SetWrapMode(WrapMode.TileFlipXY);
+                if (peekT.Value < 1) { System.Drawing.Imaging.ColorMatrix m = new System.Drawing.Imaging.ColorMatrix(); m.Matrix33 = peekT.Value; a.SetColorMatrix(m); }
+                g.DrawImage(peekPic, to, 0, 0, peekPic.Width, peekPic.Height, GraphicsUnit.Pixel, a);
+            }
+            g.Restore(st);
+        }
 
         static GraphicsPath TopRound(Rectangle r, float rad)
         {
@@ -725,6 +788,7 @@ namespace MinGent
                     using (LinearGradientBrush b = new LinearGradientBrush(new Rectangle(r.X, r.Bottom - UI.S(40) - 1, r.Width, UI.S(40) + 1), Color.FromArgb(0, 20, 20, 20), Color.FromArgb(89, 20, 20, 20), 90f))
                         g.FillRectangle(b, r.X, r.Bottom - UI.S(40), r.Width, UI.S(40));
                 f.Runs = page && want.Height > r.Height;
+                PaintPeek(g, f, p, r, th.Dark ? Color.FromArgb(0x1B, 0x1B, 0x1B) : Color.FromArgb(0xF0, 0xF0, 0xF0));
             }
             g.SmoothingMode = was;
             g.PixelOffsetMode = off;

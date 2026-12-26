@@ -63,6 +63,7 @@ namespace MinGent
             int w = Math.Min(UI.S(900), work.Width * 9 / 10), h = Math.Min(UI.S(700), work.Height * 9 / 10);
             v.Bounds = new Rectangle(Math.Max(work.Left, Math.Min(work.Right - w, area.X + (area.Width - w) / 2)), Math.Max(work.Top, Math.Min(work.Bottom - h, area.Y + (area.Height - h) / 2)), w, h);
             open.Add(v);
+            ChatWindows.Add(v, null);
             if (owner != null) v.Show(owner); else v.Show();
         }
 

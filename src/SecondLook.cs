@@ -79,7 +79,7 @@ namespace MinGent
                     : kind == "picture" ? "4. The edit shows: a hard or frayed edge, light from two sides, colours that don't belong together, skin or sky that looks treated.\n"
                     : kind == "program window" ? "4. The main action or the thing people work on is not the clearest part of the window.\n"
                     : "4. A page looks grey: no order between headings, text, tables and margins.\n") +
-                "Not your job: other colours, other typefaces, more decoration, more pictures, another concept or style. They are chosen already. Don't ask for something to be added unless people can't do what they came for without it. Someone else reads the wording. If it is good, answer only: Good as it is.";
+                "Not your job: other colours, other typefaces, more decoration, more pictures, another concept or style. They are chosen already. You see one piece of the work: other files the user asked for, like an icon or a second format, are made separately, so say nothing about them. Don't ask for something to be added unless people can't do what they came for without it. Someone else reads the wording. If it is good, answer only: Good as it is.";
         }
 
         const string Two = "The first picture is the version before, the ones after it are the new version. Begin your answer with one word, BEFORE or AFTER, for the version you would rather have. Then go on with the new version.\n";

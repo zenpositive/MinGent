@@ -10,7 +10,7 @@ namespace MinGent
 {
     sealed class WindowFrame
     {
-        const int Hittest = 0x84, CalcSize = 0x83, Move = 0xA0, Down = 0xA1, Up = 0xA2, Double = 0xA3, Leave = 0x2A2;
+        const int Hittest = 0x84, CalcSize = 0x83, Move = 0xA0, Down = 0xA1, Up = 0xA2, Double = 0xA3, Leave = 0x2A2, Pointer = 0x20;
         const int HtCaption = 2, HtMin = 8, HtTop = 12, HtTopLeft = 13, HtTopRight = 14, HtMax = 18, HtClose = 20;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -57,18 +57,27 @@ namespace MinGent
 
         public static bool Through(Control c, ref Message m, Func<Point, bool> busy)
         {
-            if (m.Msg != Hittest || all.Count == 0) return false;
+            if (m.Msg != Hittest && m.Msg != Pointer || all.Count == 0) return false;
             Form f = c.FindForm();
             foreach (WindowFrame w in all)
             {
                 if (w.form != f) continue;
-                Point p = At(m.LParam);
+                Point p = m.Msg == Pointer ? Cursor.Position : At(m.LParam);
                 int hit = w.Hit(p);
                 if (hit == 0 || (hit == HtCaption && busy != null && busy(c.PointToClient(p)))) return false;
+                if (m.Msg == Pointer) return Arrow(hit, ref m);
                 m.Result = (IntPtr)(-1);
                 return true;
             }
             return false;
+        }
+
+        static bool Arrow(int hit, ref Message m)
+        {
+            if (hit != HtCaption && hit != HtMin && hit != HtMax && hit != HtClose) return false;
+            Cursor.Current = Cursors.Default;
+            m.Result = (IntPtr)1;
+            return true;
         }
 
         static Point At(IntPtr l) { int v = unchecked((int)l.ToInt64()); return new Point((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF)); }
@@ -95,6 +104,7 @@ namespace MinGent
                     if (hit == 0) return false;
                     m.Result = (IntPtr)hit;
                     return true;
+                case Pointer: return Arrow(unchecked((int)m.LParam.ToInt64()) & 0xFFFF, ref m);
                 case Move:
                     int over = Which(m.WParam);
                     Buttons.Hot = over;

@@ -338,7 +338,7 @@ namespace MinGent
                     using (Bitmap front = Copy(pic, 1920))
                     {
                         double share;
-                        if (Workspace.Cutout.Run(front, box[0], box[1], box[2], box[3], out share) == null && share > 0.01 && share < 0.8)
+                        if (Workspace.Cutout.Best(front, box[0], box[1], box[2], box[3], delegate(string phase) { if (ctx.Ui != null) ctx.Ui.Phase(phase); }, ctx.Ct, out share) == null && share > 0.01 && share < 0.8)
                         {
                             frontFile = Path.Combine(temp, "front.png");
                             front.Save(frontFile, ImageFormat.Png);

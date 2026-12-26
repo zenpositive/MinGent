@@ -262,6 +262,7 @@ namespace MinGent
                     if (count > 1) { if (times.Count < 3) times = VideoFrames.Spread(from, end, count > 6 ? 3 : 4); }
                     else if (times.Count < 6) times = VideoFrames.Spread(from, end, end - from < 12 ? 6 : end - from < 60 ? 9 : 12);
                 }
+                if (count <= 12 && times.Count > 0) sb.Append(Condition(path, m, times[times.Count / 2]));
                 if (ctx.Cfg.Vision)
                     using (VideoSource v = new VideoSource(path, 0, m.Rotation))
                         foreach (double t in times)

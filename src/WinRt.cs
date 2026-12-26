@@ -19,10 +19,63 @@ namespace MinGent.Workspace
     {
         public string Text = "";
         public double X, Y, Width, Height;
+        public List<OcrLine> Words = new List<OcrLine>();
     }
 
     static class WinRt
     {
+#if WINML
+        public static readonly bool Learned = Environment.OSVersion.Version.Build >= 19041 || Environment.OSVersion.Version.Major > 10;
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+        interface IBytes { void GetBuffer(out IntPtr at, out uint size); }
+
+        static readonly object net = new object();
+        static readonly Dictionary<string, Windows.AI.MachineLearning.LearningModelSession> open = new Dictionary<string, Windows.AI.MachineLearning.LearningModelSession>();
+        static Timer shut;
+
+        public static float[] Infer(string file, float[] x, long[] shape)
+        {
+            lock (net)
+            {
+                if (shut != null) shut.Dispose();
+                shut = null;
+                Windows.AI.MachineLearning.LearningModelSession s;
+                if (!open.TryGetValue(file, out s))
+                {
+                    Windows.AI.MachineLearning.LearningModel m = Windows.AI.MachineLearning.LearningModel.LoadFromFilePath(file);
+                    open[file] = s = new Windows.AI.MachineLearning.LearningModelSession(m, new Windows.AI.MachineLearning.LearningModelDevice(Windows.AI.MachineLearning.LearningModelDeviceKind.Cpu));
+                }
+                try
+                {
+                    Windows.AI.MachineLearning.LearningModelBinding b = new Windows.AI.MachineLearning.LearningModelBinding(s);
+                    string input = null, output = null;
+                    foreach (Windows.AI.MachineLearning.ILearningModelFeatureDescriptor d in s.Model.InputFeatures) { input = d.Name; break; }
+                    foreach (Windows.AI.MachineLearning.ILearningModelFeatureDescriptor d in s.Model.OutputFeatures) { output = d.Name; break; }
+                    using (Windows.AI.MachineLearning.TensorFloat t = Windows.AI.MachineLearning.TensorFloat.CreateFromArray(shape, x))
+                    {
+                        b.Bind(input, t);
+                        Windows.AI.MachineLearning.LearningModelEvaluationResult e = s.Evaluate(b, "x");
+                        using (Windows.AI.MachineLearning.TensorFloat o = (Windows.AI.MachineLearning.TensorFloat)e.Outputs[output])
+                        using (Windows.Foundation.IMemoryBufferReference r = o.CreateReference())
+                        {
+                            IntPtr at;
+                            uint size;
+                            ((IBytes)r).GetBuffer(out at, out size);
+                            float[] v = new float[size / 4];
+                            System.Runtime.InteropServices.Marshal.Copy(at, v, 0, v.Length);
+                            return v;
+                        }
+                    }
+                }
+                finally { shut = new Timer(delegate { lock (net) { foreach (Windows.AI.MachineLearning.LearningModelSession q in open.Values) q.Dispose(); open.Clear(); } GC.Collect(); }, null, 60000, Timeout.Infinite); }
+            }
+        }
+#else
+        public static readonly bool Learned = false;
+        public static float[] Infer(string file, float[] x, long[] shape) { throw new NotSupportedException(); }
+#endif
+
 #if WINRT
         public static readonly bool Available = true;
 
@@ -159,6 +212,7 @@ namespace MinGent.Workspace
                     double x0 = double.MaxValue, y0 = double.MaxValue, x1 = 0, y1 = 0;
                     foreach (OcrWord w in line.Words)
                     {
+                        o.Words.Add(new OcrLine { Text = w.Text, X = w.BoundingRect.X, Y = w.BoundingRect.Y, Width = w.BoundingRect.Width, Height = w.BoundingRect.Height });
                         x0 = Math.Min(x0, w.BoundingRect.X); y0 = Math.Min(y0, w.BoundingRect.Y);
                         x1 = Math.Max(x1, w.BoundingRect.X + w.BoundingRect.Width); y1 = Math.Max(y1, w.BoundingRect.Y + w.BoundingRect.Height);
                     }

@@ -249,9 +249,11 @@ namespace MinGent
         public double[] Box;
         public double At = -1, From = -1, To = -1;
         public bool Stays;
+        public Patch Patch;
+        public string Op = "";
         public readonly List<double[][]> Ways = new List<double[][]>();
 
-        public string Spec { get { return What + How + (Box == null ? "" : string.Join(",", Array.ConvertAll(Box, delegate(double d) { return d.ToString("0.####", CultureInfo.InvariantCulture); }))) + "@" + At.ToString("0.###", CultureInfo.InvariantCulture) + "/" + From.ToString("0.###", CultureInfo.InvariantCulture) + "/" + To.ToString("0.###", CultureInfo.InvariantCulture) + Stays; } }
+        public string Spec { get { return What + How + Op + (Box == null ? "" : string.Join(",", Array.ConvertAll(Box, delegate(double d) { return d.ToString("0.####", CultureInfo.InvariantCulture); }))) + "@" + At.ToString("0.###", CultureInfo.InvariantCulture) + "/" + From.ToString("0.###", CultureInfo.InvariantCulture) + "/" + To.ToString("0.###", CultureInfo.InvariantCulture) + Stays; } }
     }
 
     delegate Gray Looking(double t, int most, bool people, out double when, out List<double[]> faces);
@@ -262,16 +264,17 @@ namespace MinGent
         public double Zoom = 1, Shake;
         public List<Hidden> Hides = new List<Hidden>();
         public Hidden Led;
+        public Retouch Fix;
         public readonly List<string> Told = new List<string>();
         double[] times;
         double[][] warp;
         Bitmap work, other;
 
-        public bool Draws { get { return Steady || Hides.Count > 0; } }
+        public bool Draws { get { return Steady || Hides.Count > 0 || Fix != null; } }
         public bool Any { get { return Draws || Led != null; } }
-        public string Spec { get { return (Steady ? "s" : "") + (Led == null ? "" : "L" + Led.Spec) + string.Join("|", Hides.ConvertAll(delegate(Hidden h) { return h.Spec; }).ToArray()); } }
+        public string Spec { get { return (Steady ? "s" : "") + (Fix == null ? "" : Fix.Spec) + (Led == null ? "" : "L" + Led.Spec) + string.Join("|", Hides.ConvertAll(delegate(Hidden h) { return h.Spec; }).ToArray()); } }
 
-        public Touch Same() { Touch t = (Touch)MemberwiseClone(); t.work = t.other = null; return t; }
+        public Touch Same() { Touch t = (Touch)MemberwiseClone(); t.work = t.other = null; if (Fix != null) t.Fix = Fix.Same(); return t; }
 
         const int Side = 24;
 
@@ -316,8 +319,9 @@ namespace MinGent
 
         public void Study(Looking look, double from, double length, double fps, Func<bool> stop, Action<string> phase, Action finish = null)
         {
-            if (!Any) return;
-            bool track = Hides.Count > 0 || Led != null, people = Led != null && Led.What == "faces" || Hides.Exists(delegate(Hidden h) { return h.What == "faces"; });
+            List<Hidden> loose = Hides.FindAll(delegate(Hidden h) { return h.Ways.Count == 0; });
+            if (!Steady && Led == null && loose.Count == 0) return;
+            bool track = loose.Count > 0 || Led != null, people = Led != null && Led.What == "faces" || loose.Exists(delegate(Hidden h) { return h.What == "faces"; });
             double rate = Math.Max(4, Math.Min(Steady ? 60 : 30, fps > 0 ? fps : 30)), held = Math.Min(30, rate);
             int most = 480;
             const double Room = 3.4e8;
@@ -376,11 +380,11 @@ namespace MinGent
             phase("Following it through the recording");
             if (people)
             {
-                List<double[][]> tracks = People(film, stop, Hides.Count > 0 && Hides.Exists(delegate(Hidden h) { return h.What == "faces"; }));
-                foreach (Hidden h in Hides) if (h.What == "faces") foreach (double[][] w in tracks) h.Ways.Add(Between(w, h.From, h.To));
+                List<double[][]> tracks = People(film, stop, loose.Exists(delegate(Hidden h) { return h.What == "faces"; }));
+                foreach (Hidden h in loose) if (h.What == "faces") foreach (double[][] w in tracks) h.Ways.Add(Between(w, h.From, h.To));
                 if (Led != null && Led.What == "faces") { double[][] one = Leading(tracks, film); if (one != null) Led.Ways.Add(one); }
             }
-            foreach (Hidden h in Hides) { if (stop()) return; if (h.What != "faces") Follow(h, film, true); }
+            foreach (Hidden h in loose) { if (stop()) return; if (h.What != "faces") Follow(h, film, true); }
             if (Led != null && Led.What != "faces") Follow(Led, film, false);
         }
 
@@ -594,7 +598,7 @@ namespace MinGent
             }
             tracks.RemoveAll(delegate(List<double[]> t) { return t.Count < 2 && looked > 6 && t[0][4] < H * 0.07; });
             List<double[][]> made = new List<double[][]>();
-            if (tracks.Count == 0) { Told.Add("no face was found in it"); return made; }
+            if (tracks.Count == 0) { Told.Add("no face was found in it" + (Led != null && Led.What == "faces" ? ". To stay with an animal or a thing give follow a box round it at one moment: {at: \"0:06\", box: [left, top, width, height]} in percent" : "")); return made; }
             if (hide) Told.Add("faces are hidden; one was seen in " + Math.Round(100.0 * met / looked) + " % of the pictures. Look at the result: a face from the side or far away can be missed, and needs a box of its own");
             foreach (List<double[]> t in tracks)
             {
@@ -687,9 +691,11 @@ namespace MinGent
             int w = turn ? f.Height : f.Width, h = turn ? f.Width : f.Height;
             Bitmap a = Paper(ref work, w, h);
             Pixels.Upright(f, a, rotation);
+            if (Fix != null) Fix.Apply(a, t, Hides);
             foreach (Hidden d in Hides)
                 foreach (double[][] way in d.Ways)
                 {
+                    if (d.How == "gone") break;
                     double[] b = Where(way, t);
                     if (b == null) continue;
                     bool face = b[4] > 0.5;
@@ -735,6 +741,24 @@ namespace MinGent
                 done.WaitOne();
             }
             if (bad != null) throw bad;
+        }
+
+        public static int[] Read(Bitmap b)
+        {
+            int w = b.Width, h = b.Height;
+            int[] p = new int[w * h];
+            BitmapData d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try { for (int y = 0; y < h; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), p, y * w, w); }
+            finally { b.UnlockBits(d); }
+            return p;
+        }
+
+        public static void Write(Bitmap b, int[] p)
+        {
+            int w = b.Width, h = b.Height;
+            BitmapData d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            try { for (int y = 0; y < h; y++) Marshal.Copy(p, y * w, new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), w); }
+            finally { b.UnlockBits(d); }
         }
 
         public static void Upright(Bitmap f, Bitmap to, int rotation)

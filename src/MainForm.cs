@@ -1135,7 +1135,7 @@ namespace MinGent
             findBar.SetTheme(t);
             if (contentPanel != null) contentPanel.BackColor = t.Pane;
             foreach (AiPanel p in panels) p.SetTheme(t);
-            foreach (PanelHost h in hosts.Values) if (h.Pane != null) h.Pane.SetTheme(t);
+            foreach (BrowserPane b in Panes()) b.SetTheme(t);
             shell.SetTheme(t);
             ResumeLayout();
             Native.SetTitleBar(this, t);
@@ -1270,6 +1270,139 @@ namespace MinGent
         public void ResetBrowser()
         {
             if (browser != null) browser.ResetSession();
+        }
+
+        sealed class Sides { public bool Notes, Page; public BrowserPane Pane; public string Url; public DateTime Left; }
+
+        readonly Dictionary<string, Sides> sides = new Dictionary<string, Sides>(StringComparer.OrdinalIgnoreCase);
+        const int PagesKept = 3;
+
+        IEnumerable<BrowserPane> Panes()
+        {
+            List<BrowserPane> l = new List<BrowserPane>();
+            foreach (PanelHost h in hosts.Values) if (h.Pane != null) l.Add(h.Pane);
+            foreach (Sides s in sides.Values) if (s.Pane != null) l.Add(s.Pane);
+            return l;
+        }
+
+        Sides SidesOf(string path)
+        {
+            Sides s;
+            if (!sides.TryGetValue(path, out s)) sides[path] = s = new Sides();
+            return s;
+        }
+
+        void Discard(BrowserPane b)
+        {
+            if (b == null || b == browser) return;
+            try { b.Shutdown(); } catch { }
+            if (b.Parent != null) b.Parent.Controls.Remove(b);
+            try { b.Dispose(); } catch { }
+        }
+
+        void Keep(string path, BrowserPane b)
+        {
+            Sides s = SidesOf(path);
+            if (s.Pane != null && s.Pane != b) Discard(s.Pane);
+            b.Doze();
+            b.Visible = false;
+            if (b.Parent != shell) b.Parent = shell;
+            s.Pane = b;
+            s.Url = b.Address;
+            s.Left = DateTime.UtcNow;
+            while (true)
+            {
+                Sides oldest = null;
+                int n = 0;
+                foreach (Sides q in sides.Values) if (q.Pane != null) { n++; if (oldest == null || q.Left < oldest.Left) oldest = q; }
+                if (n <= PagesKept) break;
+                BrowserPane gone = oldest.Pane;
+                oldest.Pane = null;
+                Discard(gone);
+            }
+        }
+
+        public bool SidesDiffer(PanelHost h, string from, string to)
+        {
+            if (h.Panel != aiPanel) return false;
+            Sides s = null;
+            if (to != null) sides.TryGetValue(to, out s);
+            return shell.NotesOn != (s != null && s.Notes) || shell.BrowserOn || s != null && s.Page;
+        }
+
+        public bool SidesDiffer(string from, string to) { return false; }
+        public void TurnTo(string from, string to) { }
+        public void InOneGo(Action act) { shell.InOneGo(act); }
+
+        public void TurnTo(PanelHost h, string from, string to)
+        {
+            bool front = h.Panel == aiPanel;
+            BrowserPane was = h.Pane;
+            if (from != null)
+            {
+                Sides s = SidesOf(from);
+                s.Notes = front && shell.NotesOn;
+                s.Page = front ? shell.BrowserOn : was != null && was.Visible;
+                s.Url = null;
+            }
+            Sides next = null;
+            if (to != null) sides.TryGetValue(to, out next);
+            if (was != null && from != null && was.HasPage) { h.Pane = null; if (was != browser) Keep(from, was); }
+            else if (was != null) was.ResetSession();
+            if (next != null && next.Pane != null)
+            {
+                BrowserPane blank = h.Pane;
+                h.Pane = next.Pane;
+                next.Pane = null;
+                h.Pane.Hush(false);
+                if (blank != null && blank != browser) Discard(blank);
+            }
+            else if (next != null && next.Url != null) PaneFor(h).Load(next.Url);
+            if (front)
+            {
+                bool page = next != null && next.Page, notes = next != null && next.Notes;
+                if (page || shell.BrowserOn || notes != shell.NotesOn) shell.InOneGo(delegate { Beside(h, page, notes); }); else Beside(h, false, notes);
+                if (was != null && was != browser) { if (from != null && was.HasPage) Keep(from, was); else Discard(was); }
+                ChatWindows.Follow(h.Panel.WindowKey);
+            }
+        }
+
+        void Beside(PanelHost h, bool page, bool notes)
+        {
+            BrowserPane was = browser, now = PaneFor(h);
+            browserWaits = notesWait = false;
+            if (was != now)
+            {
+                if (was != null) was.Visible = false;
+                browser = now;
+                if (now.Parent != shell) { now.Visible = false; now.Parent = shell; }
+                shell.Browser = now;
+            }
+            now.Visible = page;
+            if (!page) now.MarkClosed();
+            shell.BrowserOn = settings.BrowserVisible = page;
+            if (!notes && !shell.AgentOn) ShowAgent(true, false);
+            bool same = shell.NotesOn == notes;
+            contentPanel.Visible = notes;
+            shell.NotesOn = settings.NotesVisible = notes;
+            if (page) now.ParentMoved();
+            shell.PerformLayout();
+            h.Panel.SetPanes(shell.NotesOn, shell.BrowserOn);
+            UpdateAiChip();
+            UpdateTitle();
+            if (!same) h.Panel.WorkspaceChanged();
+        }
+
+        public void ChatGone(string path)
+        {
+            foreach (string k in new List<string>(sides.Keys))
+            {
+                if (path != null && !string.Equals(k, path, StringComparison.OrdinalIgnoreCase)) continue;
+                BrowserPane b = sides[k].Pane;
+                sides.Remove(k);
+                Discard(b);
+            }
+            ChatWindows.Close(path);
         }
 
         public void ClearBrowserHistory()
@@ -1561,6 +1694,7 @@ namespace MinGent
             bool agentOn = shell.AgentOn;
             shell.InOneGo(delegate { Swap(old, p, nh, agentOn); });
             asked.Remove(p);
+            ChatWindows.Follow(p.WindowKey);
             sidebar.SetActive(p.ActiveChatPath, p.Running);
             SyncNotesChat();
             UpdateAiChip();
@@ -1575,6 +1709,11 @@ namespace MinGent
             shell.Center = p;
             p.Visible = agentOn;
             old.Visible = false;
+            if (old.ActiveChatPath != null) { Sides left = SidesOf(old.ActiveChatPath); left.Notes = shell.NotesOn; left.Page = shell.BrowserOn; }
+            Sides known;
+            bool notes = p.ActiveChatPath != null && sides.TryGetValue(p.ActiveChatPath, out known) && known.Notes;
+            browserWaits = notesWait = false;
+            contentPanel.Visible = shell.NotesOn = settings.NotesVisible = notes;
             BrowserPane was = browser;
             BrowserPane now = PaneFor(nh);
             bool show = shell.BrowserOn;
@@ -1680,6 +1819,7 @@ namespace MinGent
         {
             if (p == aiPanel || p.Running || !hosts.ContainsKey(p)) return;
             PanelHost h = hosts[p];
+            string path = p.IsTemporary ? null : p.ActiveChatPath;
             try { p.StashDraft(); } catch { }
             try { p.SaveChat(); } catch { }
             try { p.Shutdown(); } catch { }
@@ -1690,9 +1830,12 @@ namespace MinGent
             try { p.Dispose(); } catch { }
             if (h.Pane != null && h.Pane != browser)
             {
-                try { h.Pane.Shutdown(); } catch { }
-                if (h.Pane.Parent != null) h.Pane.Parent.Controls.Remove(h.Pane);
-                try { h.Pane.Dispose(); } catch { }
+                if (path != null && h.Pane.HasPage)
+                {
+                    if (h.Pane.Parent == parking && h.Pane.Visible) SidesOf(path).Page = true;
+                    Keep(path, h.Pane);
+                }
+                else Discard(h.Pane);
             }
             UpdateWork();
         }
@@ -1709,7 +1852,12 @@ namespace MinGent
             string text = "Wipe the built-in browser\u2019s data?\n\nYou\u2019ll be signed out of every site in Mingent\u2019s browser, and its history, cache, cookies and site data are erased from this PC. Your other browsers are not affected." +
                           (busy ? "\n\nThe agent is working right now; it will be stopped first." : "");
             if (!Alert.Confirm(owner, theme, text, Program.AppName, busy ? "Stop and wipe" : "Wipe", true)) return false;
-            Action go = delegate { RetireBackground(); if (!browser.IsDisposed) browser.WipeAll(done); };
+            Action go = delegate
+            {
+                RetireBackground();
+                foreach (Sides s in sides.Values) { BrowserPane b = s.Pane; s.Pane = null; s.Url = null; Discard(b); }
+                if (!browser.IsDisposed) browser.WipeAll(done);
+            };
             if (busy) StopAllThen(go); else go();
             return true;
         }
@@ -1770,7 +1918,7 @@ namespace MinGent
                 Shell.KillAll();
                 try { Engine.Instance.Stop(); } catch { }
                 try { Dictation.Shutdown(); } catch { }
-                foreach (PanelHost h in hosts.Values) if (h.Pane != null) { try { h.Pane.Release(); } catch { } }
+                foreach (BrowserPane b in Panes()) { try { b.Release(); } catch { } }
                 GeminiBridge.Stop();
                 try { FileTypes.RemoveAll(); } catch { }
                 List<string> roots = ModelLibrary.OwnRoots();
@@ -2385,7 +2533,7 @@ namespace MinGent
             settings.Save();
             settings.ApplyPrivacy();
             if (Net.Offline && !wasOffline) ModelDownloads.PauseAll();
-            if (Net.Offline != wasOffline) foreach (PanelHost h in hosts.Values) if (h.Pane != null) h.Pane.ApplyOffline();
+            if (Net.Offline != wasOffline) foreach (BrowserPane b in Panes()) b.ApplyOffline();
             ModelLibrary.Apply(settings);
             Dictation.Apply(settings);
             EngineUpdates.CheckSoon();
@@ -4072,7 +4220,7 @@ namespace MinGent
             Shell.KillAll();
             try { Engine.Instance.Stop(); } catch { }
             try { Dictation.Shutdown(); } catch { }
-            foreach (PanelHost h in hosts.Values) if (h.Pane != null) { try { h.Pane.Shutdown(); } catch { } }
+            foreach (BrowserPane b in Panes()) { try { b.Shutdown(); } catch { } }
             GeminiBridge.Stop();
             try { ModelCatalog.UnloadOurLmStudioModels(3000); } catch { }
             if (ipc != null) { try { ipc.DestroyHandle(); } catch { } ipc = null; }
@@ -4154,6 +4302,10 @@ namespace MinGent
         public void OpenLink(string target) { main.OpenLink(target); }
         public void RevealAssistant() { if (Front) main.RevealAssistant(); }
         public void ResetBrowser() { if (Pane != null) Pane.ResetSession(); }
+        public bool SidesDiffer(string from, string to) { return main.SidesDiffer(this, from, to); }
+        public void InOneGo(Action act) { main.InOneGo(act); }
+        public void TurnTo(string from, string to) { main.TurnTo(this, from, to); }
+        public void ChatGone(string path) { main.ChatGone(path); }
         public void ClearBrowserHistory() { if (Pane != null) Pane.ClearHistory(); else main.ClearBrowserHistory(); }
         public List<string> UnsavedNotes(string chatKey) { return main.UnsavedNotes(chatKey); }
 

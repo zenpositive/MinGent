@@ -273,8 +273,11 @@ namespace MinGent
             public Strip() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); SetStyle(ControlStyles.Selectable, false); }
         }
 
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint what);
+
         static readonly Color Bar = Color.FromArgb(24, 24, 24), Ink = Color.FromArgb(240, 240, 240), Dim = Color.FromArgb(168, 168, 168), Rail = Color.FromArgb(78, 78, 78);
         static bool muted;
+        static Cursor none;
 
         readonly Theme th;
         readonly string path;
@@ -288,9 +291,9 @@ namespace MinGent
         MfPlayer player;
         Listener events;
         double at, length, from, aim = -1;
-        bool live, playing, ended, resting, seeking, dragging, broken;
+        bool live, playing, ended, resting, seeking, dragging, broken, full, before;
         int hover = -1;
-        DateTime moved = DateTime.UtcNow;
+        DateTime moved = DateTime.UtcNow, awake;
         Point lastMouse;
 
         public bool Floating = true;
@@ -315,8 +318,13 @@ namespace MinGent
             strip.MouseMove += StripMove;
             strip.MouseUp += delegate { dragging = false; };
             strip.MouseLeave += delegate { if (hover >= 0) { hover = -1; tip.SetToolTip(strip, null); strip.Invalidate(); } };
-            screen.MouseDown += delegate(object o, MouseEventArgs e) { Focus(); if (e.Button == MouseButtons.Left && e.Clicks == 1) Toggle(); };
-            screen.MouseDoubleClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left && Expand != null) Expand(); };
+            screen.MouseDown += delegate(object o, MouseEventArgs e) { Focus(); if (e.Button == MouseButtons.Left && e.Clicks == 1) { before = playing; Toggle(); } };
+            screen.MouseDoubleClick += delegate(object o, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left || Expand == null) return;
+                if (live && before) player.Play(); else Pause();
+                Expand();
+            };
             beat.Interval = 60;
             beat.Tick += delegate { Beat(); };
             AddIcon("speaker", "Sound", delegate { Mute(!muted); });
@@ -324,6 +332,21 @@ namespace MinGent
 
         public double Position { get { return ended ? length : aim >= 0 ? aim : at; } }
         public bool Playing { get { return playing; } }
+        public bool Done { get { return ended; } }
+
+        public bool Full
+        {
+            get { return full; }
+            set
+            {
+                full = value;
+                hover = -1;
+                tip.SetToolTip(strip, null);
+                moved = DateTime.UtcNow;
+                if (!full) screen.Cursor = Cursors.Default;
+                strip.Invalidate();
+            }
+        }
 
         public void AddIcon(string icon, string text, Action act) { icons.Add(icon); tips.Add(text); acts.Add(act); }
 
@@ -380,7 +403,7 @@ namespace MinGent
                 playing = false;
                 ended = true;
                 at = length;
-                if (Ended != null) BeginInvoke(new Action(delegate { if (Ended != null) Ended(); }));
+                if (Ended != null && !full) BeginInvoke(new Action(delegate { if (Ended != null) Ended(); }));
                 else if (resting) Rested();
                 else
                 {
@@ -470,6 +493,13 @@ namespace MinGent
             if (p != lastMouse) { lastMouse = p; if (inside) moved = DateTime.UtcNow; }
             bool show = !Floating || !playing || dragging || (inside && (DateTime.UtcNow - moved).TotalSeconds < 2.2) || (strip.Visible && inside && strip.RectangleToScreen(strip.ClientRectangle).Contains(p));
             if (strip.Visible != show) { strip.Visible = show; if (!show) screen.Invalidate(); }
+            if (full)
+            {
+                if (none == null) using (Bitmap b = new Bitmap(32, 32)) none = new Cursor(b.GetHicon());
+                Cursor c = show ? Cursors.Default : none;
+                if (screen.Cursor != c) screen.Cursor = c;
+            }
+            if (playing && (DateTime.UtcNow - awake).TotalSeconds > 25) { awake = DateTime.UtcNow; SetThreadExecutionState(3); }
             if (show) strip.Invalidate(new Rectangle(0, 0, IconRect(0).Left, strip.Height));
         }
 
@@ -528,7 +558,7 @@ namespace MinGent
             {
                 Rectangle r = IconRect(i);
                 if (hover == i) Glyphs.FillRound(g, Color.FromArgb(52, 52, 52), r, UI.S(7));
-                Glyphs.Draw(i == 0 && muted ? "speakeroff" : icons[i], g, r, hover == i ? Ink : Dim);
+                Glyphs.Draw(i == 0 && muted ? "speakeroff" : full && icons[i] == "expand" ? "shrink" : icons[i], g, r, hover == i ? Ink : Dim);
             }
         }
 
@@ -562,13 +592,13 @@ namespace MinGent
             if (h == hover) return;
             hover = h;
             strip.Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
-            tip.SetToolTip(strip, h == 1000 ? (playing ? "Pause (Space)" : "Play (Space)") : h == 0 ? (muted ? "Turn the sound on" : "Mute") : h > 0 && h < 1000 ? tips[h] : null);
+            tip.SetToolTip(strip, h == 1000 ? (playing ? "Pause (Space)" : "Play (Space)") : h == 0 ? (muted ? "Turn the sound on" : "Mute") : h > 0 && h < 1000 ? (full && icons[h] == "expand" ? "Leave full screen (Esc)" : tips[h]) : null);
             strip.Invalidate();
         }
 
         public bool Key(Keys k)
         {
-            if (Typed != null && (k == Keys.K || k == Keys.M || k == Keys.Home)) return false;
+            if (Typed != null && !full && (k == Keys.K || k == Keys.M || k == Keys.Home)) return false;
             switch (k)
             {
                 case Keys.Space: case Keys.K: Toggle(); return true;
@@ -585,7 +615,7 @@ namespace MinGent
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
             base.OnKeyPress(e);
-            if (Typed != null && !char.IsControl(e.KeyChar)) { e.Handled = true; Typed(e.KeyChar); }
+            if (Typed != null && !full && !char.IsControl(e.KeyChar)) { e.Handled = true; Typed(e.KeyChar); }
         }
 
         protected override void Dispose(bool disposing)
@@ -606,6 +636,71 @@ namespace MinGent
                 }
             }
             base.Dispose(disposing);
+        }
+    }
+
+    sealed class VideoFull : Form
+    {
+        readonly VideoPane pane;
+        readonly Action back;
+        bool left;
+
+        VideoFull(VideoPane pane, Rectangle at, Action back)
+        {
+            this.pane = pane;
+            this.back = back;
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            BackColor = Color.Black;
+            Text = pane.AccessibleName;
+            Bounds = at;
+        }
+
+        public static VideoFull Show(Control from, VideoPane pane, Action back)
+        {
+            Form owner = from.FindForm();
+            VideoFull f = new VideoFull(pane, System.Windows.Forms.Screen.FromControl(from).Bounds, back);
+            if (owner != null) f.Show(owner); else f.Show();
+            pane.Full = true;
+            f.Controls.Add(pane);
+            pane.Dock = DockStyle.Fill;
+            pane.Visible = true;
+            pane.Focus();
+            return f;
+        }
+
+        public void Return()
+        {
+            if (left) return;
+            left = true;
+            pane.Full = false;
+            pane.Dock = DockStyle.None;
+            back();
+            Close();
+        }
+
+        public void Drop()
+        {
+            left = true;
+            Close();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (left) return;
+            left = true;
+            pane.Full = false;
+            pane.Dock = DockStyle.None;
+            back();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape || keyData == Keys.F || keyData == Keys.F11) { Return(); return true; }
+            return pane.Key(keyData) || base.ProcessCmdKey(ref msg, keyData);
         }
     }
 
@@ -647,18 +742,18 @@ namespace MinGent
             if (!full) TextRenderer.DrawText(e.Graphics, Text, Fonts.Semi, new Rectangle(UI.S(24), UI.S(14), Math.Max(1, ClientSize.Width - UI.S(90)), UI.S(34)), th.Fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         }
 
-        public static void Show(Form owner, Theme th, string path, string name, double from, Size shape, Action folder, Action save, Action other)
+        public static void Show(Form owner, Theme th, string path, string name, Action folder, Action save, Action other)
         {
             foreach (VideoViewer o in open.ToArray()) if (string.Equals(o.path, path, StringComparison.OrdinalIgnoreCase)) o.Close();
             VideoViewer v = new VideoViewer(th, path, name, folder, save, other);
             Rectangle area = owner != null ? owner.Bounds : System.Windows.Forms.Screen.PrimaryScreen.WorkingArea, work = System.Windows.Forms.Screen.FromRectangle(area).WorkingArea;
-            if (shape.Width < 1 || shape.Height < 1) shape = new Size(16, 9);
-            double k = Math.Min(Math.Min(UI.S(1100), work.Width * 0.85) / shape.Width, Math.Min(UI.S(760), work.Height * 0.85 - UI.S(80)) / shape.Height);
-            int w = Math.Max(v.MinimumSize.Width, (int)(shape.Width * k)), h = Math.Max(v.MinimumSize.Height, (int)(shape.Height * k) + UI.S(38) + HeadH);
+            double k = Math.Min(Math.Min(UI.S(1100), work.Width * 0.85) / 16, Math.Min(UI.S(760), work.Height * 0.85 - UI.S(80)) / 9);
+            int w = Math.Max(v.MinimumSize.Width, (int)(16 * k)), h = Math.Max(v.MinimumSize.Height, (int)(9 * k) + UI.S(38) + HeadH);
             v.Bounds = new Rectangle(Math.Max(work.Left, Math.Min(work.Right - w, area.X + (area.Width - w) / 2)), Math.Max(work.Top, Math.Min(work.Bottom - h, area.Y + (area.Height - h) / 2)), w, h);
             open.Add(v);
+            ChatWindows.Add(v, v.pane.Pause);
             if (owner != null) v.Show(owner); else v.Show();
-            v.pane.Start(from);
+            v.pane.Start(0);
             v.pane.Focus();
         }
 
@@ -687,6 +782,7 @@ namespace MinGent
                 sheet.Bare = false;
             }
             pane.Floating = full;
+            pane.Full = full;
             pane.PerformLayout();
         }
 

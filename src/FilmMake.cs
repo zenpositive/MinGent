@@ -52,6 +52,7 @@ namespace MinGent
             public readonly Dictionary<string, int> Used = new Dictionary<string, int>();
             public readonly Dictionary<string, string> Spelling = new Dictionary<string, string>();
             public Func<bool> Stop;
+            public CancelToken Ct;
             public Action<string> Phase;
 
             public int No(int k) { return k < Scenes.Count ? Scenes[Math.Max(0, k)].No : k - Scenes.Count < Layers.Count ? Layers[k - Scenes.Count].No : 0; }
@@ -81,6 +82,7 @@ namespace MinGent
             if (a.TryGetValue("spelling", out right) && right is string) right = Json.TryParse((string)right);
             if (right is Dictionary<string, object>) foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)right) if (kv.Key.Trim().Length > 0 && kv.Value != null) job.Spelling[kv.Key.Trim()] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture).Trim();
             foreach (Dictionary<string, object> e in list) if (!a.ContainsKey("cut_pauses") && OfficeArgs.Bool(e, "cut_pauses")) job.Shorter = true;
+            job.Ct = ctx.Ct;
             job.Stop = delegate { return ctx.Ct != null && ctx.Ct.IsCancelled; };
             job.Phase = delegate(string p) { ctx.Ui.Phase(p); };
             if (list.Count == 0) throw new MediaException("clips is empty");
@@ -1095,7 +1097,7 @@ namespace MinGent
                         using (Bitmap front = PageComposer.Copy(p.Bitmap, Math.Min(most, 2400)))
                         {
                             double share;
-                            if (Workspace.Cutout.Run(front, box[0], box[1], box[2], box[3], out share) == null && share > 0.01 && share < 0.8)
+                            if (Workspace.Cutout.Best(front, box[0], box[1], box[2], box[3], delegate(string phase) { if (ctx.Ui != null) ctx.Ui.Phase(phase); }, ctx.Ct, out share) == null && share > 0.01 && share < 0.8)
                                 using (MemoryStream ms = new MemoryStream()) { front.Save(ms, ImageFormat.Png); png = ms.ToArray(); }
                         }
                     lock (cutouts) { if (cutouts.Count > 24) cutouts.Clear(); cutouts[id] = png; }
@@ -1431,7 +1433,7 @@ namespace MinGent
                     if (still.Speed < 0.001) sb.Append(", then its last picture stands still for ").Append(still.Length.ToString("0.0", CultureInfo.InvariantCulture)).Append(" s");
                 }
                 foreach (string o in over) sb.Append(", ").Append(o);
-                if (s.Aimed != null) sb.Append(", ").Append(s.Aimed).Append(" (focus moves it)");
+                if (s.Aimed != null) sb.Append(", ").Append(s.Aimed).Append(" (focus moves it, follow stays with one thing, fit: blur or contain shows the whole width)");
                 if (s.Cut != "cut" && i > 0) sb.Append(", comes in with ").Append(s.Cut);
                 if (s.Voice != null) sb.Append(", voice ").Append(s.Voice.Seconds.ToString("0.0", CultureInfo.InvariantCulture)).Append(" s");
                 sb.Append('\n');

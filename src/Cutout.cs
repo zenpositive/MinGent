@@ -386,6 +386,41 @@ namespace MinGent.Workspace
             return a;
         }
 
+        public static string Best(Bitmap bmp, double x, double y, double wide, double high, Action<string> say, CancelToken ct, out double share)
+        {
+            share = 0;
+            try
+            {
+                if (Nets.Need(Nets.Subject, say, ct) == null)
+                {
+                    if (say != null) say("Cutting it out");
+                    Photo p = Photo.From(bmp);
+                    string why;
+                    bool all = x <= 0.045 && y <= 0.045 && wide >= 0.9 && high >= 0.9;
+                    float[] m = Areas.Coarse(p, all ? null : new[] { x * 100, y * 100, wide * 100, high * 100 }, out why);
+                    if (m != null)
+                    {
+                        m = Matte.Alpha(p, Areas.Clean(m, p.W, p.H, null, 0, null));
+                        Matte.Pure(p, m);
+                        if (p.A != null) for (int i = 0; i < m.Length; i++) m[i] *= p.A[i];
+                        p.A = m;
+                        double kept = 0;
+                        foreach (float v in m) kept += v;
+                        share = kept / m.Length;
+                        using (Bitmap made = p.Bitmap(false))
+                        {
+                            BitmapData from = made.LockBits(new Rectangle(0, 0, made.Width, made.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb), to = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                            try { byte[] row = new byte[made.Width * 4]; for (int j = 0; j < made.Height; j++) { Marshal.Copy(IntPtr.Add(from.Scan0, j * from.Stride), row, 0, row.Length); Marshal.Copy(row, 0, IntPtr.Add(to.Scan0, j * to.Stride), row.Length); } }
+                            finally { made.UnlockBits(from); bmp.UnlockBits(to); }
+                        }
+                        return null;
+                    }
+                }
+            }
+            catch (Exception) { share = 0; }
+            return Run(bmp, x, y, wide, high, out share);
+        }
+
         public static string Run(Bitmap bmp, double x, double y, double wide, double high, out double share)
         {
             share = 0;

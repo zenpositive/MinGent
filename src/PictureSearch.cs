@@ -329,15 +329,18 @@ namespace MinGent
         static List<FreePicture> Ranked(List<FreePicture> all, List<string> subject)
         {
             List<KeyValuePair<double, FreePicture>> l = new List<KeyValuePair<double, FreePicture>>();
+            HashSet<FreePicture> astray = new HashSet<FreePicture>();
             foreach (FreePicture p in all)
             {
                 HashSet<string> title = new HashSet<string>(Regex.Split(p.Title.ToLowerInvariant(), @"[^\p{L}\p{N}]+"));
                 double s = p.Fit, named = 0;
                 for (int i = 0; i < subject.Count; i++) foreach (string w in Forms(subject[i])) if (title.Contains(w)) { named += i == 0 ? 1.6 : i == 1 ? 1.2 : 0.8; break; }
                 s += named > 0 ? named : -1.2;
+                if (named == 0 && p.Fit < 2 && subject.Count > 1) astray.Add(p);
                 l.Add(new KeyValuePair<double, FreePicture>(s - l.Count * 0.02, p));
             }
             l.Sort(delegate(KeyValuePair<double, FreePicture> a, KeyValuePair<double, FreePicture> b) { return b.Key.CompareTo(a.Key); });
+            if (l.Count - astray.Count >= 6) l.RemoveAll(delegate(KeyValuePair<double, FreePicture> x) { return astray.Contains(x.Value); });
             return l.ConvertAll(delegate(KeyValuePair<double, FreePicture> x) { return x.Value; });
         }
 

@@ -385,6 +385,7 @@ namespace MinGent
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            Cursor = Cursors.Default;
             if (over >= 0) { over = -1; Invalidate(); }
         }
 

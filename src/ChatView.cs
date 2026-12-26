@@ -150,7 +150,7 @@ namespace MinGent
         bool wasEmpty = true;
 
         const int BtnAllow = 1, BtnAlways = 2, BtnDeny = 3, BtnExpand = 10, BtnAction = 11, BtnCopyMsg = 12, BtnUndo = 13, BtnOption = 100;
-        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600, BtnFile = 700, BtnFileFolder = 740, BtnFileSave = 780, BtnFileOpen = 860, BtnFilesMore = 820;
+        const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600, BtnFile = 700, BtnFileFolder = 740, BtnFileSave = 780, BtnFileOpen = 860, BtnFilesMore = 820, BtnFileWas = 900;
 
         ChatItem editing;
         readonly CueTextBox editBox = new CueTextBox();
@@ -166,7 +166,7 @@ namespace MinGent
         public event Action<string, string> PictureClicked;
         public ChatItem Clicked;
         public Func<ChatItem, string, string> PictureOf;
-        public const int FileOpen = 0, FileFolder = 1, FileSave = 2, FileAll = 3;
+        public const int FileOpen = 0, FileFolder = 1, FileSave = 2, FileAll = 3, FileWas = 4;
         public event EventHandler EditEnded;
         public const string QueueRunning = "Queued: the agent reads this at its next step", QueueHeld = "Queued: sends when you finish editing",
             QueueBehind = "Queued: waits for your edit above", QueueCompacting = "Queued: sends when compacting finishes", QueueSending = "Sending now";
@@ -1204,7 +1204,7 @@ namespace MinGent
             Relief.Fade(g, new Rectangle(0, 0, ClientSize.Width, band), th, Top, true, scrollY / (double)band);
             Relief.Fade(g, new Rectangle(0, ClientSize.Height - band, ClientSize.Width, band), th, Top, false, (far - scrollY) / (double)band);
             PaintScrollbar(g);
-            if (clip != null && clip.Bounds != VideoAt()) BeginInvoke(new Action(PlaceVideo));
+            if (clip != null && wide == null && clip.Bounds != VideoAt()) BeginInvoke(new Action(PlaceVideo));
             Remember();
             FollowMinis();
             PaintJump(g);
@@ -1862,8 +1862,9 @@ namespace MinGent
         VideoPane clip;
         ChatItem clipItem;
         OutFile clipFile;
+        VideoFull wide;
 
-        public void PlayHere(ChatItem it, OutFile f, string path, Action<double> expand, Action failed)
+        public void PlayHere(ChatItem it, OutFile f, string path, Action failed)
         {
             StopVideo();
             if (f.At.Width < 8) { failed(); return; }
@@ -1871,8 +1872,8 @@ namespace MinGent
             clip = v;
             clipItem = it;
             clipFile = f;
-            v.AddIcon("expand", "Open it bigger (double-click)", delegate { double at = v.Position; StopVideo(); expand(at); });
-            v.Expand += delegate { double at = v.Position; BeginInvoke(new Action(delegate { if (clip == v) { StopVideo(); expand(at); } })); };
+            v.AddIcon("expand", "Full screen (double-click)", delegate { Widen(v); });
+            v.Expand += delegate { Widen(v); };
             v.Typed += delegate(char c) { if (TypeAhead != null) TypeAhead(c); };
             v.Failed += delegate { if (clip == v) { StopVideo(); failed(); } };
             v.Ended += delegate { if (clip == v) StopVideo(); };
@@ -1884,15 +1885,37 @@ namespace MinGent
             Invalidate();
         }
 
+        void Widen(VideoPane v)
+        {
+            BeginInvoke(new Action(delegate
+            {
+                if (clip != v) return;
+                if (wide != null) { wide.Return(); return; }
+                wide = VideoFull.Show(this, v, delegate
+                {
+                    wide = null;
+                    if (clip != v) return;
+                    if (v.Done) { StopVideo(); return; }
+                    Controls.Add(v);
+                    v.BringToFront();
+                    PlaceVideo();
+                    if (clip == v) v.Focus();
+                });
+            }));
+        }
+
         public void StopVideo()
         {
             if (clip == null) return;
             VideoPane v = clip;
+            VideoFull f = wide;
+            wide = null;
             clip = null;
             clipItem = null;
             clipFile = null;
-            Controls.Remove(v);
+            if (v.Parent != null) v.Parent.Controls.Remove(v);
             v.Dispose();
+            if (f != null) f.Drop();
             Invalidate();
         }
 
@@ -1907,6 +1930,7 @@ namespace MinGent
         {
             if (clip == null) return;
             if (!Items.Contains(clipItem) || clipItem.Hidden || clipItem.Undone || clipItem.Files == null || !clipItem.Files.Contains(clipFile)) { StopVideo(); return; }
+            if (wide != null) return;
             Rectangle r = VideoAt();
             bool seen = r.Bottom > 0 && r.Y < ClientSize.Height;
             if (clip.Bounds != r) clip.Bounds = r;
@@ -1918,7 +1942,8 @@ namespace MinGent
             act = FileOpen;
             if (h.Button < BtnFile || h.Button == BtnFilesMore || h.Item < 0 || h.Item >= Items.Count) return null;
             List<OutFile> l = Items[h.Item].Files;
-            int i = h.Button >= BtnFileOpen ? h.Button - BtnFileOpen : h.Button - BtnFile;
+            int i = h.Button >= BtnFileWas ? h.Button - BtnFileWas : h.Button >= BtnFileOpen ? h.Button - BtnFileOpen : h.Button - BtnFile;
+            if (h.Button >= BtnFileWas) act = FileWas;
             if (h.Button >= BtnFileOpen) return l != null && i < l.Count ? l[i] : null;
             if (h.Button >= BtnFileSave) { i = h.Button - BtnFileSave; act = FileSave; }
             else if (h.Button >= BtnFileFolder) { i = h.Button - BtnFileFolder; act = FileFolder; }
@@ -2308,7 +2333,8 @@ namespace MinGent
         void Pan(Hit h)
         {
             int act;
-            OutFile f = h.Item >= 0 && h.Button >= BtnFile && h.Button < BtnFileFolder ? FileAt(h, out act) : null;
+            OutFile over = h.Item >= 0 && h.Button >= BtnFile ? FileAt(h, out act) : null, f = h.Button < BtnFileFolder ? over : null;
+            if (over != null && over.Was != null) Fetch(over);
             if (f != null && f.Runs)
             {
                 Point p = PointToClient(Cursor.Position);
@@ -2335,6 +2361,7 @@ namespace MinGent
 
         static string ButtonTip(int button)
         {
+            if (button >= BtnFileWas && button < BtnFileWas + 40) return "Hold to see the original";
             if (button >= BtnFileOpen && button < BtnFileOpen + 40) return null;
             if (button == BtnUndo) return "Undo the changes";
             if (button >= BtnFileSave && button < BtnFilesMore) return "Save a copy...";
@@ -2477,7 +2504,7 @@ namespace MinGent
             }
             pressHit = h;
             pressed = true;
-            if (e.Button == MouseButtons.Left) Hold(h, true);
+            if (e.Button == MouseButtons.Left) { Hold(h, true); int act; if (h.Button >= BtnFileWas) Peek(FileAt(h, out act)); }
         }
 
         static bool SameTarget(Hit a, Hit b)
@@ -2496,6 +2523,7 @@ namespace MinGent
             dragScroll.Stop();
             if (sbDrag) { sbDrag = false; Capture = false; Invalidate(); return; }
             Hold(pressHit, false);
+            Peek(null);
             bool wasSelecting = selecting;
             selecting = false;
             maySelect = false;
@@ -2604,7 +2632,7 @@ namespace MinGent
         {
             int act;
             OutFile file = FileAt(h, out act);
-            if (file != null) return act == FileFolder ? "Show " + file.Name + " in its folder" : act == FileSave ? "Save a copy of " + file.Name : "Open " + file.Name;
+            if (file != null) return act == FileFolder ? "Show " + file.Name + " in its folder" : act == FileSave ? "Save a copy of " + file.Name : act == FileWas ? "See the original of " + file.Name : "Open " + file.Name;
             Attachment att = AttachmentAt(h);
             if (att != null) return "Open " + att.Name;
             switch (h.Button)

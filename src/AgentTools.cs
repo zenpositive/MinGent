@@ -5524,7 +5524,7 @@ namespace MinGent
             l.Add(new RunCommandTool());
             l.Add(new CommandStatusTool());
             l.Add(new RunCodeTool());
-            if (contextTokens >= 16000) { l.Add(new DataTool()); l.Add(new PdfTool()); l.Add(new ImageTool()); l.Add(new Model3DTool()); l.Add(new OfficeTool()); l.Add(new EditMediaTool()); }
+            if (contextTokens >= 16000) { l.Add(new DataTool()); l.Add(new PdfTool()); l.Add(new ImageTool()); if (PictureModels.Ready) l.Add(new MakePictureTool()); l.Add(new Model3DTool()); l.Add(new OfficeTool()); l.Add(new EditMediaTool()); }
             if (web && !Net.Offline) l.Add(new WebSearchTool(browserOn));
             l.Add(new WebFetchTool(browserOn && web));
             if (browserOn) l.AddRange(BrowserTools(vision));

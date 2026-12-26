@@ -14,7 +14,9 @@ namespace MinGent.Workspace
     {
         Bitmap bmp;
 
-        Picture(Bitmap b) { bmp = b; }
+        internal Picture(Bitmap b) { bmp = b; }
+
+        internal List<PropertyItem> Meta;
 
         public Bitmap Bitmap { get { return bmp; } }
         public int Width { get { return bmp.Width; } }
@@ -40,7 +42,7 @@ namespace MinGent.Workspace
                 try
                 {
                     using (MemoryStream ms = new MemoryStream(data))
-                    using (System.Drawing.Image img = System.Drawing.Image.FromStream(ms))
+                    using (System.Drawing.Image img = System.Drawing.Image.FromStream(ms, true))
                         return new Picture(Upright(img));
                 }
                 catch (ArgumentException) { if (!WinRt.Available) throw new NotSupportedException("Windows can't read this image."); }
@@ -305,7 +307,7 @@ namespace MinGent.Workspace
         public string Cutout(double x, double y, double wide, double high)
         {
             double share;
-            return Workspace.Cutout.Run(bmp, x, y, wide, high, out share);
+            return Workspace.Cutout.Best(bmp, x, y, wide, high, null, null, out share);
         }
 
         public Bitmap OnChecks()
@@ -479,6 +481,7 @@ namespace MinGent.Workspace
                         using (EncoderParameters ep = new EncoderParameters(1))
                         {
                             ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)(quality < 1 ? 90 : Math.Min(100, quality)));
+                            if (Meta != null) foreach (PropertyItem m in Meta) try { flat.SetPropertyItem(m); } catch (Exception) { }
                             flat.Save(ms, Codec("image/jpeg"), ep);
                         }
                         break;
@@ -554,7 +557,7 @@ namespace MinGent.Workspace
 
         public static string[] Writable()
         {
-            List<string> l = new List<string> { ".png", ".jpg", ".bmp", ".gif", ".tif", ".ico" };
+            List<string> l = new List<string> { ".png", ".jpg", ".webp", ".bmp", ".gif", ".tif", ".ico" };
             foreach (string e in WinRt.Encoders()) if (!l.Contains(e) && e != ".jpeg" && e != ".tiff") l.Add(e);
             return l.ToArray();
         }
@@ -566,11 +569,8 @@ namespace MinGent.Workspace
 
         public static string Read(string imagePath, string language) { return Text(Lines(imagePath, language)); }
 
-        public static string Text(List<OcrLine> lines)
+        internal static List<List<OcrLine>> Rows(List<OcrLine> lines)
         {
-            if (lines == null || lines.Count == 0) return "";
-            double right = 0;
-            foreach (OcrLine l in lines) right = Math.Max(right, l.X + l.Width);
             List<OcrLine> order = new List<OcrLine>(lines);
             order.Sort(delegate(OcrLine a, OcrLine b) { return (a.Y + a.Height / 2).CompareTo(b.Y + b.Height / 2); });
             List<List<OcrLine>> rows = new List<List<OcrLine>>();
@@ -588,6 +588,15 @@ namespace MinGent.Workspace
                 }
                 rows.Add(new List<OcrLine> { l });
             }
+            return rows;
+        }
+
+        public static string Text(List<OcrLine> lines)
+        {
+            if (lines == null || lines.Count == 0) return "";
+            double right = 0;
+            foreach (OcrLine l in lines) right = Math.Max(right, l.X + l.Width);
+            List<List<OcrLine>> rows = Rows(lines);
             int multi = 0, columns = 0;
             foreach (List<OcrLine> row in rows)
             {

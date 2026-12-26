@@ -57,9 +57,12 @@ namespace MinGent
             new KeyValuePair<string, Regex>("page", new Regex(@"\b(web ?site|web ?page|landing page|home ?page|page|site|shop|blog|portfolio|html)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         };
 
+        static readonly Regex Lettered = new Regex(@"\b(cover|poster|flyer|leaflet|banner|thumbnail|invitation|business card|album|book|podcast)\b[\s\S]*\b(title|headline|name|words?|text|called|says?|saying)\b|\b(title|headline|name|words?|text)\b[\s\S]*\b(cover|poster|flyer|leaflet|banner|thumbnail|invitation|business card)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         public static string Kind(string brief, string given)
         {
             string g = (given ?? "").Trim().ToLowerInvariant();
+            if (g == "picture" && Lettered.IsMatch(brief ?? "") && !Regex.IsMatch(brief, @"\b(?:no|without) (?:any )?(?:words?|text|title|writing|letters)\b", RegexOptions.IgnoreCase)) return "sheet";
             if (Kinds.ContainsKey(g)) return g;
             string best = "page";
             int at = int.MaxValue;
@@ -102,6 +105,7 @@ namespace MinGent
         public static string For(ToolContext ctx, string kind)
         {
             if (kind == "video") return FilmGuide.For(ctx);
+            if (kind == "picture") return PhotoGuide.For(ctx);
             bool known = Known(ctx), told = Said(ctx, "\n" + Kinds[kind].Substring(0, Kinds[kind].IndexOf('\n') + 1));
             if (known && told) return "You have the design guide above. Decide this one's own world and look first, then build it.";
             return known ? Kinds[kind] : Title + "\n\n" + Common + "\n\n" + Kinds[kind] + "\n\n" + (Finished.Contains(kind) ? "" : Build + DesignParts.List() + "\n") + After;
@@ -154,7 +158,7 @@ Then
 - Movement is planned together with the layout and not added at the end.
 
 Pictures and icons
-- A photograph is worth its place when it shows what people want to see, and only a good one: the thing itself, this kind of place, somebody at work. The user's own first; pictures finds free ones, shows them and saves the ones you take, with their credit. If there is no good one of exactly this, leave it out. A page stands well on type, colour, icons, a list of real things, a table or a chart, and a photograph that only half fits makes it look bought.
+- A photograph is worth its place when it shows what people want to see, and only a good one: the thing itself, this kind of place, somebody at work. For one particular game, program or product take its own official pictures, never those of something similar. The user's own first; pictures finds free ones, shows them and saves the ones you take, with their credit. If there is no good one of exactly this, leave it out. A page stands well on type, colour, icons, a list of real things, a table or a chart, and a photograph that only half fits makes it look bought.
 - icons gives you any number of icons by name, all in one line weight that follows the typeface. They help people find their way: beside facts (when, where, how much), at the ways into a site, on controls and states, in what is included. One style, one size in a row. Not a coloured tile with an icon above every heading.
 - Code may draw flat surfaces (water, land, areas of a plan), icons, charts and diagrams. It never draws things everybody knows: boats, people, animals, tools, food, buildings. The more parts a thing has and the bigger it stands, the sooner it looks fake.
 - A picture that carries a loud design fills the screen or sheet to its edges, with the headline inside it: in a calm place (take says where), or partly behind the subject. Never a box behind the headline: if no place is calm, darken or lighten the picture itself towards that side, or choose another picture. In plain and quiet designs a picture stands beside or under the words in its own proportions.
