@@ -29,7 +29,7 @@ Double-click `Build-Mingent.bat`, or run `Build-Mingent.bat /quiet` in a script.
 3. Check it against the keys the previous release pins: `ReleaseSigner.exe verify MinGent-<version>.zip <previous release zip>`.
 4. Upload the zip and the `.sig.txt` file to the GitHub release.
 
-The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its Windows user, and never leaves the chip. The security key's private key never leaves the YubiKey. There is no password or secret file; `src/ReleaseKeys.cs` holds only the public halves.
+The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its Windows user, and never leaves the chip. The security key's private key never leaves the YubiKey. There is no password or secret file; `src/ReleaseKeys.cs` holds only the public halves.
 
 ## Where things are
 
@@ -89,7 +89,16 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
 | `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
 | `Wording.cs` | The copy editor for the words of finished pieces |
-| `MediaFoundation.cs`, `MediaEdit.cs`, `MediaTool.cs` | The `edit_media` tool: decoding, composing and encoding video and sound with Windows Media Foundation |
+| `MediaTool.cs`, `MediaLook.cs`, `FilmTool.cs` | The `edit_media` tool: what it is called with, looking into recordings (frames, shots, every sentence with its time, loudness, beat), and reading the clips of a film |
+| `FilmMake.cs`, `FilmScore.cs`, `FilmVoice.cs`, `FilmCast.cs`, `FilmGuide.cs` | Making a film: cutting by what is said, taking out pauses, pictures over speech, the storyboard and what is measured in it, the mix of speech, music and sounds, the recorded voice and captions; the guide the agent gets for films |
+| `Film.cs`, `InsetFeed.cs`, `ComposeScript.cs` | Filming pages picture by picture in the browser pane, with recordings inside them (shared memory of WebView2). The scripts are in `ComposeScript.cs`: `Film` (ready scenes), `Player`, `Clock` (a page's time moved by hand) and `Stage` (what a page gets as `film`) |
+| `MediaFoundation.cs`, `MediaEdit.cs`, `Scaler.cs`, `Hdr.cs`, `Grade.cs`, `Faces.cs` | Decoding, composing and encoding with Windows Media Foundation, scaling frames on all cores, HDR recordings to ordinary colours, light and colour of recordings, finding faces |
+| `FilmEye.cs` | Looks at a film the way a viewer does: where something happens in a recording (so that words keep off it), words that can't be read or are crossed by a line, words over faces, signs of a generated design |
+| `FilmFit.cs`, `Gif.cs`, `Mp4Cut.cs` | Small video jobs: MP4 files cut without encoding, a file of at most so many megabytes, GIFs, single pictures, crop and black bars, and when a plain cut leaves size and sound alone |
+| `FilmPhotos.cs` | Photographs for films from a few plain words: searches the free pictures, has the best one picked from a contact sheet, saves it with its credit |
+| `FilmBeside.cs`, `FilmTouch.cs`, `FilmScreen.cs`, `MediaShift.cs` | What a clip can be given besides its cut: two recordings at once, a second camera or a separate microphone lined up by the sound, a logo, a timelapse; hiding faces and places with a blur that follows them, steadying, following a person; green screens; the time shifts written in mp4 files, which Windows passes over |
+| `Heard.cs`, `WordTimes.cs`, `FilmSound.cs`, `VoiceClean.cs` | What is said in a recording and when, to a few hundredths of a second for every word, loudness, tempo and changing speed without changing pitch, taking noise out of speech |
+| `FilmSounds.cs`, `SoundSearch.cs`, `sounds.bin` | Recorded sounds that come with Mingent (Kenney, CC0), the index of free recordings on Freesound and free music on archive.org, and the search in it |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |

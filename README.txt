@@ -20,16 +20,19 @@ works on and downloaded models, stays in its own folder. Copy the folder to
 move Mingent; delete it to remove it.
 Mingent itself has no third-party code. You compile it yourself from the
 source in the "src" folder with the C# compiler that is part of Windows, so
-the program you run is the code you can read. Three small data files come from
+the program you run is the code you can read. Four small data files come from
 elsewhere: the trained numbers Mingent uses to tell speech from noise (Silero
 VAD, MIT license, in src\voice), the outlines of the symbols the design tool
-gives to apps and programs (Phosphor Icons, MIT license, src\signs.bin) and the
-icons it draws inside pages (Tabler Icons, MIT license, src\icons.bin).
+gives to apps and programs (Phosphor Icons, MIT license, src\signs.bin), the
+icons it draws inside pages (Tabler Icons, MIT license, src\icons.bin) and
+recorded sounds for films with a list of more to find (src\sounds.bin: sounds
+by Kenney, public domain; the labels of the list are from FSD50K by Fonseca,
+Favory, Pons, Font and Serra, CC BY 4.0).
 The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.28.0. Report problems at
+This is version 1.29.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -102,7 +105,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.28.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.29.0.zip
 
 
 THE WINDOW
@@ -216,7 +219,8 @@ CHATS
   or a video, and the agent measures its sound: loudness, peaks and clipping,
   silences and background noise, stereo, frequency balance, the strongest
   tones, pitch, tempo and a rough key. Models that can see images also get a
-  waveform and a spectrogram. It can't make out words or name a song. Mingent
+  waveform and a spectrogram. What is said in a recording it writes down with
+  the time of every sentence (see Video and sound). It can't name a song. Mingent
   reads WAV and AIFF itself and other formats with the decoders built into
   Windows. When it needs more, the agent asks for one thing at a time: the
   beat and bar times, the hits (kick, snare, hi-hat), the notes of a melody,
@@ -492,8 +496,9 @@ Read replies aloud
   dictation and are checked against checksums built into Mingent.
   With your OpenRouter key: Kokoro costs about $1 per million characters, a
   tenth of a cent for a typical reply, and Gemini, Voxtral and ElevenLabs
-  voices are there too. Without a key or a connection the Windows voice
-  reads, in the language of the answer when Windows has a voice for it.
+  voices are there too. What the voice you picked doesn't speak, a Gemini voice
+  reads. Without a key or a connection the Windows voice reads, in the language
+  of the answer when Windows has a voice for it.
 - Clicking the speaker while it reads, dictating or sending a message stops
   the reading.
 
@@ -656,19 +661,63 @@ Data, PDFs, pictures and programs
   A second designer proposes an idea before the agent starts and looks at the
   pictures afterwards the way a customer would (separate requests to the same
   model).
-- Video and sound: it joins and trims clips, adds pictures, title cards,
-  captions, sound effects and music with fades, and saves MP4, M4A, MP3 or
-  WAV with Windows' own codecs. It looks at frames of the result to check it.
+- Video and sound: it looks into your recordings first: frames of every shot,
+  what is said and when, the pauses, how loud it is, the beat of music. Then it
+  cuts them by the clock or by what is said, takes out long pauses and ums,
+  lays other pictures over somebody who goes on speaking, zooms, and changes
+  the speed without changing the pitch. Wide recordings are cropped for upright
+  videos around the face or the action. It evens out light and colour and takes
+  noise out of a voice.
+  It hides faces, number plates and names with a blur that follows them (look
+  at the result yourself: a face from the side can be missed), beeps words
+  out, lowers a voice so that nobody recognises it, steadies a shaky
+  recording, stays with somebody who moves, goes closer to one place of a
+  screen recording, plays backwards and lets a picture stand still. Two
+  recordings run side by side or one small in a corner, two cameras and a
+  separate microphone are lined up by their sound, a green or blue screen is
+  replaced by your picture or video, and a logo stays in a corner. A folder of
+  pictures becomes a timelapse. All of this is worked out on your PC.
+  What has to be explained it designs as a page of its own and films it picture
+  by picture, with your recordings and free photographs inside it. A program or
+  website of yours it films by using it: the mouse really clicks and types, and
+  the camera follows. What the program saves in the browser meanwhile stays in
+  the film, your own data in it aren't touched. Captions come by themselves,
+  people get a name tag, music gets quieter while somebody speaks and the cuts
+  follow its beat. The words of a recording are written down by the speech model
+  you picked for dictation; if that one doesn't know the language, one at
+  OpenRouter does it. A text can be spoken, by the voice picked in Settings >
+  Voice; if it doesn't speak the language, a Gemini voice does (OpenRouter, one
+  or two cents a minute). A text alone becomes a sound file.
+  What can be counted is shown itself: one thing is cut out of a photograph and
+  piles up exactly as often as the number says.
+  A film with scenes or words comes back as a storyboard first, measured by the
+  same rules as the design tool's pages, and a second editor and a copy editor
+  (separate requests to the same model) say what is wrong with it. Films are
+  saved as MP4 or GIF, sound as M4A, MP3 or WAV, all with Windows' own codecs,
+  and nothing has to be installed.
+  Small jobs are done in one step: cutting, joining, turning, mirroring,
+  cropping, taking black bars off, a GIF, a single picture as JPG or PNG, only
+  the sound, or a file of at most so many megabytes. A plain cut keeps the size
+  and the sound of the recording. When it starts at the beginning, or when more
+  than five minutes stay, MP4 and MOV files are cut without encoding them again,
+  which takes seconds. A long one then begins at the closest key frame, a few
+  seconds early at most, and the agent tells you. HDR recordings are turned into
+  the colours of ordinary screens.
+  About 60 recorded sounds come with Mingent. For others, and for music, it has
+  a list of free recordings on Freesound and free music on archive.org and
+  downloads the one it uses. If nothing on the list fits, it asks Openverse and
+  Wikimedia Commons. All of it is in the public domain or asks only for the
+  author's name, and the agent tells you whom to name.
 - Math, QR codes and barcodes: its programs solve equations, optimize, fit
   curves, integrate, convert units and work with matrices, and make and read
   QR codes and barcodes.
-- Pictures and charts the agent makes show up in its answer; click one to
-  open it. Below the answer are the finished files, what you asked for first.
-  Web pages, PDFs and programs the agent checked show a picture of
-  themselves. A 3D model gets a picture that opens a viewer to turn it. A video plays right in the chat: click it to play or pause,
-  double-click to open it in a window, and press F there for full screen.
-  Videos play with the codecs in Windows; one it can't play opens in your
-  video program.
+- Pictures and charts the agent makes show up in its answer; click one to open
+  it. Below the answer are the finished files, what you asked for first. Web
+  pages, PDFs and programs the agent checked show a picture of themselves. A
+  3D model gets a picture that opens a viewer to turn it. A video plays right
+  in the chat: click it to play or pause, double-click to open it in a window,
+  and press F there for full screen. Videos play with the codecs in Windows;
+  one it can't play opens in your video program.
 
 Helpers
 - For bigger jobs the agent can hand a focused task to a helper: an "explorer"
@@ -683,20 +732,20 @@ Helpers
   Explorer or other programs' windows, and dev servers it starts don't open a
   browser either. When a helper has used the browser, the agent reads the page
   again before it clicks or types there.
-- After the agent changes a lot of code, a reviewer checks the work before
-  you get the answer (Settings > Agent > Tools to switch this off). The
-  agent's answer waits inside the line of steps while the review runs. When
-  the review finds nothing, that answer is shown as it is, and the line of
-  steps ends with "reviewed". When it finds problems, the agent fixes them
-  and writes a new answer about the whole task, so you never have to open
-  the steps to understand the answer. The same goes when Mingent sends the
-  agent back to work, for example to test its changes: the chat shows one
-  answer, the last one, and the answer it replaced doesn't stay among the
-  steps. The reviewer checks that the finished work works and does what you
-  asked; it doesn't do the task again. A small change that the agent made without running
-  anything is reviewed by reading only, so the reviewer asks you for
-  nothing. For bigger work it reads first and re-runs only the checks that
-  matter. It leaves a page that is open for you in the browser as it is.
+- After the agent changes a lot of code, a reviewer checks the work before you
+  get the answer (Settings > Agent > Tools to switch this off). The agent's
+  answer waits inside the line of steps while the review runs. When the review
+  finds nothing, that answer is shown as it is, and the line of steps ends
+  with "reviewed". When it finds problems, the agent fixes them and writes a
+  new answer about the whole task, so you never have to open the steps to
+  understand the answer. The same goes when Mingent sends the agent back to
+  work, for example to test its changes: the chat shows one answer, the last
+  one, and the answer it replaced doesn't stay among the steps. The reviewer
+  checks that the finished work works and does what you asked; it doesn't do
+  the task again. A small change that the agent made without running anything
+  is reviewed by reading only, so the reviewer asks you for nothing. For
+  bigger work it reads first and re-runs only the checks that matter. It
+  leaves a page that is open for you in the browser as it is.
 - Each step a helper takes shows as a row under its card, while it works and
   later. If you send a message while a helper works, the helper keeps going
   in the background and the agent answers you; the report is added when the
@@ -815,23 +864,23 @@ Programs on your PC
   desktop are never in it, also where one of your windows is in front. To
   click or type, it still reads the one window it works in.
 - It can start a desktop program it wrote, read its window (buttons, fields,
-  menus), click and type in it like a person, and take screenshots (with models
-  that can see images), also a close-up of one part of the window, or of
-  one control it found in the window, when something is too small to read. It presses any key or shortcut (matched
-  to your keyboard layout), holds keys down (up to 10 seconds at a time),
-  also several at once
-  (Shift+W, W+D), right-, middle-, double- and triple-clicks, clicks with Ctrl
-  or Shift held, presses and holds, scrolls, hovers and drags, and moves the
-  mouse by a set amount, the way 3D games turn the view. A pointer in your
-  accent color shows where it points and clicks. This moves your real mouse
-  pointer and sends real key presses to that window, so before each step it
-  waits until you have left the mouse and keyboard alone for a second (four
-  seconds at most), and it stops typing as soon as another window comes to
-  the front. It is told never to fake input with PowerShell SendKeys and the
-  like, which would go to whatever window has focus. Keys that act on Windows
-  itself (the Windows key, Alt+Tab, Ctrl+Esc, Ctrl+Shift+Esc, PrintScreen) are
-  refused, and pasting your clipboard into a program asks first, unless the
-  clipboard still holds what the agent itself just copied.
+  menus), click and type in it like a person, and take screenshots (with
+  models that can see images), also a close-up of one part of the window, or
+  of one control it found in the window, when something is too small to read.
+  It presses any key or shortcut (matched to your keyboard layout), holds keys
+  down (up to 10 seconds at a time), also several at once (Shift+W, W+D),
+  right-, middle-, double- and triple-clicks, clicks with Ctrl or Shift held,
+  presses and holds, scrolls, hovers and drags, and moves the mouse by a set
+  amount, the way 3D games turn the view. A pointer in your accent color shows
+  where it points and clicks. This moves your real mouse pointer and sends
+  real key presses to that window, so before each step it waits until you have
+  left the mouse and keyboard alone for a second (four seconds at most), and
+  it stops typing as soon as another window comes to the front. It is told
+  never to fake input with PowerShell SendKeys and the like, which would go to
+  whatever window has focus. Keys that act on Windows itself (the Windows key,
+  Alt+Tab, Ctrl+Esc, Ctrl+Shift+Esc, PrintScreen) are refused, and pasting
+  your clipboard into a program asks first, unless the clipboard still holds
+  what the agent itself just copied.
 - Without "Restricted programs", it only ever controls programs started by
   its own commands while Mingent runs, also in an earlier chat - never
   browsers, mail, chat or system tools - and it asks before using a
@@ -902,8 +951,9 @@ Programs on your PC
 
 MANUAL, AUTO OR FULL AUTO
 -------------------------
-- The Manual or Auto button under the message box decides how much it asks.
-  Full auto is in Settings > Safety.
+- The button under the message box decides how much it asks: Manual, Auto or
+  Full auto. Every chat keeps its own mode. A new chat starts with Manual or
+  Auto, whichever you picked last, and never with Full auto.
   Manual: it asks before running a command, before using the
   internet, and before changing files outside the workspace. Each request is
   a card in the chat with Allow / Allow for this chat / Deny. Allow on a
@@ -916,14 +966,13 @@ MANUAL, AUTO OR FULL AUTO
   sounds like paying.
   Auto: it works on its own and asks only before risky things
   (see below).
-  Full auto (red): it asks nothing at all. Turn it on in Settings > Safety
-  with "Auto asks before: Nothing". It warns you the first time and goes
-  back to your Auto choice when you close Mingent; click the red Full
-  auto under the message box to turn it off sooner. With a local model it also
-  points out that smaller models are easier for a web page to trick, so a
+  Full auto (red): it asks nothing at all, in this one chat. It warns you
+  the first time and goes back to Auto when you close Mingent; click the red
+  Full auto under the message box to change it sooner. With a local model it
+  also points out that smaller models are easier for a web page to trick, so a
   frontier model such as Claude, GPT or Gemini is the safer choice.
 - "Auto asks before" in Settings > Safety picks how careful Auto is: Risky
-  steps (the default), Most steps, Your own choice, or Nothing (Full auto).
+  steps (the default), Most steps or Your own choice.
   Risky steps asks about every kind below except starting and using other
   programs and downloading programs and archives in the browser; Most steps
   asks about all of them. The switches under it, one per kind, show what
@@ -1010,12 +1059,12 @@ MANUAL, AUTO OR FULL AUTO
   backups. They can read the built-in browser's data, which Mingent leaves
   alone so the browser keeps working.
 - To let commands work in a folder, Mingent allows low-rights programs to
-  change files there, except its .git folder, files linked from elsewhere
-  and links to other folders. It never does that for a whole drive, your
-  user folder, Desktop, Documents, Downloads, OneDrive, a Windows or program
+  change files there, except its .git folder, files linked from elsewhere and
+  links to other folders. It never does that for a whole drive, your user
+  folder, Desktop, Documents, Downloads, OneDrive, a Windows or program
   folder, or the folder Mingent runs from (except its Files folder); commands
-  then can't change files there at all. The change stays when you turn the sandbox off; it only
-  lets low-rights programs write there.
+  then can't change files there at all. The change stays when you turn the
+  sandbox off; it only lets low-rights programs write there.
 - A command runs outside the sandbox only after you allow that command, or
   in Full auto: when the agent asks for it, when Mingent asks about the
   command anyway (installs, opening programs), or when the sandbox can't
@@ -1132,17 +1181,16 @@ THE BROWSER
   rounds, fifteen.)
 - Give the agent a YouTube link and it reads the video's title, channel,
   date, description and transcript. Long pages and transcripts come in parts.
-- Watching videos: a model that can see images can also look at a video. The
-  agent opens it in the browser (the video's page, such as a YouTube page, or
-  a video file on your PC: MP4, WebM, MOV, M4V or OGV), with nothing else
-  installed, and gets pictures of it: nine
-  moments spread over the video on one sheet, each with its time, or up to
-  four moments it picks as full pictures. It can do the same for a part of
-  the video to look closer. The video is paused while it looks. What is said
-  in a YouTube video it reads from the transcript, and the sound of a video
-  file it measures (see Sound files). It can't look at a live stream, at a
-  video that sits inside a frame from another site (it opens the video's own
-  page instead), or at protected films from streaming services.
+- Watching videos: a model that can see images can also watch a video, with
+  nothing else installed. A video file on your PC comes back with frames of
+  every shot and what is said in it. For a page with a video, such as a YouTube
+  page, the agent opens it in the browser and gets nine moments spread over the
+  video on one sheet, each with its time, or up to four moments it picks as full
+  pictures, together with what is said there if the video has a transcript. It
+  can do the same for a part of the video to look closer. The video is paused
+  while it looks. It can't look at a live stream, at a video that sits inside a
+  frame from another site (it opens the video's own page instead), or at
+  protected films from streaming services.
 - The agent's pointer, in your accent color, shows where it points, clicks,
   drags and scrolls in the browser. It shows in your screenshots and screen
   recordings, but not in the agent's own screenshots.
@@ -1432,16 +1480,19 @@ SECURITY / ATTACK SURFACE
   providers you saved an API key for (to check the key and list their models),
   Google, Bing or DuckDuckGo when the agent searches (and Google once per
   result, to look up its real address), the pages and YouTube videos it reads,
-  the sites you or it open in the browser, huggingface.co and its download
-  servers when you search or download models or set up dictation,
-  openrouter.ai for the scores in the model browser, github.com and its
-  download server when you set up, switch or update the engine or dictation or
-  install a Mingent update, OpenRouter's speech models when you dictate
-  through OpenRouter, gemini.google.com through your own browser when you use
-  Gemini web, and api.github.com when Mingent looks for an update for itself
-  or the engine (when it starts and twice a day, unless you switched that
-  off), or when you click "Check for updates". Notes itself makes no network
-  connections. Settings > Privacy > Connections shows each one.
+  Google Fonts and the free collections of pictures, music and sounds named
+  above when it looks for some, the sites you or it open in the browser,
+  huggingface.co and its download servers when you search or download models
+  or set up dictation, openrouter.ai for the scores in the model browser,
+  github.com and its download server when you set up, switch or update the
+  engine or dictation or install a Mingent update, OpenRouter's speech models
+  when you dictate through OpenRouter or when a film or recording needs a
+  language that the voice or speech model on your PC doesn't know,
+  gemini.google.com through your own browser when you use Gemini web, and
+  api.github.com when Mingent looks for an update for itself or the engine
+  (when it starts and twice a day, unless you switched that off), or when you
+  click "Check for updates". Notes itself makes no network connections.
+  Settings > Privacy > Connections shows each one.
 - Gemini web, off until you set it up: Mingent listens on one port on
   127.0.0.1 only, for its helper extension. A connection has to come from a
   browser extension and prove it knows the secret in the helper's folder,

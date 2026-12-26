@@ -1,6 +1,93 @@
 Mingent - what changed
 ======================
 
+Version 1.29.0
+- New video tool. Give it your clips and say what the film is for. It watches
+  them first: every shot, every sentence with its time, the pauses, how loud it
+  is, the beat of the music.
+- It cuts by what is said, takes out long pauses and ums, and lays other
+  pictures over somebody who goes on speaking.
+- It knows to a few hundredths of a second where a word begins and ends, so cuts,
+  beeps and subtitles land on the word.
+- Wide recordings become upright videos around the face or the action. Slow and
+  fast motion keep the pitch of a voice. Noise behind a voice can be taken out,
+  and light and colour of different recordings are evened out.
+- Small jobs are one step: cut, join, turn, mirror, crop, take black bars off,
+  make a GIF, save one picture, or keep only the sound. Say how many megabytes
+  the file may have, for Discord, WhatsApp or mail, and it fits.
+- A plain cut keeps the size and the sound of the recording. Cutting off the end
+  or taking the sound out needs no new encoding, and neither does a long
+  recording, so even hours of video are done in seconds and nothing gets worse.
+- It hides faces, number plates and names, and the blur follows them. Words can
+  be beeped out, in the subtitles too, and a voice changed so that nobody
+  recognises it.
+- Shaky recordings are steadied. The picture can follow a person or a thing, and
+  go closer to one place of a screen recording and back.
+- Two recordings at the same time: side by side with both faces in the same size
+  and on the same height, or a small one in a corner. Two cameras are lined up by
+  their sound. A recording from a separate microphone is lined up the same way
+  and takes the place of the camera's sound.
+- Green and blue screens: the person stands in front of your picture or video.
+- Backwards, a picture that stands still, your logo in a corner, and a timelapse
+  from a folder of pictures.
+- HDR videos from phones keep their colours, where Windows alone makes them dark
+  and pale.
+- It films your programs and websites by using them. The mouse really clicks and
+  types, and the camera goes where the mouse goes. What a program saves meanwhile
+  stays in the film, your own data in it aren't touched.
+- Numbers become the things themselves: one loaf is cut out of a photograph, and
+  520 of them fall in and pile up, all of them in the picture the whole time.
+- The voice picked in Settings > Voice speaks in films. The agent says who it
+  should be and in what tone, as far as that voice can do it. If it doesn't speak
+  the language, a Gemini voice does, for one or two cents a minute. The robot
+  voice of Windows is never used by surprise. A text alone becomes a sound file.
+- Films follow the rules of the design tool: clean strong colours instead of
+  cream and brown, one thing that is clearly the biggest, nothing said twice, no
+  film of colour over a photograph, not every text fading in the same way.
+- What has to be explained it draws and animates itself, as one picture that
+  grows while a voice explains it, with recordings and photographs inside.
+- Subtitles come by themselves, in time with the words, and break where a person
+  would break them. Names and words are spelled the way you write them. People
+  get a small name tag. Subtitles in another language work too, and a recording
+  that only gets subtitles keeps its length and its sound.
+- If the speech model on your PC doesn't know the language of a recording, one at
+  OpenRouter writes the words down, and the agent says so.
+- A folder of photos becomes a slideshow. Mingent looks at all of them at once,
+  keeps the order in which they were taken, and leaves every photo in.
+- Free photographs, music and real recorded sounds are found by plain words.
+  Photographs with a green, pink or grey tint are evened out.
+  About 60 sounds are built in. The agent tells you whom to name.
+- Music gets quieter while somebody speaks, cuts follow its beat, and every film
+  comes out at the loudness YouTube and Instagram expect.
+- Come back to a film later and say what should be different: the chat still knows
+  its clips and keeps the photographs it had found.
+- A film with scenes or words comes as a storyboard first. Mingent looks at it
+  the way a viewer does: words that are too small, too short on screen, hard to
+  read, over a face or crossed by a line, a picture in which nothing moves, a
+  dull ground. A second editor looks at it too, before anything is filmed.
+- Watching a video file also tells what is said in it, without the browser, and
+  a YouTube video comes with its words. The pictures of a web video come from the
+  video itself, so a question about cookies lying over it doesn't hide it.
+- Full auto is back in the menu under the message box, next to Manual and Auto,
+  and every chat keeps its own mode. A new chat starts with Manual or Auto,
+  whichever you picked last. Full auto still ends when Mingent closes.
+- A chat is saved while the agent works, about every 15 seconds. After a power
+  cut or a crash it is still there, with a button to continue.
+- The cat no longer looks angry while it works. It keeps that face for voice
+  mode, for when it really means it.
+- The design tool notices pages and apps in which hardly anything moves, and
+  asks for more.
+- The design tool also notices letters in cream or brown.
+- Reading aloud: an English voice from OpenRouter no longer reads Finnish or
+  German. A Gemini voice reads what the picked one doesn't speak.
+- The search for free pictures understands whole phrases, like hands kneading
+  bread dough. Before, it looked for the first word, here hands.
+- Sound recorded at 24 kHz or less, as voice recorders do, came out at half speed
+  in videos. It has its right speed now.
+- In films cut from exported or edited videos, the sound came up to a tenth of a
+  second before the picture. Lips and words are together now.
+- Looking into an hour of video takes a second instead of many minutes.
+
 Version 1.28.0
 - Pages fit what they are for now. A poster look is for concerts, brands and
   food. A dentist, a club, a school or a hosting company gets a page with a

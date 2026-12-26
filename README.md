@@ -6,6 +6,8 @@ It works in your files, runs commands, searches the web and has its own browser,
 
 Websites, app screens, posters, slides and documents go through a design tool of their own. It finds real photographs and typefaces, looks at the result on a phone and a desktop, and has a second designer and a copy editor go over it.
 
+It edits video too. It watches your recordings, cuts them by what is said, films the scenes it designs itself, and adds captions, music and recorded sounds. Small jobs take one sentence: cut an hour of video in seconds, make it small enough for Discord, or turn a moment into a GIF. Nothing has to be installed for that.
+
 ## Models
 
 Mingent downloads open models and runs them on your PC with llama.cpp, offline if you like. Claude, OpenAI, Gemini and OpenRouter work with your own key. There is also an experimental way to use the models of your Gemini account without a key, through a small helper extension in your own browser.
