@@ -28,11 +28,17 @@ icons it draws inside pages (Tabler Icons, MIT license, src\icons.bin) and
 recorded sounds for films with a list of more to find (src\sounds.bin: sounds
 by Kenney, public domain; the labels of the list are from FSD50K by Fonseca,
 Favory, Pons, Font and Serra, CC BY 4.0).
+Three trained networks for pictures (101 MB together) are not in the download.
+Mingent fetches each one from its own GitHub page the first time a picture
+needs it, compares it with the checksum in the source, and runs it with the
+part of Windows made for that. They are IS-Net (cutting out, Apache 2.0
+license), LaMa (filling in, Apache 2.0) and Real-ESRGAN (enlarging, BSD
+license); see src\networks-license.txt.
 The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.29.0. Report problems at
+This is version 1.30.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -74,7 +80,7 @@ themselves. Each of those is a way in: a hijacked maintainer account or a
 look-alike package runs its code on your PC, next to your files, keys and
 sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
-  of it is in "src": about 149,000 lines of C# you can read, and the
+  of it is in "src": about 186,000 lines of C# you can read, and the
   optional Gemini helper for your browser, about 300 lines of JavaScript.
 - No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
@@ -105,7 +111,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.29.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.30.0.zip
 
 
 THE WINDOW
@@ -498,7 +504,8 @@ Read replies aloud
   tenth of a cent for a typical reply, and Gemini, Voxtral and ElevenLabs
   voices are there too. What the voice you picked doesn't speak, a Gemini voice
   reads. Without a key or a connection the Windows voice reads, in the language
-  of the answer when Windows has a voice for it.
+  of the answer when Windows has a voice for it. LFM3-Audio gets numbers,
+  dates, prices and signs as words, because it can't read figures reliably.
 - Clicking the speaker while it reads, dictating or sending a message stops
   the reading.
 
@@ -600,9 +607,30 @@ Data, PDFs, pictures and programs
   can read drawings, charts and scans, and it reads scanned pages with
   Windows text recognition. It merges, splits, picks, rotates, stamps and
   watermarks PDFs and fills in their forms.
-- Pictures: it resizes, crops, converts, adjusts and writes on pictures,
-  makes .ico icons and reads the text in them. Through Windows it opens
-  WebP, HEIC, AVIF, JPEG XL and camera RAW files and saves HEIC.
+- Photos: it looks at a photo first and measures it (light, colour cast, tilt,
+  noise, sharpness, faces), then changes what the picture needs: light, colours,
+  a crooked horizon, leaning walls, noise, one colour alone, or only a part like
+  the person, the sky or the background. A whole folder can get one look, and
+  one photo the look of another. A second editor compares the result with the
+  original before you get it. Your original stays as it is.
+- It cuts out people, animals and things with their hair and fur, puts them on
+  another colour, another photo or a blurred background with a shadow that
+  belongs there, and makes a set of shop pictures alike.
+- It takes things out of a photo (a stranger, a cable, a date stamp) and fills
+  in what was behind, makes small pictures bigger, and repairs old ones.
+- Paper: it finds the page in a photo, flattens it, evens the light and saves
+  a clean picture or a PDF you can search. Several photos become one PDF.
+- Screenshots: arrows, numbers, frames, enlarged places, a margin with a
+  shadow. Names, addresses, e-mails, phone and account numbers and faces are
+  covered with solid colour, because blurred writing can be read again.
+- All of that is worked out on your PC. New pictures need a picture model: with
+  an OpenRouter key Mingent can ask one, and it always tells you the price and
+  asks before. Pictures you give it to change then go to that model too.
+- App icons in every size for Windows, websites, iPhone, Android and Mac from
+  one picture, files of at most so many kilobytes, text in pictures, and other
+  formats: it opens WebP, HEIC, AVIF, JPEG XL and camera RAW files through
+  Windows, and saves JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, ICO and PDF. The
+  place where a photo was taken is left out unless you want it kept.
 - Programs: for calculations and bigger jobs the agent writes a short C#
   program. Mingent builds it with the C# compiler that is part of Windows
   and runs it in its own process with a time limit. In Manual mode it asks
@@ -667,7 +695,10 @@ Data, PDFs, pictures and programs
   lays other pictures over somebody who goes on speaking, zooms, and changes
   the speed without changing the pitch. Wide recordings are cropped for upright
   videos around the face or the action. It evens out light and colour and takes
-  noise out of a voice.
+  noise out of a voice. A clip that is dark, noisy or soft is corrected like a
+  photo, the same over its whole length, and a sign, a cable or a stain can be
+  taken out of it, also when the camera moves. That works for things that stand
+  still in the scene; look at the places where somebody passes in front of them.
   It hides faces, number plates and names with a blur that follows them (look
   at the result yourself: a face from the side can be missed), beeps words
   out, lowers a voice so that nobody recognises it, steadies a shaky
@@ -1485,7 +1516,9 @@ SECURITY / ATTACK SURFACE
   huggingface.co and its download servers when you search or download models
   or set up dictation, openrouter.ai for the scores in the model browser,
   github.com and its download server when you set up, switch or update the
-  engine or dictation or install a Mingent update, OpenRouter's speech models
+  engine or dictation, install a Mingent update or a picture first needs one of
+  the three networks, OpenRouter's picture models when you allow a new picture,
+  OpenRouter's speech models
   when you dictate through OpenRouter or when a film or recording needs a
   language that the voice or speech model on your PC doesn't know,
   gemini.google.com through your own browser when you use Gemini web, and
@@ -1543,9 +1576,9 @@ SECURITY / ATTACK SURFACE
 REQUIREMENTS
 ------------
 Windows 10 or Windows 11 (they include .NET Framework 4.8). PDF pages as
-pictures, text recognition and the WebP, HEIC and AVIF formats use parts of
-Windows 10 and 11 that the build finds on its own; on a PC without them,
-Mingent builds without those features.
+pictures, text recognition, the WebP, HEIC and AVIF formats and the networks
+that cut out, fill in and enlarge use parts of Windows 10 and 11 that the build
+finds on its own; on a PC without them, Mingent builds without those features.
 For the browser: Microsoft Edge WebView2 Runtime (included in Windows 11 and
 current Windows 10; free download from Microsoft otherwise).
 For the agent: the built-in engine (a graphics card with enough memory for the

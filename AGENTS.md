@@ -29,6 +29,8 @@ Double-click `Build-Mingent.bat`, or run `Build-Mingent.bat /quiet` in a script.
 3. Check it against the keys the previous release pins: `ReleaseSigner.exe verify MinGent-<version>.zip <previous release zip>`.
 4. Upload the zip and the `.sig.txt` file to the GitHub release.
 
+The three networks for pictures are not part of a release. They sit in their own GitHub release with the tag `networks`, cut into pieces of 3,600,000 bytes (`subject.onnx.01` and so on), and `Nets.cs` holds their sizes and SHA-256 checksums. A changed network gets a new file name, so older versions keep finding theirs.
+
 The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its Windows user, and never leaves the chip. The security key's private key never leaves the YubiKey. There is no password or secret file; `src/ReleaseKeys.cs` holds only the public halves.
 
 ## Where things are
@@ -40,10 +42,11 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `AiPanel.cs`, `MessageBar.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
 | `ChatLook.cs`, `ChatScene.cs`, `PanelScene.cs`, `ChatNames.cs` | How the chat looks, the movements inside it and on the way from the start page to a chat, the names of chats |
 | `Motion.cs`, `Stage.cs`, `Sheet.cs` | Movement: the frame clock, curves and scroll bars; pictures that Windows' DirectComposition moves; how windows, menus and small parts come and go |
+| `ChatWindows.cs` | Which windows belong to which chat: they hide with it and come back with it |
 | `AppShell.cs`, `WindowFrame.cs`, `LineIcons.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, and the wave of voice mode and dictation |
 | `Cat.cs`, `Moods.cs` | The cat: its pixels in two sizes and all icon sizes, its expressions, which one fits what is happening or being said, and how it lives on the start page |
 | `Phrases.cs` | Labels next to answers and the lines read aloud, in 19 languages |
-| `ChatFiles.cs`, `ModelViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer |
+| `ChatFiles.cs`, `ModelViewer.cs`, `PictureViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer, and the picture window with zoom and the original while a button is held |
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
 | `AgentCore.cs` | Agent loop, system prompt, permission levels, protected paths |
 | `AgentTools.cs` | The tools: files, commands, web search and fetch, browser tools |
@@ -74,7 +77,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `AudioDetail.cs`, `AudioFocus.cs` | Deeper sound analysis: hits, beats and bars, notes, sections, lining up two files, and the listening report for sound the agent made |
 | `Documents.cs`, `Doc*.cs`, `Pdf*.cs`, `DocxWriter.cs`, `XlsxWriter.cs`, `PptxWriter.cs`, `Tex*.cs` | Reading and writing documents, formulas |
 | `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, and native charts in the files Mingent writes |
-| `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs`, `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
+| `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs` (loading, saving, colour profiles), `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
 | `MathLib.cs`, `Units.cs`, `Symbolic.cs`, `Codes.cs` | Math for programs (matrices, solving, optimisation, calculus, FFT), units, equations, QR codes and barcodes |
 | `Geometry.cs`, `Geometry2D.cs`, `Outlines.cs`, `Surface.cs` | 3D models: solids that carry their named parts along, 2D shapes with their offsets, and the boolean engine on closed triangle surfaces |
 | `Scad.cs`, `ScadShapes.cs`, `ScadMore.cs`, `ScadForms.cs` | The OpenSCAD-style language, the built-in shapes (BOSL2 names), and threads, screws, gears, sweeps, textures and reliefs |
@@ -88,6 +91,12 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `AppScreens.cs`, `Signs.cs`, `Tongues.cs` | Screens of web apps and windows of Windows programs from the same script, their symbols, and the words on their buttons: `ComposeScript.Words` has eleven languages, any other is translated once by the model and kept in Data\words |
 | `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
 | `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
+| `ImageTool.cs`, `Studio.cs`, `PhotoGuide.cs` | The `image` tool: what it is called with, one picture, folders, PDFs and icon sets; `Studio` runs the changes in their order and knows every one of them (`Studio.All`); the guide has how retouchers decide and the reference of all changes, so a new change goes into both |
+| `Photo.cs`, `Develop.cs`, `Mend.cs`, `Judge.cs` | A picture as linear numbers, light and colour, noise, sharpness, recolouring and matching, and what is measured before anything is touched (cast, tilt, leaning walls, `auto`) |
+| `Areas.cs`, `Matte.cs`, `Compose.cs` | Which part a change is for (subject, sky, faces, light, boxes), the fine edge with hair, and putting something on another ground with its shadow, light and blur |
+| `Nets.cs`, `Fill.cs`, `Enlarge.cs` | The three networks, fetched in pieces from the release `networks` and checked by their SHA-256, run by Windows.AI.MachineLearning; filling holes; enlarging in tiles |
+| `Scan.cs`, `Marks.cs`, `Neat.cs`, `PictureFiles.cs` | Paper in photos, arrows and covered names on screenshots (`Neat` finds the edges of what a frame or a cover is meant for and settles it there), what a photo file tells (EXIF without the place), PDF pages with searchable text, icon sets, WebP |
+| `MakePicture.cs` | The `make_picture` tool: picture models through OpenRouter, the price in the question before it, only there with a key |
 | `Wording.cs` | The copy editor for the words of finished pieces |
 | `MediaTool.cs`, `MediaLook.cs`, `FilmTool.cs` | The `edit_media` tool: what it is called with, looking into recordings (frames, shots, every sentence with its time, loudness, beat), and reading the clips of a film |
 | `FilmMake.cs`, `FilmScore.cs`, `FilmVoice.cs`, `FilmCast.cs`, `FilmGuide.cs` | Making a film: cutting by what is said, taking out pauses, pictures over speech, the storyboard and what is measured in it, the mix of speech, music and sounds, the recorded voice and captions; the guide the agent gets for films |
@@ -97,8 +106,10 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `FilmFit.cs`, `Gif.cs`, `Mp4Cut.cs` | Small video jobs: MP4 files cut without encoding, a file of at most so many megabytes, GIFs, single pictures, crop and black bars, and when a plain cut leaves size and sound alone |
 | `FilmPhotos.cs` | Photographs for films from a few plain words: searches the free pictures, has the best one picked from a contact sheet, saves it with its credit |
 | `FilmBeside.cs`, `FilmTouch.cs`, `FilmScreen.cs`, `MediaShift.cs` | What a clip can be given besides its cut: two recordings at once, a second camera or a separate microphone lined up by the sound, a logo, a timelapse; hiding faces and places with a blur that follows them, steadying, following a person; green screens; the time shifts written in mp4 files, which Windows passes over |
+| `Retouch.cs` | The picture tool inside videos: light and colour worked out on a few frames and laid over all of them as one table, noise taken out between frames, and `Patch`, which puts what was behind a removed thing into every frame, fitted to a moving camera and behind whatever passes in front |
 | `Heard.cs`, `WordTimes.cs`, `FilmSound.cs`, `VoiceClean.cs` | What is said in a recording and when, to a few hundredths of a second for every word, loudness, tempo and changing speed without changing pitch, taking noise out of speech |
 | `FilmSounds.cs`, `SoundSearch.cs`, `sounds.bin` | Recorded sounds that come with Mingent (Kenney, CC0), the index of free recordings on Freesound and free music on archive.org, and the search in it |
+| `NumberWords.cs` | Figures written out in 19 languages, for voices that can't read them |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |

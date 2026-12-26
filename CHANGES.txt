@@ -1,6 +1,52 @@
 Mingent - what changed
 ======================
 
+Version 1.30.0
+- New picture tool. It looks at a photo and measures it before it changes
+  anything: light, colour cast, tilt, noise, sharpness, faces.
+- Light, colours, crooked horizons, leaning walls and noise, for the whole photo
+  or only the person, the sky, the faces or the background. A folder gets one
+  look, or a photo the look of another one.
+- Cutting out with hair and fur, a new background or another photo behind it,
+  and a shadow that belongs there. Shop pictures come out alike.
+- Taking things out: a stranger, a cable, a date stamp. What was behind is
+  filled in.
+- Small pictures become bigger with more detail, old ones get their colours
+  back.
+- A photo of a receipt or a letter becomes a clean page or a PDF you can search.
+- Screenshots with arrows, numbers and enlarged places. Frames and numbers settle
+  exactly on the button or line they mark. Names, e-mails, phone and account
+  numbers and faces are covered so that nobody can read them again.
+- New pictures from a picture model through your OpenRouter key. Mingent shows
+  the price and asks first.
+- App icons in all sizes for Windows, web, iPhone, Android and Mac, files of at
+  most so many kilobytes, WebP, and photos without the place they were taken.
+- Pictures open in a new window: zoom with the wheel or a double-click, go on to
+  the next one, full screen. Hold a button there, or on the card in the chat, to
+  see the original.
+- The design and video tools cut things out with it too.
+- Videos use it as well. A clip that is dark, grey, noisy or soft is corrected
+  the same way over its whole length, so nothing flickers, and a sign, a cable or
+  a stain can be taken out of it, also when the camera moves. One picture of a
+  video can go through the photo editor, for a thumbnail or a freeze frame.
+- The picture search of the design tool leaves out pictures that have nothing to
+  do with what was asked for.
+- Everything except new pictures is worked out on your PC. The three networks
+  for it (101 MB) are fetched once, when a picture first needs them.
+- Only results hang under an answer. Videos and pictures that were just the raw
+  material for a film no longer appear there, and a link that says the same as
+  the card below it is gone.
+- What you open belongs to its chat. The page beside the chat, the notes and
+  windows with videos or 3D models go away when you switch to another chat and
+  are back as you left them when you return.
+- Full screen on a video under an answer goes straight to full screen, and Esc
+  puts you back in the chat.
+- Reading aloud: numbers, dates, prices, versions and signs reach LFM3-Audio as
+  words, in all 19 languages. It used to misread "591.59" or "26.12.2026" or
+  turn them into gibberish. Long sentences are cut where people would pause.
+- The mouse pointer no longer stays a divider arrow over the window buttons.
+- The greys of the light theme are plain greys, without a yellowish tint.
+
 Version 1.29.0
 - New video tool. Give it your clips and say what the film is for. It watches
   them first: every shot, every sentence with its time, the pauses, how loud it
