@@ -141,6 +141,50 @@ namespace MinGent
 
         static string Slug(string s) { return Regex.Replace(s.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-'); }
 
+        internal static List<SavedFace> Keep(string wanted, CancelToken ct, out string trouble)
+        {
+            trouble = null;
+            List<SavedFace> l = new List<SavedFace>();
+            foreach (Want w in Parse(wanted))
+            {
+                if (l.Count == 2) break;
+                string dir = Path.Combine(Program.DataDir, "Fonts", Slug(w.Name) + (w.Wide ? "-wide" : "") + (w.Italic ? "-italic" : "") + "-" + string.Join("-", w.Weights.ConvertAll(delegate(int n) { return n.ToString(CultureInfo.InvariantCulture); }).ToArray()));
+                string sheet = Path.Combine(dir, "font.css"), css = null;
+                try
+                {
+                    if (!File.Exists(sheet))
+                    {
+                        string text = Net.Offline ? null : Get(w, ct, out trouble);
+                        if (text == null) { if (Net.Offline) trouble = Net.OfflineMessage; continue; }
+                        List<Face> faces = Faces(text, w);
+                        if (faces.Count == 0 || faces.Count > 24) { trouble = w.Name + " has no letters that can be used"; continue; }
+                        Directory.CreateDirectory(dir);
+                        StringBuilder sb = new StringBuilder("/* " + (faces[0].Stretch.IndexOf(' ') < 0 && faces[0].Stretch != "100%" ? faces[0].Stretch : "") + " */\n");
+                        for (int i = 0; i < faces.Count; i++)
+                        {
+                            Face f = faces[i];
+                            HttpResult r = Http.SendBytes(f.Url, "GET", Chrome, null, 30000, ct, 4000000, true);
+                            if (!r.Ok || r.Bytes == null || r.Bytes.Length < 100) { sb = null; trouble = w.Name + " could not be downloaded"; break; }
+                            File.WriteAllBytes(Path.Combine(dir, i + ".woff2"), r.Bytes);
+                            f.Weights.Sort();
+                            sb.Append("@font-face { font-family: \"").Append(w.Name).Append("\"; font-style: ").Append(f.Style.Length > 0 ? f.Style : "normal").Append("; font-weight: ").Append(f.Weights.Count == 0 ? "400" : f.Weights.Count == 1 ? f.Weights[0].ToString(CultureInfo.InvariantCulture) : f.Weights[0] + " " + f.Weights[f.Weights.Count - 1]);
+                            if (f.Stretch.Length > 0 && f.Stretch != "100%") sb.Append("; font-stretch: ").Append(f.Stretch);
+                            sb.Append("; src: url(\"").Append(i).Append(".woff2\") format(\"woff2\"); unicode-range: ").Append(f.Range).Append("; }\n");
+                        }
+                        if (sb == null) continue;
+                        File.WriteAllText(sheet, css = sb.ToString());
+                    }
+                    if (css == null) css = File.ReadAllText(sheet);
+                }
+                catch (IOException e) { trouble = e.Message; continue; }
+                catch (UnauthorizedAccessException e) { trouble = e.Message; continue; }
+                SavedFace k = new SavedFace { Name = w.Name, Sheet = sheet, Stretch = Regex.Match(css, @"\A/\* (.*?) ?\*/").Groups[1].Value };
+                foreach (int n in w.Weights) k.Weights.Add(n);
+                l.Add(k);
+            }
+            return l;
+        }
+
         public static ToolOutcome Save(ToolContext ctx, string wanted, string folder)
         {
             List<Want> all = Parse(wanted);

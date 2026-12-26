@@ -149,7 +149,8 @@ namespace MinGent.Workspace
                     bmp = Wait(dec.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, t, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage));
                 }
                 else bmp = Wait(dec.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied));
-                OcrResult r = Wait(engine.RecognizeAsync(bmp));
+                OcrResult r;
+                lock (reading) r = Wait(engine.RecognizeAsync(bmp));
                 List<OcrLine> lines = new List<OcrLine>();
                 foreach (Windows.Media.Ocr.OcrLine line in r.Lines)
                 {
@@ -167,6 +168,27 @@ namespace MinGent.Workspace
                 bmp.Dispose();
                 return lines;
             }
+        }
+
+        static readonly object reading = new object();
+        [ThreadStatic] static Windows.Media.FaceAnalysis.FaceDetector detector;
+
+        public static List<double[]> Faces(byte[] picture)
+        {
+            List<double[]> l = new List<double[]>();
+            if (!Windows.Media.FaceAnalysis.FaceDetector.IsSupported) return l;
+            using (InMemoryRandomAccessStream ms = Stream(picture))
+            {
+                BitmapDecoder dec = Wait(BitmapDecoder.CreateAsync(ms));
+                using (SoftwareBitmap bmp = Wait(dec.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)))
+                using (SoftwareBitmap grey = SoftwareBitmap.Convert(bmp, BitmapPixelFormat.Gray8))
+                {
+                    if (detector == null) detector = Wait(Windows.Media.FaceAnalysis.FaceDetector.CreateAsync());
+                    foreach (Windows.Media.FaceAnalysis.DetectedFace f in Wait(detector.DetectFacesAsync(grey)))
+                        l.Add(new[] { f.FaceBox.X / (double)grey.PixelWidth, f.FaceBox.Y / (double)grey.PixelHeight, f.FaceBox.Width / (double)grey.PixelWidth, f.FaceBox.Height / (double)grey.PixelHeight });
+                }
+            }
+            return l;
         }
 
         public static byte[] DecodeToPng(byte[] data)
@@ -253,6 +275,7 @@ namespace MinGent.Workspace
         public static List<byte[]> PdfPages(string path, string password, List<int> pages, int widthPx, out List<double[]> sizes) { throw new NotSupportedException(Missing); }
         public static string[] OcrLanguages() { return new string[0]; }
         public static List<OcrLine> Ocr(byte[] image, string language, out string usedLanguage) { throw new NotSupportedException(Missing); }
+        public static List<double[]> Faces(byte[] picture) { return new List<double[]>(); }
         public static byte[] DecodeToPng(byte[] data) { throw new NotSupportedException(Missing); }
         public static byte[] EncodeFromPng(byte[] png, string extension, int quality) { throw new NotSupportedException(Missing); }
         public static List<string> Decoders() { return new List<string>(); }

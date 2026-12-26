@@ -73,6 +73,10 @@ namespace MinGent
 
         static readonly string[] Fourteen = { "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar" };
 
+        static readonly string[] Thirty = { "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "tl", "fil", "fa", "el", "hu", "mk", "ro" };
+
+        public static bool Knows(SpeechModel m, string lang) { return string.IsNullOrEmpty(lang) || Array.IndexOf(m.Id.StartsWith("qwen", StringComparison.Ordinal) ? Thirty : Fourteen, lang) >= 0; }
+
         static readonly string[] Common = {
             "en the and you to is that it of in for this can what we",
             "fr le la les et je est que pas un une des pour dans avec",
@@ -1257,6 +1261,63 @@ namespace MinGent
                 }, false);
             }
             return s;
+        }
+
+        static int borrowed;
+        static bool lent;
+
+        internal static bool Knows(string lang)
+        {
+            string m;
+            lock (gate) m = mode;
+            SpeechModel own = SpeechEngine.Installed(Model) ? Model : Array.Find(SpeechModels.All, SpeechEngine.Installed);
+            return m == "cloud" || own == null || SpeechModels.Knows(own, lang);
+        }
+
+        internal static string Listener(string lang, bool strange, Func<string, bool> online, CancelToken ct, Action<string> phase, out Func<byte[], string[]> hear, out Action done, out string by)
+        {
+            hear = null;
+            by = null;
+            done = delegate { };
+            string m, cm, ck;
+            lock (gate) { m = mode; cm = string.IsNullOrEmpty(cloudModel) ? SpeechModels.CloudIds[0] : cloudModel; ck = cloudKey; }
+            SpeechModel own = SpeechEngine.Installed(Model) ? Model : Array.Find(SpeechModels.All, delegate(SpeechModel x) { return SpeechEngine.Installed(x) && SpeechModels.Knows(x, lang); }) ?? Array.Find(SpeechModels.All, SpeechEngine.Installed);
+            bool knows = own != null && !strange && SpeechModels.Knows(own, lang);
+            string key = (m == "cloud" || !knows) && !Net.Offline ? Secret.Unprotect(ck) : "", spoken = strange || lang.Length == 0 ? "the language that is spoken here" : FilmCast.Language(lang);
+            if (!string.IsNullOrEmpty(key) && (m == "cloud" || online(own == null ? "There is no speech model on this PC." : own.Title + " on this PC doesn't know " + spoken + ".")))
+            {
+                if (m != "cloud") by = SpeechModels.CloudName(cm) + " at OpenRouter, because " + (own == null ? "there is no speech model on this PC" : own.Title + " doesn't know " + spoken);
+                hear = delegate(byte[] wav)
+                {
+                    string text, err = SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, Json.O("model", cm, "input_audio", Json.O("data", Convert.ToBase64String(wav), "format", "wav"), "response_format", "json"), ct, out text);
+                    return new[] { err, text };
+                };
+                return null;
+            }
+            if (own != null && strange) return own.Title + ", the speech model on this PC, doesn't know the language that is spoken here, so what it wrote down makes no sense. Qwen3-ASR under Settings > Voice (dictation, on this PC) knows 30 languages, and with an OpenRouter key it can be done online";
+            if (own == null) return "Turning speech into captions needs a speech model, and there is none on this PC yet. The user gets one in Settings > Voice, under dictation (\"On this PC\", " + ModelCatalog.Size(SpeechEngine.MissingBytes(Model)) + "). Until then write the captions yourself, as a list with times.";
+            int mine = Interlocked.Increment(ref borrowed);
+            if (!SpeechEngine.Instance.Ready)
+            {
+                phase("Loading the speech model");
+                string err = SpeechEngine.Instance.Start(own, ct);
+                if (err != null) return err;
+                lent = m != "local";
+            }
+            if (lent)
+                done = delegate
+                {
+                    Thread t = new Thread(delegate()
+                    {
+                        Thread.Sleep(60000);
+                        lock (gate) { if (mine != borrowed || mode == "local") return; lent = false; }
+                        SpeechEngine.Instance.Stop();
+                    });
+                    t.IsBackground = true;
+                    t.Start();
+                };
+            hear = delegate(byte[] wav) { string text, err = SpeechEngine.Instance.Transcribe(wav, ct, out text); return new[] { err, text }; };
+            return null;
         }
 
         static void Revive()

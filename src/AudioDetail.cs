@@ -785,8 +785,66 @@ namespace MinGent
 
         public class Match
         {
-            public double Offset, Quality;
+            public double Offset, Quality, Next;
             public bool Found, Fine;
+        }
+
+        public static Match Line(AudioTrack a, AudioTrack b)
+        {
+            Match m = new Match();
+            const double fps = 100;
+            double[] ea = Capped(Envelope(a, fps)), eb = Capped(Envelope(b, fps));
+            if (ea.Length < fps || eb.Length < fps) return m;
+            int n = 1;
+            while (n < ea.Length + eb.Length) n <<= 1;
+            double[] ar = new double[n], ai = new double[n], br = new double[n], bi = new double[n];
+            Array.Copy(ea, ar, ea.Length);
+            Array.Copy(eb, br, eb.Length);
+            AudioMath.Fft(ar, ai, n);
+            AudioMath.Fft(br, bi, n);
+            double[] cr = new double[n], ci = new double[n];
+            for (int k = 0; k < n; k++)
+            {
+                cr[k] = ar[k] * br[k] + ai[k] * bi[k];
+                ci[k] = -(ai[k] * br[k] - ar[k] * bi[k]);
+            }
+            AudioMath.Fft(cr, ci, n);
+            double[] sa = Summed(ea), sb = Summed(eb), score = new double[n];
+            int least = (int)Math.Min(fps * 3, Math.Min(ea.Length, eb.Length) * 0.5), bestLag = 0;
+            double best = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int lag = k <= n / 2 ? k : k - n, lo = Math.Max(0, lag), hi = Math.Min(ea.Length, lag + eb.Length);
+                if (hi - lo < least) continue;
+                double e = (sa[hi] - sa[lo]) * (sb[hi - lag] - sb[lo - lag]);
+                if (e <= 0) continue;
+                score[k] = cr[k] / n / Math.Sqrt(e) * Math.Sqrt(hi - lo);
+                if (score[k] > best) { best = score[k]; bestLag = lag; }
+            }
+            for (int k = 0; k < n; k++)
+            {
+                int lag = k <= n / 2 ? k : k - n;
+                if (Math.Abs(lag - bestLag) > fps * 0.5) m.Next = Math.Max(m.Next, score[k]);
+            }
+            m.Quality = best;
+            m.Found = best > 0;
+            m.Offset = FineOffset(a, b, bestLag / fps + a.Start - b.Start, out m.Fine);
+            return m;
+        }
+
+        static double[] Capped(double[] e)
+        {
+            double sum = 0;
+            for (int i = 0; i < e.Length; i++) { e[i] = i < 25 || i >= e.Length - 25 ? 0 : Math.Min(4, e[i]); sum += e[i]; }
+            for (int i = 25; i < e.Length - 25; i++) e[i] -= sum / (e.Length - 50);
+            return e;
+        }
+
+        static double[] Summed(double[] e)
+        {
+            double[] s = new double[e.Length + 1];
+            for (int i = 0; i < e.Length; i++) s[i + 1] = s[i] + e[i] * e[i];
+            return s;
         }
 
         public static Match Align(AudioTrack a, AudioTrack b)

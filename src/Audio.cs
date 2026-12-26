@@ -2202,7 +2202,7 @@ namespace MinGent
             get
             {
                 return "Measure the sound of an audio or video file: loudness (LUFS, peak, RMS), clipping, silences, background noise, stereo, frequency balance, strongest tones, pitch, tempo and a rough key, " +
-                       "plus a waveform and a spectrogram for models that see images. It can't make out words or name a song. WAV, AIFF, MP3, M4A, FLAC, WMA and more. Covers the first hour unless you set start and end. " +
+                       "plus a waveform and a spectrogram for models that see images. It can't name a song, and what is said is written down by edit_media with path. WAV, AIFF, MP3, M4A, FLAC, WMA and more. Covers the first hour unless you set start and end. " +
                        "Set focus for beat and bar times, hits, notes, song sections, or listen (how a sound you made comes out: start and end, clicks, pitch, tone), and compare_with to find where another file lines up with this one.";
             }
         }

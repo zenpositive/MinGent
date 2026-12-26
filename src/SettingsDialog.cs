@@ -274,17 +274,8 @@ namespace MinGent
         int lastLevel, autoChoice;
         List<string> ownAllow;
         bool settingLevel;
-        bool FullAutoOn;
-        public bool? FullAuto;
-
-        public void MarkFullAuto()
-        {
-            FullAutoOn = true;
-            if (autoLevel != null) SetLevelBox(LevelFull);
-        }
-
-        static readonly string[] AutoLevels = { "Risky steps", "Most steps", "Your own choice", "Nothing (Full auto)" };
-        const int LevelBalanced = 0, LevelCareful = 1, LevelCustom = 2, LevelFull = 3;
+        static readonly string[] AutoLevels = { "Risky steps", "Most steps", "Your own choice" };
+        const int LevelBalanced = 0, LevelCareful = 1, LevelCustom = 2;
 
 
         static int NavW { get { return UI.S(220); } }
@@ -911,17 +902,15 @@ namespace MinGent
             c = NewCard(p);
             ownAllow = s.AutoOwnList;
             autoChoice = s.AutoLevel == "balanced" ? LevelBalanced : s.AutoLevel == "careful" ? LevelCareful : LevelCustom;
-            lastLevel = FullAutoOn ? LevelFull : autoChoice;
+            lastLevel = autoChoice;
             autoLevel = MakeCombo(AutoLevels, lastLevel);
             autoLevel.SetBadge(LevelBalanced, "Recommended");
             autoLevel.SetNote(LevelCustom, "the switches below");
-            autoLevel.SetNote(LevelFull, "until Mingent closes");
             string[] levels = new string[AutoLevels.Length];
             levels[LevelBalanced] = "Installing, wide deletes, system changes, passwords, payments, uploads";
             levels[LevelCareful] = "Risky steps, opening programs, saving downloads";
             levels[LevelCustom] = "The steps switched on below";
-            levels[LevelFull] = "Nothing until Mingent closes, even when a web page tries to trick it";
-            FieldRow levelRow = Row(c, "Auto asks before", "You switch between Manual and Auto under the message box. Manual always asks before commands, web access and changes outside the work folder.", autoLevel, FieldW).Fits(levels);
+            FieldRow levelRow = Row(c, "Auto asks before", "You pick Manual, Auto or Full auto under the message box, for each chat. Manual always asks before commands, web access and changes outside the work folder, Full auto never asks.", autoLevel, FieldW).Fits(levels);
             levelRow.SetNote(levels[lastLevel]);
             autoLevel.SelectedIndexChanged += delegate { levelRow.SetNote(levels[Math.Max(0, autoLevel.SelectedIndex)]); };
             guard = Switch(c, "Guard against prompt injection", "Once the agent has read something from outside, such as a web page, Auto asks before every step it can ask about, and before commands that change things or reach the internet.", s.AiWebGuard);
@@ -966,22 +955,8 @@ namespace MinGent
         {
             if (settingLevel) return;
             int i = autoLevel.SelectedIndex;
-            if (i == LevelFull)
-            {
-                if (!FullAutoOn && !s.AiFullExplained && !Alert.Confirm(this, Th, FullAutoWarning, Text, "Turn on Full auto", true))
-                {
-                    SetLevelBox(lastLevel);
-                    return;
-                }
-                s.AiFullExplained = true;
-                FullAuto = FullAutoOn ? (bool?)null : true;
-            }
-            else
-            {
-                FullAuto = FullAutoOn ? (bool?)false : null;
-                if (i == LevelCustom && ownAllow == null) ownAllow = PermissionCategory.LevelAllows(LevelName(autoChoice), null);
-                autoChoice = i;
-            }
+            if (i == LevelCustom && ownAllow == null) ownAllow = PermissionCategory.LevelAllows(LevelName(autoChoice), null);
+            autoChoice = i;
             lastLevel = i;
             ShowRows();
         }
@@ -991,7 +966,7 @@ namespace MinGent
         List<string> ShownAllows()
         {
             int i = autoLevel.SelectedIndex;
-            return i == LevelFull ? new List<string>(PermissionCategory.All) : PermissionCategory.LevelAllows(LevelName(i), ownAllow);
+            return PermissionCategory.LevelAllows(LevelName(i), ownAllow);
         }
 
         void ShowRows()
@@ -1008,7 +983,6 @@ namespace MinGent
         void DimRows()
         {
             int i = autoLevel.SelectedIndex;
-            guard.Enabled = i != LevelFull;
             foreach (SwitchRow row in autoAsk.Values) row.Enabled = i == LevelCustom;
             Open(asks, i == LevelCustom, Visible);
         }
@@ -1021,17 +995,8 @@ namespace MinGent
             ownAllow = allow;
         }
 
-        void SetLevelBox(int i)
-        {
-            settingLevel = true;
-            autoLevel.SelectedIndex = i;
-            settingLevel = false;
-            lastLevel = i;
-            if (guard != null) ShowRows();
-        }
-
-        public const string FullAutoWarning = "Full auto asks you nothing. The agent can install software, delete files, change settings, press buy buttons and run any command without your OK, even when a web page tries to trick it.\n\n" +
-                                              "Its file tools still never write into Windows, Program Files or Mingent\u2019s own data, and it never sends your API keys to a website. Full auto turns back into your Auto choice when Mingent closes.\n\nOnly use it for work you trust.";
+        public const string FullAutoWarning = "With Full auto the agent asks you nothing in this chat. It can install software, delete files, change settings, press buy buttons and run any command without your OK, even when a web page tries to trick it.\n\n" +
+                                              "Its file tools still never write into Windows, Program Files or Mingent\u2019s own data, and it never sends your API keys to a website. The chat goes back to Auto when Mingent closes.\n\nOnly use it for work you trust.";
 
         void ConfirmConsoleOff(SwitchRow row)
         {

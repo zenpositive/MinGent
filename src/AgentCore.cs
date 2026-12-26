@@ -91,6 +91,7 @@ namespace MinGent
         bool CaptchaOnPage { get; }
         string YouTubeTranscript(string url, CancelToken ct, out object result);
         string VideoFrame(double seconds, CancelToken ct, out System.Drawing.Bitmap frame, out VideoShot shot);
+        string VideoCover(bool decline, CancelToken ct, out bool cleared);
         string Upload(string refId, int field, List<string> files, CancelToken ct, out string summary);
         string Screenshot(CancelToken ct, out ImageData image, out int width, out int height);
         string CaptchaShot(CancelToken ct, out ImageData image, out int width, out int height);
@@ -852,6 +853,15 @@ namespace MinGent
         readonly Dictionary<string, bool> parts = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         public void Part(string full, bool fetched) { lock (gate) parts[full] = fetched; }
         public bool IsPart(string full) { lock (gate) return parts.ContainsKey(full); }
+        public void Used(string full)
+        {
+            if (string.IsNullOrEmpty(full)) return;
+            lock (gate)
+            {
+                string mine = Created.Find(delegate(string f) { return string.Equals(f, full, StringComparison.OrdinalIgnoreCase); });
+                if (mine != null && !parts.ContainsKey(mine)) parts[mine] = false;
+            }
+        }
         public List<string> Fetched()
         {
             List<string> l = new List<string>();
@@ -1373,7 +1383,16 @@ namespace MinGent
         public string Lead;
         public readonly List<SavedFace> Faces = new List<SavedFace>();
         public PagePlan Plan;
-        public string SheetWanted, DesignBrief;
+        public readonly HashSet<string> Films = new HashSet<string>(), FilmBoards = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> FilmPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> FilmWeak = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, List<string>> FilmLeft = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> TheirPhotos = new List<string>();
+        public readonly Dictionary<string, string> FilmUsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, SavedPicture> FilmPhotos = new Dictionary<string, SavedPicture>();
+        public readonly Dictionary<string, Dictionary<string, object>> FilmCalls = new Dictionary<string, Dictionary<string, object>>();
+        public readonly Dictionary<string, string> FilmWritten = new Dictionary<string, string>();
+        public string SheetWanted, DesignBrief, LastFilm, FilmPlan, FilmLost, FilmLostWith;
         public readonly HashSet<string> Nudged = new HashSet<string>();
         public readonly HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool Wished;
@@ -1779,7 +1798,7 @@ namespace MinGent
         {
             if (!AutoReview || IsHelper || StopAsked || ReviewDeclined || Perms.Planning || reviewed || coach.Reviewed || !canDelegate) return false;
             if (!coach.FilesChanged && (tc.Changes == null || tc.Changes.Created.Count + tc.Changes.Originals.Count == 0)) return false;
-            return !DesignTool.OnlyPrinted(tc);
+            return !DesignTool.OnlyPrinted(tc) && !EditMediaTool.OnlyFilmed(tc);
         }
 
         bool DeliverHelpers()
@@ -2123,6 +2142,7 @@ namespace MinGent
             tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Ct = ct; tc.RunCt = ct; tc.Changes = changes;
             RunCoach coach = new RunCoach();
             coach.Made = Made;
+            coach.Filmed = FilmPages;
             int besideInbox = inboxDelivered;
             coach.Helper = IsHelper;
             foreach (string n in fullVisible) coach.Tools.Add(n);
@@ -3839,7 +3859,7 @@ namespace MinGent
             sb.Append("- Workspace: the folder relative paths resolve in and new files go to: this chat's own folder, unless the user chose another folder for the chat. Files open in the user's tabs count as part of it.\n");
             sb.Append("- Permissions: in Auto mode your actions run without asking, except risky ones, which the app asks the user about. In Manual mode the app asks the user before commands, web access and writes outside the workspace. In Full auto mode nothing asks, so be extra careful: don't do anything destructive or irreversible the user did not ask for.\n");
             if (browser) sb.Append("- The browser is Mingent's own Chromium browser, separate from the user's browser and logins.\n");
-            if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and analyze_audio measures the sound of a video file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
+            if (!vision) sb.Append("- The current model cannot see images, so it can't watch videos or take screenshots either: web_fetch reads what is said in a YouTube video, and ").Append(small ? "analyze_audio measures the sound of a video file." : "edit_media with path writes down what is said in a video or sound file.").Append(apps ? " In a program, app_read gives each control's place in the window, so you can still click, drag and draw by position." : "").Append("\n");
             sb.Append("- Each user message starts with a line in square brackets with the date and time, the current workspace, Auto or Manual mode, and the open tabs when they changed. The app adds it; it is not part of what the user typed. The latest one is what applies now.\n");
             sb.Append("- When that line says voice mode or read aloud is on, Mingent speaks your answers and questions with a voice the user picked in Settings > Voice, so here you do have a voice. What you write between steps is not spoken. Write the same full answers as always: Mingent works out how to say tables, code and symbols. Spoken messages come from speech recognition, so read past misheard words. In voice mode the user also sees your face, a smug little cat: start the reply, and any sentence where the mood changes, with one of " + Moods.Listed + ". The app takes these words out, so they are never shown or spoken.\n\n");
 
@@ -3866,12 +3886,13 @@ namespace MinGent
             if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
             if (!small) sb.Append("- 3D printing and physical parts: model_3d designs them from OpenSCAD code with nothing installed and shows you the result from four sides with sizes and a print check. For a part that must fit real hardware, look up its real dimensions first (datasheets, manuals, drawings), model what it must fit as a simple reference in the right place, and fix and run again until the pictures and the check show the fit, the walls and the print side you want. Don't install OpenSCAD, Blender or Python for this.\n");
             if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief and its kind, before any file is written: it answers with the guide. What it becomes, how loud and how full is your decision, from the subject. design helps with it: icons by name, real photographs, ready blocks, a written start for a page, a screen, a sheet, slides or a program window if you want one, and a check of the result. It saves sheets and slides as .pdf or .png. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
+            if (!small) sb.Append("- Films, reels, trailers, slideshows and sound: edit_media cuts recordings, films pages you animate yourself, adds captions, a voice, music and real recorded sounds, and shows a storyboard first. Nothing has to be installed, so don't reach for ffmpeg or a video library. Look at the recordings with it first").Append(browser ? ", then call design with kind video and say in the brief what is in them" : "").Append(".\n");
             if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
             else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");
             if (Net.Offline) sb.Append("- Offline mode is on (the user turned it on in Settings): Mingent makes no internet connections. There is no web search and no downloading, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network (files, localhost, LAN). Work with what is on this PC, and don't run commands that need the internet.\n");
             else if (!cfg.WebAllowed) sb.Append("- Web access is switched off in Settings: there is no web search, and web_fetch").Append(browser ? " and the browser" : "").Append(" only open addresses on this PC or the local network.\n");
             else sb.Append("- web_fetch reads a YouTube video too: its title, description and transcript. Use it when the user wants to know what a video says.\n");
-            if (browser && vision) sb.Append("- To see what happens in a video, such as a YouTube page or a video file the user attached, call watch_video with it: it opens the video itself and needs nothing installed.\n");
+            if (browser && vision) sb.Append("- To see what happens in a video and hear what is said in it, such as a YouTube page or a video file the user attached, call watch_video with it: it opens the video itself and needs nothing installed.\n");
             if (apps || browser) sb.Append("- To press keys, click or scroll in a program").Append(browser ? " or web page" : "").Append(", use the ").Append(apps ? "app_" : "").Append(apps && browser ? " and " : "").Append(browser ? "browser_" : "").Append(" tools. Never fake input with PowerShell (SendKeys, keybd_event, SendInput, AutoHotkey scripts and the like): it goes to whatever window has focus, which may be the user's.\n");
             if (!small)
             {

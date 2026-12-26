@@ -48,13 +48,7 @@ namespace MinGent
                     "- the typefaces: the entry of this list that fits the subject best: " + DesignGuide.AllFaces() + "\n" +
                     (kind == "slides" ? "- the slides after the title, one line each: the thought as a sentence, and what shows it (a chart of what, a photograph of what, one number, a few short points, a comparison). What people should remember comes last\n" : "- if it is a sheet with a lot of text, like a menu or a programme: how the text is ordered and what is set largest\n") +
                     "The user's own words and any look the project already has come first. Invent no facts and no figures, no introduction, no alternatives.";
-            if (kind == "video")
-                return "Plan this video in at most 200 words, so that someone can cut it together from recordings, photographs and short lines of text. Say:\n" +
-                    "- what people should have seen at the end, in one sentence, and how long the video is\n" +
-                    "- the shots in order, one line each: seconds, what fills the frame and how close, what moves, the words on screen if any (at most six), what is heard. The first shot shows the thing itself. Lengths differ. The last one is the result\n" +
-                    "- the one shot people would show others\n" +
-                    "- the typeface for the words and the kind of music, both from this subject's own world\n" +
-                    "The user's own words and recordings come first. Invent no facts and nothing that would have to be filmed if the user has no such recording. No introduction, no alternatives.";
+            if (kind == "video") return FilmGuide.Idea();
             if (kind == "picture")
                 return "Say in at most 90 words what a picture editor should do with this picture so that people stop and look: what it is about, the crop, the light, the colour, what goes. No effects, nothing people would notice as edited. If the user asked for one exact change, say only how to do that well.";
             string what = kind == "sheet" ? "printed sheet or post" : kind == "slides" ? "slide deck" : kind == "document" ? "document" : "page";
@@ -73,6 +67,7 @@ namespace MinGent
 
         public static string CriticAsk(string kind)
         {
+            if (kind == "video") return FilmGuide.Ask;
             return "What has to change before it goes out? At most three points, the worst first, each with the place, what is wrong and the smallest change that puts it right. What counts, in this order:\n" +
                 "1. People don't see within seconds what this is and what to do, or its loudness doesn't fit the subject: an everyday thing that opens like a fashion brand, an event that looks like a form, a page with next to nothing on it where people came to compare. Say what should change.\n" +
                 "2. Something looks broken or careless: crowded, loose, the same gap everywhere, out of line, cut off, too small, text on a busy place (ask for another place, another crop or a darker picture, never for a box, band or strip behind words on a photograph), a picture that doesn't fit or is drawn in code.\n" +
@@ -81,7 +76,6 @@ namespace MinGent
                     : kind == "web page" ? "4. People came to look something up or to compare, and what they ask before they decide stays open: how it works, what it includes, who it is for, when, where exactly, how to begin. Name the question and the section where the answer goes. What only the customer can know stands there as a gap in [brackets], and gaps are fine: don't report them. A page that was asked for as simple or that only announces one thing may be short.\n5. The phone version is only stacked, not designed, or the first screen could belong to anyone. You see still pictures, so say nothing about movement.\n"
                     : kind == "slide deck" ? "4. A slide carries more than one thought, or can't be read from the back of the room.\n"
                     : kind == "printed sheet or post" ? "4. What, when, where or how much is missing, or it doesn't work from a distance.\n"
-                    : kind == "video" ? "4. The first two seconds give no reason to stay, a shot goes on after it has been understood or ends before, all shots feel alike, words can't be read on a phone, or the end just stops.\n"
                     : kind == "picture" ? "4. The edit shows: a hard or frayed edge, light from two sides, colours that don't belong together, skin or sky that looks treated.\n"
                     : kind == "program window" ? "4. The main action or the thing people work on is not the clearest part of the window.\n"
                     : "4. A page looks grey: no order between headings, text, tables and margins.\n") +
@@ -93,7 +87,7 @@ namespace MinGent
         internal static bool Able(ToolContext ctx)
         {
             if (ctx == null || ctx.Session == null || ctx.Cfg.Backend == null || ctx.Cfg.ContextTokens < 16000 || ctx.Cfg.Model == null) return false;
-            if (ctx.Session.SilentLooks > 0 || ctx.Session.HelperKind == "review" || ctx.Session.HelperKind == "explore") return false;
+            if (ctx.Session.SilentLooks > 1 || ctx.Session.HelperKind == "review" || ctx.Session.HelperKind == "explore") return false;
             string p = ctx.Cfg.Model.Provider;
             return p != "engine" && p != "lmstudio" && p != GeminiWeb.Provider;
         }
@@ -101,7 +95,7 @@ namespace MinGent
         public static bool Wanted(ToolContext ctx, string name)
         {
             Seen s;
-            return Able(ctx) && ctx.Cfg.Vision && (!ctx.Session.Looks.TryGetValue(name, out s) || s.Times < Rounds);
+            return Able(ctx) && ctx.Cfg.Vision && (!ctx.Session.Looks.TryGetValue(name, out s) || s.Times < (name.StartsWith("film:", StringComparison.Ordinal) ? 2 : Rounds));
         }
 
         public static string See(ToolContext ctx, string name, string it, string who, string ask, string about, List<ImageData> pictures, ImageData face)
@@ -114,6 +108,13 @@ namespace MinGent
             string said = Ask(ctx, who, ask, (again ? Two : "") + about, all, "Reviewing how " + it + " looks");
             if (said == null) return "";
             s.Times++;
+            if (it == "the film")
+            {
+                Match gone = Regex.Match(said.Substring(0, Math.Min(60, said.Length)), @"\bLOST\b[\W_]*", RegexOptions.CultureInvariant);
+                if (gone.Success) said = said.Remove(gone.Index, gone.Length).Trim();
+                Match point = gone.Success ? Regex.Match(said, @"^\s*(?:[-*]|\d+[.)])\s*(.*\bplan\b.*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : Match.Empty;
+                ctx.Session.FilmLost = !gone.Success ? null : point.Success ? OfficeXml.Short(point.Groups[1].Value.Replace("**", "").Trim(), 600) : "";
+            }
             Match m = again ? Regex.Match(said, @"\A\W*(BEFORE|AFTER)\b[\W_]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : Match.Empty;
             bool worse = m.Success && string.Equals(m.Groups[1].Value, "before", StringComparison.OrdinalIgnoreCase);
             if (m.Success) said = said.Substring(m.Length).Trim();
@@ -123,10 +124,12 @@ namespace MinGent
             return note + "You know the task and the numbers, so skip a point that is wrong or goes against the user's wishes. Put the rest right without giving up the idea" + (again ? ". A point that comes back wasn't solved by making it smaller: change it for good, or take that part out" : "") + ". Then check again.\n";
         }
 
-        public static string Idea(ToolContext ctx, string who, string ask, string brief, string more)
+        public static string Idea(ToolContext ctx, string who, string ask, string brief, string more) { return Idea(ctx, who, ask, brief, more, null); }
+
+        public static string Idea(ToolContext ctx, string who, string ask, string brief, string more, List<ImageData> pictures)
         {
             if (!Able(ctx)) return "";
-            string said = Ask(ctx, who, ask, "The maker's notes:\n" + (brief.Length > 2000 ? brief.Substring(0, 2000) + " ..." : brief) + (more == null ? "" : "\n" + more.TrimEnd()), null, "Asking a second designer for ideas");
+            string said = Ask(ctx, who, ask, "The maker's notes:\n" + (brief.Length > 2000 ? brief.Substring(0, 2000) + " ..." : brief) + (more == null ? "" : "\n" + more.TrimEnd()), ctx.Cfg.Vision ? pictures : null, ask.StartsWith("Plan this film", System.StringComparison.Ordinal) ? "Planning the film" : "Asking a second designer for ideas");
             return said == null ? "" : "\n\n" + IdeaLead + "\n" + said;
         }
 
@@ -168,7 +171,9 @@ namespace MinGent
 
         internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase) { return Ask(ctx, who, ask, about, pictures, phase, false); }
 
-        internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase, bool quick)
+        internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase, bool quick) { return Ask(ctx, who, ask, about, pictures, phase, quick, quick ? 4 : 8); }
+
+        internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase, bool quick, int least)
         {
             string wish = null;
             if (!quick) foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden && !string.IsNullOrEmpty(m.Text)) wish = m.Text;
@@ -199,8 +204,8 @@ namespace MinGent
                 {
                     LlmResult r = ctx.Cfg.Backend.Stream(req, null, stop);
                     string t = r.Error != null || r.Cancelled ? "" : (r.Text ?? "").Trim();
-                    if (t.Length < (quick ? 4 : 8) && !ctx.Ct.IsCancelled) ctx.Session.SilentLooks++;
-                    return t.Length < (quick ? 4 : 8) ? null : t.Length > 4000 ? t.Substring(0, 4000) + " ..." : t;
+                    if (t.Length < least && !ctx.Ct.IsCancelled) ctx.Session.SilentLooks++;
+                    return t.Length < least ? null : t.Length > 4000 ? t.Substring(0, 4000) + " ..." : t;
                 }
                 catch (Exception) { ctx.Session.SilentLooks++; return null; }
                 finally { if (ctx.Ui != null) ctx.Ui.Phase(""); }

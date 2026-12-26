@@ -2012,7 +2012,7 @@ namespace MinGent
     {
         public int Nudges;
         int announce, todo, verify, refusal, summary, status, limit, folded, handed, design;
-        public HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Filmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> pages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool handedNow;
         public bool AnyTool, Denied, FilesChanged, Reviewed, Listed;
@@ -2253,7 +2253,19 @@ namespace MinGent
                 }
                 return;
             }
+            if (name == "edit_media" && !o.Error)
+            {
+                foreach (string f in Filmed) { pages.Remove(f); Made.Remove(f); }
+                unverified.RemoveAll(InFilm);
+            }
             if (Checks.Contains(name)) unverified.Clear();
+        }
+
+        bool InFilm(string path)
+        {
+            string p = path.Replace('/', '\\').TrimStart('.', '\\');
+            foreach (string f in Filmed) if (f.Equals(p, StringComparison.OrdinalIgnoreCase) || Ends(f, "\\" + p)) return true;
+            return false;
         }
 
         static bool Ends(string path, string ext) { return path.EndsWith(ext, StringComparison.OrdinalIgnoreCase); }
@@ -2274,6 +2286,7 @@ namespace MinGent
             else if (!string.IsNullOrEmpty(Json.Str(args, "path"))) foreach (string m in Made) if (Ends(m, "\\" + Json.Str(args, "path").Replace('/', '\\').TrimStart('.', '\\'))) { paths.Add(m); break; }
             foreach (string p in paths)
             {
+                if (Filmed.Contains(p)) continue;
                 if (Ends(p, ".html") || Ends(p, ".htm"))
                 {
                     if (name == "design" || o.Fresh) Made.Add(p);
@@ -2512,6 +2525,7 @@ namespace MinGent
                 Told = "Mingent asked the agent to test its changes before it finishes.";
                 List<string> names = new List<string>();
                 foreach (string p in unverified) { if (names.Count < 5) names.Add(System.IO.Path.GetFileName(p)); }
+                if (unverified.TrueForAll(InFilm)) return "[MinGent] You changed " + string.Join(", ", names.ToArray()) + " after the film was made, so the film doesn't show it yet. Film it again: edit_media with output and draft: false. " + Standalone;
                 return "[MinGent] You changed code (" + string.Join(", ", names.ToArray()) + ") but did not run or test it after the last change. If it can be checked here, check it now the way a person would - run it, run its tests or build it, or open it in the browser - and fix any problems you find. If it cannot be checked here, say so in your final answer. " + Standalone;
             }
             if (!question && summary == 0 && FilesChanged && t.Length < 30)

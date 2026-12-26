@@ -15,6 +15,7 @@ namespace MinGent
     {
         public string Title = "", By = "", Rights = "", RightsUrl = "", Page = "", Thumb = "", Full = "", From = "", File;
         public int Width, Height, Praise;
+        public double Fit;
         public FreePicture Copy() { return (FreePicture)MemberwiseClone(); }
         public bool Owed { get { return !Rights.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) && Rights.IndexOf("public domain", StringComparison.OrdinalIgnoreCase) < 0; } }
 
@@ -43,6 +44,7 @@ namespace MinGent
         static readonly Dictionary<string, List<FreePicture>> known = new Dictionary<string, List<FreePicture>>(StringComparer.OrdinalIgnoreCase);
         static readonly object one = new object();
         static DateTime rest = DateTime.MinValue;
+        static readonly Regex Bared = new Regex(@"\b(nipples?|nudes?|naked|nudity|nudist\w*|vulva\w*|vagina\w*|penis\w*|breasts?|topless|erotic\w*|porn\w*|genital\w*|labia\w*|scrotum|testic\w*|anus|sexy|fetish\w*|bdsm|masturbat\w*|corpses?|cadaver\w*|autopsy)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         const string Pro = " hastemplate:Unsplash|Pixabay|Pexels", Chosen = " filetype:bitmap haswbstatement:P6731=Q63348049|P6731=Q63348069";
 
         public static List<FreePicture> Find(string what, bool named, CancelToken ct, out bool part)
@@ -56,8 +58,10 @@ namespace MinGent
         static List<FreePicture> Find(string what, bool named, CancelToken ct)
         {
             string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim();
-            List<string> main = MainWords(q);
-            string head = main[0], core = main.Count > 1 ? main[0] + " " + main[1] : head;
+            string core, other;
+            List<string> main = MainWords(q), subject = Subject(q, out core, out other);
+            string head = named ? main[0] : subject[0], full = named ? q : string.Join(" ", main.ToArray());
+            if (named) core = main.Count > 1 ? main[0] + " " + main[1] : head;
             lock (known) { List<FreePicture> l; if (known.TryGetValue(q, out l)) return l.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
             bool old = Old.IsMatch(q);
             List<FreePicture> pro = new List<FreePicture>(), best = new List<FreePicture>(), near = new List<FreePicture>(), shelf = new List<FreePicture>(), press = null, art = null, sky = null, spare = null;
@@ -76,19 +80,30 @@ namespace MinGent
                             Run(steps, delegate { return near.Count + shelf.Count; }, 6, delegate { shelf.AddRange(FromPlace(q, 8, ct)); }, ct);
                             return;
                         }
-                        if (!old) steps.Add(new Step(core + Pro, 10, pro, null));
-                        if (!old && head != core) steps.Add(new Step(head + Pro, 6, pro, delegate { return pro.Count < 4; }));
-                        steps.Add(new Step(core + Chosen, 7, best, null));
-                        steps.Add(new Step(q + " filetype:bitmap filew:>1600", 7, near, delegate { return pro.Count + best.Count < 8; }));
-                        Run(steps, delegate { return pro.Count + best.Count + near.Count + shelf.Count; }, 12, delegate { shelf.AddRange(FromShelves(main, 8, ct)); }, ct);
+                        const string large = " filetype:bitmap filew:>1600";
+                        if (!old)
+                        {
+                            steps.Add(new Step(full + Pro, 10, pro, null, 4));
+                            if (core != full) steps.Add(new Step(core + Pro, 8, pro, delegate { return pro.Count < 6; }, 3));
+                            if (other != null) steps.Add(new Step(other + Pro, 6, pro, delegate { return pro.Count < 6; }, 2.4));
+                            if (head != full && head != core) steps.Add(new Step(head + Pro, 6, pro, delegate { return pro.Count < 4; }, 1));
+                        }
+                        steps.Add(new Step(full + Chosen, 7, best, null, 4));
+                        if (core != full) steps.Add(new Step(core + Chosen, 5, best, delegate { return best.Count < 3; }, 3));
+                        steps.Add(new Step(full + large, 7, near, delegate { return pro.Count + best.Count < 8; }, 4));
+                        if (core != full) steps.Add(new Step(core + large, 7, near, delegate { return near.Count < 4 && pro.Count + best.Count < 10; }, 3));
+                        Run(steps, delegate { return pro.Count + best.Count + near.Count + shelf.Count; }, 12, delegate { shelf.AddRange(FromShelves(subject, 8, ct)); }, ct);
                     }
                 },
                 delegate
                 {
                     if (old) return;
-                    press = FromPress(q, 5, ct);
-                    if (press.Count == 0 && core != q) press = FromPress(core, 5, ct);
-                    if (press.Count == 0 && head != core) press = FromPress(head, 5, ct);
+                    double fit = 4;
+                    press = FromPress(full, 5, ct);
+                    if (press.Count == 0 && core != full) { press = FromPress(core, 5, ct); fit = 3; }
+                    if (press.Count == 0 && other != null && !named) { press = FromPress(other, 5, ct); fit = 2.4; }
+                    if (press.Count == 0 && head != core) { press = FromPress(head, 5, ct); fit = 1; }
+                    foreach (FreePicture p in press) p.Fit = p.Fit > 0.99 ? fit : 1;
                 },
                 delegate { if (old) art = FromCleveland(q, 7, ct); },
                 delegate { if (Space.IsMatch(q)) sky = FromNasa(q, 6, ct); });
@@ -100,6 +115,7 @@ namespace MinGent
                 foreach (FreePicture p in l == null ? new FreePicture[0] : l.ToArray())
                 {
                     if (n == most || all.Count == 16) return;
+                    if (Bared.IsMatch(p.Title) && !Bared.IsMatch(q)) continue;
                     if (p.Thumb.Length == 0 || p.Full.Length == 0 || !seen.Add(p.Page) || !seen.Add(p.From + "|" + p.Title + "|" + p.By)) continue;
                     all.Add(p);
                     n++;
@@ -118,8 +134,110 @@ namespace MinGent
                 add(spare, 8);
             }
             add(pro, 6); add(best, 3); add(near, 5); add(shelf, 4); add(press, 3); add(art, 3);
+            if (!named && !old) all = Ranked(all, subject);
             if (all.Count > 5) lock (known) { if (known.Count > 60) known.Clear(); known[q] = all.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
             return all;
+        }
+
+        public static List<FreePicture> More(string what, List<FreePicture> had, CancelToken ct)
+        {
+            string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim(), core, other;
+            List<string> main = MainWords(q);
+            List<FreePicture> l = new List<FreePicture>();
+            if (DateTime.UtcNow > rest) l.AddRange(FromOpenverse(string.Join(" ", main.ToArray()), "&source=stocksnap,wordpress,nappy,rawpixel,flickr&license=cc0,pdm,by&category=photograph", 12, ct));
+            string head = Subject(q, out core, out other)[0];
+            foreach (string s in core == head ? new[] { head } : new[] { core, head }) if (l.Count < 4 && DateTime.UtcNow > rest && s != string.Join(" ", main.ToArray())) l.AddRange(FromOpenverse(s, "&source=stocksnap,wordpress,nappy,rawpixel,flickr&license=cc0,pdm,by&category=photograph", 12, ct));
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FreePicture p in had) seen.Add(p.Page);
+            return l.FindAll(delegate(FreePicture p) { return p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page); });
+        }
+
+        public static List<FreePicture> Lone(string what, List<FreePicture> had, CancelToken ct)
+        {
+            string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim(), core, other;
+            string full = string.Join(" ", MainWords(q).ToArray()), head = Subject(q, out core, out other)[0];
+            List<FreePicture> found = new List<FreePicture>(), l = new List<FreePicture>();
+            lock (one)
+                foreach (string s in new[] { full + " \"white background\"", full + " isolated", head + " \"white background\"", head + " \"black background\"" })
+                {
+                    if (found.Count >= 14 || ct != null && ct.IsCancelled) break;
+                    bool busy;
+                    found.AddRange(CommonsList(Once(SearchUrl(s + " filetype:bitmap filew:>900", 8), ct, out busy), 8));
+                }
+            found.AddRange(had);
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FreePicture p in found) if (l.Count < 26 && p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page) && seen.Add(p.Title)) l.Add(p);
+            double[] plain = new double[l.Count];
+            int next = -1;
+            ThreadStart look = delegate
+            {
+                for (int i = Interlocked.Increment(ref next); i < l.Count; i = Interlocked.Increment(ref next)) { byte[] raw; using (Bitmap b = Load(l[i].Thumb, 4000000, ct, out raw)) if (b != null) { int c; plain[i] = Even(b, out c); } }
+            };
+            All(ct, look, look, look, look, look, look);
+            List<int> order = new List<int>();
+            for (int i = 0; i < l.Count; i++) order.Add(i);
+            Func<int, int> rank = delegate(int i) { return plain[i] >= 0.93 ? 0 : plain[i] >= 0.8 ? 1 : 2; };
+            order.Sort(delegate(int a, int b) { int c = rank(a).CompareTo(rank(b)); return c != 0 ? c : a.CompareTo(b); });
+            return order.ConvertAll<FreePicture>(delegate(int i) { return l[i]; });
+        }
+
+        internal static double Even(Bitmap b, out int ground)
+        {
+            int[] p = EditMediaTool.Pixels(b);
+            int W = b.Width, H = b.Height, rim = Math.Max(2, Math.Min(W, H) / 40);
+            List<int> edge = new List<int>();
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (x < rim || y < rim || x >= W - rim || y >= H - rim) edge.Add(p[y * W + x]);
+            int[] mid = new int[3];
+            for (int k = 0; k < 3; k++) { List<int> v = edge.ConvertAll<int>(delegate(int c) { return c >> k * 8 & 255; }); v.Sort(); mid[k] = v[v.Count / 2]; }
+            ground = mid[2] << 16 | mid[1] << 8 | mid[0];
+            int near = 0;
+            foreach (int c in edge) if (Math.Abs((c & 255) - mid[0]) < 30 && Math.Abs((c >> 8 & 255) - mid[1]) < 30 && Math.Abs((c >> 16 & 255) - mid[2]) < 30) near++;
+            return near / (double)Math.Max(1, edge.Count);
+        }
+
+        internal static double[] Inside(Bitmap pic)
+        {
+            double k = Math.Min(1, 300 / (double)Math.Max(pic.Width, pic.Height));
+            int w = Math.Max(8, (int)(pic.Width * k)), h = Math.Max(8, (int)(pic.Height * k)), ground;
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(pic, new Rectangle(0, 0, w, h)); }
+                if (Even(b, out ground) < 0.93) return null;
+                int[] p = EditMediaTool.Pixels(b);
+                bool[] on = new bool[w * h];
+                for (int i = 0; i < p.Length; i++) on[i] = Math.Abs((p[i] & 255) - (ground & 255)) > 34 || Math.Abs((p[i] >> 8 & 255) - (ground >> 8 & 255)) > 34 || Math.Abs((p[i] >> 16 & 255) - (ground >> 16 & 255)) > 34;
+                int[] mark = new int[w * h];
+                int most = 0, second = 0, n = 0;
+                double[] box = null;
+                Stack<int> todo = new Stack<int>();
+                for (int s = 0; s < on.Length; s++)
+                {
+                    if (!on[s] || mark[s] != 0) continue;
+                    int size = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+                    mark[s] = ++n;
+                    todo.Push(s);
+                    while (todo.Count > 0)
+                    {
+                        int at = todo.Pop(), x = at % w, y = at / w;
+                        size++;
+                        x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y);
+                        for (int dy = -2; dy <= 2; dy++)
+                            for (int dx = -2; dx <= 2; dx++)
+                            {
+                                int u = x + dx, v = y + dy;
+                                if (u < 0 || v < 0 || u >= w || v >= h || !on[v * w + u] || mark[v * w + u] != 0) continue;
+                                mark[v * w + u] = n;
+                                todo.Push(v * w + u);
+                            }
+                    }
+                    if (size > most) { second = most; most = size; box = new[] { (x0 - 3) / (double)w, (y0 - 3) / (double)h, (x1 - x0 + 7) / (double)w, (y1 - y0 + 7) / (double)h }; }
+                    else second = Math.Max(second, size);
+                }
+                if (box == null || most < w * h * 0.02 || second > most * 0.25) return null;
+                double r = Math.Min(1, box[0] + box[2]), d = Math.Min(1, box[1] + box[3]);
+                box[0] = Math.Max(0, box[0]); box[1] = Math.Max(0, box[1]); box[2] = r - box[0]; box[3] = d - box[1];
+                return box;
+            }
         }
 
         sealed class Step
@@ -128,7 +246,9 @@ namespace MinGent
             public int Most;
             public List<FreePicture> Into;
             public Func<bool> Wanted;
+            public double Fit;
             public Step(string query, int most, List<FreePicture> into, Func<bool> wanted) { Query = query; Most = most; Into = into; Wanted = wanted; }
+            public Step(string query, int most, List<FreePicture> into, Func<bool> wanted, double fit) : this(query, most, into, wanted) { Fit = fit; }
         }
 
         static void Run(List<Step> left, Func<int> count, int enough, ThreadStart shelf, CancelToken ct)
@@ -142,7 +262,10 @@ namespace MinGent
                     if (s.Wanted != null && !s.Wanted()) continue;
                     bool busy;
                     object got = Once(SearchUrl(s.Query, s.Most), ct, out busy);
-                    if (busy) again.Add(s); else s.Into.AddRange(CommonsList(got, s.Most));
+                    if (busy) { again.Add(s); continue; }
+                    List<FreePicture> found = CommonsList(got, s.Most);
+                    foreach (FreePicture p in found) p.Fit = s.Fit;
+                    s.Into.AddRange(found);
                 }
                 if (round == 0 && count() < enough) shelf();
                 left = again;
@@ -152,16 +275,70 @@ namespace MinGent
             if (count() < 8) Interlocked.Increment(ref refused);
         }
 
-        static readonly HashSet<string> Small = new HashSet<string>(("a an the of on in at with and or for from by to its his her their old new close up closeup beautiful pretty nice photo photograph photos picture image view shot scene detail details " +
-            "big large small little single whole real modern vintage rustic fresh warm cold bright dark light soft moody cozy cosy finnish natural simple empty background texture top side front").Split(' '), StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> Small = new HashSet<string>(("a an the of on in at with and or for from by to its his her their old new close up closeup closeups close-up close-ups beautiful pretty nice photo photograph photos picture image view shot scene detail details " +
+            "big large small little single whole real modern vintage rustic fresh warm cold bright dark light soft moody cozy cosy finnish natural simple empty background texture top side front clear calm quiet busy very some one two three next while product products item object stock studio isolated concept editorial generic upright vertical horizontal").Split(' '), StringComparer.OrdinalIgnoreCase);
 
         static List<string> MainWords(string q)
         {
             List<string> all = new List<string>(q.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
-            List<string> l = all.FindAll(delegate(string w) { return !Small.Contains(w); });
+            List<string> l = all.FindAll(delegate(string w) { return !Small.Contains(w) && !Joint.IsMatch(w); });
             if (l.Count == 0) l = all;
             if (l.Count == 0) l.Add(q);
             return l;
+        }
+
+        static readonly Regex Joint = new Regex("^(of|on|in|at|with|over|under|by|from|near|beside|behind|through|for|to|into|and|or|between|against|above|below|during|across|along|around|inside|outside|without|while|next)$", RegexOptions.CultureInvariant),
+            Doing = new Regex("^(?!(even|morn|build|ceil|wedd|spr|str|k|r|cloth|lightn|noth|someth|anyth|paint|draw|earr|s|w|sw|th|br)ing$)\\p{L}{3,}ing$", RegexOptions.CultureInvariant);
+
+        internal static List<string> Subject(string q, out string core, out string other)
+        {
+            List<List<string>> parts = new List<List<string>> { new List<string>() };
+            List<string> joints = new List<string>();
+            foreach (string w in q.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                List<string> now = parts[parts.Count - 1];
+                if (Joint.IsMatch(w)) { if (now.Count > 0) { parts.Add(new List<string>()); joints.Add(w); } }
+                else if (!Small.Contains(w)) now.Add(w);
+            }
+            List<string> first = parts[0], next = parts.Count > 1 && parts[1].Count > 0 ? parts[1] : null, l = new List<string>();
+            other = null;
+            if (first.Count == 0) { l = MainWords(q); core = l.Count > 1 ? l[0] + " " + l[1] : l[0]; return l; }
+            if (Old.IsMatch(q)) { List<string> thing = first.FindAll(delegate(string w) { return !Old.IsMatch(w); }); if (thing.Count > 0) first = thing; }
+            int does = first.FindIndex(delegate(string w) { return Doing.IsMatch(w); });
+            string head, partner = null;
+            if (does > 0 && does == first.Count - 1) { head = first[does - 1]; partner = first[does]; if (next != null) other = head + " " + next[next.Count - 1]; }
+            else
+            {
+                if (does > 0) other = first[does] + " " + first[first.Count - 1];
+                head = first[first.Count - 1];
+                if (next != null && joints[0] == "of") partner = next[next.Count - 1];
+                else if (first.Count - 1 > (does > 0 ? does + 1 : 0)) partner = first[first.Count - 2];
+                else if (next != null) partner = next[next.Count - 1];
+                else if (first.Count > 1) partner = first[first.Count - 2];
+                if (other == null && first.Count > 2) other = first[0] + " " + head;
+                if (other == null && next != null) other = joints[0] == "of" && next.Count > 1 ? next[next.Count - 2] + " " + next[next.Count - 1] : head + " " + next[next.Count - 1];
+            }
+            core = partner == null ? head : first.IndexOf(partner) >= 0 && first.IndexOf(partner) < first.IndexOf(head) ? partner + " " + head : head + " " + partner;
+            if (other == core || other == head) other = null;
+            l.Add(head);
+            if (partner != null) l.Add(partner);
+            foreach (string w in MainWords(q)) if (!l.Contains(w)) l.Add(w);
+            return l;
+        }
+
+        static List<FreePicture> Ranked(List<FreePicture> all, List<string> subject)
+        {
+            List<KeyValuePair<double, FreePicture>> l = new List<KeyValuePair<double, FreePicture>>();
+            foreach (FreePicture p in all)
+            {
+                HashSet<string> title = new HashSet<string>(Regex.Split(p.Title.ToLowerInvariant(), @"[^\p{L}\p{N}]+"));
+                double s = p.Fit, named = 0;
+                for (int i = 0; i < subject.Count; i++) foreach (string w in Forms(subject[i])) if (title.Contains(w)) { named += i == 0 ? 1.6 : i == 1 ? 1.2 : 0.8; break; }
+                s += named > 0 ? named : -1.2;
+                l.Add(new KeyValuePair<double, FreePicture>(s - l.Count * 0.02, p));
+            }
+            l.Sort(delegate(KeyValuePair<double, FreePicture> a, KeyValuePair<double, FreePicture> b) { return b.Key.CompareTo(a.Key); });
+            return l.ConvertAll(delegate(KeyValuePair<double, FreePicture> x) { return x.Value; });
         }
 
         static List<string> Forms(string w)
@@ -180,6 +357,7 @@ namespace MinGent
         {
             List<string> first = Forms(main[0]), second = main.Count > 1 ? Forms(main[1]) : new List<string>(), ask = new List<string>(first);
             foreach (string a in first) foreach (string b in second) ask.Add(a + " " + b);
+            foreach (string b in second) ask.Add(b + " " + main[0]);
             Dictionary<string, double> score = new Dictionary<string, double>();
             foreach (string p in ask)
             {
@@ -247,10 +425,11 @@ namespace MinGent
             bool place = m.Groups[2].Success;
             if (!place && Regex.IsMatch(name, @"\s\W?\p{Lu}")) return 0;
             string[] w = m.Groups[1].Value.ToLowerInvariant().Split(' ');
-            if (!first.Contains(w[0]) && !first.Contains(w[0].Split('-')[0])) return 0;
+            bool turned = w.Length > 1 && second.Contains(w[0]) && first.Contains(w[1]);
+            if (!turned && !first.Contains(w[0]) && !first.Contains(w[0].Split('-')[0])) return 0;
             double s = w.Length == 1 ? 2 : 0;
-            bool both = false;
-            for (int i = 1; i < w.Length; i++)
+            bool both = turned;
+            for (int i = turned ? 2 : 1; i < w.Length; i++)
                 if (second.Contains(w[i])) both = true;
                 else if (!main.Contains(w[i])) s -= 1.5;
             return s + (both ? 5 : 0) - (place ? 2 : 0) + Math.Min(1.5, Math.Log10(files) / 2);
@@ -375,6 +554,12 @@ namespace MinGent
                 p.Height = Json.Int(Json.Get(m, "media_details"), "height");
                 p.Thumb = Json.Str(m, "media_details", "sizes", "medium_large", "source_url") ?? Json.Str(o, "photo-thumbnail-url") ?? "";
                 if (p.Width < 1200) continue;
+                string about = Plain(Json.Str(m, "alt_text"));
+                HashSet<string> said = new HashSet<string>(Regex.Split((p.Title + " " + about).ToLowerInvariant(), @"[^\p{L}\p{N}]+"));
+                string[] asked = q.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                int there = Array.FindAll(asked, delegate(string w) { return Forms(w).Exists(said.Contains); }).Length;
+                if (there == 0 && about.Length > 0) continue;
+                p.Fit = there / (double)Math.Max(1, asked.Length);
                 l.Add(p);
             }
             return l;

@@ -4235,6 +4235,20 @@ namespace MinGent
             }
         }
 
+        public string VideoCover(bool decline, CancelToken ct, out bool cleared)
+        {
+            cleared = false;
+            if (Ensure(ct) != null) return null;
+            lock (opLock)
+            {
+                Reveal();
+                object v;
+                if (Js("(" + BrowserScripts.VideoCover + ")(" + (decline ? "true" : "false") + ")", ct, true, out v) != null) return null;
+                cleared = Json.Bool(v, "cleared");
+                return Json.Str(v, "by");
+            }
+        }
+
         public string VideoFrame(double seconds, CancelToken ct, out Bitmap frame, out VideoShot shot)
         {
             frame = null;
@@ -4259,7 +4273,19 @@ namespace MinGent
                     shot.Width = (int)Json.Num(v, "vw");
                     shot.Height = (int)Json.Num(v, "vh");
                     shot.Title = Json.Str(v, "title") ?? "";
+                    shot.Covered = Json.Bool(v, "over");
                     if (seconds < 0) return null;
+                    string own = Json.Str(v, "pic") ?? "";
+                    if (own.Length > 0)
+                    {
+                        try
+                        {
+                            using (MemoryStream ms = new MemoryStream(Convert.FromBase64String(own)))
+                            using (Image img = Image.FromStream(ms)) frame = new Bitmap(img);
+                            return null;
+                        }
+                        catch (Exception) { frame = null; }
+                    }
                     shotScale = 0;
                     object res;
                     err = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 85), ct, out res);

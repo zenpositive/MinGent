@@ -150,6 +150,12 @@ namespace MinGent
             foreach (WordLine l in todo) ctx.Session.Read.Add(l.Text);
             StringBuilder sb = new StringBuilder("All the words of a " + kind + ", in reading order:\n");
             for (int i = 0; i < todo.Count; i++) sb.Append(i + 1).Append(" [").Append(todo[i].Kind).Append("] ").Append(todo[i].Text).Append('\n');
+            if (todo.Exists(delegate(WordLine x) { return x.Kind == "voice"; }))
+            {
+                StringBuilder around = new StringBuilder();
+                foreach (WordLine l in lines) if (l.Kind == "voice" && around.Length < 3000 && !todo.Exists(delegate(WordLine x) { return x.Text == l.Text; })) around.Append("- ").Append(l.Text).Append('\n');
+                if (around.Length > 0) sb.Append("\nThis is spoken in it too. It was read before and stays, so no other line says it again:\n").Append(around);
+            }
             string said = SecondLook.Ask(ctx, Editor, Ask, sb.ToString().TrimEnd(), null, "Checking how the text reads");
             if (said == null) return "";
             StringBuilder r = new StringBuilder();
@@ -158,8 +164,8 @@ namespace MinGent
             {
                 int k;
                 if (!int.TryParse(m.Groups[1].Value, out k) || k < 1 || k > todo.Count) continue;
-                string now = m.Groups[2].Value.Trim(), old = todo[k - 1].Text;
-                if (now == old || now.Length > old.Length * 2.2 + 60) continue;
+                string now = Regex.Replace(m.Groups[2].Value.Trim(), @"^\[\w+\]\s*", ""), old = todo[k - 1].Text;
+                if (now == old || now.Length > old.Length * 2.2 + 60 || old.Length > 160 && now.Length > 2 && now.Length < old.Length * 0.4) continue;
                 bool gone = now == "-" || now == "\u2013" || now == "\u2014";
                 if (!gone) ctx.Session.Read.Add(now);
                 r.Append("- \"").Append(old).Append("\" -> ").Append(gone ? "take it out" : "\"" + now + "\"").Append('\n');

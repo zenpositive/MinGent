@@ -1435,6 +1435,20 @@ namespace MinGent
             return b;
         }
 
+        BrowserPane Studio()
+        {
+            BrowserPane b = null;
+            Invoke(new Action(delegate
+            {
+                b = NewPane();
+                b.BackstageWanted = null;
+                b.StudioWanted = null;
+                if (theme != null) b.SetTheme(theme);
+                Park(b);
+            }));
+            return b;
+        }
+
         public void RunOver()
         {
             BeginInvoke(new Action(delegate
@@ -1451,6 +1465,7 @@ namespace MinGent
             b.Visible = false;
             b.AppShortcut = BrowserShortcut;
             b.BackstageWanted = Backstage;
+            b.StudioWanted = Studio;
             b.ConsoleHeight = settings.BrowserConsoleHeight > 0 ? UI.S(settings.BrowserConsoleHeight) : 0;
             b.ConsoleHeightChanged += delegate (int h) { settings.BrowserConsoleHeight = (int)Math.Round(h / UI.Scale); };
             b.ShowRequested += delegate { if (b == browser) ShowBrowser(true, false); else Park(b); };
@@ -2300,7 +2315,6 @@ namespace MinGent
                 else library.Close();
             }
             bool saved;
-            bool? fullAuto = null;
             int erase = -1;
             bool reset = false;
             string updateVersion = null;
@@ -2308,7 +2322,6 @@ namespace MinGent
             {
                 using (SettingsDialog dlg = new SettingsDialog(settings, theme))
                 {
-                    if (aiPanel != null && aiPanel.FullAuto) dlg.MarkFullAuto();
                     if (page != null) dlg.OpenPage(page);
                     if (place)
                     {
@@ -2344,7 +2357,6 @@ namespace MinGent
                         return true;
                     };
                     saved = dlg.ShowDialog(this) == DialogResult.OK;
-                    if (saved) fullAuto = dlg.FullAuto;
                 }
             }
             finally
@@ -2381,7 +2393,6 @@ namespace MinGent
             RefreshUpdateRow();
             if (settings.ThemeName != oldTheme || settings.AccentName != oldAccent) ApplyTheme();
             foreach (AiPanel p in panels) p.SettingsChanged();
-            if (fullAuto.HasValue && aiPanel != null) aiPanel.SetFullAuto(fullAuto.Value);
             UpdateAiChip();
             if (!ApplyQuickEntry() && settings.QuickKey != oldQuick)
             {

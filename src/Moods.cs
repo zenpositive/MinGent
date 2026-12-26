@@ -62,7 +62,7 @@ namespace MinGent
         {
             new KeyValuePair<string, Mood>("smug", Mood.Smug), new KeyValuePair<string, Mood>("curious", Mood.Curious), new KeyValuePair<string, Mood>("happy", Mood.Happy), new KeyValuePair<string, Mood>("laugh", Mood.Laugh),
             new KeyValuePair<string, Mood>("sorry", Mood.Sorry), new KeyValuePair<string, Mood>("surprised", Mood.Surprised), new KeyValuePair<string, Mood>("bored", Mood.Bored), new KeyValuePair<string, Mood>("love", Mood.Love),
-            new KeyValuePair<string, Mood>("wink", Mood.Wink), new KeyValuePair<string, Mood>("focused", Mood.Focused), new KeyValuePair<string, Mood>("tongue", Mood.Tongue), new KeyValuePair<string, Mood>("cool", Mood.Cool), new KeyValuePair<string, Mood>("sleepy", Mood.Yawn)
+            new KeyValuePair<string, Mood>("wink", Mood.Wink), new KeyValuePair<string, Mood>("focused", Mood.Focused), new KeyValuePair<string, Mood>("tongue", Mood.Tongue), new KeyValuePair<string, Mood>("cool", Mood.Cool), new KeyValuePair<string, Mood>("mad", Mood.Mad), new KeyValuePair<string, Mood>("sleepy", Mood.Yawn)
         };
 
         public static readonly string Listed = "[" + string.Join("] [", Array.ConvertAll(Words, delegate(KeyValuePair<string, Mood> w) { return w.Key; })) + "]";
@@ -73,7 +73,8 @@ namespace MinGent
             new KeyValuePair<Mood, string>(Mood.Curious, "interested|intrigued|inquisitive|puzzled|confused|sk?eptical|doubtful|wondering|uncertain|unsure"),
             new KeyValuePair<Mood, string>(Mood.Happy, "excited|enthusiastic|cheerful|glad|pleased|relieved|delighted|satisfied|joyful|joy|smil\\w+|grin\\w*|friendly|warm|hopeful|grateful|proud|optimistic|encouraging|helpful|eager|positive"),
             new KeyValuePair<Mood, string>(Mood.Laugh, "laugh\\w+|chuckl\\w+|amused|giggl\\w+|humou?rous"),
-            new KeyValuePair<Mood, string>(Mood.Sorry, "sad|worried|concerned|apologetic|regretful|embarrassed|sympathetic|empathetic|disappointed|ashamed|nervous|anxious|guilty|frustrated|annoyed|angry"),
+            new KeyValuePair<Mood, string>(Mood.Sorry, "sad|worried|concerned|apologetic|regretful|embarrassed|sympathetic|empathetic|disappointed|ashamed|nervous|anxious|guilty"),
+            new KeyValuePair<Mood, string>(Mood.Mad, "angry|annoyed|frustrated|furious|irritated|grumpy|outraged"),
             new KeyValuePair<Mood, string>(Mood.Surprised, "shocked|amazed|astonished|impressed|gasp\\w*"),
             new KeyValuePair<Mood, string>(Mood.Yawn, "tired|exhausted|yawn\\w*|sigh\\w*"),
             new KeyValuePair<Mood, string>(Mood.Wink, "playful|mischievous|teasing|sly|cheeky"),

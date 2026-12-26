@@ -101,6 +101,7 @@ namespace MinGent
 
         public static string For(ToolContext ctx, string kind)
         {
+            if (kind == "video") return FilmGuide.For(ctx);
             bool known = Known(ctx), told = Said(ctx, "\n" + Kinds[kind].Substring(0, Kinds[kind].IndexOf('\n') + 1));
             if (known && told) return "You have the design guide above. Decide this one's own world and look first, then build it.";
             return known ? Kinds[kind] : Title + "\n\n" + Common + "\n\n" + Kinds[kind] + "\n\n" + (Finished.Contains(kind) ? "" : Build + DesignParts.List() + "\n") + After;
@@ -119,6 +120,7 @@ namespace MinGent
             if (f.EndsWith(".cs", StringComparison.Ordinal) && Known(ctx) && Regex.IsMatch(content, @"\bXamlReader\b|\bApplication\.Run\(") && Regex.IsMatch(content, @"static (?:void|int) Main\(") && ctx.Session.Nudged.Add("scratch"))
                 return "If this is a design of your own, or the user described this look, go on and check it with window when it runs. If it came out like everyone's window, design has a start: screen, headline, name, list, button and a new .cs file as path give a program with its own controls, light and dark, and your logic moves into it. Like this: " + Sample(true);
             if (!f.EndsWith(".html", StringComparison.Ordinal) && !f.EndsWith(".htm", StringComparison.Ordinal)) return null;
+            if (Regex.IsMatch(content, @"\bfilm\.(to|from|fromTo|set|cue|draw|view|at|pointer|flow|count|type|frame|beat|sound|seconds|width|height)\b") && Said(ctx, FilmGuide.Title + "\n")) return null;
             if (low.IndexOf("<body", StringComparison.Ordinal) < 0 || (low.IndexOf("<style", StringComparison.Ordinal) < 0 && low.IndexOf("stylesheet", StringComparison.Ordinal) < 0 && low.IndexOf("tailwind", StringComparison.Ordinal) < 0)) return null;
             bool known = Known(ctx);
             bool made = Regex.IsMatch(low, @"localstorage|<dialog|contenteditable|draggable|<input|<textarea|<select") && Regex.IsMatch(low, @"addeventlistener|onclick|onsubmit");
@@ -245,14 +247,7 @@ Then build the logic in it with edit_file and check it with path. In a project w
 - The first page says what came out, not what follows. Headings carry the message. Tables with few lines, figures on the right, the unit in the heading, a caption that says what to see.
 - Check it with path, then save it with save_as as .pdf. If the user wants to go on editing it in Word, write Markdown to a .docx file instead.
 - A PDF somebody already has can't be restyled in place. Read its text with read_file, take its pictures out with the pdf tool, and set it new." },
-            { "video", @"Videos
-- First write down the one thing people should have seen at the end, then the shots that show it, each with its length. For a page or a feed 15 to 40 seconds. The first two seconds show the thing itself: no logo, no title card, no empty desktop.
-- One thing per shot, and it fills the frame: go closer than feels normal, crop away what isn't needed. Cut as soon as it is understood. Lengths differ, from about 1.5 to 5 seconds: long where there is something to watch, short in a row where it speeds up. Cut in a movement. Plain cuts; fade only where time passes.
-- Real recordings beat stills. A still picture stays short, and not every still gets the same slow zoom.
-- Words only where the picture doesn't say it: at most six at a time, one typeface, one place, at least 5 % of the height (4 % in vertical videos), long enough to read them twice. Dark or light by what lies behind them, never in a box. In vertical videos keep the top 8 % and the bottom 17 % free, because the apps put their buttons there.
-- What people see they should hear: a click, a door, water. Recorded sounds, not synthetic beeps. Music begins with the first picture, lies well under a voice, and ends on purpose with the last picture instead of being cut off.
-- The end is the reward: the finished thing, still for two or three seconds, with the name or the address if people need it.
-- edit_media puts it together. Check the finished file with path: it lists the shots, shows frames and says what drags." },
+            { "video", "Videos\n" },
             { "picture", @"Edited pictures
 - Decide what the picture is about and crop until that is clearly the biggest thing. Leave room in the direction somebody looks or moves. Don't crop through joints, tips or letters. Level the horizon.
 - Light first, then contrast, then a little colour, and stop before anybody sees that something was done: skin stays skin, white stays white, no bright line along edges. Pictures of one set get the same treatment.
@@ -314,13 +309,36 @@ Then build the logic in it with edit_file and check it with path. In a project w
             "deep green #00382A and signal green #19C37D"
         };
 
+        static readonly string[] Paints =
+        {
+            "white and post-box red #D7261E", "white and cobalt #0047BB", "white and grass green #0E9F4F", "white and signal orange #FF6B00", "white and raspberry #D1124F",
+            "black #0C0C0D and lemon #FFD60A", "black #0C0C0D and turquoise #2CE0C8", "black #0C0C0D and tomato #FF4A2E", "black #0C0C0D and sky blue #5BB8FF",
+            "tram green #00854A and white", "tram green #00854A and lemon #FFE14D", "grass green #23A455 and black", "pool blue #009FDB and black", "pool blue #009FDB and white", "sky blue #5BB8FF and black", "sky blue #5BB8FF and tomato #E6391F",
+            "cobalt #0047BB and ice #BDE8FF", "cobalt #0047BB and coral #FF7A6B", "turquoise #00B3A4 and black", "lemon #FFD60A and black", "lemon #FFD60A and cobalt #0047BB", "signal orange #FF6B00 and black", "tomato #E6391F and white", "raspberry #C9184A and white", "raspberry #C9184A and ice #BDE8FF", "pink #FF6F9C and black", "pink #FF6F9C and tomato #D7261E"
+        };
+
+        static readonly string[] Threads =
+        {
+            "the last picture comes first, and the film goes back to how it began", "one object goes through every scene and is never lost from sight", "everything happens on one table, seen from above", "the same corner early in the morning, at noon and at night",
+            "only hands, no faces, and every step has its own sound", "a question on the first picture, its answer only on the last", "two halves of the screen, how it was and how it is now, running side by side", "one long move of the camera through a big map or drawing",
+            "a clock or a count goes on in one corner while the pictures change", "a real order, message or letter is read line by line, and each line becomes a picture", "it goes wrong first, then it is put right", "the thing is taken apart and comes together again",
+            "one sentence is said, and each part of it gets its own picture", "so close at first that nobody knows what it is, then a step back each time", "one person answers three short questions", "everything is seen through the thing itself: a window, a lens, a door, a screen",
+            "a list is ticked off while the work is done", "the sound comes first, the picture a moment later", "the quiet minute before it starts", "one task from beginning to end without a cut inside it"
+        };
+        static readonly string[] Paces =
+        {
+            "a long first shot, then a run of short ones, then stillness", "a cut on every second beat and one shot held for four", "no cut at all in the first eight seconds", "hard cuts between two clear grounds", "the picture fills the frame, words stand only in one fixed corner",
+            "very large letters that the recording plays inside of", "a split screen that changes its proportions", "each scene leaves through the place where the next one comes in", "every shot closer than the one before", "the camera never stops, the things do"
+        };
+
         public static string Starts(string kind)
         {
             Random pick = new Random();
             StringBuilder sb = new StringBuilder();
             if (kind == "picture") return "";
+            if (kind == "video") sb.Append("\n- what could hold it together: ").Append(Three(Threads, pick)).Append("\n- how it could move: ").Append(Some(Paces, pick, 2));
             sb.Append("\n- typefaces on Google Fonts: ").Append(Three(Faces, pick));
-            if (kind != "page") sb.Append("\n- colours, if the subject has none of its own: ").Append(Some(Colours, pick, 4));
+            if (kind != "page") sb.Append("\n- colours, if the subject has none of its own: ").Append(Some(kind == "video" ? Paints : Colours, pick, 4));
             return sb.ToString();
         }
 

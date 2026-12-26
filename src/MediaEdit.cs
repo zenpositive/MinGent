@@ -17,49 +17,126 @@ namespace MinGent
     {
         public sealed class Clip
         {
-            public string Kind, Path, Text, Subtitle, Fit = "contain", Label;
-            public double From, Length, Start, Volume = 1, FadeIn, FadeOut;
-            public bool Mute;
-            public Color Back = Color.Black, Fore = Color.White;
+            public string Kind, Path, Fit = "contain", Label;
+            public double From, Length, Start, Volume = 1, FadeIn, FadeOut, ShowFrom = -1, ShowTo, Speed = 1, Lead, Lag;
+            public string Enter = "cut";
+            public double[] CropA, CropB, Focus;
+            public double[][] View;
+            public Grade Grade;
+            public bool Mute, Clean, Mirror, Back, Disguise;
+            public string[] Frames;
+            public double Rate = 24;
+            public int Turn;
+            public double[] Crop, Cell;
+            public double[][] Way;
+            public double Hold;
+            public Touch Touch;
+            public Keyed Key;
+            public List<Beside> Others;
+            public List<double[]> Bleeps;
+            public string Mic;
+            public MediaInfo MicInfo;
+            public Step MicStep;
+            public double MicAt = -1;
+
+            public Clip Part(double from, double length)
+            {
+                Clip c = (Clip)MemberwiseClone();
+                c.From = from;
+                c.Length = length;
+                c.Lead = c.Lag = c.FadeIn = c.FadeOut = c.Hold = 0;
+                if (View != null) c.View = (double[][])View.Clone();
+                double later = (from - From) / Speed;
+                if (Others != null) c.Others = Others.ConvertAll(delegate(Beside o) { Beside n = o.Same(); n.Clip = o.Clip.Part(o.Step != null ? from - o.Step.At(from) : o.Clip.From + later * o.Clip.Speed, length / Speed * o.Clip.Speed); return n; });
+                if (Key != null && Key.Behind != null && Key.Behind.Kind == "video") { c.Key = Key.Same(); c.Key.Later += later; }
+                return c;
+            }
+
+            public bool Changed { get { return Touch != null && Touch.Any || Back || Key != null || Others != null || Way != null || Mic != null || Bleeps != null || Hold > 0 || Disguise; } }
+
+            public double Source(double t)
+            {
+                double x = (t - Start) * Speed;
+                return Back ? Math.Max(From, From + Length * Speed - Math.Max(0, x)) : From + x;
+            }
             public MediaInfo Info;
             public Bitmap Picture;
+        }
+
+        public sealed class Beside
+        {
+            public Clip Clip;
+            public string Place = "";
+            public double Size;
+            public bool Round, Sync;
+            public Step Step;
+            public RectangleF Box;
+            public Beside Same() { return (Beside)MemberwiseClone(); }
+        }
+
+        public sealed class Logo
+        {
+            public string Path, Place = "";
+            public double Size, See = 1, From, To = 1e9;
+            public Bitmap Picture;
+            public Point At;
         }
 
         public sealed class Sound
         {
             public string Path;
-            public double At, From, Length, Volume = 1, FadeIn, FadeOut;
+            public double At, Volume = 1, FadeIn, FadeOut;
             public float[] Data;
+            public bool Voice, Own;
+        }
+
+        public sealed class Step
+        {
+            public double Begin, Off, Rate;
+
+            public double At(double t) { return Off + Rate * (t - Begin); }
+        }
+
+        public sealed class Track
+        {
+            public string Path;
+            public double At, From, Length, Volume = 1, In, Out;
+            public List<double[]> Quiet;
+
+            public double Still(double t)
+            {
+                if (Quiet != null) foreach (double[] q in Quiet) if (t > q[0] && t < q[1]) return 0;
+                return 1;
+            }
         }
 
         public sealed class Caption
         {
-            public string Text, Position = "bottom";
-            public double From, To, Size = 1;
-            public Bitmap Picture;
-            public Rectangle Where;
+            public string Text;
+            public double From, To;
         }
 
         public readonly List<Clip> Clips = new List<Clip>();
         public readonly List<Sound> Sounds = new List<Sound>();
-        public readonly List<Caption> Captions = new List<Caption>();
+        public readonly List<Track> Tracks = new List<Track>();
+        public readonly List<Inset> Insets = new List<Inset>();
         public Sound Music;
+        public Logo Mark;
+        public List<MusicPart> MusicParts;
+        public readonly List<double[]> Talk = new List<double[]>(), Told = new List<double[]>();
+        public double Gain = 1, Loud = -100;
+        public FilmReel Reel;
         public int Width, Height, FpsNum = 30, FpsDen = 1;
         public double Total;
-        public bool AudioOnly;
+        public bool AudioOnly, Plain, Raw;
+        public long Bits;
+        public int SoundBytes;
         public string Output;
-
-        public void Layout()
-        {
-            double t = 0;
-            foreach (Clip c in Clips) { c.Start = t; t += c.Length; }
-            Total = t;
-        }
 
         public void Dispose()
         {
             foreach (Clip c in Clips) if (c.Picture != null) { c.Picture.Dispose(); c.Picture = null; }
-            foreach (Caption c in Captions) if (c.Picture != null) { c.Picture.Dispose(); c.Picture = null; }
+            if (Mark != null && Mark.Picture != null) { Mark.Picture.Dispose(); Mark.Picture = null; }
         }
     }
 
@@ -88,6 +165,7 @@ namespace MinGent
                 }
             }, 64 * 1024 * 1024);
             th.IsBackground = true;
+            th.Priority = ThreadPriority.BelowNormal;
             th.SetApartmentState(ApartmentState.MTA);
             th.Start();
             th.Join();
@@ -104,9 +182,12 @@ namespace MinGent
         int video = -1, audio = -1, width, height, fpsNum, fpsDen;
         public bool Hardware;
 
-        public MediaWriter(string path, bool hasVideo, int width, int height, int fpsNum, int fpsDen)
+        readonly long wanted;
+        readonly int soundBytes;
+
+        public MediaWriter(string path, bool hasVideo, int width, int height, int fpsNum, int fpsDen, long wanted, int soundBytes)
         {
-            this.width = width; this.height = height; this.fpsNum = fpsNum; this.fpsDen = fpsDen;
+            this.width = width; this.height = height; this.fpsNum = fpsNum; this.fpsDen = fpsDen; this.wanted = wanted; this.soundBytes = soundBytes > 0 ? soundBytes : 24000;
             string ext = Path.GetExtension(path).ToLowerInvariant();
             Exception last = null;
             foreach (bool hw in hasVideo ? new[] { true, false } : new[] { false })
@@ -136,7 +217,7 @@ namespace MinGent
                 try
                 {
                     double rate = (double)fpsNum / fpsDen;
-                    long bits = (long)Math.Min(40000000, Math.Max(1500000, width * (double)height * rate * 0.14));
+                    long bits = wanted > 0 ? wanted : (long)Math.Min(40000000, Math.Max(1500000, width * (double)height * rate * 0.14));
                     o.SetUINT32(ref Mf.Bitrate, (int)bits);
                     o.SetUINT32(ref Mf.Interlace, 2);
                     o.SetUINT64(ref Mf.FrameSize, Mf.Pack(width, height));
@@ -167,7 +248,7 @@ namespace MinGent
                     if (ext != ".mp3") o.SetUINT32(ref Mf.Bits, 16);
                     o.SetUINT32(ref Mf.SampleRate, AudioSource.Rate);
                     o.SetUINT32(ref Mf.Channels, 2);
-                    o.SetUINT32(ref Mf.AvgBytes, 24000);
+                    o.SetUINT32(ref Mf.AvgBytes, soundBytes);
                     Mf.Check(w.AddStream(o, out audio), "Windows has no " + (ext == ".mp3" ? "MP3" : "AAC") + " audio encoder");
                 }
                 finally { Mf.Release(o); }
@@ -259,46 +340,47 @@ namespace MinGent
     {
         const int Block = 4800;
 
-        public static string Render(MediaPlan plan, Func<bool> cancelled, Action<string> phase)
+        public static void Render(MediaPlan plan, Func<bool> cancelled, Action<string> phase)
         {
             string ext = Path.GetExtension(plan.Output).ToLowerInvariant();
             string tmp = plan.Output + ".part" + ext;
             if (File.Exists(tmp)) File.Delete(tmp);
-            Mixer mixer = new Mixer(plan);
+            SoundLine mixer = null;
             BinaryWriter wav = null;
             MediaWriter writer = null;
             long totalAudio = (long)Math.Round(plan.Total * AudioSource.Rate);
             long audioDone = 0;
             short[] pcm = new short[Block * 2];
             float[] mix = new float[Block * 2];
-            int limited = 0;
             try
             {
+                Level(plan, totalAudio, cancelled, phase);
+                mixer = new SoundLine(plan);
                 if (ext == ".wav") wav = Wav(tmp, totalAudio);
-                else writer = new MediaWriter(tmp, !plan.AudioOnly, plan.Width, plan.Height, plan.FpsNum, plan.FpsDen);
+                else writer = new MediaWriter(tmp, !plan.AudioOnly, plan.Width, plan.Height, plan.FpsNum, plan.FpsDen, plan.Bits, plan.SoundBytes);
                 if (!plan.AudioOnly)
                 {
                     long frames = (long)Math.Ceiling(plan.Total * plan.FpsNum / plan.FpsDen - 1e-6);
-                    using (Composer comp = new Composer(plan))
+                    using (Composer comp = new Composer(plan) { Ahead = true })
                     {
                         int lastPct = -1;
                         for (long k = 0; k < frames; k++)
                         {
                             if (cancelled()) throw new MediaException("stopped");
                             double t = (double)k * plan.FpsDen / plan.FpsNum;
-                            writer.Frame(comp.At(t), k);
+                            writer.Frame(plan.Reel == null ? comp.Over(t, null) : comp.At(t, k), k);
                             double until = t + 0.5;
                             while (audioDone < totalAudio && audioDone < until * AudioSource.Rate)
-                                audioDone += Pump(mixer, writer, null, mix, pcm, audioDone, totalAudio, ref limited);
+                                audioDone += Pump(mixer, writer, null, mix, pcm, audioDone, totalAudio);
                             int pct = (int)(100 * k / Math.Max(1, frames));
-                            if (pct != lastPct && pct % 5 == 0) { lastPct = pct; phase("Making the video (" + pct + "%)"); }
+                            if (pct != lastPct && pct % 5 == 0) { lastPct = pct; phase("Filming (" + pct + "%)"); }
                         }
                     }
                 }
                 while (audioDone < totalAudio)
                 {
                     if (cancelled()) throw new MediaException("stopped");
-                    audioDone += Pump(mixer, writer, wav, mix, pcm, audioDone, totalAudio, ref limited);
+                    audioDone += Pump(mixer, writer, wav, mix, pcm, audioDone, totalAudio);
                 }
                 if (writer != null) { phase("Finishing the file"); writer.Finish(); writer.Dispose(); writer = null; }
                 if (wav != null) { wav.Close(); wav = null; }
@@ -307,13 +389,59 @@ namespace MinGent
             }
             finally
             {
-                mixer.Dispose();
+                if (mixer != null) mixer.Dispose();
                 if (writer != null) writer.Dispose();
                 if (wav != null) wav.Close();
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
             }
-            string note = limited > AudioSource.Rate / 100 ? "The mix went over full level in places, so those peaks were softened. Lower some volumes if it sounds squashed." : "";
-            return note;
+        }
+
+        static void Level(MediaPlan plan, long total, Func<bool> cancelled, Action<string> phase)
+        {
+            plan.Gain = 1;
+            if (plan.Raw && plan.Total > 90) { plan.Loud = double.NaN; return; }
+            phase("Setting the sound");
+            LoudMeter meter = new LoudMeter();
+            float[] mix = new float[Block * 2];
+            using (Mixer m = new Mixer(plan))
+                for (long at = 0; at < total; at += Block)
+                {
+                    if (cancelled()) throw new MediaException("stopped");
+                    int n = (int)Math.Min(Block, total - at);
+                    m.Mix(mix, at, n);
+                    meter.Add(mix, 0, n);
+                }
+            double had = meter.Lufs;
+            plan.Gain = plan.Raw ? 1 : SoundShape.Factor(had, -14, 16);
+            plan.Loud = had < -70 ? -100 : had + 20 * Math.Log10(plan.Gain);
+        }
+
+        sealed class SoundLine : IDisposable
+        {
+            readonly Mixer mixer;
+            readonly Limiter limiter;
+            readonly float gain;
+            readonly float[] early = new float[Limiter.Delay * 2];
+            long read;
+            bool begun;
+
+            public SoundLine(MediaPlan plan) { mixer = new Mixer(plan); gain = (float)plan.Gain; limiter = new Limiter(0.87); }
+
+            void Next(float[] x, int n)
+            {
+                mixer.Mix(x, read, n);
+                read += n;
+                if (gain != 1) for (int i = 0; i < n * 2; i++) x[i] *= gain;
+                limiter.Pass(x, n);
+            }
+
+            public void Read(float[] x, int n)
+            {
+                if (!begun) { begun = true; Next(early, Limiter.Delay); }
+                Next(x, n);
+            }
+
+            public void Dispose() { mixer.Dispose(); }
         }
 
         static BinaryWriter Wav(string path, long frames)
@@ -329,18 +457,11 @@ namespace MinGent
             return w;
         }
 
-        static int Pump(Mixer mixer, MediaWriter writer, BinaryWriter wav, float[] mix, short[] pcm, long at, long total, ref int limited)
+        static int Pump(SoundLine line, MediaWriter writer, BinaryWriter wav, float[] mix, short[] pcm, long at, long total)
         {
             int n = (int)Math.Min(Block, total - at);
-            mixer.Mix(mix, at, n);
-            for (int i = 0; i < n * 2; i++)
-            {
-                float v = mix[i];
-                float a = Math.Abs(v);
-                if (a > 0.9f) { v = Math.Sign(v) * (0.9f + 0.1f * (float)Math.Tanh((a - 0.9f) / 0.1f)); if (a > 1.12f) limited++; }
-                int s = (int)Math.Round(v * 32767f);
-                pcm[i] = (short)Math.Max(-32768, Math.Min(32767, s));
-            }
+            line.Read(mix, n);
+            for (int i = 0; i < n * 2; i++) pcm[i] = (short)Math.Max(-32768, Math.Min(32767, (int)Math.Round(mix[i] * 32767f)));
             if (writer != null) writer.Sound(pcm, n, at);
             if (wav != null) for (int i = 0; i < n * 2; i++) wav.Write(pcm[i]);
             return n;
@@ -348,36 +469,53 @@ namespace MinGent
 
         sealed class Mixer : IDisposable
         {
+            const int Step = 240;
             readonly MediaPlan plan;
-            readonly Dictionary<MediaPlan.Clip, AudioSource> open = new Dictionary<MediaPlan.Clip, AudioSource>();
-            AudioSource music;
+            readonly Dictionary<object, AudioSource> open = new Dictionary<object, AudioSource>();
+            readonly Ducking music, own;
             float[] temp = new float[Block * 2];
 
-            public Mixer(MediaPlan p) { plan = p; }
+            public Mixer(MediaPlan p)
+            {
+                plan = p;
+                if (p.Talk.Count > 0) music = new Ducking(p.Talk, 15);
+                if (p.Told.Count > 0) own = new Ducking(p.Told, 16);
+            }
+
+            void Add(float[] mix, int to, int from, int n, long first, Func<double, double> gain, Ducking duck)
+            {
+                for (int i = 0; i < n; i += Step)
+                {
+                    int m = Math.Min(Step, n - i);
+                    double t0 = (first + i) / (double)AudioSource.Rate, t1 = (first + i + m) / (double)AudioSource.Rate;
+                    double a = gain(t0) * (duck == null ? 1 : duck.At(t0)), b = gain(t1) * (duck == null ? 1 : duck.At(t1));
+                    for (int k = 0; k < m; k++)
+                    {
+                        float g = (float)(a + (b - a) * k / m);
+                        int o = (to + i + k) * 2, s = (from + i + k) * 2;
+                        mix[o] += temp[s] * g;
+                        mix[o + 1] += temp[s + 1] * g;
+                    }
+                }
+            }
 
             public void Mix(float[] mix, long at, int n)
             {
                 Array.Clear(mix, 0, n * 2);
+                if (temp.Length < n * 2) temp = new float[n * 2];
                 long end = at + n;
-                foreach (MediaPlan.Clip c in plan.Clips)
+                foreach (MediaPlan.Track track in plan.Tracks)
                 {
-                    if (c.Mute || c.Volume <= 0 || c.Info == null || !c.Info.HasAudio) continue;
-                    long cs = (long)Math.Round(c.Start * AudioSource.Rate), ce = (long)Math.Round((c.Start + c.Length) * AudioSource.Rate);
-                    if (ce <= at || cs >= end) { Close(c, ce <= at); continue; }
+                    MediaPlan.Track c = track;
+                    long cs = (long)Math.Round(c.At * AudioSource.Rate), ce = (long)Math.Round((c.At + c.Length) * AudioSource.Rate);
+                    if (ce <= at || cs >= end) { if (ce <= at) Close(c); continue; }
                     AudioSource src;
                     if (!open.TryGetValue(c, out src)) { src = new AudioSource(c.Path, c.From); open[c] = src; }
-                    long a = Math.Max(at, cs), b = Math.Min(end, ce);
-                    int m = (int)(b - a);
+                    long a = Math.Max(at, cs);
+                    int m = (int)(Math.Min(end, ce) - a);
                     src.Read(temp, 0, m);
-                    for (int i = 0; i < m; i++)
-                    {
-                        double local = (a + i - cs) / (double)AudioSource.Rate;
-                        float g = (float)(c.Volume * Envelope(local, c.Length, Math.Max(0.01, c.FadeIn), Math.Max(0.01, c.FadeOut)));
-                        int o = (int)(a - at + i) * 2;
-                        mix[o] += temp[i * 2] * g;
-                        mix[o + 1] += temp[i * 2 + 1] * g;
-                    }
-                    if (ce <= end) Close(c, true);
+                    Add(mix, (int)(a - at), 0, m, a, delegate(double t) { return c.Volume * c.Still(t) * Envelope(t - c.At, c.Length, Math.Max(0.008, c.In), Math.Max(0.008, c.Out)); }, own);
+                    if (ce <= end) Close(c);
                 }
                 foreach (MediaPlan.Sound s in plan.Sounds)
                 {
@@ -388,49 +526,39 @@ namespace MinGent
                     for (long f = a; f < b; f++)
                     {
                         long k = f - ss;
-                        float g = (float)(s.Volume * Envelope(k / (double)AudioSource.Rate, length, Math.Max(0.003, s.FadeIn), Math.Max(0.003, s.FadeOut)));
+                        float g = (float)(s.Volume * Envelope(k / (double)AudioSource.Rate, length, Math.Max(0.003, s.FadeIn), Math.Max(0.003, s.FadeOut)) * (s.Own && own != null ? own.At(f / (double)AudioSource.Rate) : 1));
                         int o = (int)(f - at) * 2;
                         mix[o] += s.Data[k * 2] * g;
                         mix[o + 1] += s.Data[k * 2 + 1] * g;
                     }
                 }
-                if (plan.Music != null && plan.Music.Volume > 0)
+                if (plan.Music == null || plan.Music.Volume <= 0) return;
+                MediaPlan.Sound mu = plan.Music;
+                foreach (MusicPart part in plan.MusicParts)
                 {
-                    long ms = (long)Math.Round(plan.Music.At * AudioSource.Rate);
-                    long a = Math.Max(at, ms);
-                    if (a < end)
-                    {
-                        int m = (int)(end - a), got = 0;
-                        while (got < m)
-                        {
-                            if (music == null) music = new AudioSource(plan.Music.Path, plan.Music.From);
-                            int r = music.Read(temp, got, m - got);
-                            got += r;
-                            if (got < m) { music.Dispose(); music = null; if (r == 0 && got == 0) break; }
-                        }
-                        for (int i = 0; i < got; i++)
-                        {
-                            double t = (a + i) / (double)AudioSource.Rate;
-                            float g = (float)(plan.Music.Volume * Envelope(t - plan.Music.At, plan.Total - plan.Music.At, Math.Max(0.01, plan.Music.FadeIn), Math.Max(0.01, plan.Music.FadeOut)));
-                            int o = (int)(a - at + i) * 2;
-                            mix[o] += temp[i * 2] * g;
-                            mix[o + 1] += temp[i * 2 + 1] * g;
-                        }
-                    }
+                    MusicPart p = part;
+                    long ps = (long)Math.Round(p.At * AudioSource.Rate), pe = ps + (long)Math.Round(p.Length * AudioSource.Rate);
+                    if (pe <= at || ps >= end) { if (pe <= at) Close(p); continue; }
+                    AudioSource src;
+                    if (!open.TryGetValue(p, out src)) { src = new AudioSource(mu.Path, Math.Max(0, p.From)); open[p] = src; }
+                    long a = Math.Max(at, ps);
+                    int m = (int)(Math.Min(end, pe) - a);
+                    src.Read(temp, 0, m);
+                    Add(mix, (int)(a - at), 0, m, a, delegate(double t) { return mu.Volume * p.Gain(t); }, music);
+                    if (pe <= end) Close(p);
                 }
             }
 
-            void Close(MediaPlan.Clip c, bool done)
+            void Close(object c)
             {
                 AudioSource s;
-                if (done && open.TryGetValue(c, out s)) { s.Dispose(); open.Remove(c); }
+                if (open.TryGetValue(c, out s)) { s.Dispose(); open.Remove(c); }
             }
 
             public void Dispose()
             {
                 foreach (AudioSource s in open.Values) s.Dispose();
                 open.Clear();
-                if (music != null) { music.Dispose(); music = null; }
             }
         }
 
@@ -443,109 +571,501 @@ namespace MinGent
             return g * g * (3 - 2 * g);
         }
 
-        sealed class Composer : IDisposable
+        sealed class Series : IDisposable
         {
+            sealed class Shot { public Bitmap B; public readonly ManualResetEvent Done = new ManualResetEvent(false); }
+
+            readonly string[] files;
+            readonly double side;
+            readonly bool ahead;
+            readonly Dictionary<int, Shot> held = new Dictionary<int, Shot>();
+            Bitmap last;
+
+            public Series(string[] files, double side, bool ahead) { this.files = files; this.side = side; this.ahead = ahead; }
+
+            Shot Begin(int i, bool now)
+            {
+                Shot s;
+                if (held.TryGetValue(i, out s)) return s;
+                held[i] = s = new Shot();
+                Shot one = s;
+                WaitCallback load = delegate
+                {
+                    try
+                    {
+                        using (Workspace.Picture p = Workspace.Picture.Load(files[i]))
+                        {
+                            double k = Math.Min(1, side * 1.05 / Math.Max(p.Width, p.Height));
+                            Bitmap b = new Bitmap(Math.Max(2, (int)Math.Round(p.Width * k)), Math.Max(2, (int)Math.Round(p.Height * k)), PixelFormat.Format32bppRgb);
+                            using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(p.Bitmap, new Rectangle(0, 0, b.Width, b.Height), 0, 0, p.Width, p.Height, GraphicsUnit.Pixel); }
+                            one.B = b;
+                        }
+                    }
+                    catch (Exception) { }
+                    finally { one.Done.Set(); }
+                };
+                if (now) load(null); else ThreadPool.QueueUserWorkItem(load);
+                return s;
+            }
+
+            public Bitmap At(int i)
+            {
+                i = Math.Max(0, Math.Min(files.Length - 1, i));
+                Shot s = Begin(i, true);
+                if (ahead) for (int k = 1; k < 4 && i + k < files.Length; k++) Begin(i + k, false);
+                s.Done.WaitOne();
+                foreach (int k in new List<int>(held.Keys)) if (k < i || k > i + 6) { Shot o = held[k]; o.Done.WaitOne(); if (o.B != null && o.B != last) o.B.Dispose(); o.Done.Dispose(); held.Remove(k); }
+                if (s.B == null) return last;
+                if (last != null && last != s.B) last.Dispose();
+                return last = s.B;
+            }
+
+            public void Dispose()
+            {
+                foreach (Shot s in held.Values) { s.Done.WaitOne(); if (s.B != null && s.B != last) s.B.Dispose(); s.Done.Dispose(); }
+                held.Clear();
+                if (last != null) last.Dispose();
+                last = null;
+            }
+        }
+
+        sealed class Feed : IDisposable
+        {
+            readonly MediaPlan.Clip clip;
+            readonly double start, need;
+            readonly bool ahead;
+            readonly Touch touch;
+            readonly Bitmap[] toned = new Bitmap[2];
+            readonly List<Bitmap> held = new List<Bitmap>();
+            readonly List<double> when = new List<double>();
+            double low = -1;
+            readonly ManualResetEvent rest = new ManualResetEvent(true);
+            VideoSource source;
+            Bitmap shown, next;
+            double told = -1, before = -1, soon = -1;
+            long stamp = -1;
+            int turn;
+            string error;
+
+            public Feed(MediaPlan.Clip clip, double start, bool ahead, double side)
+            {
+                this.clip = clip; this.start = start; this.ahead = ahead;
+                double seen = 1;
+                foreach (double[] r in new[] { clip.CropA, clip.CropB }) if (r != null) seen = Math.Min(seen, Math.Max(0.05, Math.Max(r[2], r[3])));
+                foreach (double[] r in clip.Way ?? new double[0][]) seen = Math.Min(seen, Math.Max(0.1, Math.Max(r[3], r[4])));
+                need = side / seen;
+                if (clip.Touch != null && clip.Touch.Draws) touch = clip.Touch.Same();
+                if (ahead && !clip.Back) Fetch(start);
+            }
+
+            public int Rotation { get { return touch != null ? 0 : source == null ? (clip.Info.Rotation + clip.Info.Turn) % 360 : source.Rotation; } }
+
+            Bitmap Make(double at)
+            {
+                if (source == null) source = new VideoSource(clip.Path, start, clip.Info, need);
+                Bitmap f = source.At(at);
+                if (f == null || clip.Grade == null && touch == null) return shown = f;
+                if (source.Stamp == stamp) return shown;
+                if (touch != null) f = touch.Apply(f, source.Rotation, source.When);
+                stamp = source.Stamp;
+                turn ^= 1;
+                if (toned[turn] == null || toned[turn].Width != f.Width || toned[turn].Height != f.Height) { if (toned[turn] != null) toned[turn].Dispose(); toned[turn] = new Bitmap(f.Width, f.Height, PixelFormat.Format32bppRgb); }
+                if (clip.Grade != null) clip.Grade.Apply(f, toned[turn]); else Pixels.Upright(f, toned[turn], 0);
+                return shown = toned[turn];
+            }
+
+            Bitmap Behind(double want)
+            {
+                if (held.Count == 0 || want < low - 1e-6 || want > when[when.Count - 1] + 1)
+                {
+                    foreach (Bitmap b in held) b.Dispose();
+                    held.Clear(); when.Clear();
+                    double fps = clip.Info.Fps > 0 ? Math.Min(120, clip.Info.Fps) : 30, k = Math.Min(1, need * 1.05 / Math.Max(clip.Info.ShownWidth, clip.Info.ShownHeight)), each = clip.Info.ShownWidth * k * clip.Info.ShownHeight * k * 4;
+                    int most = (int)Math.Max(6, Math.Min(90, 2.6e8 / each));
+                    low = Math.Max(0, want - (most - 1) / fps);
+                    if (source != null) source.Dispose();
+                    source = new VideoSource(clip.Path, low, clip.Info, need);
+                    stamp = -1;
+                    long had = -1;
+                    for (double t = low; t < want + 0.5 / fps; t += 1 / fps)
+                    {
+                        Bitmap f = Make(Math.Min(t, want));
+                        if (f == null) break;
+                        if (source.Stamp == had) continue;
+                        had = source.Stamp;
+                        Bitmap c = new Bitmap(Math.Max(2, (int)Math.Round(f.Width * k)), Math.Max(2, (int)Math.Round(f.Height * k)), PixelFormat.Format32bppRgb);
+                        if (k > 0.999) Pixels.Upright(f, c, 0);
+                        else using (Graphics g = Graphics.FromImage(c)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.Half; g.DrawImage(f, new Rectangle(0, 0, c.Width, c.Height), 0, 0, f.Width, f.Height, GraphicsUnit.Pixel); }
+                        held.Add(c); when.Add(Math.Max(low, Math.Min(want, source.When)));
+                    }
+                    if (held.Count == 0) return null;
+                }
+                int at = 0;
+                for (int i = 0; i < held.Count; i++) if (when[i] <= want + 5e-4) at = i;
+                return held[at];
+            }
+
+            void Fetch(double at)
+            {
+                soon = at;
+                rest.Reset();
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { next = Make(at); }
+                    catch (Exception e) { error = e.Message; }
+                    finally { rest.Set(); }
+                });
+            }
+
+            public bool Past(double want)
+            {
+                if (clip.Back) return false;
+                rest.WaitOne();
+                double last = soon >= 0 ? soon : told;
+                return last >= 0 && (want < last - 0.001 || want > last + 6);
+            }
+
+            public Bitmap At(double want)
+            {
+                if (clip.Back) return Behind(want);
+                rest.WaitOne();
+                if (error != null) throw new MediaException(error);
+                Bitmap f = soon >= 0 && Math.Abs(want - soon) < 1e-4 ? next : Make(want);
+                double step = told < 0 ? -1 : want - told;
+                bool steady = ahead && step >= 0 && step < 0.6 && (before < 0 || Math.Abs(told - before - step) < 1e-3);
+                before = told; told = want; soon = -1;
+                if (steady) Fetch(want + step);
+                return f;
+            }
+
+            public void Dispose()
+            {
+                rest.WaitOne();
+                if (source != null) source.Dispose();
+                for (int i = 0; i < 2; i++) if (toned[i] != null) toned[i].Dispose();
+                foreach (Bitmap b in held) b.Dispose();
+                held.Clear();
+                if (touch != null) touch.Clear();
+                rest.Dispose();
+            }
+        }
+
+        internal sealed class Composer : IDisposable
+        {
+            sealed class Sheet : IDisposable
+            {
+                public readonly Bitmap B;
+                public readonly Graphics G;
+
+                public Sheet(int w, int h)
+                {
+                    B = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+                    G = Graphics.FromImage(B);
+                    G.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    G.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    G.SmoothingMode = SmoothingMode.AntiAlias;
+                }
+
+                public void Dispose() { G.Dispose(); B.Dispose(); }
+            }
+
             readonly MediaPlan plan;
+            readonly Sheet main;
             readonly Bitmap canvas;
             readonly Graphics g;
-            readonly Dictionary<MediaPlan.Clip, VideoSource> open = new Dictionary<MediaPlan.Clip, VideoSource>();
-            readonly Dictionary<MediaPlan.Clip, Bitmap> cards = new Dictionary<MediaPlan.Clip, Bitmap>();
+            readonly Dictionary<MediaPlan.Clip, Feed> open = new Dictionary<MediaPlan.Clip, Feed>();
+            readonly Dictionary<Size, Sheet> boxes = new Dictionary<Size, Sheet>();
+            readonly Dictionary<Size, Bitmap> shadows = new Dictionary<Size, Bitmap>();
+            readonly Dictionary<string[], Series> series = new Dictionary<string[], Series>();
+            public bool Ahead;
+            readonly Scaler scaler = new Scaler();
             Bitmap small;
+            Sheet spare;
 
             public Composer(MediaPlan p)
             {
                 plan = p;
-                canvas = new Bitmap(p.Width, p.Height, PixelFormat.Format32bppRgb);
-                g = Graphics.FromImage(canvas);
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                foreach (MediaPlan.Caption c in p.Captions) Captions.Make(c, p.Width, p.Height);
+                main = new Sheet(p.Width, p.Height);
+                canvas = main.B;
+                g = main.G;
             }
 
-            public Bitmap At(double t)
+            public Bitmap At(double t, long k)
             {
-                MediaPlan.Clip c = null;
-                foreach (MediaPlan.Clip x in plan.Clips) if (t >= x.Start - 1e-9 && t < x.Start + x.Length) { c = x; break; }
-                if (c == null) c = plan.Clips[plan.Clips.Count - 1];
-                foreach (MediaPlan.Clip x in new List<MediaPlan.Clip>(open.Keys))
-                    if (x != c && x.Start + x.Length <= t) { open[x].Dispose(); open.Remove(x); }
-                double local = t - c.Start;
-                g.CompositingMode = CompositingMode.SourceCopy;
-                if (c.Kind == "video")
-                {
-                    VideoSource src;
-                    if (!open.TryGetValue(c, out src)) { src = new VideoSource(c.Path, c.From, c.Info.Rotation); open[c] = src; }
-                    Bitmap f = src.At(c.From + local);
-                    if (f == null) Fill(Color.Black);
-                    else Draw(f, src.Rotation, c.Fit);
-                }
-                else if (c.Kind == "image") Draw(c.Picture, 0, c.Fit);
-                else
-                {
-                    Bitmap card;
-                    if (!cards.TryGetValue(c, out card)) { card = Card(c); cards[c] = card; }
-                    g.DrawImageUnscaled(card, 0, 0);
-                }
-                g.CompositingMode = CompositingMode.SourceOver;
-                double a = Envelope(local, c.Length, c.FadeIn, c.FadeOut);
-                if (a < 0.999)
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb((int)Math.Round(255 * (1 - a)), 0, 0, 0))) g.FillRectangle(b, 0, 0, plan.Width, plan.Height);
-                foreach (MediaPlan.Caption cap in plan.Captions)
-                {
-                    if (t < cap.From || t >= cap.To || cap.Picture == null) continue;
-                    double ca = Envelope(t - cap.From, cap.To - cap.From, 0.12, 0.12);
-                    if (ca >= 0.999) g.DrawImage(cap.Picture, cap.Where);
-                    else
-                    {
-                        ColorMatrix cm = new ColorMatrix();
-                        cm.Matrix33 = (float)ca;
-                        using (ImageAttributes ia = new ImageAttributes())
-                        {
-                            ia.SetColorMatrix(cm);
-                            g.DrawImage(cap.Picture, cap.Where, 0, 0, cap.Picture.Width, cap.Picture.Height, GraphicsUnit.Pixel, ia);
-                        }
-                    }
-                }
+                Bitmap page = plan.Reel.Page(k);
+                return plan.Reel.Covers(k) ? Marked(page, t) : Over(t, page, plan.Reel.Used);
+            }
+
+            public Bitmap Over(double t, Bitmap page) { return Over(t, page, page == null ? Rectangle.Empty : new Rectangle(0, 0, page.Width, page.Height)); }
+
+            Bitmap Marked(Bitmap b, double t)
+            {
+                MediaPlan.Logo m = plan.Mark;
+                if (m == null || m.Picture == null || t < m.From || t >= m.To) return b;
+                if (b != canvas) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(b, 0, 0); g.CompositingMode = CompositingMode.SourceOver; }
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(m.Picture, new Rectangle(m.At, m.Picture.Size), 0, 0, m.Picture.Width, m.Picture.Height, GraphicsUnit.Pixel);
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 return canvas;
             }
 
-            void Fill(Color c) { g.Clear(c); }
-
-            void Draw(Bitmap f, int rotation, string fit)
+            static IEnumerable<MediaPlan.Clip> With(MediaPlan.Clip c)
             {
-                bool turn = rotation == 90 || rotation == 270;
-                double sw = turn ? f.Height : f.Width, sh = turn ? f.Width : f.Height;
-                double W = plan.Width, H = plan.Height;
-                if (fit == "blur" && Math.Abs(sw / sh - W / H) > 0.02)
+                yield return c;
+                if (c.Key != null && c.Key.Behind != null) yield return c.Key.Behind;
+                if (c.Others != null) foreach (MediaPlan.Beside o in c.Others) { yield return o.Clip; if (o.Clip.Key != null && o.Clip.Key.Behind != null) yield return o.Clip.Key.Behind; }
+            }
+
+            Bitmap Frame(MediaPlan.Clip c, double want, double early, out int turned)
+            {
+                turned = 0;
+                if (c.Frames != null)
                 {
-                    int bw = Math.Max(8, plan.Width / 24), bh = Math.Max(8, plan.Height / 24);
-                    if (small == null) small = new Bitmap(bw, bh, PixelFormat.Format32bppRgb);
-                    using (Graphics sg = Graphics.FromImage(small))
-                    {
-                        sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                        double cs = Math.Max(bw / sw, bh / sh);
-                        Place(sg, f, rotation, bw / 2.0, bh / 2.0, sw * cs, sh * cs);
-                    }
-                    g.CompositingMode = CompositingMode.SourceCopy;
-                    g.DrawImage(small, new RectangleF((float)(-W / bw), (float)(-H / bh), (float)(W + 2 * W / bw), (float)(H + 2 * H / bh)));
-                    g.CompositingMode = CompositingMode.SourceOver;
-                    using (SolidBrush dim = new SolidBrush(Color.FromArgb(90, 0, 0, 0))) g.FillRectangle(dim, 0, 0, plan.Width, plan.Height);
-                    double s = Math.Min(W / sw, H / sh);
-                    Place(g, f, rotation, W / 2, H / 2, sw * s, sh * s);
-                    return;
+                    Series s;
+                    if (!series.TryGetValue(c.Frames, out s)) series[c.Frames] = s = new Series(c.Frames, Math.Max(plan.Width, plan.Height), Ahead);
+                    return s.At((int)Math.Floor(want * c.Rate + 1e-4));
                 }
-                double scale = fit == "cover" ? Math.Max(W / sw, H / sh) : Math.Min(W / sw, H / sh);
-                double dw = sw * scale, dh = sh * scale;
-                if (dw < W - 0.5 || dh < H - 0.5) g.Clear(Color.Black);
-                if (rotation == 0 && f.Width == plan.Width && f.Height == plan.Height)
+                if (c.Kind != "video") return c.Picture;
+                Feed feed;
+                if (open.TryGetValue(c, out feed) && feed.Past(want)) { feed.Dispose(); open.Remove(c); feed = null; }
+                if (feed == null) open[c] = feed = new Feed(c, Math.Max(early, want - 0.001), Ahead, Math.Max(plan.Width, plan.Height));
+                Bitmap f = feed.At(want);
+                turned = feed.Rotation;
+                return f;
+            }
+
+            Bitmap Over(double t, Bitmap page, Rectangle used)
+            {
+                bool any = false;
+                foreach (MediaPlan.Clip c in plan.Clips)
+                {
+                    if (c.ShowFrom < 0) continue;
+                    double early = Math.Max(0, c.From - Math.Max(0, c.Start - c.ShowFrom) * c.Speed), want = c.Back ? c.Source(t) : Math.Max(early, c.Source(t));
+                    if (t < c.ShowFrom - 1e-6 || t >= c.ShowTo - 1e-6)
+                    {
+                        Feed old;
+                        if (t >= c.ShowTo) foreach (MediaPlan.Clip k in With(c)) if (open.TryGetValue(k, out old)) { old.Dispose(); open.Remove(k); }
+                        if (Ahead && c.Kind == "video" && !c.Back && t < c.ShowFrom && t > c.ShowFrom - 1.6 && !open.ContainsKey(c)) open[c] = new Feed(c, early, true, Math.Max(plan.Width, plan.Height));
+                        continue;
+                    }
+                    int turned;
+                    Bitmap f = Frame(c, want, early, out turned);
+                    if (f == null) continue;
+                    double p = 1;
+                    if (any && c.Enter == "fade") p = Math.Max(0, Math.Min(1, (t - c.ShowFrom) / Math.Max(0.05, c.Start - c.ShowFrom)));
+                    else if (any && c.Enter != "cut") p = Curve((t - c.ShowFrom) / 0.567, 0.76, 0, 0.2, 1);
+                    if (p <= 0) continue;
+                    Rectangle shown = new Rectangle(0, 0, plan.Width, plan.Height);
+                    if (p < 1 && c.Enter != "fade")
+                    {
+                        if (c.Enter == "side") shown.X = (int)Math.Round(plan.Width * (1 - p)); else shown.Y = (int)Math.Round(plan.Height * (1 - p));
+                    }
+                    double seen = c.Enter == "fade" ? p : 1;
+                    RectangleF area = new RectangleF(0, 0, plan.Width, plan.Height);
+                    if (c.Cell != null)
+                    {
+                        area = new RectangleF((float)(c.Cell[0] * plan.Width), (float)(c.Cell[1] * plan.Height), (float)(c.Cell[2] * plan.Width), (float)(c.Cell[3] * plan.Height));
+                        using (SolidBrush black = new SolidBrush(Color.FromArgb((int)Math.Round(255 * seen), 0, 0, 0))) g.FillRectangle(black, shown);
+                    }
+                    Paint(main, c, f, turned, want, t - c.Start, area, shown, seen);
+                    if (c.Others != null) foreach (MediaPlan.Beside o in c.Others) Seat(o, t - c.Start, shown, seen);
+                    double a = Envelope(t - c.Start, c.Length, c.FadeIn, c.FadeOut);
+                    if (a < 0.999 && (c.FadeIn > 0 || c.FadeOut > 0))
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb((int)Math.Round(255 * (1 - a)), 0, 0, 0))) g.FillRectangle(b, 0, 0, plan.Width, plan.Height);
+                    any = true;
+                }
+                if (!any) g.Clear(Color.Black);
+                if (page != null && used.Width > 0)
                 {
                     g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                    g.DrawImage(f, 0, 0, f.Width, f.Height);
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(page, used, used, GraphicsUnit.Pixel);
                     g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                }
+                return Marked(canvas, t);
+            }
+
+            static double[] Along(double[][] way, double t)
+            {
+                int a = 0, b = way.Length - 1;
+                while (b - a > 1) { int m = (a + b) / 2; if (way[m][0] <= t) a = m; else b = m; }
+                double p = b == a ? 0 : Math.Max(0, Math.Min(1, (t - way[a][0]) / Math.Max(1e-6, way[b][0] - way[a][0])));
+                double[] r = new double[4];
+                for (int k = 0; k < 4; k++) r[k] = way[a][k + 1] + (way[b][k + 1] - way[a][k + 1]) * p;
+                return r;
+            }
+
+            void Paint(Sheet on, MediaPlan.Clip c, Bitmap f, int turned, double want, double x, RectangleF area, Rectangle shown, double seen)
+            {
+                Sheet to = on;
+                if (c.Key != null && c.Key.Ready)
+                {
+                    MediaPlan.Clip b = c.Key.Behind;
+                    if (b != null)
+                    {
+                        double at = b.From + (b.Kind == "video" && b.Length > 0 ? Math.Max(0, x + c.Key.Later) % b.Length : 0);
+                        int round;
+                        Bitmap back = Frame(b, at, at, out round);
+                        if (back != null) { if (b.CropA != null) Cropped(on, back, round, b.CropA, area, shown, seen); else Draw(on, back, round, "cover", area, shown, seen); }
+                    }
+                    else if (!c.Key.Solid.IsEmpty) { Rectangle r = Rectangle.Intersect(shown, Rectangle.Round(area)); using (SolidBrush s = new SolidBrush(Color.FromArgb((int)Math.Round(255 * seen), c.Key.Solid))) on.G.FillRectangle(s, r); }
+                    to = spare = spare ?? new Sheet(plan.Width, plan.Height);
+                }
+                double[] part = c.Way != null ? Along(c.Way, want) : null;
+                if (part == null && c.CropA != null)
+                {
+                    double p = Math.Max(0, Math.Min(1, (x + 0.42) / (c.Length + 0.84)));
+                    part = new double[4];
+                    for (int i = 0; i < 4; i++) part[i] = c.CropA[i] + (c.CropB[i] - c.CropA[i]) * p;
+                }
+                if (part == null && to != on)
+                {
+                    bool turn = turned == 90 || turned == 270;
+                    double sw = turn ? f.Height : f.Width, sh = turn ? f.Width : f.Height, k = Math.Max(area.Width / sw, area.Height / sh), w = area.Width / k / sw, h = area.Height / k / sh;
+                    part = new[] { (1 - w) / 2, (1 - h) / 2, w, h };
+                }
+                if (part != null) Cropped(to, f, turned, part, area, shown, to == on ? seen : 1);
+                else Draw(to, f, turned, c.Fit, area, shown, seen);
+                if (to == on) return;
+                on.G.Flush(FlushIntention.Sync);
+                c.Key.Mix(to.B, on.B, area, shown, part, seen);
+            }
+
+            internal static GraphicsPath Rounded(RectangleF r, float radius)
+            {
+                GraphicsPath p = new GraphicsPath();
+                float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+                if (d < 1) { p.AddRectangle(r); return p; }
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+
+            void Seat(MediaPlan.Beside o, double x, Rectangle shown, double seen)
+            {
+                double want = Math.Max(0, o.Clip.From + x * o.Clip.Speed);
+                int turned;
+                Bitmap f = Frame(o.Clip, want, want, out turned);
+                if (f == null) return;
+                if (o.Place.IndexOf(' ') < 0 || o.Clip.Key != null) { Paint(main, o.Clip, f, turned, want, x, o.Box, shown, seen); return; }
+                Size size = new Size((int)Math.Round(o.Box.Width), (int)Math.Round(o.Box.Height));
+                Sheet s;
+                if (!boxes.TryGetValue(size, out s)) boxes[size] = s = new Sheet(size.Width, size.Height);
+                Paint(s, o.Clip, f, turned, want, x, new RectangleF(0, 0, size.Width, size.Height), new Rectangle(0, 0, size.Width, size.Height), 1);
+                s.G.Flush(FlushIntention.Sync);
+                int pad = Math.Max(8, Math.Min(plan.Width, plan.Height) / 26);
+                float radius = o.Round ? Math.Min(size.Width, size.Height) / 2f : Math.Min(plan.Width, plan.Height) * 0.018f;
+                Bitmap shade;
+                if (!shadows.TryGetValue(size, out shade)) shadows[size] = shade = Shadow(size, radius, pad);
+                Point at = new Point((int)Math.Round(o.Box.X), (int)Math.Round(o.Box.Y));
+                GraphicsState st = g.Save();
+                g.SetClip(shown);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = (float)seen });
+                    g.DrawImage(shade, new Rectangle(at.X - pad, at.Y - pad + pad / 4, shade.Width, shade.Height), 0, 0, shade.Width, shade.Height, GraphicsUnit.Pixel, ia);
+                    ia.SetWrapMode(WrapMode.Clamp);
+                    using (GraphicsPath p = Rounded(new RectangleF(at.X, at.Y, size.Width, size.Height), radius))
+                    using (TextureBrush b = new TextureBrush(s.B, new Rectangle(0, 0, size.Width, size.Height), ia)) { b.TranslateTransform(at.X, at.Y); g.FillPath(b, p); }
+                }
+                g.Restore(st);
+            }
+
+            static Bitmap Shadow(Size size, float radius, int pad)
+            {
+                Bitmap b = new Bitmap(size.Width + pad * 2, size.Height + pad * 2, PixelFormat.Format32bppArgb);
+                using (Graphics q = Graphics.FromImage(b))
+                {
+                    q.SmoothingMode = SmoothingMode.AntiAlias;
+                    int n = Math.Min(24, pad);
+                    using (SolidBrush s = new SolidBrush(Color.FromArgb(Math.Max(2, 70 / n), 0, 0, 0)))
+                        for (int i = 0; i < n; i++)
+                        {
+                            float out2 = pad * (1 - (i + 0.5f) / n) - pad * 0.25f;
+                            using (GraphicsPath p = Rounded(new RectangleF(pad - out2, pad - out2, size.Width + out2 * 2, size.Height + out2 * 2), Math.Max(1, radius + out2))) q.FillPath(s, p);
+                        }
+                }
+                return b;
+            }
+
+            internal static double Curve(double x, double x1, double y1, double x2, double y2)
+            {
+                if (x <= 0) return 0;
+                if (x >= 1) return 1;
+                double lo = 0, hi = 1, u = x;
+                for (int i = 0; i < 24; i++)
+                {
+                    double v = 3 * u * (1 - u) * (1 - u) * x1 + 3 * u * u * (1 - u) * x2 + u * u * u;
+                    if (v < x) lo = u; else hi = u;
+                    u = (lo + hi) / 2;
+                }
+                return 3 * u * (1 - u) * (1 - u) * y1 + 3 * u * u * (1 - u) * y2 + u * u * u;
+            }
+
+            void Put(Sheet on, Bitmap f, int rotation, RectangleF part, RectangleF to, Rectangle shown, double alpha)
+            {
+                on.G.Flush(FlushIntention.Sync);
+                scaler.Put(f, rotation, part, on.B, to, shown, alpha);
+            }
+
+            void Cropped(Sheet on, Bitmap f, int rotation, double[] r, RectangleF area, Rectangle shown, double alpha)
+            {
+                bool turn = rotation == 90 || rotation == 270;
+                float sw = turn ? f.Height : f.Width, sh = turn ? f.Width : f.Height;
+                Put(on, f, rotation, new RectangleF((float)(r[0] * sw), (float)(r[1] * sh), (float)(r[2] * sw), (float)(r[3] * sh)), area, shown, alpha);
+            }
+
+            void Draw(Sheet on, Bitmap f, int rotation, string fit, RectangleF area, Rectangle shown, double alpha)
+            {
+                bool turn = rotation == 90 || rotation == 270;
+                float sw = turn ? f.Height : f.Width, sh = turn ? f.Width : f.Height, W = area.Width, H = area.Height;
+                RectangleF all = new RectangleF(0, 0, sw, sh);
+                bool bars = fit != "cover" && Math.Abs(sw / sh - W / H) > 0.004 * W / H;
+                float scale = bars ? Math.Min(W / sw, H / sh) : Math.Max(W / sw, H / sh);
+                if (!bars)
+                {
+                    float pw = W / scale, ph = H / scale;
+                    Put(on, f, rotation, new RectangleF((sw - pw) / 2, (sh - ph) / 2, pw, ph), area, shown, alpha);
                     return;
                 }
-                Place(g, f, rotation, W / 2, H / 2, dw, dh);
+                float dw = (float)Math.Round(sw * scale), dh = (float)Math.Round(sh * scale);
+                RectangleF to = new RectangleF((float)Math.Floor(area.X + (W - dw) / 2), (float)Math.Floor(area.Y + (H - dh) / 2), dw, dh);
+                if (fit == "blur")
+                {
+                    int bw = Math.Max(8, (int)W / 24), bh = Math.Max(8, (int)H / 24);
+                    if (small != null && (small.Width != bw || small.Height != bh)) { small.Dispose(); small = null; }
+                    if (small == null) small = new Bitmap(bw, bh, PixelFormat.Format32bppRgb);
+                    using (Graphics sg = Graphics.FromImage(small))
+                    using (SolidBrush dim = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+                    {
+                        sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                        double cs = Math.Max(bw / (double)sw, bh / (double)sh);
+                        Place(sg, f, rotation, bw / 2.0, bh / 2.0, sw * cs, sh * cs);
+                        sg.FillRectangle(dim, 0, 0, bw, bh);
+                    }
+                    Put(on, small, 0, new RectangleF(0.5f, 0.5f, bw - 1, bh - 1), area, shown, alpha);
+                }
+                else
+                {
+                    using (SolidBrush black = new SolidBrush(Color.FromArgb((int)Math.Round(255 * alpha), 0, 0, 0)))
+                    {
+                        Region keep = on.G.Clip;
+                        on.G.SetClip(Rectangle.Intersect(shown, Rectangle.Round(area)));
+                        on.G.ExcludeClip(Rectangle.Round(to));
+                        on.G.FillRectangle(black, area);
+                        on.G.Clip = keep;
+                        keep.Dispose();
+                    }
+                }
+                Put(on, f, rotation, all, to, shown, alpha);
             }
 
             static void Place(Graphics gr, Bitmap f, int rotation, double cx, double cy, double dw, double dh)
@@ -563,46 +1083,17 @@ namespace MinGent
                 gr.Restore(st);
             }
 
-            Bitmap Card(MediaPlan.Clip c)
-            {
-                Bitmap b = new Bitmap(plan.Width, plan.Height, PixelFormat.Format32bppRgb);
-                using (Graphics cg = Graphics.FromImage(b))
-                {
-                    cg.Clear(c.Back);
-                    cg.SmoothingMode = SmoothingMode.AntiAlias;
-                    cg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    float H = plan.Height, W = plan.Width;
-                    float unit = Math.Min(H, W * 9f / 16f);
-                    using (Font big = new Font(Captions.Family(true), unit * 0.085f, FontStyle.Regular, GraphicsUnit.Pixel))
-                    using (Font sub = new Font(Captions.Family(false), unit * 0.04f, FontStyle.Regular, GraphicsUnit.Pixel))
-                    using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near })
-                    {
-                        float width = W * 0.84f;
-                        string title = c.Text ?? "", subtitle = c.Subtitle ?? "";
-                        SizeF ts = title.Length > 0 ? cg.MeasureString(title, big, (int)width, sf) : SizeF.Empty;
-                        SizeF ss = subtitle.Length > 0 ? cg.MeasureString(subtitle, sub, (int)width, sf) : SizeF.Empty;
-                        float gap = title.Length > 0 && subtitle.Length > 0 ? unit * 0.03f : 0;
-                        float y = (H - ts.Height - gap - ss.Height) / 2;
-                        using (SolidBrush fb = new SolidBrush(c.Fore))
-                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(190, c.Fore)))
-                        {
-                            if (title.Length > 0) cg.DrawString(title, big, fb, new RectangleF((W - width) / 2, y, width, ts.Height + 4), sf);
-                            if (subtitle.Length > 0) cg.DrawString(subtitle, sub, sb, new RectangleF((W - width) / 2, y + ts.Height + gap, width, ss.Height + 4), sf);
-                        }
-                    }
-                }
-                return b;
-            }
-
             public void Dispose()
             {
-                foreach (VideoSource s in open.Values) s.Dispose();
+                foreach (Feed s in open.Values) s.Dispose();
                 open.Clear();
-                foreach (Bitmap b in cards.Values) b.Dispose();
-                cards.Clear();
                 if (small != null) small.Dispose();
-                g.Dispose();
-                canvas.Dispose();
+                foreach (Sheet s in boxes.Values) s.Dispose();
+                foreach (Bitmap b in shadows.Values) b.Dispose();
+                foreach (Series s in series.Values) s.Dispose();
+                boxes.Clear(); shadows.Clear(); series.Clear();
+                if (spare != null) spare.Dispose();
+                main.Dispose();
             }
         }
     }
@@ -614,77 +1105,6 @@ namespace MinGent
             foreach (string f in bold ? new[] { "Segoe UI Semibold", "Segoe UI", "Arial" } : new[] { "Segoe UI", "Arial" })
                 using (Font test = new Font(f, 10)) if (string.Equals(test.Name, f, StringComparison.OrdinalIgnoreCase)) return f;
             return FontFamily.GenericSansSerif.Name;
-        }
-
-        public static void Make(MediaPlan.Caption c, int W, int H)
-        {
-            float unit = Math.Min(H, W * 9f / 16f);
-            float size = (float)(unit * 0.05 * Math.Max(0.4, Math.Min(3, c.Size)));
-            using (Bitmap probe = new Bitmap(1, 1))
-            using (Graphics pg = Graphics.FromImage(probe))
-            using (Font font = new Font(Family(true), size, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                int maxW = (int)(W * 0.84);
-                SizeF ts = pg.MeasureString(c.Text, font, maxW, sf);
-                int pad = (int)(size * 0.9);
-                int bw = (int)Math.Ceiling(ts.Width) + 2 * pad, bh = (int)Math.Ceiling(ts.Height) + 2 * pad;
-                Bitmap b = new Bitmap(bw, bh, PixelFormat.Format32bppArgb);
-                using (Graphics cg = Graphics.FromImage(b))
-                {
-                    cg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    cg.Clear(Color.Transparent);
-                    using (SolidBrush fore = new SolidBrush(Color.White)) cg.DrawString(c.Text, font, fore, new RectangleF(0, 0, bw, bh), sf);
-                }
-                Shade(b, new[] { Math.Max(1, (int)(size * 0.05)), Math.Max(2, (int)(size * 0.24)) }, new[] { 0.55, 1.15 });
-                c.Picture = b;
-                bool tall = H > W;
-                int x = (W - bw) / 2;
-                int y = c.Position == "top" ? (int)(H * (tall ? 0.1 : 0.06)) - pad : c.Position == "center" || c.Position == "middle" ? (H - bh) / 2 : H - bh + pad - (int)(H * (tall ? 0.2 : 0.07));
-                c.Where = new Rectangle(x, y, bw, bh);
-            }
-        }
-
-        static void Shade(Bitmap b, int[] reach, double[] strength)
-        {
-            int w = b.Width, h = b.Height;
-            BitmapData d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-            int[] px = new int[w * h];
-            for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), px, y * w, w);
-            float[] dark = new float[w * h];
-            for (int k = 0; k < reach.Length; k++)
-            {
-                float[] a = new float[w * h], t = new float[w * h];
-                for (int i = 0; i < a.Length; i++) a[i] = ((px[i] >> 24) & 255) / 255f;
-                for (int pass = 0; pass < 3; pass++) { Smear(a, t, w, h, reach[k], 1, w); Smear(t, a, h, w, reach[k], w, 1); }
-                for (int i = 0; i < a.Length; i++) dark[i] = 1 - (1 - dark[i]) * (1 - Math.Min(0.8f, (float)(a[i] * strength[k])));
-            }
-            for (int i = 0; i < px.Length; i++)
-            {
-                float t = ((px[i] >> 24) & 255) / 255f, all = t + dark[i] * (1 - t);
-                int v = all <= 0 ? 0 : (int)(255 * t / all + 0.5f);
-                px[i] = ((int)(all * 255 + 0.5f) << 24) | (v << 16) | (v << 8) | v;
-            }
-            for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * w, new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), w);
-            b.UnlockBits(d);
-        }
-
-        static void Smear(float[] from, float[] to, int along, int lines, int r, int step, int stride)
-        {
-            float n = 2 * r + 1;
-            for (int l = 0; l < lines; l++)
-            {
-                int o = l * stride;
-                float sum = 0;
-                for (int i = 0; i <= r && i < along; i++) sum += from[o + i * step];
-                for (int i = 0; i < along; i++)
-                {
-                    to[o + i * step] = sum / n;
-                    if (i + r + 1 < along) sum += from[o + (i + r + 1) * step];
-                    if (i - r >= 0) sum -= from[o + (i - r) * step];
-                }
-            }
         }
 
         public static List<MediaPlan.Caption> Srt(string text)

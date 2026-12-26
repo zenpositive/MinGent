@@ -216,6 +216,7 @@ namespace MinGent
         public static Guid AvgBytes = new Guid("1aab75c8-cfef-451c-ab95-ac034b8e1731"), Duration = new Guid("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
         public static Guid VideoProcessing = new Guid("fb394f3d-ccf1-42ee-bbb3-f9b845d5681d"), AdvancedVideo = new Guid("0f81da2c-b537-4672-a8b2-a681b17307a3");
         public static Guid Hardware = new Guid("a634a91c-822b-41b9-a494-4de4643612b0"), NoThrottle = new Guid("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+        public static Guid Transfer = new Guid("5fb0fce9-be5c-4935-a811-ec838f8eed93"), Range = new Guid("c21b8ee5-b956-4071-8daf-325edf5cab11"), Deep = new Guid("30313050-0000-0010-8000-00AA00389B71");
         public static Guid Container = new Guid("150ff23f-4abc-478b-ac4f-e1916fba1cca"), Mpeg4 = new Guid("dc6cd05d-b9d0-40ef-bd35-fa622c1ab28a"), Mp3Container = new Guid("e438b912-83f1-4de6-9e3a-9ffbc6dd24d1");
 
         public static string Hex(int hr) { return "0x" + hr.ToString("X8"); }
@@ -239,9 +240,9 @@ namespace MinGent
             finally { Marshal.FreeCoTaskMem(pv); }
         }
 
-        public static void Seek(MfSourceReader r, double seconds)
+        public static bool Seek(MfSourceReader r, double seconds)
         {
-            if (seconds <= 0) return;
+            if (seconds <= 0) return true;
             IntPtr pv = Marshal.AllocCoTaskMem(24);
             try
             {
@@ -249,7 +250,7 @@ namespace MinGent
                 Marshal.WriteInt16(pv, 0, 20);
                 Marshal.WriteInt64(pv, 8, (long)(seconds * 1e7));
                 Guid none = Guid.Empty;
-                r.SetCurrentPosition(ref none, pv);
+                return r.SetCurrentPosition(ref none, pv) >= 0;
             }
             finally { Marshal.FreeCoTaskMem(pv); }
         }
@@ -281,11 +282,14 @@ namespace MinGent
         public double Seconds;
         public bool HasVideo, HasAudio;
         public int Width, Height, Rotation, FpsNum, FpsDen;
-        public int Channels, Rate;
+        public int Channels, Rate, Hdr, Turn, SoundBytes;
+        public bool Mirror;
+        public double[] Crop;
+        public long Bits;
         public string VideoCodec = "", AudioCodec = "";
 
-        public int ShownWidth { get { return Rotation == 90 || Rotation == 270 ? Height : Width; } }
-        public int ShownHeight { get { return Rotation == 90 || Rotation == 270 ? Width : Height; } }
+        public int ShownWidth { get { int w = (Rotation + Turn) % 180 == 90 ? Height : Width; return Crop == null ? w : Math.Max(2, (int)Math.Round(w * Crop[2])); } }
+        public int ShownHeight { get { int h = (Rotation + Turn) % 180 == 90 ? Width : Height; return Crop == null ? h : Math.Max(2, (int)Math.Round(h * Crop[3])); } }
         public double Fps { get { return FpsDen > 0 ? (double)FpsNum / FpsDen : 0; } }
 
         static readonly string[][] Names =
@@ -325,6 +329,7 @@ namespace MinGent
                         int rot;
                         if (t.GetUINT32(ref Mf.Rotation, out rot) >= 0) m.Rotation = ((rot % 360) + 360) % 360;
                         if (t.GetGUID(ref Mf.Subtype, out sub) >= 0) m.VideoCodec = Codec(sub);
+                        m.Hdr = HdrTone.Kind(path, t);
                     }
                     finally { Mf.Release(t); }
                 }
@@ -336,6 +341,7 @@ namespace MinGent
                         Guid sub;
                         t.GetUINT32(ref Mf.Channels, out m.Channels);
                         t.GetUINT32(ref Mf.SampleRate, out m.Rate);
+                        t.GetUINT32(ref Mf.AvgBytes, out m.SoundBytes);
                         if (t.GetGUID(ref Mf.Subtype, out sub) >= 0) m.AudioCodec = Codec(sub);
                     }
                     finally { Mf.Release(t); }
@@ -343,6 +349,7 @@ namespace MinGent
             }
             finally { Mf.Release(r); }
             if (m.FpsNum <= 0 || m.FpsDen <= 0) { m.FpsNum = 30; m.FpsDen = 1; }
+            if (m.Seconds > 0) m.Bits = (long)(new FileInfo(path).Length * 8.0 / m.Seconds);
             return m;
         }
     }
@@ -351,18 +358,80 @@ namespace MinGent
     {
         MfSourceReader reader;
         int width, height, stride, cropX, cropY, cropW, cropH, nativeW, nativeH, nativeRotation;
-        bool advanced;
-        public int Rotation { get; private set; }
+        bool advanced, full, half;
+        HdrTone tone;
+        int turned, turn;
+        bool mirror;
+        double[] crop;
+        public int Rotation { get { return (turned + turn) % 360; } }
         public string Detail { get; private set; }
+        public long Stamp { get; private set; }
+        public double Told { get; private set; }
+        public double When { get; private set; }
         MfSample pending;
-        long pendingTs;
+        long pendingTs, bestTs;
+        readonly double shift;
         bool ended;
         Bitmap frame;
+        readonly Bitmap[] turns = new Bitmap[2];
         bool have;
 
-        public VideoSource(string path, double start, int rotation)
+        public VideoSource(string path, double start, MediaInfo info, double need) : this(path, start, info.Rotation, need)
         {
-            nativeRotation = Rotation = rotation;
+            turn = info.Turn; mirror = info.Mirror; crop = info.Crop;
+            Cropped();
+        }
+
+        void Cropped()
+        {
+            if (crop == null) return;
+            double x = mirror ? 1 - crop[0] - crop[2] : crop[0], y = crop[1], w = crop[2], h = crop[3], nx = x, ny = y;
+            int r = Rotation;
+            if (r == 90) { nx = 1 - y - h; ny = x; } else if (r == 180) { nx = 1 - x - w; ny = 1 - y - h; } else if (r == 270) { nx = y; ny = 1 - x - w; }
+            if (r % 180 == 90) { double t = w; w = h; h = t; }
+            int left = (int)Math.Round(nx * cropW / 2) * 2, top = (int)Math.Round(ny * cropH / 2) * 2, wide = Math.Max(2, (int)Math.Round(w * cropW / 2) * 2), tall = Math.Max(2, (int)Math.Round(h * cropH / 2) * 2);
+            cropX += left; cropY += top;
+            cropW = Math.Min(wide, cropW - left); cropH = Math.Min(tall, cropH - top);
+        }
+
+        public VideoSource(string path, double start, MediaInfo info) : this(path, start, info, 0) { }
+
+        public VideoSource(string path, double start, int rotation) : this(path, start, rotation, 0) { }
+
+        bool Deep(string path, double need)
+        {
+            MfSourceReader r;
+            if (Mf.MFCreateSourceReaderFromURL(System.IO.Path.GetFullPath(path), null, out r) < 0 || r == null) return false;
+            MfMediaType nt = null;
+            bool ok = false;
+            try
+            {
+                r.SetStreamSelection(Mf.AllStreams, 0);
+                r.SetStreamSelection(Mf.FirstVideo, 1);
+                if (r.GetNativeMediaType(Mf.FirstVideo, 0, out nt) < 0 || nt == null) return false;
+                int kind = HdrTone.Kind(path, nt), range;
+                if (kind == HdrTone.None) return false;
+                long v;
+                if (nt.GetUINT64(ref Mf.FrameSize, out v) >= 0) Mf.Unpack(v, out nativeW, out nativeH);
+                MfMediaType want = Mf.Type(Mf.Video, Mf.Deep);
+                int hr = r.SetCurrentMediaType(Mf.FirstVideo, IntPtr.Zero, want);
+                Mf.Release(want);
+                if (hr < 0) return false;
+                full = nt.GetUINT32(ref Mf.Range, out range) >= 0 && range == 1;
+                tone = HdrTone.For(kind);
+                half = Math.Max(nativeW, nativeH) >= 1.98 * (need > 0 ? need : 960);
+                reader = r;
+                return ok = true;
+            }
+            finally { Mf.Release(nt); if (!ok) Mf.Release(r); }
+        }
+
+        VideoSource(string path, double start, int rotation, double need)
+        {
+            nativeRotation = turned = rotation;
+            Told = start;
+            shift = MediaShift.Video(path);
+            if (Deep(path, need)) { Shape(); Mf.Seek(reader, start + (start > 0 ? shift : 0)); return; }
             foreach (bool tryAdvanced in new[] { true, false })
             {
                 advanced = tryAdvanced;
@@ -394,7 +463,7 @@ namespace MinGent
                 finally { Mf.Release(a); }
             }
             Shape();
-            Mf.Seek(reader, start);
+            Mf.Seek(reader, start + (start > 0 ? shift : 0));
         }
 
         void Shape()
@@ -407,7 +476,7 @@ namespace MinGent
                 Mf.Check(t.GetUINT64(ref Mf.FrameSize, out v), "the video has no frame size");
                 Mf.Unpack(v, out width, out height);
                 int s;
-                stride = t.GetUINT32(ref Mf.Stride, out s) >= 0 ? s : width * 4;
+                stride = t.GetUINT32(ref Mf.Stride, out s) >= 0 ? s : width * (tone != null ? 2 : 4);
                 int cur;
                 bool hasCur = t.GetUINT32(ref Mf.Rotation, out cur) >= 0;
                 cropX = 0; cropY = 0; cropW = width; cropH = height;
@@ -427,12 +496,11 @@ namespace MinGent
                 if (nativeRotation == 90 || nativeRotation == 270) { if (swapped) eff = 0; }
                 else if (hasCur) eff = ((cur % 360) + 360) % 360;
                 else if (advanced) eff = 0;
-                Rotation = eff;
-                Detail = "native " + nativeW + "x" + nativeH + " rot " + nativeRotation + ", decoded " + cropW + "x" + cropH + (hasCur ? " rot attr " + cur : " no rot attr") + ", turning " + eff;
+                turned = eff;
+                Cropped();
+                Detail = "native " + nativeW + "x" + nativeH + " rot " + nativeRotation + ", decoded " + cropW + "x" + cropH + (hasCur ? " rot attr " + cur : " no rot attr") + ", turning " + eff + (tone != null ? ", HDR" + (half ? " at half size" : "") : "");
             }
             finally { Mf.Release(t); }
-            if (frame != null && (frame.Width != cropW || frame.Height != cropH)) { frame.Dispose(); frame = null; }
-            if (frame == null) frame = new Bitmap(cropW, cropH, PixelFormat.Format32bppRgb);
         }
 
         bool Next(out MfSample sample, out long ts)
@@ -450,9 +518,28 @@ namespace MinGent
             return false;
         }
 
+        void Jump(double seconds, long target)
+        {
+            foreach (double back in new[] { 0, 15, 60, seconds })
+            {
+                Mf.Release(pending);
+                pending = null;
+                ended = false;
+                if (!Mf.Seek(reader, Math.Max(0.001, seconds + shift - back))) return;
+                MfSample s;
+                long ts;
+                if (!Next(out s, out ts)) continue;
+                pending = s;
+                pendingTs = ts;
+                if (ts <= target) return;
+            }
+        }
+
         public Bitmap At(double seconds)
         {
-            long target = (long)Math.Round(seconds * 1e7) + 5000;
+            long target = (long)Math.Round((seconds + shift) * 1e7) + 5000;
+            if (seconds > Told + 8) Jump(seconds, target);
+            Told = seconds;
             MfSample best = null;
             while (true)
             {
@@ -468,19 +555,39 @@ namespace MinGent
                 {
                     Mf.Release(best);
                     best = pending;
+                    bestTs = pendingTs;
                     pending = null;
                     continue;
                 }
                 break;
             }
-            if (best == null && !have && pending != null) { best = pending; pending = null; }
+            if (best == null && !have && pending != null) { best = pending; bestTs = pendingTs; pending = null; }
             if (best != null)
             {
                 Copy(best);
                 Mf.Release(best);
+                Stamp++;
+                When = bestTs / 1e7 - shift;
                 have = true;
             }
             return have ? frame : null;
+        }
+
+        static void Flip(BitmapData bd, int w, int h, bool rows)
+        {
+            Scaler.Share(rows ? h / 2 : h, delegate(int a, int b)
+            {
+                int[] one = new int[w], two = new int[w];
+                for (int y = a; y < b; y++)
+                {
+                    IntPtr p = new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), q = new IntPtr(bd.Scan0.ToInt64() + (long)(h - 1 - y) * bd.Stride);
+                    Marshal.Copy(p, one, 0, w);
+                    if (!rows) { Array.Reverse(one); Marshal.Copy(one, 0, p, w); continue; }
+                    Marshal.Copy(q, two, 0, w);
+                    Marshal.Copy(two, 0, p, w);
+                    Marshal.Copy(one, 0, q, w);
+                }
+            });
         }
 
         void Copy(MfSample s)
@@ -489,7 +596,10 @@ namespace MinGent
             if (s.ConvertToContiguousBuffer(out b) < 0 || b == null) return;
             try
             {
-                BitmapData bd = frame.LockBits(new Rectangle(0, 0, cropW, cropH), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                int k = frame != null && frame == turns[0] ? 1 : 0, w = half ? cropW / 2 : cropW, h = half ? cropH / 2 : cropH;
+                if (turns[k] != null && (turns[k].Width != w || turns[k].Height != h)) { turns[k].Dispose(); turns[k] = null; }
+                frame = turns[k] = turns[k] ?? new Bitmap(w, h, PixelFormat.Format32bppRgb);
+                BitmapData bd = frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppRgb);
                 try
                 {
                     Mf2DBuffer b2 = b as Mf2DBuffer;
@@ -505,13 +615,18 @@ namespace MinGent
                     }
                     try
                     {
-                        IntPtr row = new IntPtr(cropW * 4);
-                        for (int y = 0; y < cropH; y++)
+                        if (tone != null) tone.Draw(scan0, pitch, height, cropX, cropY, cropW, cropH, half, full, bd);
+                        else
                         {
-                            IntPtr src = new IntPtr(scan0.ToInt64() + (long)(y + cropY) * pitch + cropX * 4);
-                            IntPtr dst = new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride);
-                            Mf.Copy(dst, src, row);
+                            IntPtr row = new IntPtr(cropW * 4);
+                            for (int y = 0; y < cropH; y++)
+                            {
+                                IntPtr src = new IntPtr(scan0.ToInt64() + (long)(y + cropY) * pitch + cropX * 4);
+                                IntPtr dst = new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride);
+                                Mf.Copy(dst, src, row);
+                            }
                         }
+                        if (mirror) Flip(bd, w, h, Rotation % 180 == 90);
                     }
                     finally { if (two) b2.Unlock2D(); else b.Unlock(); }
                 }
@@ -526,7 +641,8 @@ namespace MinGent
             pending = null;
             Mf.Release(reader);
             reader = null;
-            if (frame != null) { frame.Dispose(); frame = null; }
+            frame = null;
+            for (int i = 0; i < 2; i++) if (turns[i] != null) { turns[i].Dispose(); turns[i] = null; }
         }
     }
 
@@ -551,8 +667,21 @@ namespace MinGent
             if (r.SetStreamSelection(Mf.FirstAudio, 1) < 0) { ended = true; return; }
             isFloat = true;
             if (Want(Mf.Float) < 0) { isFloat = false; if (Want(Mf.Pcm) < 0) { ended = true; return; } }
+            Shape();
+            if (channels <= 0 || rate <= 0 || (isFloat ? bits != 32 : bits != 16 && bits != 24 && bits != 32)) { ended = true; return; }
+            double at = start + MediaShift.Audio(path);
+            Mf.Seek(r, at);
+            skipTo = (long)(at * 1e7);
+            if (at < -0.0005) hush = (int)Math.Min(60 * Rate, -at * Rate);
+        }
+
+        long skipTo;
+        int hush;
+
+        void Shape()
+        {
             MfMediaType t;
-            if (r.GetCurrentMediaType(Mf.FirstAudio, out t) < 0) { ended = true; return; }
+            if (reader.GetCurrentMediaType(Mf.FirstAudio, out t) < 0) { ended = true; return; }
             try
             {
                 t.GetUINT32(ref Mf.Channels, out channels);
@@ -560,12 +689,7 @@ namespace MinGent
                 t.GetUINT32(ref Mf.Bits, out bits);
             }
             finally { Mf.Release(t); }
-            if (channels <= 0 || rate <= 0 || (isFloat ? bits != 32 : bits != 16 && bits != 24 && bits != 32)) { ended = true; return; }
-            Mf.Seek(r, start);
-            skipTo = (long)(start * 1e7);
         }
-
-        long skipTo;
 
         int Want(Guid sub)
         {
@@ -583,6 +707,7 @@ namespace MinGent
                 MfSample s;
                 int hr = reader.ReadSample(Mf.FirstAudio, 0, out actual, out flags, out ts, out s);
                 if (hr < 0 || (flags & (Mf.ReadError | Mf.EndOfStream)) != 0 && s == null) { Mf.Release(s); ended = true; return false; }
+                if ((flags & Mf.TypeChanged) != 0) Shape();
                 if ((flags & Mf.EndOfStream) != 0) ended = true;
                 if (s == null) continue;
                 try
@@ -642,9 +767,9 @@ namespace MinGent
         public int Read(float[] dst, int offset, int frames)
         {
             if (reader == null || channels <= 0 || rate <= 0) { Array.Clear(dst, offset * 2, frames * 2); return 0; }
-            double step = (double)rate / Rate;
-            int made = 0;
-            for (int i = 0; i < frames; i++)
+            int made = Math.Min(hush, frames);
+            if (made > 0) { Array.Clear(dst, offset * 2, made * 2); hush -= made; }
+            for (int i = made; i < frames; i++)
             {
                 while ((int)pos + 2 >= nativeCount && !ended) Fill();
                 int k = (int)pos;
@@ -658,7 +783,7 @@ namespace MinGent
                     dst[(offset + i) * 2 + c] = (float)(((a * fr + b) * fr + cc) * fr + y1);
                 }
                 made++;
-                pos += step;
+                pos += (double)rate / Rate;
                 if (pos > 65536 && (int)pos - 4 > 0)
                 {
                     int drop = (int)pos - 4;

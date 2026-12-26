@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace MinGent
 {
-    enum Mood { Smug, Open, Curious, Focused, Waiting, Happy, Laugh, Sorry, Scolded, Surprised, Bored, Asleep, Love, Tongue, Cool, Wink, Yawn, Reading }
+    enum Mood { Smug, Open, Curious, Focused, Waiting, Happy, Laugh, Sorry, Scolded, Surprised, Bored, Asleep, Love, Tongue, Cool, Wink, Yawn, Reading, Mad }
 
     struct Pose
     {
@@ -43,7 +43,8 @@ namespace MinGent
             {
                 case Mood.Open: return new Act { Left = "open", Mouth = "cat", Blinks = true };
                 case Mood.Curious: return new Act { Left = "big", Mouth = "cat", Blinks = true };
-                case Mood.Focused: return new Act { Left = "mean", Mouth = "flat", Blinks = true };
+                case Mood.Focused: return new Act { Left = "smug", Mouth = "cat", Blinks = true };
+                case Mood.Mad: return new Act { Left = "mean", Mouth = "flat", Blinks = true };
                 case Mood.Waiting: return new Act { Left = "smug", Right = "low", Mouth = "flat", Blinks = true };
                 case Mood.Happy: return new Act { Left = "joy", Mouth = "smile" };
                 case Mood.Laugh: return new Act { Left = "cross", Mouth = "wide" };

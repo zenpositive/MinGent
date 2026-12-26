@@ -178,9 +178,36 @@ namespace MinGent
             if (brief.Length > 0) ctx.Session.DesignBrief = brief;
             ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : null;
             string guide = DesignGuide.For(ctx, kind), starts = DesignGuide.Starts(kind);
-            string idea = kind == "app" ? "" : SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts);
+            string idea = kind == "app" ? "" : SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, (kind == "video" ? Filmed(ctx) : "") + "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts, kind == "video" ? Frames(ctx) : null);
+            if (kind == "video") idea = Shades.Painted(idea, brief);
+            if (kind == "video") ctx.Session.FilmPlan = idea.Length > 0 ? idea.Substring(idea.IndexOf(SecondLook.IdeaLead, StringComparison.Ordinal) + SecondLook.IdeaLead.Length).Trim() : null;
+            if (kind == "video" && idea.Length > 0) idea += "\n\nMake the page or the shot for its best moment first, exactly as it is meant there. A row of photographs with titles over them is what everybody makes.";
             if (idea.Length == 0) idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
             return ToolOutcome.Ok(turned + guide + idea, "Read the design guide");
+        }
+
+        static List<Msg> Recordings(ToolContext ctx)
+        {
+            List<Msg> l = new List<Msg>();
+            if (ctx.Session == null) return l;
+            Msg[] all = ctx.Session.History.ToArray();
+            for (int i = all.Length - 1; i >= 0 && l.Count < 3; i--)
+                if (all[i].Role == "tool" && !all[i].Cut && (all[i].ToolName == "edit_media" || all[i].ToolName == "watch_video") && Regex.IsMatch(all[i].Text ?? "", @"^(?!Storyboard of |Saved )(1\. )?\S.*: \d+:\d")) l.Insert(0, all[i]);
+            return l;
+        }
+
+        static string Filmed(ToolContext ctx)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (Msg m in Recordings(ctx)) sb.Append(m.Text.Length > 5000 ? m.Text.Substring(0, 5000) + " ..." : m.Text).Append('\n');
+            return sb.Length == 0 ? "No recording has been looked at. Unless the brief names some, there are none and none can be shot, so no scene of the plan is a recording: every one is a designed page or a free photograph.\n\n" : "What is in the recordings (the pictures show frames of them, each with its time):\n" + sb + "\n";
+        }
+
+        static List<ImageData> Frames(ToolContext ctx)
+        {
+            List<ImageData> l = new List<ImageData>();
+            foreach (Msg m in Recordings(ctx)) if (m.Images != null) foreach (ImageData d in m.Images) if (l.Count < 4) l.Add(d);
+            return l.Count == 0 ? null : l;
         }
 
         static ToolOutcome Icons(ToolContext ctx, string icons, string path)
@@ -692,6 +719,57 @@ namespace MinGent
             if (light > 0.9 && strong > 0.007 && strong < 0.028) return "wash";
             if (light > 0.15 && light < 0.62 && strong > 0.011 && hue > 20 && hue < 110 && strong < (hue < 35 ? 0.1 : 0.12)) return "mud";
             return "";
+        }
+
+        public static string Worn(Color c)
+        {
+            double r = Linear(c.R), g = Linear(c.G), b = Linear(c.B);
+            double l = Math.Pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1 / 3.0), m = Math.Pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1 / 3.0), s = Math.Pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1 / 3.0);
+            double light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, x = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, y = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+            double strong = Math.Sqrt(x * x + y * y), hue = (Math.Atan2(y, x) * 180 / Math.PI + 360) % 360;
+            if (light > 0.8 && strong > 0.012 && strong < (light > 0.84 ? 0.125 : 0.11) && hue > 25 && hue < 112) return "cream";
+            return light >= 0.2 && light <= 0.8 && strong > 0.02 && strong < (hue < 30 ? 0.1 : light < 0.72 ? 0.15 : 0.11) && hue > 22 && hue < 112 ? "brown" : "";
+        }
+
+        static double Part(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; }
+
+        static bool Mixed(double light, double strong, double hue, out Color c)
+        {
+            double x = strong * Math.Cos(hue * Math.PI / 180), y = strong * Math.Sin(hue * Math.PI / 180);
+            double l = Math.Pow(light + 0.3963377774 * x + 0.2158037573 * y, 3), m = Math.Pow(light - 0.1055613458 * x - 0.0638541728 * y, 3), s = Math.Pow(light - 0.0894841775 * x - 1.2914855480 * y, 3);
+            double r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+            c = Color.Black;
+            if (Math.Min(r, Math.Min(g, b)) < -0.0005 || Math.Max(r, Math.Max(g, b)) > 1.0005) return false;
+            Func<double, int> one = delegate(double v) { return (int)Math.Round(255 * Part(Math.Max(0, Math.Min(1, v)))); };
+            c = Color.FromArgb(one(r), one(g), one(b));
+            return true;
+        }
+
+        public static Color Clear(Color c)
+        {
+            double r = Linear(c.R), g = Linear(c.G), b = Linear(c.B);
+            double l = Math.Pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1 / 3.0), m = Math.Pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1 / 3.0), s = Math.Pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1 / 3.0);
+            double light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, x = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, y = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+            double strong = Math.Sqrt(x * x + y * y), hue = (Math.Atan2(y, x) * 180 / Math.PI + 360) % 360;
+            string worn = Worn(c);
+            if (worn == "cream") return Color.White;
+            if (light < 0.2 && strong < 0.035) return strong < 0.006 ? c : Color.FromArgb(12, 12, 13);
+            if (worn.Length == 0 && !(light < 0.52 && strong < 0.1 && strong > 0.03) && !(light < 0.2 && strong >= 0.035)) return c;
+            double to = hue < 35 || hue > 320 ? 0.57 : hue < 70 ? 0.74 : hue < 112 ? 0.87 : hue < 170 ? 0.57 : hue < 235 ? 0.65 : hue < 285 ? 0.47 : 0.5;
+            Color best;
+            for (double k = 0.21; k > 0.03; k -= 0.005) if (Mixed(to, k, hue, out best)) return best;
+            return c;
+        }
+
+        public static string Painted(string plan, string brief)
+        {
+            if (string.IsNullOrEmpty(plan) || Regex.IsMatch(brief ?? "", @"\b(cream|beige|brown|sand|ochre|sepia|navy|petrol|dark blue|dark green|earthy)\b", RegexOptions.IgnoreCase)) return plan;
+            return Regex.Replace(plan, "#([0-9A-Fa-f]{6})(?![0-9A-Za-z])", delegate(Match m)
+            {
+                if ((brief ?? "").IndexOf(m.Value, StringComparison.OrdinalIgnoreCase) >= 0) return m.Value;
+                Color c = Clear(ColorTranslator.FromHtml(m.Value));
+                return "#" + (c.ToArgb() & 0xFFFFFF).ToString("X6");
+            });
         }
 
         public static string Muddy(Bitmap b, double least)

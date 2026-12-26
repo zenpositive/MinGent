@@ -14,10 +14,12 @@ namespace MinGent
     {
         public const string Windows = "windows";
         public const string Default = "hexgrad/kokoro-82m";
+        public const string Wide = "google/gemini-3.8-flash-tts";
+        public const string Eleven = "elevenlabs/eleven-flash-v2.5";
         public static readonly string[] LocalIds = { "local/kokoro-82m", "local/lfm3-audio-2b", Windows };
         public static readonly string[] LocalNames = { "Kokoro", "LFM3-Audio", "Windows voice" };
         public static readonly string[] LocalNotes = { "natural English voices", "19 languages, for a fast processor", "sounds robotic" };
-        public static readonly string[] CloudIds = { Default, "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", "elevenlabs/eleven-flash-v2.5" };
+        public static readonly string[] CloudIds = { Default, "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", Eleven };
         public static readonly string[] CloudNames = { "Kokoro", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5" };
         public static readonly string[] CloudNotes = { "the cheapest, natural English voices", "many languages, steerable tone", "expressive", "the most natural, costs the most" };
         static readonly string[] KokoroVoices = { "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_alloy", "af_aoede", "af_jessica", "af_kore", "af_river", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis" };
@@ -31,16 +33,27 @@ namespace MinGent
 
         public static string Known(string id) { return OnPc(id) || Array.IndexOf(CloudIds, id ?? "") >= 0 ? id : Default; }
 
+        static readonly HashSet<string> Spoken = new HashSet<string>("ar bg cs da de el en es fi fr hi hr hu id it ja ko ms nb nl no pl pt ro ru sk sv ta tr uk vi zh".Split(' ')), Unspoken = new HashSet<string>("fi sv th lt sl sw my so".Split(' '));
+
+        public static bool Speaks(string id, string lang)
+        {
+            if (string.IsNullOrEmpty(lang) || lang == "en" || id == Wide || id == Windows) return true;
+            if (LocalVoice.Is(id)) return LocalVoice.Speaks(id, lang);
+            return id == Eleven ? Spoken.Contains(lang) : id.StartsWith("google/", StringComparison.Ordinal) && !Unspoken.Contains(lang);
+        }
+
         public static bool OnPc(string id) { return Array.IndexOf(LocalIds, id ?? "") >= 0; }
 
         public static string Name(string id)
         {
+            if (id == Wide) return "Gemini 3.8 Flash TTS";
             id = Known(id);
             return OnPc(id) ? LocalNames[Array.IndexOf(LocalIds, id)] : CloudNames[Array.IndexOf(CloudIds, id)];
         }
 
         public static string[] VoicesOf(string id)
         {
+            if (id == Wide) id = CloudIds[1];
             id = Known(id);
             if (id == Windows) return WindowsVoice.Names();
             return OnPc(id) ? id == LocalIds[0] ? KokoroVoices : LfmVoices : cloudVoices[Array.IndexOf(CloudIds, id)];
@@ -1741,6 +1754,49 @@ namespace MinGent
             return false;
         }
 
+        static void Pick(object v, string voice, string lang)
+        {
+            object list = Call(v, "GetVoices", "", ""), own = null, native = null;
+            int n = (int)Get(list, "Count");
+            for (int i = 0; i < n; i++)
+            {
+                object token = Call(list, "Item", i);
+                if (own == null && string.Equals(Call(token, "GetDescription", 0) as string, voice, StringComparison.Ordinal)) own = token;
+                if (native == null && !string.IsNullOrEmpty(lang) && Matches(token, lang)) native = token;
+            }
+            object pick = own != null && (native == null || Matches(own, lang)) ? own : native != null && !Matches(Get(v, "Voice"), lang) ? native : own;
+            if (pick != null) Set(v, "Voice", pick);
+        }
+
+        public static string Record(string text, string voice, string lang, out short[] pcm, out int rate)
+        {
+            pcm = new short[0];
+            rate = 22050;
+            object v = null, stream = null;
+            try
+            {
+                v = Create();
+                Type t = Type.GetTypeFromProgID("SAPI.SpMemoryStream");
+                if (v == null || t == null) return "Windows has no speech voices on this PC.";
+                Pick(v, voice, lang);
+                stream = Activator.CreateInstance(t);
+                Set(Get(stream, "Format"), "Type", 22);
+                Set(v, "AudioOutputStream", stream);
+                Call(v, "Speak", text, 0);
+                byte[] b = Call(stream, "GetData") as byte[];
+                if (b == null || b.Length < 2) return "The Windows voice made no sound.";
+                pcm = new short[b.Length / 2];
+                Buffer.BlockCopy(b, 0, pcm, 0, pcm.Length * 2);
+                return null;
+            }
+            catch (Exception e) { return "The Windows voice failed: " + (e.InnerException ?? e).Message; }
+            finally
+            {
+                if (stream != null) try { Marshal.ReleaseComObject(stream); } catch { }
+                if (v != null) try { Marshal.ReleaseComObject(v); } catch { }
+            }
+        }
+
         public static string Speak(List<string> parts, string voice, string lang, Func<bool> live, Func<bool> soft)
         {
             object v = null;
@@ -1748,16 +1804,7 @@ namespace MinGent
             {
                 v = Create();
                 if (v == null) return "Windows has no speech voices on this PC.";
-                object list = Call(v, "GetVoices", "", ""), own = null, native = null;
-                int n = (int)Get(list, "Count");
-                for (int i = 0; i < n; i++)
-                {
-                    object token = Call(list, "Item", i);
-                    if (own == null && string.Equals(Call(token, "GetDescription", 0) as string, voice, StringComparison.Ordinal)) own = token;
-                    if (native == null && !string.IsNullOrEmpty(lang) && Matches(token, lang)) native = token;
-                }
-                object pick = own != null && (native == null || Matches(own, lang)) ? own : native != null && !Matches(Get(v, "Voice"), lang) ? native : own;
-                if (pick != null) Set(v, "Voice", pick);
+                Pick(v, voice, lang);
                 bool low = false;
                 foreach (string p in parts)
                 {
@@ -1959,8 +2006,14 @@ namespace MinGent
                     told = true;
                     note = Net.Offline ? "Offline mode is on, so replies are read with the Windows voice." : "Reading aloud with " + VoiceModels.Name(model) + " needs your OpenRouter key (Settings > Models), so the Windows voice reads for now.";
                 }
-                string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "";
-                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = model, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1, About = about, Mood = moods[i] });
+                string v = cloud ? VoiceModels.Voice(model, voice) : model == VoiceModels.Windows ? voice : "", by = model;
+                if (cloud && !local && !VoiceModels.Speaks(model, lang))
+                {
+                    by = VoiceModels.Wide;
+                    v = "Sulafat";
+                    if (!told) { told = true; note = VoiceModels.Name(model) + " doesn't speak this language, so a voice of Gemini reads it."; }
+                }
+                for (int i = 0; i < text.Count; i++) parts.Add(new Part { Text = text[i], Model = by, Voice = v, Key = plain, Lang = lang, Cloud = cloud, Last = i == text.Count - 1, About = about, Mood = moods[i] });
                 owner = who;
                 start = !speaking;
                 if (start) soft = false;
@@ -2151,23 +2204,70 @@ namespace MinGent
 
         static short[] Neat(Clip c, bool last, int tail) { return c.Pcm == null || c.Rate <= 0 || c.Channels <= 0 ? c.Pcm : Trim(c.Pcm, c.Rate, c.Channels, 20, last ? 420 : tail); }
 
-        static Clip Fetch(string text, string m, string v, string k, int gen)
+        internal static void Now(out string set, out string kept, out bool paid) { lock (gate) { set = model; kept = voice; paid = !string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(Secret.Unprotect(key)); } }
+
+        internal static string Fit(string m, string kept, string wanted) { return kept == null ? Match(m, wanted) : Chosen(m, kept, wanted); }
+
+        static string Chosen(string m, string kept, string wanted) { return Match(m, wanted) ?? VoiceModels.Voice(m, kept); }
+
+        static string Match(string m, string wanted)
+        {
+            string[] all = VoiceModels.VoicesOf(m);
+            string w = (wanted ?? "").Trim().ToLowerInvariant();
+            if (w.Length > 0)
+            {
+                foreach (string v in all) if (string.Equals(v, wanted.Trim(), StringComparison.OrdinalIgnoreCase)) return v;
+                string best = null;
+                int most = 0;
+                foreach (string v in all)
+                {
+                    string label = " " + System.Text.RegularExpressions.Regex.Replace(VoiceModels.Label(m, v).ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ") + " ";
+                    int n = 0;
+                    foreach (string part in w.Split(new[] { ' ', ',', '_', '-' }, StringSplitOptions.RemoveEmptyEntries)) if (label.Contains(" " + part + " ")) n++;
+                    if (n > most) { most = n; best = v; }
+                }
+                if (best != null) return best;
+            }
+            return null;
+        }
+
+        internal static string Record(string text, Speaker who, CancelToken ct, out short[] pcm, out int rate, out int channels)
+        {
+            pcm = new short[0];
+            rate = 24000;
+            channels = 1;
+            if (LocalVoice.Is(who.Model)) return LocalVoice.Say(who.Model, who.Voice, who.Lang, text, ct, out pcm, out rate);
+            if (who.Model == VoiceModels.Windows) return WindowsVoice.Record(text, Chosen(VoiceModels.Windows, who.Voice, ""), who.Lang, out pcm, out rate);
+            string k;
+            lock (gate) k = key;
+            Clip c = Fetch(text, who.Model, who.Voice, string.IsNullOrEmpty(k) ? "" : Secret.Unprotect(k), who.Tone, delegate { return !ct.IsCancelled; });
+            if (c.Error != null) return c.Error;
+            pcm = c.Pcm; rate = c.Rate; channels = c.Channels;
+            return null;
+        }
+
+        static Clip Fetch(string text, string m, string v, string k, int gen) { return Fetch(text, m, v, k, null, delegate { return Live(gen); }); }
+
+        static Clip Fetch(string text, string m, string v, string k, string tone, Func<bool> live)
         {
             Clip c = new Clip();
             Dictionary<string, object> body = Json.O("model", m, "input", text, "response_format", VoiceModels.Format(m));
             if (!string.IsNullOrEmpty(v)) body["voice"] = v;
+            if (!string.IsNullOrEmpty(tone)) body["instructions"] = tone;
             Dictionary<string, string> headers = new Dictionary<string, string>();
             headers["Authorization"] = "Bearer " + k;
             headers["Content-Type"] = "application/json";
             byte[] payload = new UTF8Encoding(false).GetBytes(Json.Write(body));
             HttpResult r = null;
-            for (int attempt = 0; attempt < 6; attempt++)
+            for (int attempt = 0; attempt < (tone == null ? 6 : 16); attempt++)
             {
-                if (!Live(gen)) { c.Error = null; c.Pcm = new short[0]; return c; }
-                r = Http.SendBytes(ModelCatalog.OpenRouterBase + "/audio/speech", "POST", headers, payload, 60000, null, 64L * 1024 * 1024, true);
+                if (!live()) { c.Error = null; c.Pcm = new short[0]; return c; }
+                r = Http.SendBytes(ModelCatalog.OpenRouterBase + "/audio/speech", "POST", headers, payload, tone == null ? 60000 : 180000, null, 64L * 1024 * 1024, true);
+                if (tone != null && attempt < 3 && (r.Status == 429 || r.Status >= 500 || r.Status == 0)) { for (int i = 0; i < 10 + attempt * 20 && live(); i++) Thread.Sleep(200); continue; }
+                if (tone != null && body.ContainsKey("instructions") && r.Status == 400) { body.Remove("instructions"); payload = new UTF8Encoding(false).GetBytes(Json.Write(body)); continue; }
                 if (!LlmBackend.CreditHeldError(r.Status, (r.Error ?? "") + " " + (r.Text ?? ""))) break;
                 LlmBackend.MarkCreditTight();
-                Thread.Sleep(1500 + attempt * 1000);
+                for (int i = 0; i < Math.Min(30, 8 + attempt * 5) && live(); i++) Thread.Sleep(200);
             }
             if (r.Status != 200 || r.Bytes == null || r.Bytes.Length == 0)
             {

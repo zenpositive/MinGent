@@ -28,7 +28,7 @@ namespace MinGent
         }
     }
 
-    sealed class SavedPicture { public string File; public FreePicture From; }
+    sealed class SavedPicture { public string File, Shows; public FreePicture From; public bool Told; }
 
     sealed class PageLayout { public string Name, Vars, Css, Html, Js = "", Id = "", Entry = "", Nav = "", Kind = "", Code, Used, Skin, Part, Page; public List<object> Badge; public double Score; }
 
@@ -287,7 +287,7 @@ namespace MinGent
             }
         }
 
-        static bool Screenshot(Bitmap b)
+        internal static bool Screenshot(Bitmap b)
         {
             int same = 0, all = 0;
             for (int y = 4; y < b.Height; y += Math.Max(1, b.Height / 60))
@@ -433,7 +433,7 @@ namespace MinGent
 
         static string N(double v) { return v.ToString("0.####", CultureInfo.InvariantCulture); }
 
-        static int Seed(string s) { int n = 7; foreach (char c in s) n = unchecked(n * 31 + c) & 0xFFFF; return n; }
+        internal static int Seed(string s) { int n = 7; foreach (char c in s) n = unchecked(n * 31 + c) & 0xFFFF; return n; }
 
         static string Tone(string s)
         {
@@ -514,7 +514,7 @@ namespace MinGent
             catch (OutOfMemoryException) { return null; }
         }
 
-        static Bitmap Copy(Image img, int most)
+        internal static Bitmap Copy(Image img, int most)
         {
             double s = Math.Min(1, most / (double)Math.Max(img.Width, img.Height));
             Bitmap b = new Bitmap(Math.Max(1, (int)Math.Round(img.Width * s)), Math.Max(1, (int)Math.Round(img.Height * s)), PixelFormat.Format32bppArgb);
@@ -527,7 +527,7 @@ namespace MinGent
             return b;
         }
 
-        static string Small(Bitmap b, ImageFormat f)
+        internal static string Small(Bitmap b, ImageFormat f)
         {
             using (Bitmap s = Copy(b, 480))
             using (MemoryStream ms = new MemoryStream()) { s.Save(ms, f); return "data:image/" + (f == ImageFormat.Png ? "png" : "jpeg") + ";base64," + Convert.ToBase64String(ms.ToArray()); }

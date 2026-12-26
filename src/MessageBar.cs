@@ -359,7 +359,7 @@ namespace MinGent
         {
             get
             {
-                return level == "full" ? "Full auto: the agent asks nothing until Mingent closes" : level == "auto" ? "Auto: the agent works on its own and asks " + Asks
+                return level == "full" ? "Full auto: the agent asks nothing in this chat until Mingent closes" : level == "auto" ? "Auto: the agent works on its own and asks " + Asks
                     : "Manual: the agent asks before commands, web access and changes outside the work folder";
             }
         }
@@ -373,12 +373,9 @@ namespace MinGent
             ContextMenuStrip m = Menus.Create(th);
             m.Items.Add(Menus.Choice("Manual", "Asks before commands, web access and changes outside the work folder", level == "manual", delegate { if (LevelChosen != null) LevelChosen("manual"); }));
             m.Items.Add(Menus.Choice("Auto", "Works on its own and asks " + Asks, level == "auto", delegate { if (LevelChosen != null) LevelChosen("auto"); }));
-            if (level == "full")
-            {
-                ToolStripMenuItem full = Menus.Choice("Full auto", "Asks nothing until Mingent closes", true, delegate { });
-                full.ForeColor = th.HighContrast ? th.Fore : th.Error;
-                m.Items.Add(full);
-            }
+            ToolStripMenuItem full = Menus.Choice("Full auto", "Asks nothing in this chat until Mingent closes", level == "full", delegate { if (LevelChosen != null) LevelChosen("full"); });
+            if (!th.HighContrast) full.ForeColor = th.Error;
+            m.Items.Add(full);
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item("Choose what Auto asks about...", false, delegate { Raise(CustomizeAuto); }));
             m.Closed += delegate(object o, ToolStripDropDownClosedEventArgs ce)

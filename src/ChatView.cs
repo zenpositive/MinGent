@@ -21,6 +21,7 @@ namespace MinGent
         public int Version;
         public string CallId = "", Label = "", Summary = "", Detail = "", Live = "", Icon = "dot", Report = "";
         public int Status;
+        public bool Plain;
         public DateTime Started = DateTime.UtcNow;
         public double Seconds;
         public PermissionAsk Ask;
@@ -1427,6 +1428,7 @@ namespace MinGent
                             CardButton(g, it, idx, new Rectangle(bx, by, bw, ButtonH), it.ActionLabel, BtnAction, false, false, y);
                             bx += bw + UI.S(8);
                         }
+                        if (it.Plain) break;
                         int cw = Math.Max(TextRenderer.MeasureText(g, "Copy error", f.Body).Width, TextRenderer.MeasureText(g, "Copied", f.Body).Width) + UI.S(30);
                         CardButton(g, it, idx, new Rectangle(bx, by, cw, ButtonH), copiedMsg == idx ? "Copied" : "Copy error", BtnCopyMsg, false, false, y);
                         break;

@@ -247,9 +247,9 @@ namespace MinGent
             public readonly List<KeyValuePair<PageLook, double[]>> Spots = new List<KeyValuePair<PageLook, double[]>>();
         }
 
-        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "sparse", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
-        const int Serious = 32;
-        static readonly string[] Taste = { "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes" };
+        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "sparse", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
+        const int Serious = 33;
+        static readonly string[] Taste = { "drawn", "cream", "wash", "mud", "ink", "violet", "faded", "aifont", "letter", "still", "sizes" };
 
         static double[] Rect(object o)
         {
@@ -310,9 +310,10 @@ namespace MinGent
                 case "cream": return "cream or beige ground (" + who + "): people take it for a generated page. Make it #fff, a real black or a full colour of the subject";
                 case "letter": return "a letter stands in for the logo (" + who + "): " + (Json.Bool(i, "tab") ? "let the icon in the browser tab show the thing itself, or use the real logo" : "take it out and let the name stand there in its typeface, or use the real logo");
                 case "mud": return "a muddy brown ground (" + who + "): people take it for a generated page. Make it a real black, #fff or a clear colour of the subject";
+                case "ink": return "cream or brown letters (" + who + "): people take it for a generated page. Set them in real white or real black, quieter ones a little transparent, and keep colour for the one accent";
                 case "wash": return "a large area is almost white but not quite (" + who + "): make it #fff, a plain grey like #f2f2f2 or a clear colour";
                 case "violet": return "indigo or violet carries the page (" + who + "): that is what generated pages wear. Take the colour of the subject itself";
-                case "still": return "nothing on this page moves, things only appear and disappear: give it an opening, answers to the hand, movement that shows what changed, and one moment, as the guide describes";
+                case "still": return (Json.Int(i, "n") > 0 ? "hardly anything on this page moves" : "nothing on this page moves") + ", things only appear and disappear: give it an opening, answers to the hand, movement that shows what changed, and one moment, as the guide describes";
                 case "torn": return "a heading is torn at a hyphen: " + who + ". Write it with a non-breaking hyphen (&#8209;) or break the line somewhere else";
                 case "again": return "the same picture stands twice on the page (" + who + "): put another one in one of the two places, or leave one out";
                 case "sparse": return (n > 1 ? "sections with" : "a section with") + " a heading and one short sentence (" + who + "): people who open it want an answer. Write what they ask there, with a gap in [brackets] for what you don't know, or put the sentence where it belongs and take the heading out";
@@ -348,7 +349,7 @@ namespace MinGent
             else if (Rect(Json.Get(issue, "r")) != null) l.Spots.Add(new KeyValuePair<PageLook, double[]>(look, Rect(Json.Get(issue, "r"))));
         }
 
-        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "faded", "aifont", "broken", "image", "font", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
+        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "faded", "aifont", "broken", "image", "font", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
 
         public static string Of(string name, List<PageLook> looks, object paper, bool mine, out int faults, out string left)
         {

@@ -13,6 +13,7 @@ namespace MinGent
         public double Time, Duration;
         public int Width, Height;
         public string Title = "";
+        public bool Covered;
     }
 
     static class VideoFrames

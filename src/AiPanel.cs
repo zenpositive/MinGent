@@ -192,10 +192,8 @@ namespace MinGent
             AllowDrop = true;
             composer.Refused += delegate (string why) { Notice(why, 1); };
             chat.AttachmentClicked += OpenAttachment;
-            level = settings.AiMode == "auto" ? "auto" : "manual";
             composer.AutoLevel = settings.AutoLevel;
-            composer.Level = level;
-            session.Perms.Mode = level;
+            TakeLevel(null);
             session.Perms.WebGuard = settings.AiWebGuard;
             session.Perms.SetAutoAllows(settings.AutoAllowList);
             chat.SetFonts(settings.ChatFontSize, "Consolas");
@@ -1349,7 +1347,14 @@ namespace MinGent
         }
 
         string level = "manual";
-        public bool FullAuto { get { return level == "full"; } }
+        static readonly string FullMark = "full " + Guid.NewGuid().ToString("N");
+
+        void TakeLevel(string kept)
+        {
+            level = kept == FullMark ? "full" : string.IsNullOrEmpty(kept) ? (settings.AiMode == "auto" ? "auto" : "manual") : kept == "manual" ? "manual" : "auto";
+            composer.Level = level;
+            session.Perms.Mode = level;
+        }
 
         void SetAuto(bool on) { SetLevel(on ? "auto" : "manual"); }
 
@@ -1365,12 +1370,6 @@ namespace MinGent
             return p == "engine" || p == "lmstudio" || (p == "custom" && Http.IsLoopback(settings.CustomUrl ?? ""));
         }
 
-        public void SetFullAuto(bool on)
-        {
-            if (on) SetLevel("full");
-            else if (level == "full") SetLevel("auto");
-        }
-
         void SetLevel(string lv)
         {
             if (lv != "auto" && lv != "full") lv = "manual";
@@ -1384,9 +1383,10 @@ namespace MinGent
             string was = level;
             level = lv;
             composer.Level = lv;
-            settings.AiMode = lv == "manual" ? "manual" : "auto";
+            if (lv != "full") settings.AiMode = lv;
             session.Perms.Mode = lv;
             settings.Save();
+            SaveSoon();
             UpdateEmptyState();
             if (lv == "auto" && was == "manual" && !settings.AiAutoExplained)
             {
@@ -1396,7 +1396,7 @@ namespace MinGent
                        (settings.AiWebGuard ? ", and before commands that could change things once it has read web content" : "") + ". You choose what Auto asks before in Settings > Safety, and Undo under a reply reverts file changes.", 0);
             }
             if (lv == "full" && was != "full")
-                Notice("Full auto is on: the agent asks nothing. Click the red Full auto under the message box to turn it off; it also turns back into your Auto choice when Mingent closes." + (LocalModelPicked() ? " " + LocalFullAutoNote : ""), 2);
+                Notice("Full auto is on in this chat: the agent asks nothing here. Click the red Full auto under the message box to change it; it also goes back to Auto when Mingent closes." + (LocalModelPicked() ? " " + LocalFullAutoNote : ""), 2);
             ChatItem pending = chat.PendingPermission();
             if (pending == null || lv == "manual" || pending.Ask.EvenInFull) return;
             if (lv == "full") { chat.Resolve(pending, pending.Ask.Never ? PermissionDecision.Deny : PermissionDecision.Allow); return; }
@@ -3185,6 +3185,8 @@ namespace MinGent
             settings.NoteRecent(MyModel);
             if (Voiced) ReadAloud.Prepare();
             DismissStale();
+            cutOff = false;
+            if (offer != null) { chat.Items.Remove(offer); chat.Changed(offer); offer = null; }
             int run = ++runCounter;
             liveRun = run;
             running = true;
@@ -4056,6 +4058,7 @@ namespace MinGent
             chat.Changed(it);
             ChatItem group = it.Group;
             if (group != null && group != curActivity && group.Kind == ChatKind.Activity && group.Running && !StillWorking(group)) StopActivity(group, false);
+            KeepWhileRunning();
         }
 
         bool planAsked, approveNext;
@@ -4290,6 +4293,7 @@ namespace MinGent
             chatFile = path;
             chatStamp = DateTime.MinValue;
             savedJson = null;
+            cutOff = false;
             chatTitle = TitleFrom(firstText);
             titleSet = named = false;
             NotesChanged();
@@ -4359,8 +4363,9 @@ namespace MinGent
             todo.SetItems(new List<TodoItem>());
             chatFile = null;
             savedJson = null;
+            cutOff = false;
             chatTitle = "";
-            if (!sameChat) { chatFolder = ""; ownFolder = ""; chatModel = null; }
+            if (!sameChat) { chatFolder = ""; ownFolder = ""; chatModel = null; TakeLevel(null); }
             titleSet = named = false;
             temporary = temp;
             if (!sameChat) conversation = ++conversations;
@@ -4897,9 +4902,12 @@ namespace MinGent
 
         string ChatJson()
         {
-            Dictionary<string, object> root = Json.O("version", 2, "title", chatTitle, "folder", Program.ToStored(chatFolder) ?? "", "own", Program.ToStored(ownFolder) ?? "", "model", MyModel, "summary", session.Summary ?? "");
+            Dictionary<string, object> root = Json.O("version", 2, "title", chatTitle, "folder", Program.ToStored(chatFolder) ?? "", "own", Program.ToStored(ownFolder) ?? "", "model", MyModel, "mode", level == "full" ? FullMark : level, "summary", session.Summary ?? "");
             if (titleSet) root["titleSet"] = true;
+            if (running || cutOff) root["busy"] = true;
             if (named) root["named"] = true;
+            object films = FilmKept.Of(session);
+            if (films != null) root["films"] = films;
             List<object> items = new List<object>();
             foreach (ChatItem it in chat.Items)
             {
@@ -4978,7 +4986,19 @@ namespace MinGent
             return chatFile + "|" + n + "|" + (n == 0 ? 0 : (chat.Items[n - 1].Text ?? "").Length) + "|" + running;
         }
 
-        public void SaveChat()
+        DateTime nextKeep = DateTime.MinValue;
+
+        void KeepWhileRunning()
+        {
+            if (!running || temporary || chatFile == null || !File.Exists(chatFile) || DateTime.UtcNow < nextKeep) return;
+            System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+            SaveChat(true);
+            nextKeep = DateTime.UtcNow.AddSeconds(Math.Max(15, took.Elapsed.TotalSeconds * 100));
+        }
+
+        public void SaveChat() { SaveChat(false); }
+
+        void SaveChat(bool passing)
         {
             if (Program.Erased || temporary || chatFile == null || chat.Items.Count == 0) return;
             try
@@ -5010,6 +5030,7 @@ namespace MinGent
                 savedJson = json;
                 savedShape = shape;
                 try { chatStamp = File.GetLastWriteTimeUtc(chatFile); } catch { chatStamp = DateTime.MinValue; }
+                if (passing) return;
                 titleCache.Remove(chatFile);
                 if (InFront) settings.AiLastChat = Path.GetFileName(chatFile);
                 settings.Save();
@@ -5079,10 +5100,12 @@ namespace MinGent
             chat.Clear();
             string kept0 = Json.Str(root, "model") ?? "";
             chatModel = kept0.Length > 0 && (catalog == null || !Gone(kept0)) ? kept0 : null;
+            TakeLevel(Json.Str(root, "mode"));
             string summary = Json.Str(root, "summary");
             session.Summary = string.IsNullOrEmpty(summary) ? null : summary;
             session.SummaryInTask = session.Summary != null && Json.Bool(root, "summaryTask");
             session.TaskRequest = null;
+            FilmKept.Into(session, Json.Get(root, "films"));
             session.EarlierWords = new List<string>();
             List<object> words = session.Summary != null ? Json.List(root, "words") : null;
             if (words != null) foreach (object w in words) if (w is string && ((string)w).Length > 0) session.EarlierWords.Add((string)w);
@@ -5174,6 +5197,8 @@ namespace MinGent
             titleSet = Json.Bool(root, "titleSet");
             named = Json.Bool(root, "named");
             CutOff(loaded);
+            cutOff = false;
+            if (Json.Bool(root, "busy")) OfferToContinue();
             savedJson = null;
             try { savedJson = ChatJson(); } catch { }
             for (int i = loaded.Count - 1, feet = 0; i >= 0 && feet < 4; i--)
@@ -5185,6 +5210,27 @@ namespace MinGent
             PerformLayout();
             conversation = ++conversations;
             NotesChanged();
+        }
+
+        bool cutOff;
+        ChatItem offer;
+
+        void OfferToContinue()
+        {
+            Msg msg = null;
+            foreach (Msg m in session.History) if (m.Role == "user" && !m.Hidden) msg = m;
+            if (msg == null) return;
+            cutOff = true;
+            ChatItem it = offer = new ChatItem();
+            it.Kind = ChatKind.Error;
+            it.Plain = true;
+            it.Text = "Mingent closed before this was finished.";
+            it.ActionLabel = "Continue";
+            it.Action = delegate
+            {
+                if (!running) Retry(msg, "Mingent was closed while you were working.");
+            };
+            chat.Items.Add(it);
         }
 
         static void CutOff(List<ChatItem> items)
@@ -5638,6 +5684,7 @@ namespace MinGent
                 {
                     chatFile = null;
                     savedJson = null;
+                    cutOff = false;
                     chatTitle = "";
                 }
                 conversation = ++conversations;
@@ -5884,8 +5931,6 @@ namespace MinGent
 
         public void SettingsChanged()
         {
-            if (level != "full") level = settings.AiMode == "auto" ? "auto" : "manual";
-            session.Perms.Mode = level;
             session.Perms.WebGuard = settings.AiWebGuard;
             session.Perms.SetAutoAllows(settings.AutoAllowList);
             composer.AutoLevel = settings.AutoLevel;

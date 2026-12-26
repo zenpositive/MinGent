@@ -2399,6 +2399,13 @@ namespace MinGent
             ok.Untrusted = true;
             return ok;
         }
+        public static string Said(string id)
+        {
+            string kept = id == null ? null : Remembered("yt:" + id);
+            int cut = kept == null ? -1 : kept.IndexOf('\u0001');
+            return cut < 0 ? null : kept.Substring(cut + 1);
+        }
+
         static string TrackName(YouTube.Track t)
         {
             return (t.Name.Length > 0 ? t.Name : t.Lang) + (t.Auto && t.Name.IndexOf("auto", StringComparison.OrdinalIgnoreCase) < 0 ? ", auto-generated" : "");
@@ -4764,7 +4771,7 @@ namespace MinGent
     class WatchVideoTool : BrowserTool
     {
         public override string Name { get { return "watch_video"; } }
-        public override string Description { get { return "See what happens in a video: pictures of it at moments you choose. Give video, a page with a video on it (such as a YouTube page) or a video file on this PC, and Mingent opens it in the built-in browser; it needs nothing installed. Without video it uses the video on the page open in the browser. Without times you get an overview: " + VideoFrames.SheetCount + " moments spread over the video, or over the part between from and to, on one sheet with the time on each picture. With times you get up to " + VideoFrames.CloseCount + " moments as full pictures. It shows pictures only: for what is said in a YouTube video read its address with web_fetch, and for the sound of a video file use analyze_audio."; } }
+        public override string Description { get { return "Watch a video and hear what is said in it. Give video, a page with a video on it (such as a YouTube page) or a video file on this PC; it needs nothing installed. Without video it uses the video on the page open in the browser. A file on this PC comes back with frames of every shot, every sentence with its time, the pauses and the loudness; a YouTube video with frames and its words. Without times you get an overview: " + VideoFrames.SheetCount + " moments spread over the video, or over the part between from and to, on one sheet with the time on each picture. With times you get up to " + VideoFrames.CloseCount + " moments as full pictures. For the words of a YouTube video alone, web_fetch is quicker."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -4775,20 +4782,76 @@ namespace MinGent
                            "to", P("string", "Where the overview ends, such as 3:30. Default: the end of the video."), false);
             }
         }
+        static string Spoken(string words, List<double> at, double from, double to)
+        {
+            if (string.IsNullOrEmpty(words)) return "";
+            List<KeyValuePair<double, string>> l = new List<KeyValuePair<double, string>>();
+            foreach (string line in words.Split('\n'))
+            {
+                Match m = Regex.Match(line, @"^\[([\d:]+)\]\s+(.+)$");
+                double t;
+                if (m.Success && VideoFrames.TryTime(m.Groups[1].Value, out t)) l.Add(new KeyValuePair<double, string>(t, line));
+            }
+            if (l.Count == 0) return "";
+            StringBuilder sb = new StringBuilder();
+            string last = null;
+            const int Room = 9000;
+            if (at != null)
+                foreach (double t in at)
+                {
+                    int k = l.FindLastIndex(delegate(KeyValuePair<double, string> x) { return x.Key <= t + 1; });
+                    if (k >= 0 && l[k].Value != last && sb.Length < Room) sb.Append(last = l[k].Value).Append('\n');
+                }
+            else
+                for (int i = 0; i < l.Count; i++)
+                {
+                    if (l[i].Key > to || i + 1 < l.Count && l[i + 1].Key <= from) continue;
+                    if (sb.Length + l[i].Value.Length > Room) { sb.Append("(goes on: ask for a part with from and to, or read all of it with web_fetch)\n"); break; }
+                    sb.Append(l[i].Value).Append('\n');
+                }
+            return sb.Length == 0 ? "" : "\nWhat is said" + (at != null ? " around these moments" : "") + ":\n" + sb.ToString().TrimEnd();
+        }
+
         public override string Label(Dictionary<string, object> a)
         {
             string t = (S(a, "times") ?? "").Trim();
             return t.Length > 0 ? "Look at the video at " + (t.Length > 40 ? t.Substring(0, 40) + "..." : t) : "Watch the video";
         }
         public override bool Untrusted { get { return true; } }
+        public override bool UntrustedFor(Dictionary<string, object> args) { return false; }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             string g = Gate(ctx, null);
             if (g != null) { ToolOutcome d = ToolOutcome.Fail(g); d.Denied = true; return d; }
-            if (!ctx.Cfg.Vision) return ToolOutcome.Fail("The current model cannot see pictures, so it can't watch a video. For a YouTube video, web_fetch reads what is said in it.");
             string src = (S(a, "video") ?? "").Trim();
-            if (src.Length > 0)
+            if (src.Length > 0 && ctx.Cfg.ContextTokens >= 16000 && !Regex.IsMatch(src, "^https?://", RegexOptions.IgnoreCase))
+            {
+                string bad, here, tail;
+                LocalUrl.Split(src, out here, out tail);
+                string full = AgentPaths.Resolve(here, ctx.Workspace, out bad);
+                if (full != null && File.Exists(full) && VideoFrames.IsVideoFile(full))
+                {
+                    ToolOutcome seen = new EditMediaTool().Watch(ctx, full, a);
+                    if (seen != null) return seen;
+                }
+            }
+            ToolOutcome o = Online(ctx, a, src);
+            o.Untrusted = true;
+            return o;
+        }
+
+        ToolOutcome Online(ToolContext ctx, Dictionary<string, object> a, string src)
+        {
+            if (!ctx.Cfg.Vision) return ToolOutcome.Fail("The current model cannot see pictures, so it can't watch a video. For a YouTube video, web_fetch reads what is said in it.");
+            string id = YouTube.VideoId(src);
+            if (id != null && (S(a, "times") ?? "").Trim().Length == 0 && WebFetchTool.Said(id) == null)
+            {
+                ctx.Ui.Phase("Reading what is said");
+                new WebFetchTool().Run(ctx, Json.O("url", src));
+                if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+            }
+            if (src.Length > 0 && (id == null || ctx.Session.BrowserMovedTo != null || YouTube.VideoId(ctx.Browser.CurrentUrl ?? "") != id))
             {
                 ToolOutcome opened = new BrowserNavigateTool().Run(ctx, Json.O("url", src));
                 if (opened.Error || opened.Denied) return opened;
@@ -4825,6 +4888,7 @@ namespace MinGent
             List<Bitmap> frames = new List<Bitmap>();
             List<double> got = new List<double>();
             string[] asked = VideoFrames.Stamps(times);
+            bool again = false;
             try
             {
                 for (int i = 0; i < times.Count; i++)
@@ -4838,6 +4902,28 @@ namespace MinGent
                     {
                         if (frames.Count == 0) return ToolOutcome.Fail(err);
                         break;
+                    }
+                    if (at.Covered)
+                    {
+                        bool cleared;
+                        string cover = ctx.Browser.VideoCover(ctx.Session.Perms.Mode != "manual", ctx.Ct, out cleared);
+                        if (cleared && !again)
+                        {
+                            again = true;
+                            frame.Dispose();
+                            foreach (Bitmap b in frames) b.Dispose();
+                            frames.Clear();
+                            got.Clear();
+                            i = -1;
+                            continue;
+                        }
+                        if (cover != null)
+                        {
+                            frame.Dispose();
+                            err = "Something on the page lies over the video: \"" + OfficeXml.Short(cover, 90) + "\". Close it first (to a question about cookies, turn down the optional ones), then call watch_video again without video.";
+                            if (frames.Count == 0) return ToolOutcome.Fail(err);
+                            break;
+                        }
                     }
                     frames.Add(frame);
                     got.Add(at.Time);
@@ -4862,10 +4948,10 @@ namespace MinGent
                 if (close) sb.Append(frames.Count == 1 ? "The picture shows it at " : "The pictures show it at ").Append(seen).Append(frames.Count == 1 ? "." : ", in this order.");
                 else sb.Append("The sheet shows ").Append(frames.Count).Append(" moments from ").Append(VideoFrames.Label(from)).Append(" to ").Append(VideoFrames.Label(to)).Append(", left to right and top to bottom, each with its time in the corner: ").Append(seen).Append(". For a closer look, call watch_video with times, or with from and to around the part you need.");
                 if (frames.Count < times.Count) sb.Append("\nThe other moments could not be shown: ").Append(err);
+                sb.Append(Spoken(WebFetchTool.Said(id ?? YouTube.VideoId(ctx.Browser.CurrentUrl)), close ? got : null, from, to));
                 sb.Append("\nThe video is paused at ").Append(stamps[stamps.Length - 1]).Append(".");
                 ToolOutcome o = ToolOutcome.Ok(sb.ToString(), close ? (frames.Count == 1 ? "Looked at " + stamps[0] : "Looked at " + frames.Count + " moments") : "Watched " + VideoFrames.Label(from) + " to " + VideoFrames.Label(to));
                 o.Images = pictures;
-                o.Untrusted = true;
                 return o;
             }
             finally
