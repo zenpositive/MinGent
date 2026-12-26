@@ -84,6 +84,7 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
 | `DesignTool.cs`, `DesignGuide.cs`, `DesignParts.cs` | The `design` tool: plan, pictures, typefaces, ready blocks and the check of pages, sheets, slides, documents and program windows; the guide for each kind; the blocks |
 | `PageComposer.cs`, `ComposeScript.cs` | First screens, posters and title slides worked out from a photograph: the script measures the picture and the typeface in the browser pane and lays them out, the composer cuts the subject out, shows the layouts to the second designer and writes the file |
+| `PageIcons.cs`, `icons.bin` | The line icons for pages and app menus (Tabler Icons, MIT license): found by name, by what they show and by typical labels in many languages, drawn into a page by the check |
 | `AppScreens.cs`, `Signs.cs`, `Tongues.cs` | Screens of web apps and windows of Windows programs from the same script, their symbols, and the words on their buttons: `ComposeScript.Words` has eleven languages, any other is translated once by the model and kept in Data\words |
 | `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
 | `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
@@ -92,7 +93,7 @@ The TPM key is named `MingentRelease`. It lives in that laptop's TPM, under its 
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
-| `SettingsDialog.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |
+| `SettingsDialog.cs`, `ScheduleWindow.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |
 | `Secret.cs` | API keys encrypted with Windows DPAPI |
 | `Updater.cs`, `UpdateWindow.cs`, `Release.cs`, `ReleaseKeys.cs` | Updates: the release signature note and two of the pinned keys, download and build in a staging folder, then a copy of the running version replaces the files in place after Mingent closes |
 | `tools/ReleaseSigner.cs` | The developer's signing tool: a TPM key, and a security key through Windows WebAuthn |

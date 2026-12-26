@@ -20,15 +20,16 @@ works on and downloaded models, stays in its own folder. Copy the folder to
 move Mingent; delete it to remove it.
 Mingent itself has no third-party code. You compile it yourself from the
 source in the "src" folder with the C# compiler that is part of Windows, so
-the program you run is the code you can read. Two small data files come from
+the program you run is the code you can read. Three small data files come from
 elsewhere: the trained numbers Mingent uses to tell speech from noise (Silero
-VAD, MIT license, in src\voice) and the outlines of the symbols the design
-tool gives to apps and programs (Phosphor Icons, MIT license, src\signs.bin).
+VAD, MIT license, in src\voice), the outlines of the symbols the design tool
+gives to apps and programs (Phosphor Icons, MIT license, src\signs.bin) and the
+icons it draws inside pages (Tabler Icons, MIT license, src\icons.bin).
 The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.27.0. Report problems at
+This is version 1.28.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -101,7 +102,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.27.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.28.0.zip
 
 
 THE WINDOW
@@ -735,10 +736,13 @@ Memory
   keys. Temporary chats don't use memory at all.
 
 Scheduled tasks
-- Settings > Scheduled (or /schedule in the message box) sets up tasks that
-  Mingent starts by itself: every day, Monday to Friday, every week, every
-  month or once, at a time you choose. You write what to do the way you
+- Mingent can start tasks by itself: every day, Monday to Friday, every
+  week, every month or once, at a time you choose. Ask for one in any chat,
+  or type /schedule to set it up yourself. You write what to do the way you
   would ask in the chat.
+- As soon as there is one, "Scheduled" stands in the list on the left, above
+  Models. It shows all of them, each with a switch, and a click opens one to
+  change or delete it.
 - A task runs while Mingent is open. Each run is a new chat named after the
   task. It starts when the agent is not busy and you are not in the middle
   of something in Mingent: no half-written message, no question waiting,

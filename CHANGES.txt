@@ -1,6 +1,48 @@
 Mingent - what changed
 ======================
 
+Version 1.28.0
+- Pages fit what they are for now. A poster look is for concerts, brands and
+  food. A dentist, a club, a school or a hosting company gets a page with a
+  title of normal size and the answers people came for: when it is open, what it
+  costs, where it is, who to call.
+- Panels look like panels. For things that run, like a server or a printer,
+  there is a new screen with the state, start, stop and restart, meters and a
+  console you can type into.
+- Pages and app menus have icons: more than 2,000 line icons are built in, and
+  the design tool finds the right one by its name, also in other languages.
+- App screens and made programs have titles of normal size. Huge ones only come
+  when a loud look is asked for.
+- The highlight of a table row reaches past its text on both sides, so the
+  button with the three dots no longer sticks out of it.
+- When several chats design at the same time, each one checks its own page.
+  Before, one could get the pictures of another one's page.
+- The model is the designer. The tool tells it how good designers work and what
+  makes a design look cheap, and its ready screens and parts are for ordinary
+  things like a settings page. What is special about a page or an app, the model
+  comes up with itself. It no longer has to use a photograph or a button.
+- Dark coloured screens keep their full colour. Lighter areas in them looked
+  milky before, and a console is darker than the page around it now.
+- A new app screen shows up in the browser pane right away. Before, the pane
+  could say File not found until the page was opened again.
+- Nothing stands twice: a line that only repeats the facts beside it goes, and
+  the check finds headings with a single sentence under them.
+- New parts for pages: topics, plans side by side, facts, and people with their
+  phone numbers. On short pages the footer sits at the bottom of the window.
+- Scheduled tasks have a window of their own, behind the clock in the list on
+  the left, instead of a page in the settings.
+- Switching models or modes fades the name instead of flickering.
+- Closing the update window with X keeps the download going in the background.
+  Cancel stops it.
+- Models from your disk load again with the newest llama.cpp. After its update
+  they seemed to load forever, because the new version refused the port Mingent
+  gave it. The update also waits until an answer is finished.
+- Moods in square brackets that a model makes up itself no longer show up in
+  the text.
+- If Windows loses a typeface while Mingent runs, the text no longer turns small
+  and strange: Mingent notices it before it draws.
+- The check mark in menus sits in the middle of its space.
+
 Version 1.27.0
 - Mingent is a cat now, and a smug one. It shows what is going on: it reads,
   searches, thinks and builds, puts its ears down after an error, gets bored
