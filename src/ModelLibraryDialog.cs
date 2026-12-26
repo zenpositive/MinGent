@@ -622,7 +622,8 @@ namespace MinGent
             Controls.AddRange(new Control[] { tabs, engineChip, hubPanel });
             ModelDownloads.Changed += OnJobChanged;
             EngineUpdates.Changed += OnUpdatesChanged;
-            FormClosed += delegate { ModelDownloads.Changed -= OnJobChanged; EngineUpdates.Changed -= OnUpdatesChanged; };
+            UpdateJob.Changed += OnUpdateJob;
+            FormClosed += delegate { ModelDownloads.Changed -= OnJobChanged; EngineUpdates.Changed -= OnUpdatesChanged; UpdateJob.Changed -= OnUpdateJob; };
             ShowEngine();
             ShowTab();
             RefreshLocal(false);
@@ -851,6 +852,16 @@ namespace MinGent
 
         void OnUpdatesChanged() { Post(delegate { ShowEngine(); }); }
 
+        bool fetching;
+
+        void OnUpdateJob()
+        {
+            if (UpdateJob.OfEngine != null) { fetching = true; return; }
+            if (!fetching) return;
+            fetching = false;
+            Post(delegate { ShowEngine(); RefreshLocal(true); });
+        }
+
         void ShowEngine()
         {
             Engine e = Engine.Instance;
@@ -972,7 +983,7 @@ namespace MinGent
 
         void Newer(EngineRelease r)
         {
-            if (r != null && UpdateFlow.Engine(this, Th, r, Engine.Instance.Running || Engine.Instance.Starting)) { ShowEngine(); RefreshLocal(true); }
+            if (r != null) UpdateFlow.Engine(this, Th, UpdateJob.OfEngine != null ? UpdateJob.OfEngine.Release : r);
         }
 
         void Install(string backend)
@@ -1018,6 +1029,7 @@ namespace MinGent
                     ShowRows();
                     if (err != null)
                     {
+                        if (!Visible) { Close(); return; }
                         if (loud && Alert.Ask(this, Th, "The engine that models on this PC run with could not be downloaded: " + err.TrimEnd('.', ' ') + ".", Text, "Try again"))
                         {
                             engineLoud = true;
@@ -1028,6 +1040,7 @@ namespace MinGent
                         return;
                     }
                     if (then != null) then();
+                    if (!Visible) { Close(); return; }
                     RefreshLocal(true);
                 });
             });
@@ -1862,6 +1875,12 @@ namespace MinGent
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (installing && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
             if (installing && installCt != null) installCt.Cancel();
             typing.Stop();
             if (searchCt != null) searchCt.Cancel();

@@ -3686,7 +3686,9 @@ namespace MinGent
         protected static bool OwnPage(ToolContext ctx, string url)
         {
             Uri u;
-            if (ctx.Changes == null || !Uri.TryCreate(url ?? "", UriKind.Absolute, out u) || !u.IsFile) return false;
+            string bare, suffix;
+            LocalUrl.Split(url, out bare, out suffix);
+            if (ctx.Changes == null || !Uri.TryCreate(bare, UriKind.Absolute, out u) || !u.IsFile) return false;
             try { return ctx.Changes.Recorded(Path.GetFullPath(u.LocalPath)); } catch { return false; }
         }
 
@@ -3703,7 +3705,10 @@ namespace MinGent
         {
             IBrowserBridge b = ctx.Browser;
             Uri u;
-            if (b == null || !Uri.TryCreate(b.CurrentUrl ?? "", UriKind.Absolute, out u)) return false;
+            if (b == null) return false;
+            string bare, suffix;
+            LocalUrl.Split(b.CurrentUrl, out bare, out suffix);
+            if (!Uri.TryCreate(bare, UriKind.Absolute, out u)) return false;
             if (!u.IsFile) return u.IsLoopback && Shell.Serves(u.Port) && b.PageIsLocal(ctx.Ct);
             string full;
             try { full = Path.GetFullPath(u.LocalPath); } catch { return false; }

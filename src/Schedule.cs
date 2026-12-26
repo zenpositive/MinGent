@@ -219,6 +219,8 @@ namespace MinGent
 
         static string Time(DateTime d) { return d == DateTime.MinValue ? "" : d.ToString(Stamp, CultureInfo.InvariantCulture); }
 
+        public static event Action Changed;
+
         public static bool Save(List<ScheduledTask> tasks)
         {
             if (Program.Erased) return false;
@@ -233,6 +235,7 @@ namespace MinGent
                 File.WriteAllText(tmp, Json.Write(Json.O("tasks", items)), new UTF8Encoding(false));
                 if (File.Exists(FilePath)) File.Delete(FilePath);
                 File.Move(tmp, FilePath);
+                if (Changed != null) Changed();
                 return true;
             }
             catch { return false; }

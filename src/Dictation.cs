@@ -147,7 +147,6 @@ namespace MinGent
         volatile string spoken = "";
         volatile int port, listenPort;
         int generation;
-        static readonly System.Text.RegularExpressions.Regex Listening = new System.Text.RegularExpressions.Regex(@"listening on https?://127\.0\.0\.1:(\d{1,5})\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         public static string ModelFile(SpeechModel m, int i) { return Path.Combine(ModelDir, m.Files[i]); }
 
@@ -308,14 +307,15 @@ namespace MinGent
                 {
                     if (ct != null && ct.IsCancelled) { Stop(); return "Cancelled."; }
                     if (p.HasExited) return Failed();
-                    int lp = listenPort;
-                    if (lp > 0 && Http.Get("http://127.0.0.1:" + lp + "/health", null, 3000, ct).Status == 200)
-                    {
-                        lock (gate) { if (proc == p) port = lp; }
-                        return null;
-                    }
+                    List<int> open = ServerPort.Of(listenPort, p);
+                    foreach (int lp in open)
+                        if (Http.Get("http://127.0.0.1:" + lp + "/health", null, 3000, ct).Status == 200)
+                        {
+                            lock (gate) { if (proc == p) port = lp; }
+                            return null;
+                        }
                     if ((DateTime.UtcNow - begin).TotalMinutes > 5) { Stop(); return "The speech model took too long to load."; }
-                    Thread.Sleep(lp > 0 ? 200 : 300);
+                    Thread.Sleep(open.Count > 0 ? 200 : 300);
                 }
             }
             catch (Exception ex)
@@ -350,11 +350,8 @@ namespace MinGent
                 log.Append(line).Append('\n');
                 if (log.Length > 100000) log.Remove(0, log.Length - 50000);
             }
-            if (line.IndexOf("listening on", StringComparison.Ordinal) < 0) return;
-            System.Text.RegularExpressions.Match mm = Listening.Match(line);
-            int v;
-            if (!mm.Success || !int.TryParse(mm.Groups[1].Value, out v) || v <= 0 || v > 65535) return;
-            lock (gate) if (gen == generation) listenPort = v;
+            int v = ServerPort.Said(line);
+            if (v > 0) lock (gate) if (gen == generation) listenPort = v;
         }
 
         public void Stop()

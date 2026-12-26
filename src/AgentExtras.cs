@@ -395,7 +395,7 @@ namespace MinGent
             if (act == "add" && was != null && string.Equals(was.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)) return ToolOutcome.Fail("A scheduled task named \"" + was.Name + "\" already exists. Change it with action \"change\", or pick another name.");
             if (act == "add") was = null;
             else if (was == null) return ToolOutcome.Fail(wrong);
-            if (act == "add" && tasks.Count >= Schedule.Most) return ToolOutcome.Fail("There is room for " + Schedule.Most + " scheduled tasks, and all are in use. The user can delete one in Settings > Scheduled.");
+            if (act == "add" && tasks.Count >= Schedule.Most) return ToolOutcome.Fail("There is room for " + Schedule.Most + " scheduled tasks, and all are in use. The user can delete one under Scheduled, in the list on the left.");
             ScheduledTask t = was != null ? was.Copy() : new ScheduledTask();
             PermissionState ps = ctx.Session.Perms;
             PermissionAsk ask = new PermissionAsk();
@@ -455,7 +455,7 @@ namespace MinGent
                 ask.Title = was == null ? "Schedule a task: " + t.Name : "Change the scheduled task \"" + t.Name + "\"";
                 ask.Summary = Schedule.When(t) + (t.On ? "" : " (paused)") + (string.IsNullOrEmpty(t.Folder) ? "" : ", in " + t.Folder);
                 ask.Detail = t.Prompt;
-                ask.Reason = "Mingent will start this task by itself at that time, in a new chat, and do what is written here. Settings > Scheduled shows all tasks.";
+                ask.Reason = "Mingent will start this task by itself at that time, in a new chat, and do what is written here. Scheduled, in the list on the left, shows all tasks.";
             }
             else
             {
@@ -490,7 +490,7 @@ namespace MinGent
             }
             if (!Schedule.Save(tasks)) return ToolOutcome.Fail("Mingent could not save the scheduled tasks.");
             if (act == "remove") return ToolOutcome.Ok("Removed the scheduled task \"" + was.Name + "\".", "Removed");
-            return ToolOutcome.Ok((was == null ? "Scheduled. " : "Changed. ") + Line(t, now).Substring(2).TrimEnd() + "\nIt runs only while Mingent is open, and waits until the user is not in the middle of something. The user can change it in Settings > Scheduled.", was == null ? "Scheduled" : "Changed");
+            return ToolOutcome.Ok((was == null ? "Scheduled. " : "Changed. ") + Line(t, now).Substring(2).TrimEnd() + "\nIt runs only while Mingent is open, and waits until the user is not in the middle of something. The user can change it under Scheduled, in the list on the left.", was == null ? "Scheduled" : "Changed");
         }
     }
 

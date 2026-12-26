@@ -247,7 +247,7 @@ namespace MinGent
             public readonly List<KeyValuePair<PageLook, double[]>> Spots = new List<KeyValuePair<PageLook, double[]>>();
         }
 
-        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
+        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "sparse", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
         const int Serious = 32;
         static readonly string[] Taste = { "drawn", "cream", "wash", "mud", "violet", "faded", "aifont", "letter", "still", "sizes" };
 
@@ -306,7 +306,7 @@ namespace MinGent
                 case "bent": return "the text of a button breaks into two lines: " + who;
                 case "tight": return "a heading stands closer to what is above it than to its own text: " + who;
                 case "corner": return "the inner corner is as round as the outer one: " + who;
-                case "sizes": return n + " different text sizes (" + who + " px): take the text and the headings from one scale, 13.5, 16, 24, 36, 54, 81, and use as few as the page needs. The big headline of the opening is fitted to the screen: leave its size alone";
+                case "sizes": return n + " different text sizes (" + who + " px): take the text and the headings from one scale, 13.5, 16, 20, 25, 31, 39, 49 in a calm page or 13.5, 16, 24, 36, 54, 81 in a loud one, and use as few as the page needs. The big headline of the opening is fitted to the screen: leave its size alone";
                 case "cream": return "cream or beige ground (" + who + "): people take it for a generated page. Make it #fff, a real black or a full colour of the subject";
                 case "letter": return "a letter stands in for the logo (" + who + "): " + (Json.Bool(i, "tab") ? "let the icon in the browser tab show the thing itself, or use the real logo" : "take it out and let the name stand there in its typeface, or use the real logo");
                 case "mud": return "a muddy brown ground (" + who + "): people take it for a generated page. Make it a real black, #fff or a clear colour of the subject";
@@ -315,6 +315,7 @@ namespace MinGent
                 case "still": return "nothing on this page moves, things only appear and disappear: give it an opening, answers to the hand, movement that shows what changed, and one moment, as the guide describes";
                 case "torn": return "a heading is torn at a hyphen: " + who + ". Write it with a non-breaking hyphen (&#8209;) or break the line somewhere else";
                 case "again": return "the same picture stands twice on the page (" + who + "): put another one in one of the two places, or leave one out";
+                case "sparse": return (n > 1 ? "sections with" : "a section with") + " a heading and one short sentence (" + who + "): people who open it want an answer. Write what they ask there, with a gap in [brackets] for what you don't know, or put the sentence where it belongs and take the heading out";
                 case "twice": return "the same fact stands in several sections (" + who + "): keep it where people look for it and take it out everywhere else";
                 case "faded": return "the darkest text is only " + who + ": set headings and text in a real black (#0c0c0d)";
                 case "aifont": return "typeface most generated pages use: " + who + ". Choose another one with fonts";
@@ -442,7 +443,6 @@ namespace MinGent
                 for (int i = 0; i < generated.Count && i < 12; i++) sb.Append("- ").Append(generated[i]).Append('\n');
                 if (generated.Count > 12) sb.Append("- and ").Append(generated.Count - 12).Append(" more\n");
             }
-            if (paper == null && !looks.Exists(delegate(PageLook l) { return Json.Int(l.Found, "pictures") > 0 || Json.Bool(l.Found, "app"); }) && looks.Exists(delegate(PageLook l) { return l.Height > 1700; })) sb.Append("There is no photograph on it. If the subject can be seen in the real world, look for one with pictures.\n");
             if (looks.Exists(delegate(PageLook l) { return Json.Bool(l.Found, "rooted"); })) sb.Append("Addresses that start with / only work on a server. Use relative ones, or check the page at the address where it runs.\n");
             if (fonts.Count > 0) sb.Append("Typefaces on the page: ").Append(string.Join(", ", fonts.ToArray())).Append('\n');
             return sb.ToString();
@@ -489,14 +489,7 @@ namespace MinGent
                         if (err != null) return err;
                         CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", phone), ct, out res);
                         CdpCall("Emulation.setEmulatedMedia", Json.O("features", Json.A(Json.O("name", "prefers-reduced-motion", "value", phone ? "reduce" : "no-preference"))), ct, out res);
-                        int start = navStarts;
-                        string note;
-                        err = Ui(delegate(Pending p)
-                        {
-                            int hr = wv.Navigate(url);
-                            if (hr < 0) p.Fail("that address could not be opened (0x" + hr.ToString("X8") + ")"); else p.Ok(null);
-                        }, 8000, ct, out note);
-                        if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
+                        err = Arrive(url, ct);
                         if (err != null) return err;
                         if (userDialogOpen) return "the page opened a dialog that waits for an answer (\"" + userDialogText + "\"), so it can't be checked";
                         err = Frames(ct);
@@ -549,18 +542,51 @@ namespace MinGent
                     CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", false), last, out res);
                     CdpCall("Emulation.setEmulatedMedia", Json.O("features", Json.A()), last, out res);
                     string none;
-                    Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
+                    if (BackstageWanted != null) Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
                     Busy(false);
                 }
             }
         }
 
+        string Arrive(string url, CancelToken ct)
+        {
+            int start = navStarts;
+            string note, wanted = url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(url).LocalPath : null;
+            string err = Ui(delegate(Pending p)
+            {
+                int hr = wv.Navigate(url);
+                if (hr < 0) p.Fail("that address could not be opened (0x" + hr.ToString("X8") + ")"); else p.Ok(null);
+            }, 8000, ct, out note);
+            if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
+            if (err != null || wanted == null) return err;
+            for (int i = 0; i < 150; i++)
+            {
+                object res;
+                if (CdpCall("Runtime.evaluate", Json.O("expression", "document.readyState==='complete'?location.href:''", "returnByValue", true), ct, out res) == null)
+                {
+                    Uri at;
+                    string here = Json.Str(res, "result", "value") ?? "";
+                    if (Uri.TryCreate(here, UriKind.Absolute, out at) && at.IsFile && string.Equals(at.LocalPath, wanted, StringComparison.OrdinalIgnoreCase)) return null;
+                }
+                if (ct.IsCancelled) return "Stopped.";
+                System.Threading.Thread.Sleep(100);
+            }
+            return "the page did not open in time";
+        }
+
         public string Evaluate(string script, CancelToken ct, out object value)
+        {
+            string err = Ensure(ct);
+            value = null;
+            if (err != null) return err;
+            lock (opLock) return Said(script, ct, out value);
+        }
+
+        string Said(string script, CancelToken ct, out object value)
         {
             object res;
             value = null;
-            string err = Ensure(ct);
-            if (err == null) err = CdpCall("Runtime.evaluate", Json.O("expression", script, "awaitPromise", true, "returnByValue", true), 60000, ct, out res); else res = null;
+            string err = CdpCall("Runtime.evaluate", Json.O("expression", script, "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
             if (err != null) return err;
             value = Json.Get(res, "result", "value");
             return value == null ? "the browser gave no answer" + (Json.Get(res, "exceptionDetails") == null ? "" : ": " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "").Split('\n')[0]) : null;
@@ -583,16 +609,9 @@ namespace MinGent
                     AllowFolder(Path.GetDirectoryName(file));
                     err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", width, "height", height, "deviceScaleFactor", 1, "mobile", false), ct, out res);
                     if (err != null) return err;
-                    int start = navStarts;
-                    string note;
-                    err = Ui(delegate(Pending p)
-                    {
-                        int hr = wv.Navigate(new Uri(file).AbsoluteUri);
-                        if (hr < 0) p.Fail("the page could not be opened (0x" + hr.ToString("X8") + ")"); else p.Ok(null);
-                    }, 8000, ct, out note);
-                    if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
+                    err = Arrive(new Uri(file).AbsoluteUri, ct);
                     if (err == null) err = Frames(ct);
-                    if (err == null) err = Evaluate(script, ct, out value);
+                    if (err == null) err = Said(script, ct, out value);
                     if (err != null || !shoot) return err;
                     err = CdpCall("Page.captureScreenshot", Json.O("format", "jpeg", "quality", 92, "captureBeyondViewport", true, "clip", Json.O("x", 0, "y", 0, "width", width, "height", height, "scale", 1)), 60000, ct, out res);
                     string data = err == null ? Json.Str(res, "data") : null;
@@ -681,14 +700,7 @@ namespace MinGent
                     ArmEvents(ct);
                     err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", 1500, "height", 1000, "deviceScaleFactor", 1, "mobile", false), ct, out res);
                     if (err != null) return err;
-                    int start = navStarts;
-                    string note;
-                    err = Ui(delegate(Pending p)
-                    {
-                        int hr = wv.Navigate(url);
-                        if (hr < 0) p.Fail("that address could not be opened (0x" + hr.ToString("X8") + ")"); else p.Ok(null);
-                    }, 8000, ct, out note);
-                    if (err == null) err = WaitNavigation(start, 3000, 30000, ct, out note);
+                    err = Arrive(url, ct);
                     if (err != null) return err;
                     if (userDialogOpen) return "the page opened a dialog that waits for an answer (\"" + userDialogText + "\"), so it can't be checked";
                     err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Paper + ")()", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
@@ -749,7 +761,7 @@ namespace MinGent
                     CancelToken last = new CancelToken();
                     CdpCall("Emulation.clearDeviceMetricsOverride", Json.O(), last, out res);
                     string none;
-                    Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
+                    if (BackstageWanted != null) Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
                     Busy(false);
                 }
             }

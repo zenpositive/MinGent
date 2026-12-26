@@ -25,6 +25,7 @@ namespace MinGent
         void ShowSettings(string page);
         void ShowModelLibrary();
         void UpdateEngine();
+        void ShowScheduled();
         void ShowBrowser();
         void OpenLink(string target);
         void RevealAssistant();
@@ -892,7 +893,7 @@ namespace MinGent
             {
                 NewChatFile(t.Name);
                 titleSet = true;
-                Notice("Scheduled task \"" + t.Name + "\" did not run, because Mingent can\u2019t work in its folder " + ShortPath(folder) + " right now. Settings > Scheduled has the folder.", 1);
+                Notice("Scheduled task \"" + t.Name + "\" did not run, because Mingent can\u2019t work in its folder " + ShortPath(folder) + " right now. Scheduled, in the list on the left, has the folder.", 1);
                 SaveChat();
                 Changed();
                 Attention(FindForm());
@@ -906,7 +907,7 @@ namespace MinGent
             chatFolder = folder;
             UpdateEmptyState();
             string when = Schedule.When(t);
-            Notice("Scheduled task \"" + t.Name + "\": " + char.ToLowerInvariant(when[0]) + when.Substring(1) + ". Settings > Scheduled changes it or switches it off.", 0);
+            Notice("Scheduled task \"" + t.Name + "\": " + char.ToLowerInvariant(when[0]) + when.Substring(1) + ". Scheduled, in the list on the left, changes it or switches it off.", 0);
             StartRun(t.Prompt, null, null, null, null);
             chatTitle = TitleFrom(t.Name);
             titleSet = true;
@@ -1678,10 +1679,10 @@ namespace MinGent
                 state = catalog == null || catalog.When == DateTime.MinValue || refreshing && missing != r ? 0 : 2;
             }
             missing = state == 2 ? r : null;
-            modelChip.Set(name, EffortLabel(), state);
+            bool other = modelChip.Set(name, EffortLabel(), state);
             ShowGeminiUsage();
             composer.PerformLayout();
-            composer.Invalidate();
+            if (other) composer.Invalidate();
             UpdateEmptyState();
             PerformLayout();
         }
@@ -5704,7 +5705,7 @@ namespace MinGent
                     return true;
                 case "/schedule":
                     composer.Text = "";
-                    host.ShowSettings("Scheduled");
+                    host.ShowScheduled();
                     return true;
             }
             if (SkillNamed(text) != null && !composer.Text.EndsWith(" ", StringComparison.Ordinal))
@@ -5961,61 +5962,45 @@ namespace MinGent
         }
     }
 
-    class ModelChip : Control
+    class ModelChip : WordChip
     {
-        string name = "", sub = "";
-        int state, zone;
-        readonly Glows glow, push;
-        Theme th = Theme.Light(Color.SteelBlue);
-        public Color Surface = Color.Empty;
+        struct Look { public string Name, Sub; public int State; }
+
+        Look now = new Look { Name = "", Sub = "" }, was = new Look { Name = "", Sub = "" };
+        int zone;
         public event EventHandler LevelClicked, ZoneChanged;
 
-        public ModelChip()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            SetStyle(ControlStyles.Selectable, false);
-            Font = UI.Font;
-            AccessibleName = "Model";
-            Cursor = Cursors.Hand;
-            glow = Glows.Hover(this);
-            push = Glows.Press(this);
-        }
+        public ModelChip() { AccessibleName = "Model"; }
 
-        protected override void Dispose(bool disposing)
+        public bool Set(string name, string sub, int state)
         {
-            if (disposing) { glow.Dispose(); push.Dispose(); }
-            base.Dispose(disposing);
-        }
-
-        public void SetTheme(Theme t) { th = t; Invalidate(); }
-
-        public void Set(string name, string sub, int state)
-        {
-            this.name = name ?? "";
-            this.sub = sub ?? "";
-            this.state = state;
-            AccessibleDescription = this.name;
-            Invalidate();
+            Look l = new Look { Name = name ?? "", Sub = sub ?? "", State = state };
+            if (l.Name == now.Name && l.Sub == now.Sub && l.State == now.State) return false;
+            was = now;
+            now = l;
+            AccessibleDescription = now.Name;
+            Change(was.Name.Length > 0);
+            return true;
         }
 
         const TextFormatFlags Bare = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding, Flat = Bare | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
         int Wide(string t) { return TextRenderer.MeasureText(t, Font, Size.Empty, Bare).Width; }
+        int NameW(Look l) { return Wide(l.Name) + UI.S(18) + (l.State == 2 ? UI.S(13) : 0); }
+        int LevelW(Look l) { return l.Sub.Length > 0 ? Wide(l.Sub) + UI.S(18) : 0; }
 
-        int DotW { get { return state == 2 ? UI.S(13) : 0; } }
-        int NameW { get { return Wide(name) + UI.S(18) + DotW; } }
-        int LevelW { get { return sub.Length > 0 ? Wide(sub) + UI.S(18) : 0; } }
+        public int PreferredWidth { get { int n = NameW(now) + LevelW(now); return Settled ? n : Math.Max(n, NameW(was) + LevelW(was)); } }
 
-        public int PreferredWidth { get { return NameW + LevelW; } }
-
-        public Rectangle Level
+        void Place(Look l, out Rectangle name, out Rectangle level)
         {
-            get
-            {
-                int w = LevelW;
-                return w == 0 || NameW + w > Width && Width - w < UI.S(110) ? Rectangle.Empty : new Rectangle(Width - w, 0, w, Height);
-            }
+            int n = NameW(l), w = LevelW(l);
+            if (w > 0 && n + w > Width && Width - w < UI.S(110)) w = 0;
+            level = w == 0 ? Rectangle.Empty : new Rectangle(Width - w, 0, w, Height);
+            n = Math.Min(n, Width - w);
+            name = new Rectangle(Width - w - n, 0, n, Height);
         }
+
+        public Rectangle Level { get { Rectangle n, v; Place(now, out n, out v); return v; } }
 
         public int Zone { get { return zone; } }
 
@@ -6045,26 +6030,44 @@ namespace MinGent
         {
             List<AccPart> l = new List<AccPart>();
             Rectangle v = Level;
-            l.Add(new AccPart(new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height), "Model: " + name, AccessibleRole.PushButton, delegate { base.OnClick(EventArgs.Empty); }));
-            if (!v.IsEmpty) l.Add(new AccPart(v, sub, AccessibleRole.PushButton, delegate { if (LevelClicked != null) LevelClicked(this, EventArgs.Empty); }));
+            l.Add(new AccPart(new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height), "Model: " + now.Name, AccessibleRole.PushButton, delegate { base.OnClick(EventArgs.Empty); }));
+            if (!v.IsEmpty) l.Add(new AccPart(v, now.Sub, AccessibleRole.PushButton, delegate { if (LevelClicked != null) LevelClicked(this, EventArgs.Empty); }));
             return l;
         }
 
-        void Ground(Graphics g) { Composer.Behind(g, this, Surface.IsEmpty ? th.Chrome : Surface); }
+        void Title(Graphics g, Look l, Rectangle r, Color ground, float a)
+        {
+            if (a <= 0 || r.Width <= UI.S(17)) return;
+            int x = r.X + UI.S(9), d = UI.S(7);
+            if (l.State == 2) { Glyphs.Dot(g, new Rectangle(x, (Height - d) / 2, d, d), Theme.Blend(ground, th.Error, a), d); x += UI.S(13); }
+            TextRenderer.DrawText(g, l.Name, Font, new Rectangle(x, 0, Math.Max(0, r.Right - UI.S(8) - x), Height), Theme.Blend(ground, th.Fore, a), Flat);
+        }
+
+        void Word(Graphics g, string t, Rectangle r, Color ground, float a)
+        {
+            if (a <= 0 || r.IsEmpty) return;
+            Color c = th.HighContrast ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, glow["level"]);
+            TextRenderer.DrawText(g, t, Font, new Rectangle(r.X + UI.S(9), 0, r.Width - UI.S(16), Height), Theme.Blend(ground, c, a), Flat);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            Ground(g);
-            Rectangle v = Level, n = new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height);
-            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(n.X, n.Y, n.Width - 1, n.Height - 1), UI.S(8), glow["name"], push["name"]);
-            int x = UI.S(9), d = UI.S(7);
-            if (state == 2) Glyphs.Dot(g, new Rectangle(x, (Height - d) / 2, d, d), th.Error, d);
-            x += DotW;
-            TextRenderer.DrawText(g, name, Font, new Rectangle(x, 0, Math.Max(0, n.Right - UI.S(8) - x), Height), th.Fore, Flat);
-            if (v.IsEmpty) return;
-            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(v.X, v.Y, v.Width - 1, v.Height - 1), UI.S(8), glow["level"], push["level"]);
-            TextRenderer.DrawText(g, sub, Font, new Rectangle(v.X + UI.S(9), v.Y, v.Width - UI.S(16), v.Height), th.HighContrast ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, glow["level"]), Flat);
+            Color ground = Ground(g, th.Chrome), under = Theme.Blend(ground, th.ButtonHover, glow["name"]);
+            Rectangle n, v, n0, v0;
+            Place(now, out n, out v);
+            Place(was, out n0, out v0);
+            bool same = was.Name == now.Name && was.State == now.State;
+            Rectangle plate = n;
+            if (!Settled) { plate.X = (int)Math.Round(n0.X + (n.X - n0.X) * Turned); plate.Width = (int)Math.Round(n0.Right + (n.Right - n0.Right) * Turned) - plate.X; }
+            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(plate.X, 0, plate.Width - 1, Height - 1), UI.S(8), glow["name"], push["name"]);
+            if (!Settled && !same) Title(g, was, n0, under, Leaving);
+            Title(g, now, same ? plate : n, under, same ? 1 : Coming);
+            if (!v.IsEmpty) Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(v.X, 0, v.Width - 1, Height - 1), UI.S(8), glow["level"], push["level"]);
+            under = Theme.Blend(ground, th.ButtonHover, glow["level"]);
+            same = was.Sub == now.Sub;
+            if (!Settled && !same) Word(g, was.Sub, v0, under, Leaving);
+            Word(g, now.Sub, v, under, same ? 1 : Coming);
         }
     }
 

@@ -14,7 +14,7 @@ namespace MinGent
         {
             "list inbox mail feed reader notes articles", "dashboard overview figures stats statistics analytics metrics report", "table records grid admin crud", "people users members team staff customers roles accounts", "board kanban pipeline stages", "calendar week schedule booking planner",
             "settings preferences options", "signin login signup register password", "form create add edit", "record detail details order invoice profile", "plan pricing billing subscription",
-            "focus countdown timer player single", "tool calculator converter counter configurator generator", "steps wizard onboarding checkout questions quiz", "chat conversation messages assistant", "editor canvas drawing"
+            "focus countdown timer player single", "tool calculator converter counter configurator generator", "steps wizard onboarding checkout questions quiz", "chat conversation messages assistant", "editor canvas drawing", "control server console machine device terminal service"
         };
 
         static readonly Dictionary<string, string> Works = new Dictionary<string, string>
@@ -34,7 +34,8 @@ namespace MinGent
             { "tool", "all controls and the rolling result. work(given) gets the values by name and returns the results in order: write the calculation there" },
             { "steps", "going on and back, waiting for an answer, the summary and the end" },
             { "chat", "writing with Enter and Shift+Enter, sending a file by its name, new messages at the end" },
-            { "editor", "choosing a tool, the zoom, the values with undo and redo" }
+            { "editor", "choosing a tool, the zoom, the values with undo and redo" },
+            { "control", "start, stop and restart with the state between, the console with its input and the arrow keys for earlier commands, copying an address, and with several machines choosing one and adding one. Connect the real thing in the script: server (with several machines servers, a list) has name, write(line) for a line in the console, meter(name, text), become(true or false, word) for the state, and send.start, send.stop, send.command(text) and send.own (your own button), which the buttons and the input call" }
         };
 
         const string Pieces = "Ready in the styles: .button (with .quiet, .bare or .danger), .input (also around a select or textarea), .field (label, field, <small class=\"wrong\"> for an error; two side by side in .pair), .pick for two to five choices, .switch, .step, .mark with style=\"--tone: var(--good)\" (or --warn, --bad), .empty for a screen without content, .huge, .num, .soft, " +
@@ -69,7 +70,8 @@ namespace MinGent
             { "chat", "Olli | 09:12 | Is the bike ready?\nMe | 09:14 | At four today." },
             { "focus", "Lapland by train | 18 days | Tuesday 12 January\nAino's birthday | 40 days | 3 February, turns 7" },
             { "tool", "# Given\nAmount | 12000 \u20ac (1000 to 50000)\nYears | 5 (1 to 15)\n# Result\nA month | 225.91 \u20ac" },
-            { "editor", "# Layers\nHeadline\nPhotograph\n# Size\nWidth | 1080 px\nHeight | 1350 px" }
+            { "editor", "# Layers\nHeadline\nPhotograph\n# Size\nWidth | 1080 px\nHeight | 1350 px" },
+            { "control", "# Survival\nState | running | for 14 hours\nCPU | 38 %\nMemory | 5.2 / 8 GB\nPlayers | 7 / 20\nAddress | play.example.com\n# Creative\nState | stopped | since yesterday\nCPU | 0 %\nMemory | 0 / 4 GB\nPlayers | 0 / 20\nAddress | creative.example.com\n# Console Survival\n[09:12:40] Aino joined the game\n[10:03:17] Can't keep up! Is the server overloaded?" }
         };
 
         static readonly string[] Known = { "screen", "headline", "name", "line", "button", "links", "picture", "colours", "colors", "alt", "lang", "format", "pages", "points", "columns", "done", "layout", "list", "sign", "face", "invented", "watch", "brief", "kind", "fonts", "parts", "path", "view", "close", "save", "wanted", "take", "folder", "window", "opening", "app" };
@@ -132,8 +134,9 @@ namespace MinGent
             return l;
         }
 
+        static readonly Regex Coded = new Regex(@"\b(Mono|Code|Courier|Typewriter)\b", RegexOptions.CultureInvariant);
         static readonly Regex Look = new Regex(@"<style id=""look"">.*?</style>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-        static readonly Regex Entry = new Regex(@"<li><a href=""#([^""]+)""[^>]*>.*?<span>(.*?)</span></a></li>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        static readonly Regex Entry = new Regex(@"<li><a href=""#([^""]+)""[^>]*>.*?<span[^>]*>(.*?)</span></a></li>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
         public static bool App(string html) { return html.Contains("<style id=\"base\">") && html.Contains("<style id=\"first\">") && Regex.IsMatch(html, "<div class=\"(?:app|app plain|editor)\">|<main class=\"(?:stage|door)\">|<form class=\"steps\""); }
 
@@ -170,7 +173,7 @@ namespace MinGent
                 if (!m.Success || !Paged.IsMatch(had)) return ToolOutcome.Fail(FileJobTool.Rel(ctx, full) + " exists already and wasn't written by this call. Give the new program a file of its own, or change that one with edit_file.");
                 mark = m.Groups[1].Value.Split('|');
             }
-            if (!program && ctx.Session.Faces.Count == 0) return ToolOutcome.Fail("Choose the typefaces first: send the same call together with fonts, like \"Archivo 700, Hanken Grotesk 400 600\". The first one is for headings and big figures, the second for everything else; one family can do both.");
+            if (!program && ctx.Session.Faces.Count == 0) return ToolOutcome.Fail("Choose the typefaces first: send the same call together with fonts that suit this one, written like these: " + DesignGuide.Pairs(true) + ". The first one is for headings and big figures, the second for everything else; one family can do both.");
             bool alone = kind == "focus" || kind == "steps" || kind == "editor" || kind == "signin";
             if (!program && File.Exists(full)) { string deny = ctx.CheckRead(full); if (deny != null) { ToolOutcome d = ToolOutcome.Fail(deny); d.Denied = true; return d; } had = File.ReadAllText(full); }
             bool add = mark != null || had != null && page && App(had);
@@ -204,9 +207,15 @@ namespace MinGent
             PagePlan made = new PagePlan { Name = name, Headline = headline, Lang = lang, Screen = kind, Sign = S(want, "sign"), About = S(want, "line"), Invented = string.Equals(S(want, "invented"), "true", StringComparison.OrdinalIgnoreCase) };
             Dictionary<string, object> spec = Json.O("screen", kind, "headline", headline, "name", name, "line", S(want, "line"), "button", S(want, "button"), "links", links, "alt", "", "groups", groups, "points", Points(want), "columns", Columns(want), "seed", Seed(name), "add", add, "done", S(want, "done"), "free", ctx.Session.Wished, "bare", add && !program && had.IndexOf("<ul class=\"nav\">", StringComparison.Ordinal) < 0);
             spec["lang"] = lang;
+            bool drawn = !add || mark == null && Regex.IsMatch(had, "<ul class=\"nav\">\\s*<li><a [^>]*><svg");
+            List<object> entries = new List<object>(links);
+            if (add && !entries.Exists(delegate(object x) { return string.Equals(Convert.ToString(x, CultureInfo.InvariantCulture).Trim(), headline.Trim(), StringComparison.OrdinalIgnoreCase); })) entries.Add(headline);
+            List<object> marks = drawn ? PageIcons.Menu(entries, S(want, "icons")) : null;
+            if (marks != null) spec["icons"] = marks;
             Dictionary<string, object> words = Tongues.For(ctx, lang);
             if (words != null) spec["words"] = words;
             if (made.Invented) spec["invented"] = true;
+            if (Tone(S(want, "look")) == "loud") spec["loud"] = true;
             if (S(want, "watch").Length > 0) spec["watch"] = S(want, "watch");
             Match over = Regex.Match(Lines(want, "points"), @"\A\s*#+\s*([^\n]{2,60})");
             if (over.Success) spec["curve"] = over.Groups[1].Value.Trim();
@@ -291,7 +300,8 @@ namespace MinGent
             bool program = spec.ContainsKey("program");
             if (!program)
             {
-                SavedFace head = ctx.Session.Faces[0], text = ctx.Session.Faces.Count > 1 ? ctx.Session.Faces[1] : head;
+                SavedFace head = ctx.Session.Faces[0], code = ctx.Session.Faces.Find(delegate(SavedFace x) { return Coded.IsMatch(x.Name); }), text = ctx.Session.Faces.Find(delegate(SavedFace x) { return x != head && (ctx.Session.Wished || !Coded.IsMatch(x.Name)); }) ?? head;
+                if (code != null) spec["mono"] = code.Name;
                 plan.Fonts = head.Sheet;
                 Dictionary<string, object> hf = Json.O("family", head.Name, "weight", head.Heavy);
                 if (head.Stretch.Length > 0) hf["stretch"] = head.Stretch;
@@ -361,7 +371,7 @@ namespace MinGent
                 {
                     told.Append("\n\nWorks already: ").Append(Works[plan.Screen]).Append(Knows(l.Js)).Append(plan.Screen == "focus" || plan.Screen == "steps" || plan.Screen == "editor" || plan.Screen == "signin" ? "." : ", and the menu: an entry opens the <main> whose id stands in its link.").Append(plan.Screen == "steps" || plan.Screen == "editor" || plan.Screen == "signin" || plan.Screen == "form" || plan.Screen == "dashboard" ? "" : " What people enter is kept in their browser and is there again after a reload.");
                     List<string> open = Open(text);
-                    if (open.Count > 0) told.Append("\n\nNext, before you write anything by hand: the other screens. ").Append(Rest(open, rel)).Append(" What is written by hand has no version for phones and none of the search, sorting, adding and undo. Take entries out of the menu that nobody needs.");
+                    if (open.Count > 0) told.Append("\n\nNext: the other entries of the menu. The one that is special about this app you design and write yourself, as a <main> of its own in this file with the same variables, its own version for phones and its own way to add, find and undo. The ordinary ones come from the same call. ").Append(Rest(open, rel)).Append(" Take entries out of the menu that nobody needs.");
                     told.Append("\n\nThen edit_file for the rest: real data in place of the examples, links between the screens, what this app does beyond that. Every control on it has to do something; take out the ones this app doesn't need. Data of your own goes into store (localStorage).").Append(" Try things out at ").Append(new Uri(full).AbsoluteUri).Append("?trial: what is entered there is not kept.");
                     told.Append("\nRead the file once before you write the logic. ").Append(Pieces);
                 }
@@ -519,7 +529,7 @@ namespace MinGent
 
         static readonly string[][] Guess =
         {
-            new[] { "settings", @"setting|prefer|asetuk|einstell|r\u00e9glage" }, new[] { "signin", @"log ?in|sign ?in" }, new[] { "dashboard", @"overview|dashboard|report|statistic|insight|analytic|raport|yhteenveto" },
+            new[] { "settings", @"setting|prefer|asetuk|einstell|r\u00e9glage" }, new[] { "control", @"\bconsole|\bserver\b|terminal|konsoli" }, new[] { "signin", @"log ?in|sign ?in" }, new[] { "dashboard", @"overview|dashboard|report|statistic|insight|analytic|raport|yhteenveto" },
             new[] { "people", @"customer|client|member|user|team|staff|people|contact|patient|student|asiak|j\u00e4sen|kunde|mitglied" }, new[] { "list", @"ticket|inbox|message|mail|request|repair|support|note|viesti|nachricht" },
             new[] { "calendar", @"calendar|schedule|booking|rota|shift|kalenteri|varau|termin" }, new[] { "board", @"board|pipeline|task|to-?do|kanban|project" }, new[] { "plan", @"billing|subscription|\bplan\b" }, new[] { "chat", @"\bchat" }
         };

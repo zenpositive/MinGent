@@ -67,25 +67,48 @@ namespace MinGent
 
         public static readonly string Listed = "[" + string.Join("] [", Array.ConvertAll(Words, delegate(KeyValuePair<string, Mood> w) { return w.Key; })) + "]";
 
-        static readonly Regex Mark = new Regex(@"\[(" + string.Join("|", Array.ConvertAll(Words, delegate(KeyValuePair<string, Mood> w) { return w.Key; })) + @")\](?!\()[ \t]*", Any);
-        static readonly Regex Begun = new Regex(@"\[[a-z]{0,9}$", Any);
+        static readonly KeyValuePair<Mood, string>[] Kin =
+        {
+            new KeyValuePair<Mood, string>(Mood.Focused, "thoughtful|thinking|pensive|pondering|reflective|considering|contemplative|serious|determined|concentrat\\w+|attentive|careful|professional|analytical"),
+            new KeyValuePair<Mood, string>(Mood.Curious, "interested|intrigued|inquisitive|puzzled|confused|sk?eptical|doubtful|wondering|uncertain|unsure"),
+            new KeyValuePair<Mood, string>(Mood.Happy, "excited|enthusiastic|cheerful|glad|pleased|relieved|delighted|satisfied|joyful|joy|smil\\w+|grin\\w*|friendly|warm|hopeful|grateful|proud|optimistic|encouraging|helpful|eager|positive"),
+            new KeyValuePair<Mood, string>(Mood.Laugh, "laugh\\w+|chuckl\\w+|amused|giggl\\w+|humou?rous"),
+            new KeyValuePair<Mood, string>(Mood.Sorry, "sad|worried|concerned|apologetic|regretful|embarrassed|sympathetic|empathetic|disappointed|ashamed|nervous|anxious|guilty|frustrated|annoyed|angry"),
+            new KeyValuePair<Mood, string>(Mood.Surprised, "shocked|amazed|astonished|impressed|gasp\\w*"),
+            new KeyValuePair<Mood, string>(Mood.Yawn, "tired|exhausted|yawn\\w*|sigh\\w*"),
+            new KeyValuePair<Mood, string>(Mood.Wink, "playful|mischievous|teasing|sly|cheeky"),
+            new KeyValuePair<Mood, string>(Mood.Smug, "confident|calm|neutral|relaxed|reassuring|gentle|content|satisfied"),
+            new KeyValuePair<Mood, string>(Mood.Love, "loving|affectionate|caring")
+        };
 
-        public static bool Marked(string text) { return text != null && text.IndexOf('[') >= 0 && Mark.IsMatch(text); }
+        const string Never = "optional|required|empty|none|note|todo|sic|edit|update|updated|new|draft|link|image|picture|video|audio|music|silence|inaudible|redacted|removed|deleted|deprecated|unknown|unnamed|untitled|error|warning|info|debug|done|open|closed|left|right|top|bottom|yes|not \\w+|citation needed|your \\w+|the \\w+|\\w+ name";
+        static readonly Regex Mark = new Regex(@"\[(" + string.Join("|", Array.ConvertAll(Words, delegate(KeyValuePair<string, Mood> w) { return w.Key; })) + "|" + string.Join("|", Array.ConvertAll(Kin, delegate(KeyValuePair<Mood, string> k) { return k.Value; })) + @")\](?![(\[:])[ \t]*", Any);
+        static readonly Regex Loose = new Regex(@"\A\s*\[(?!(?:" + Never + @")\])(\p{Ll}{3,14}(?:[ -]\p{Ll}{3,14})?)\](?![(\[:])[ \t]*(?=\S|$)", RegexOptions.CultureInvariant);
+        static readonly Regex Begun = new Regex(@"\[[a-z]{0,14}(?:[ -][a-z]{0,14})?$", Any);
+
+        public static bool Marked(string text) { return text != null && text.IndexOf('[') >= 0 && (Mark.IsMatch(text) || Loose.IsMatch(text)); }
 
         public static string Clean(string text, bool streaming)
         {
             if (text == null || text.IndexOf('[') < 0) return text;
-            string t = Mark.Replace(text, "");
+            string t = Mark.Replace(Loose.Replace(text, ""), "");
             return streaming ? Begun.Replace(t, "") : t;
         }
 
-        static Mood Of(string word) { return Array.Find(Words, delegate(KeyValuePair<string, Mood> w) { return string.Equals(w.Key, word, StringComparison.OrdinalIgnoreCase); }).Value; }
+        static Mood Of(string word)
+        {
+            foreach (KeyValuePair<string, Mood> w in Words) if (string.Equals(w.Key, word, StringComparison.OrdinalIgnoreCase)) return w.Value;
+            foreach (KeyValuePair<Mood, string> k in Kin) if (Regex.IsMatch(word, @"\A(?:" + k.Value + @")\z", Any)) return k.Key;
+            return Mood.Smug;
+        }
 
         public static List<KeyValuePair<Mood?, string>> Runs(string text)
         {
             List<KeyValuePair<Mood?, string>> l = new List<KeyValuePair<Mood?, string>>();
             Mood? now = null;
             int at = 0;
+            Match odd = Loose.Match(text ?? "");
+            if (odd.Success && !Mark.IsMatch(odd.Value)) { now = Mood.Smug; text = text.Substring(odd.Length); }
             foreach (Match m in Mark.Matches(text ?? ""))
             {
                 if (m.Index > at && text.Substring(at, m.Index - at).Trim().Length > 0) l.Add(new KeyValuePair<Mood?, string>(now, text.Substring(at, m.Index - at)));

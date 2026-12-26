@@ -78,11 +78,12 @@ namespace MinGent
             public int Top, H;
         }
 
-        const int ZNew = 1, ZLibrary = 2, ZSettings = 3, ZArchived = 4, ZUpdate = 5, ZRow = 10, ZMore = 11;
+        const int ZNew = 1, ZLibrary = 2, ZSettings = 3, ZArchived = 4, ZUpdate = 5, ZScheduled = 6, ZRow = 10, ZMore = 11;
 
         Theme th = Theme.Light(Color.SteelBlue);
         readonly FlatButton bCollapse = new FlatButton("", "sidebar", false);
         string updateText, updateHint;
+        double updatePart = -1;
         readonly CueTextBox search = new CueTextBox();
         readonly ThemedTip tip = new ThemedTip();
         readonly List<ChatInfo> chats = new List<ChatInfo>();
@@ -96,7 +97,7 @@ namespace MinGent
         readonly Timer searchTimer = new Timer();
         int scroll, contentH, hoverRow = -1, hoverZone, pressRow = -1, pressZone, focusRow = -1;
 
-        public event EventHandler NewChatClicked, SettingsClicked, LibraryClicked, CollapseClicked, UpdateClicked;
+        public event EventHandler NewChatClicked, SettingsClicked, ScheduledClicked, LibraryClicked, CollapseClicked, UpdateClicked;
         public event Action<string> OpenClicked, DeleteClicked, RenameClicked, ArchiveClicked, RestoreClicked;
         public event EventHandler ArchiveViewClicked;
         public string Query { get { return filter.Length >= 2 ? filter : null; } }
@@ -358,15 +359,25 @@ namespace MinGent
 
         public void FocusSearch() { search.Focus(); }
 
-        public void SetUpdate(string text, string hint)
+        public void SetUpdate(string text, string hint) { SetUpdate(text, hint, -1); }
+
+        public void SetUpdate(string text, string hint, double part)
         {
             if (text == updateText && hint == updateHint) return;
+            if (text != null && text == updateText && (hint == null) == (updateHint == null))
+            {
+                updateHint = hint;
+                updatePart = part;
+                Invalidate(UpdateRect);
+                return;
+            }
             if (text == null) { unseen = false; rise.To(0, 220, true, Curve.Ease); if (!rise.Moving) Clear(); return; }
             bool first = updateText == null;
             Action change = delegate
             {
                 updateText = text;
                 updateHint = hint;
+                updatePart = part;
                 if (hoverZone == ZUpdate) hoverZone = 0;
                 Invalidate();
             };
@@ -403,10 +414,14 @@ namespace MinGent
         int ListTop { get { return SearchRect.Bottom + UI.S(10); } }
         Rectangle SettingsRect { get { return new Rectangle(M, Height - UI.S(12) - UI.S(36), Width - M * 2, UI.S(36)); } }
         Rectangle LibraryRect { get { Rectangle s = SettingsRect; return new Rectangle(M, s.Top - UI.S(36), s.Width, UI.S(36)); } }
+        int planned;
+        public void SetScheduled(int count) { if (count == planned) return; planned = count; PerformLayout(); Invalidate(); }
+        Rectangle ScheduledRect { get { Rectangle l = LibraryRect; return planned > 0 ? new Rectangle(M, l.Top - UI.S(36), l.Width, UI.S(36)) : Rectangle.Empty; } }
         bool ShowArchived { get { return archivedCount > 0 || archiveView; } }
-        Rectangle ArchivedRect { get { Rectangle l = LibraryRect; return ShowArchived ? new Rectangle(M, l.Top - UI.S(36), l.Width, UI.S(36)) : Rectangle.Empty; } }
-        Rectangle UpdateRect { get { if (updateText == null) return Rectangle.Empty; int top = ShowArchived ? ArchivedRect.Top : LibraryRect.Top; int h = (int)Math.Round(UI.S(36) * rise.Value); return new Rectangle(M, top - h, Width - M * 2, h); } }
-        int ListBottom { get { return (updateText != null ? UpdateRect.Top : ShowArchived ? ArchivedRect.Top : LibraryRect.Top) - UI.S(10); } }
+        Rectangle ArchivedRect { get { Rectangle l = planned > 0 ? ScheduledRect : LibraryRect; return ShowArchived ? new Rectangle(M, l.Top - UI.S(36), l.Width, UI.S(36)) : Rectangle.Empty; } }
+        int FootTop { get { return ShowArchived ? ArchivedRect.Top : planned > 0 ? ScheduledRect.Top : LibraryRect.Top; } }
+        Rectangle UpdateRect { get { if (updateText == null) return Rectangle.Empty; int top = FootTop; int h = (int)Math.Round(UI.S(36) * rise.Value); return new Rectangle(M, top - h, Width - M * 2, h); } }
+        int ListBottom { get { return (updateText != null ? UpdateRect.Top : FootTop) - UI.S(10); } }
         Rectangle ListRect { get { return new Rectangle(0, ListTop, Width, Math.Max(0, ListBottom - ListTop)); } }
 
         protected override void OnLayout(LayoutEventArgs e)
@@ -531,6 +546,7 @@ namespace MinGent
             PaintList(g);
             if (ShowArchived) PaintAction(g, ArchivedRect, archiveView ? "back" : "archive", archiveView ? "Back to chats" : "Archived chats", archiveView ? null : archivedCount.ToString(CultureInfo.CurrentCulture), hoverZone == ZArchived || actionFocus && Focused);
             if (updateText != null && rise.Value > 0) PaintUpdate(g, UpdateRect, hoverZone == ZUpdate);
+            if (planned > 0) PaintAction(g, ScheduledRect, "history", "Scheduled", planned.ToString(CultureInfo.CurrentCulture), hoverZone == ZScheduled);
             PaintAction(g, LibraryRect, "library", "Models", null, hoverZone == ZLibrary);
             PaintAction(g, SettingsRect, "gear", "Settings", null, hoverZone == ZSettings);
             if (unseen && IsHandleCreated) try { BeginInvoke(new Action(Appear)); } catch { }
@@ -545,6 +561,13 @@ namespace MinGent
             double fresh = 1 - Curve.Ease(land.Value), drop = Curve.Out(Math.Max(0, Math.Min(1, (land.Value - 0.22) / 0.4)));
             Color fill = Theme.Blend(th.Side, accent, (hot ? th.Dark ? 0.24 : 0.16 : th.Dark ? 0.16 : 0.1) + (th.HighContrast ? 0 : 0.26 * fresh));
             Glyphs.FillRound(g, fill, r, UI.S(8));
+            if (updatePart > 0 && !th.HighContrast)
+            {
+                System.Drawing.Drawing2D.GraphicsState all = g.Save();
+                g.SetClip(new Rectangle(r.X, r.Y, (int)Math.Round(r.Width * Math.Min(1, updatePart)), r.Height), System.Drawing.Drawing2D.CombineMode.Intersect);
+                Glyphs.FillRound(g, Theme.Blend(fill, accent, th.Dark ? 0.2 : 0.16), r, UI.S(8));
+                g.Restore(all);
+            }
             Glyphs.Draw("arrowdown", g, new Rectangle(r.X + UI.S(8), r.Y - (int)Math.Round(UI.S(14) * (1 - drop)), UI.S(18), r.Height), Theme.Blend(fill, accent, drop));
             int tx = r.X + UI.S(34);
             int hw = string.IsNullOrEmpty(updateHint) ? 0 : TextRenderer.MeasureText(g, updateHint, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
@@ -558,7 +581,7 @@ namespace MinGent
 
         string GlowKey(int row, int zone) { return row >= 0 && row < rows.Count && rows[row].Chat != null ? rows[row].Chat.Path : zone == 0 ? null : Zones[zone]; }
 
-        static readonly string[] Zones = { null, "newchat", "library", "gear", "archive", "update" };
+        static readonly string[] Zones = { null, "newchat", "library", "gear", "archive", "update", "history" };
 
         void PaintAction(Graphics g, Rectangle r, string glyph, string text, string hint, bool hot)
         {
@@ -684,6 +707,7 @@ namespace MinGent
             zone = 0;
             if (NewRect.Contains(p)) { zone = ZNew; return; }
             if (LibraryRect.Contains(p)) { zone = ZLibrary; return; }
+            if (planned > 0 && ScheduledRect.Contains(p)) { zone = ZScheduled; return; }
             if (updateText != null && UpdateRect.Contains(p)) { zone = ZUpdate; return; }
             if (ShowArchived && ArchivedRect.Contains(p)) { zone = ZArchived; return; }
             if (SettingsRect.Contains(p)) { zone = ZSettings; return; }
@@ -789,6 +813,7 @@ namespace MinGent
             {
                 case ZNew: if (NewChatClicked != null) NewChatClicked(this, EventArgs.Empty); break;
                 case ZLibrary: if (LibraryClicked != null) LibraryClicked(this, EventArgs.Empty); break;
+                case ZScheduled: if (ScheduledClicked != null) ScheduledClicked(this, EventArgs.Empty); break;
                 case ZArchived: if (ArchiveViewClicked != null) ArchiveViewClicked(this, EventArgs.Empty); break;
                 case ZSettings: if (SettingsClicked != null) SettingsClicked(this, EventArgs.Empty); break;
                 case ZUpdate: if (UpdateClicked != null) UpdateClicked(this, EventArgs.Empty); break;
@@ -802,12 +827,12 @@ namespace MinGent
         List<AccPart> AccParts()
         {
             List<AccPart> l = new List<AccPart>();
-            foreach (int z in new int[] { ZNew, ZLibrary, ZUpdate, ZArchived, ZSettings })
+            foreach (int z in new int[] { ZNew, ZLibrary, ZUpdate, ZArchived, ZScheduled, ZSettings })
             {
                 int zone = z;
-                Rectangle r = z == ZNew ? NewRect : z == ZLibrary ? LibraryRect : z == ZUpdate ? UpdateRect : z == ZArchived ? ArchivedRect : SettingsRect;
+                Rectangle r = z == ZNew ? NewRect : z == ZLibrary ? LibraryRect : z == ZUpdate ? UpdateRect : z == ZArchived ? ArchivedRect : z == ZScheduled ? ScheduledRect : SettingsRect;
                 if (r.IsEmpty || z == ZUpdate && updateText == null || z == ZArchived && !ShowArchived) continue;
-                l.Add(new AccPart(r, z == ZNew ? "New chat" : z == ZLibrary ? "Models" : z == ZUpdate ? updateText : z == ZArchived ? (archiveView ? "Back to chats" : "Archived chats") : "Settings", AccessibleRole.PushButton, delegate { Press(zone, -1); }));
+                l.Add(new AccPart(r, z == ZNew ? "New chat" : z == ZLibrary ? "Models" : z == ZUpdate ? updateText : z == ZArchived ? (archiveView ? "Back to chats" : "Archived chats") : z == ZScheduled ? "Scheduled" : "Settings", AccessibleRole.PushButton, delegate { Press(zone, -1); }));
             }
             Rectangle lr = ListRect;
             for (int i = 0; i < rows.Count; i++)

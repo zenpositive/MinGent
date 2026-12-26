@@ -13,42 +13,47 @@ namespace MinGent
     class DesignTool : BrowserTool
     {
         public override string Name { get { return "design"; } }
-        public override string Description { get { return "Design what people look at, and check it: web pages, app screens, Windows programs, posters, flyers, social posts, slides, documents, PDFs, videos, edited pictures. Before you design or restyle something, send only brief and read the guide it answers with; leave that out for small fixes in something that exists. pictures finds free real photographs and prints, take saves the ones you choose. parts gives tested code for heroes, menus, dialogs, posters, slides, Windows programs and more. When it is built send path (an .html file or local address, a .pdf, .docx or .pptx, a picture or a video) or window (a program's window): it opens it, measures it, reads the words and shows it to you with what is wrong, what looks or sounds generated, and what a second designer and a copy editor say. save_as turns an HTML sheet, slides or report into .pdf or .png."; } }
+        public override string Description { get { return "Design what people look at, and check it: web pages, app screens, Windows programs, posters, flyers, social posts, slides, documents, PDFs, videos, edited pictures. You are the designer; this tool takes work off you and shows you the result. Before you design or restyle something, send only brief and read the guide it answers with; leave that out for small fixes in something that exists. pictures finds free real photographs and prints, take saves the ones you choose. parts gives tested code for the ordinary things: menus, dialogs, price lists, forms, slides, Windows programs and more. When it is built send path (an .html file or local address, a .pdf, .docx or .pptx, a picture or a video) or window (a program's window): it opens it, measures it, reads the words and shows it to you with what is wrong, what looks or sounds generated, and what a second designer and a copy editor say. save_as turns an HTML sheet, slides or report into .pdf or .png."; } }
 
         public override Dictionary<string, object> Schema
         {
             get
             {
-                Dictionary<string, object> view = P("string", "For a web page: both sizes (default), phone or desktop"), kind = P("string", "What it becomes, if the brief doesn't make that clear");
+                Dictionary<string, object> view = P("string", "For a web page: both sizes (default), phone or desktop"), kind = P("string", "Always with brief: what it is. app: people work in it (a panel, a dashboard, a tool, an editor), also in a browser. page: people visit it to see, look up or read. sheet: poster, flyer, post, menu"), look = P("string", "With headline, for a page: how loud it is. loud: one picture or huge letters fill the first screen, for what wants to be noticed (an event, a brand, food, travel). plain: a title of normal size and what people need at once, for what they look up (a club, a clinic, a school, a service, hosting, a shop). quiet: for reading (a guide, documentation, a blog). With screen only loud, for an app that wants a huge title");
+                look["enum"] = Json.A("loud", "plain", "quiet");
                 view["enum"] = Json.A("both", "phone", "desktop");
                 kind["enum"] = Json.A("page", "app", "sheet", "slides", "document", "video", "picture");
-                Dictionary<string, object> screen = P("string", "For a web app, a panel or anything people work with, instead of a photograph: the kind of screen. table: many records. people: users or members with roles. list: things beside the chosen one (inbox, orders). record: one thing in detail (an order, a customer). form: adding or changing one. settings. signin. plan: what people pay for. dashboard: one big figure, its curve, others. board: things that move through stages. calendar. steps: one question after the other. chat. focus: one thing huge, others small below it (days until, timer, what is left). tool: values in, result out (a calculator). editor: the thing people make in the middle, tools at the edges");
-                screen["enum"] = Json.A("table", "people", "list", "record", "form", "settings", "signin", "plan", "dashboard", "board", "calendar", "steps", "chat", "focus", "tool", "editor");
+                Dictionary<string, object> screen = P("string", "For a web app, a panel or anything people work with, instead of a photograph: the kind of screen. control: one or more things that run and are watched (servers, printers): in list one # heading for each with State | running, its figures (Memory | 5.2 / 8 GB) and facts, and # Console with the last lines; gives start, stop, restart, meters and a console. table: many records. people: users or members with roles. list: things beside the chosen one (inbox, orders). record: one thing in detail (an order, a customer). form: adding or changing one. settings. signin. plan: what people pay for. dashboard: one big figure, its curve, others. board: things that move through stages. calendar. steps: one question after the other. chat. focus: one thing huge, others small below it (days until, timer, what is left). tool: values in, result out (a calculator). editor: the thing people make in the middle, tools at the edges");
+                screen["enum"] = Json.A("table", "people", "list", "record", "form", "settings", "signin", "plan", "dashboard", "board", "calendar", "steps", "chat", "focus", "tool", "editor", "control");
                 return Obj("brief", P("string", "On its own, before designing: what it is, who sees it, what they should do, and any wishes about its look. Answers with the design guide and a proposal"), false,
                            "kind", kind, false,
                            "pictures", P("string", "Two or three plain words for what a picture should show, like \"bread dough\" or \"peony engraving\"; a place, building or thing with a name by that name, written with its capital, like \"Suomenlinna fortress\". Answers with a numbered sheet of free pictures"), false,
                            "take", P("string", "Numbers of the pictures to save, like \"2, 5\""), false,
-                           "headline", P("string", "Makes something and writes it into path: the first screen of a website, a whole poster or post, a title slide, or with screen one screen of an app or program. At most seven words that say what it is, like \"Dog walks in Tampere\"; with screen what stands at its top, like \"Invoices\""), false,
+                           "headline", P("string", "Makes something and writes it into path: the first screen of a website, a whole poster or post, a title slide, or with screen one screen of an app or program. A few words that say what it is, like \"Dog walks in Tampere\"; with screen what stands at its top, like \"Invoices\""), false,
+                           "look", look, false,
+                           "facts", P("string", "With headline, for plain and quiet pages: what people ask first, one per line: label | value | icon, like Open | Mon to Fri 8-16 | clock"), false,
+                           "second", P("string", "With headline, for plain and quiet pages: a quiet link beside the button: a phone number, an email or a section of the page"), false,
+                           "icons", P("string", "With screen: one for each menu entry, in order (left out, they are chosen by the words). Alone: names of icons in plain English, like \"server, restart, players, wheelchair\": answers with them as SVG, all in one style. With path they go into that page. In a page you can also just write <svg class=\"i\"><use href=\"#i-server\"/></svg>; the check with path adds what is missing"), false,
                            "name", P("string", "With headline: the name of the business, place or thing"), false,
                            "line", P("string", "With headline, for a website: one sentence of facts under the picture: what exactly, where, when. For a poster the facts at its foot, separated by semicolons. Nothing about the page itself, no praise"), false,
                            "button", P("string", "With headline: what the one main button says. In a table of things that come back it is the button of the free ones, like Rent out"), false,
                            "links", P("string", "With headline: two to four menu entries, like \"Walks, Prices, Contact\". With screen: the screens of the app, up to seven"), false,
                            "screen", screen, false,
-                           "list", P("string", "With screen, always: everything that stands on it, one entry per line, and all of them when their number is known (40 bikes are 40 lines). table, people: the values in the order of columns with | between them, like Lumi Oy | Menu | 320 \u20ac | Paid, empty where there is nothing. When something is due goes in as 2 Jan, tomorrow or today 17:00: the table then finds out by itself what is late and by how much. Things that are lent, rented or booked and come back: the free ones stand in the list too, with their state Free and the rest left empty. list, and board with # for each stage: name | value or time | note | state, longer text below as > lines. calendar: # Tue 5 (today), Board meeting | 10:00-11:30 | Room 3. settings: # Group, Theme | System / Light* / Dark, Summary | on | Every Monday, Wait | 10 min, Name | Night owls, Delete this shop. form: Name | [Winter market], Kind | Concert / Market*, Returns | on. signin: Email | | The one you signed up with, Password, then # Other ways, Create an account. record: # Order, Customer | Amara Okafor | amara@okafor.fi, then up to three groups, one with times is the history. plan: # Plans, Studio | 18 \u20ac / 180 \u20ac | 50 projects | current, # Used, Projects | 31 of 50, # Invoices. dashboard: # Now with the big figure first, then up to two groups. tool: # Given, Amount | 12000 \u20ac (1000 to 50000), # Result, A month | 225.91 \u20ac. steps: each # is a question, below it the answers or Phone | [040 123 4567]. chat: Olli | 09:12 | The text, own ones as Me. focus: Lapland by train | 18 days | Tuesday 12 January. Without screen: a menu, price list, programme or timetable to print, name | price or time | short note | marks (hot 1 to hot 3, vegan, vegetarian, gluten free), section headings as # Starters"), false,
+                           "list", P("string", "For a plain or quiet page: what is on or what there is, name | price or date | one fact | icon, with # for a heading. With screen, always: everything that stands on it, one entry per line, and all of them when their number is known (40 bikes are 40 lines). table, people: the values in the order of columns with | between them, like Lumi Oy | Menu | 320 \u20ac | Paid, empty where there is nothing. When something is due goes in as 2 Jan, tomorrow or today 17:00: the table then finds out by itself what is late and by how much. Things that are lent, rented or booked and come back: the free ones stand in the list too, with their state Free and the rest left empty. list, and board with # for each stage: name | value or time | note | state, longer text below as > lines. calendar: # Tue 5 (today), Board meeting | 10:00-11:30 | Room 3. settings: # Group, Theme | System / Light* / Dark, Summary | on | Every Monday, Wait | 10 min, Name | Night owls, Delete this shop. form: Name | [Winter market], Kind | Concert / Market*, Returns | on. signin: Email | | The one you signed up with, Password, then # Other ways, Create an account. record: # Order, Customer | Amara Okafor | amara@okafor.fi, then up to three groups, one with times is the history. plan: # Plans, Studio | 18 \u20ac / 180 \u20ac | 50 projects | current, # Used, Projects | 31 of 50, # Invoices. dashboard: # Now with the big figure first, then up to two groups. tool: # Given, Amount | 12000 \u20ac (1000 to 50000), # Result, A month | 225.91 \u20ac. steps: each # is a question, below it the answers or Phone | [040 123 4567]. chat: Olli | 09:12 | The text, own ones as Me. focus: Lapland by train | 18 days | Tuesday 12 January. Without screen: a menu, price list, programme or timetable to print, name | price or time | short note | marks (hot 1 to hot 3, vegan, vegetarian, gluten free), section headings as # Starters"), false,
                            "columns", P("string", "With screen table or people: three to seven headings, like \"Customer, For, Amount, Status\". With dashboard: periods to switch between, like \"Month, Week\""), false,
                            "watch", P("string", "With screen table or people: the state that has to be seen at once, and the words for when there is none, like \"late | Nothing is late\" or \"overdue | Nothing is overdue\". The headline then counts it live (2 late) and those entries stand first"), false,
                            "points", P("string", "With screen dashboard: the real values of the curve with their names, one per line, like 1 Nov | 1240. If they are not the development of the big figure, begin with a line that says what they are, like # Average load, %"), false,
                            "done", P("string", "With screen: the word for finished, like \"Sent\" or \"Paid\". Every open row of a table then has a button that sets it with one click, so add none of your own"), false,
                            "invented", P("boolean", "With a .cs path: true if the entries in list are made up as examples. They disappear by themselves as soon as the person adds the first own one. Leave it out when they are the user's real entries"), false,
                            "sign", P("string", "With headline: one plain English word for the thing it is about, like bicycle, bread or mountains. Its symbol becomes the icon in the browser tab, or the icon of the program. Never a letter"), false,
-                           "picture", P("string", "With headline: the saved photograph it is built around (default: the first of those taken last), or, for a page about an app or program, the .html of its main screen (made with screen first) or a screenshot of it"), false,
+                           "picture", P("string", "With headline, if there is one: the saved photograph (default: the first of those taken last; none: no picture), or, for a page about an app or program, the .html of its main screen (made with screen first) or a screenshot of it"), false,
                            "alt", P("string", "What the photograph shows, for people who can't see it"), false,
-                           "colours", P("string", "With headline: one to four strong colours of the subject as hex values (its sign, its material, its brand). With a photograph they are taken from it; left out, clear ones are chosen. No cream, beige or brown unless the user asked"), false,
+                           "colours", P("string", "With headline: one to four strong colours of the subject as hex values (its sign, its material, its brand). In a loud page with a photograph they are taken from it; left out, clear ones are chosen. No cream, beige or brown unless the user asked"), false,
                            "format", P("string", "With headline: leave out for a website or an app. For a poster, flyer, post or cover its size (A3, A4 landscape, 1080x1350, story, square), for a presentation: slides"), false,
                            "pages", P("integer", "With a list to print: on how many pages (default 1)"), false,
                            "lang", P("string", "With headline: language of the page or program, like en or fi. The ready-made words on screens (Search, Save, dates) then come in it too"), false,
                            "layout", P("integer", "On its own, afterwards: the number of another layout from the last sheet"), false,
-                           "fonts", P("string", "With headline, always for pages: the Google Fonts, headline first, like \"Archivo 500 900 wide, EB Garamond 400 italic\". Alone it saves them and writes fonts/fonts.css. Not needed for a .cs path"), false,
+                           "fonts", P("string", "With headline, always for pages: the Google Fonts chosen for this subject, headline first, written like \"Family 700, Other Family 400 600\". Alone it saves them and writes fonts/fonts.css. Not needed for a .cs path"), false,
                            "parts", P("string", "Names of ready blocks, like \"prices, words, contact\". The guide lists them. With headline or path their styles go into the page"), false,
                            "path", P("string", "With headline: the page (.html) or program (.cs) to write; the same path again adds the next screen of an app. Without: what to check, an .html file, an address like http://localhost:3000, a .pdf, .docx, .pptx, picture or video"), false,
                            "window", P("string", "A program's window to check: part of its title"), false,
@@ -66,6 +71,7 @@ namespace MinGent
             if (!string.IsNullOrEmpty(q)) return "Look for pictures of " + q;
             if (Making(a)) { string s2 = S(a, "screen"), h = S(a, "headline"); return (string.IsNullOrEmpty(s2) ? "Design the first screen" : "Design the screen" + (string.IsNullOrEmpty(h) ? "" : " " + h)) + (string.IsNullOrEmpty(p) ? "" : " of " + ReadFileTool.Short(p)); }
             if (!string.IsNullOrEmpty(S(a, "take"))) return "Save the chosen pictures";
+            if (!string.IsNullOrEmpty(S(a, "icons"))) return "Get icons: " + ReadFileTool.Short(S(a, "icons"));
             if (!string.IsNullOrEmpty(t)) return "Get the typefaces " + t;
             if (!string.IsNullOrEmpty(p) && !string.IsNullOrEmpty(S(a, "parts"))) return "Add ready blocks to " + ReadFileTool.Short(p);
             if (!string.IsNullOrEmpty(p)) return !string.IsNullOrEmpty(s) ? "Make " + ReadFileTool.Short(s) : "Check the design of " + ReadFileTool.Short(p);
@@ -131,14 +137,12 @@ namespace MinGent
             {
                 Dictionary<string, object> o = Whole(a);
                 string size = S(a, "format") ?? "", what = S(a, "kind") ?? "";
-                if (what != "app" && !o.ContainsKey("screen") && !o.ContainsKey("layout") && !o.ContainsKey("format") && !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && DesignGuide.Worked(ctx, brief) && ctx.Session.Nudged.Add("works"))
-                    return ToolOutcome.Fail("People work with this: they look things up and change them, nobody comes to read it. So it is an app and needs no photograph and no big headline. Send screen (table, people, list, dashboard ...), headline, name, list with real entries, links, button and path instead. If the user really wants a page for visitors, send the same call again.");
-                bool app = what == "app" || what.Length == 0 && ctx.Session.SheetWanted == "app" && !o.ContainsKey("format") && !o.ContainsKey("picture");
+                bool app = what == "app" || what.Length == 0 && ctx.Session.SheetWanted == "app" && !o.ContainsKey("format") && !o.ContainsKey("picture") && !o.ContainsKey("look");
                 if (app && !o.ContainsKey("screen") && !o.ContainsKey("layout"))
                 {
                     if (o.ContainsKey("columns")) o["screen"] = "table";
                     else if (o.ContainsKey("points")) o["screen"] = "dashboard";
-                    else return ToolOutcome.Fail("Say which kind of screen it is: send the same call with screen (table, people, list, record, form, settings, signin, plan, dashboard, board, calendar, steps, chat, focus, tool or editor). If this is a website that people visit and read, send kind: page.");
+                    else return ToolOutcome.Fail("Say which kind of screen it is: send the same call with screen (table, people, list, record, form, settings, signin, plan, dashboard, board, calendar, steps, chat, focus, tool, editor or control). If this is a page that people visit, send look instead.");
                 }
                 if (!app && !o.ContainsKey("format")) o["format"] = size.Length > 0 ? size : what == "slides" ? "slides" : what == "sheet" ? "A3" : ctx.Session.SheetWanted == "app" ? "" : ctx.Session.SheetWanted ?? "";
                 bool program = path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
@@ -150,6 +154,8 @@ namespace MinGent
                 if (got.Show != null && front != null) front.Present(got.Show);
                 return got;
             }
+            string icons = (S(a, "icons") ?? "").Trim();
+            if (icons.Length > 0) return Icons(ctx, icons, path);
             if (fonts.Length > 0) return WebFonts.Save(ctx, fonts, S(a, "folder"));
             if (parts.Length > 0 && path.Length > 0)
             {
@@ -166,18 +172,52 @@ namespace MinGent
                 return ToolOutcome.Ok(code + (unknown.Count > 0 ? "\n\nNot there: " + string.Join(", ", unknown.ToArray()) : ""), got.Count == 1 ? "Got the block " + got[0] : "Got " + got.Count + " blocks");
             }
             if (brief.Length == 0) return ToolOutcome.Fail("send brief to start a design, path or window to check one, pictures to find photographs, or parts for ready blocks");
-            string kind = DesignGuide.Kind(brief, S(a, "kind")), turned = "";
-            if (kind == "page" && DesignGuide.Worked(ctx, brief) && ctx.Session.Nudged.Add("worked"))
-            {
-                kind = "app";
-                turned = "People work with this: they look things up and change them, nobody comes to read it. So it is an app and no page with a photograph, and this is the guide for apps. If the user really wants a page for visitors, send brief again with kind: page.\n\n";
-            }
+            string given = (S(a, "kind") ?? "").Trim(), kind = DesignGuide.Kind(brief, given), turned = given.Length > 0 || kind != "page" && kind != "app" ? "" : kind == "page"
+                ? "No kind was given, so this is taken as a page people visit. If people work in it (a panel, a dashboard, a tool), send brief again with kind: app.\n\n"
+                : "No kind was given, so this is taken as something people work in. If people only visit and read it, send brief again with kind: page.\n\n";
             if (brief.Length > 0) ctx.Session.DesignBrief = brief;
             ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : null;
             string guide = DesignGuide.For(ctx, kind), starts = DesignGuide.Starts(kind);
             string idea = kind == "app" ? "" : SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts);
             if (idea.Length == 0) idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
             return ToolOutcome.Ok(turned + guide + idea, "Read the design guide");
+        }
+
+        static ToolOutcome Icons(ToolContext ctx, string icons, string path)
+        {
+            List<string> names = new List<string>(), added = new List<string>(), unknown = new List<string>();
+            foreach (string n in icons.Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)) if (n.Trim().Length > 0 && names.Count < 60) names.Add(n.Trim());
+            StringBuilder sb = new StringBuilder();
+            ToolOutcome o;
+            if (path.Length > 0 && Regex.IsMatch(path, @"\.html?$", RegexOptions.IgnoreCase))
+            {
+                string err, full = AgentPaths.Resolve(path, ctx.Workspace, out err);
+                if (full == null) return ToolOutcome.Fail(err);
+                if (!File.Exists(full)) return ToolOutcome.Fail("file not found: " + full);
+                string deny = ctx.CheckRead(full);
+                if (deny != null) { ToolOutcome d = ToolOutcome.Fail(deny); d.Denied = true; return d; }
+                string html = File.ReadAllText(full), now = PageIcons.Fill(html, names, added, unknown);
+                if (now != html)
+                {
+                    ToolOutcome fail;
+                    string target = FileJobTool.Output(ctx, full, null, out fail);
+                    if (target == null) return fail;
+                    File.WriteAllText(target, now, new UTF8Encoding(false));
+                }
+                sb.Append(added.Count == 0 ? "Nothing new was needed in " : "In ").Append(FileJobTool.Rel(ctx, full)).Append(added.Count == 0 ? "." : " now: " + string.Join(", ", added.ToArray()) + ".");
+                sb.Append(" Write them like <svg class=\"i\" aria-hidden=\"true\"><use href=\"#i-").Append(names.Count > 0 ? Regex.Replace(names[0].ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-') : "clock").Append("\"/></svg>. They take the colour and the size of the text around them; width and height on .i make one bigger. A button with only an icon needs aria-label.");
+                o = ToolOutcome.Ok("", "Added " + added.Count + (added.Count == 1 ? " icon" : " icons"));
+                o.Paths = new List<string> { full };
+            }
+            else
+            {
+                string code = PageIcons.Code(names, out unknown);
+                sb.Append(code.Length == 0 ? "" : "Put this once into the page, then write <svg class=\"i\" aria-hidden=\"true\"><use href=\"#i-name\"/></svg> where you want one. Tabler icons, MIT licence.\n" + code);
+                o = ToolOutcome.Ok("", "Got " + (names.Count - unknown.Count) + " icons");
+            }
+            foreach (string u in unknown) { string near = PageIcons.Near(u); sb.Append("\nNo icon for ").Append(u).Append(near.Length > 0 ? ". There are: " + near : "").Append('.'); }
+            o.Text = sb.ToString().Trim();
+            return unknown.Count == names.Count && names.Count > 0 ? ToolOutcome.Fail(o.Text) : o;
         }
 
         static ToolOutcome Pictures(ToolContext ctx, string what)
@@ -195,6 +235,16 @@ namespace MinGent
             if (found.Count == 0) return ToolOutcome.Fail("No free picture found for \"" + what + "\". Try the thing itself in one or two plain English words, or something else that belongs to the subject.");
             List<FreePicture> all = ctx.Session.Pictures;
             if (all.Count > 200) all.Clear();
+            string shown = "";
+            List<FreePicture> news = found.FindAll(delegate(FreePicture p) { return !all.Exists(delegate(FreePicture q) { return q.Title == p.Title && q.From == p.From; }); });
+            if (news.Count == 0) return ToolOutcome.Fail("\"" + what + "\" finds only pictures you have seen already. Take one of them, search for something else that belongs to the subject, or leave the picture out.");
+            if (news.Count < found.Count)
+            {
+                List<string> old = new List<string>();
+                foreach (FreePicture p in found) if (!news.Contains(p)) old.Add((all.FindIndex(delegate(FreePicture q) { return q.Title == p.Title && q.From == p.From; }) + 1).ToString(CultureInfo.InvariantCulture));
+                shown = "Found again and left out here: " + string.Join(", ", old.ToArray()) + ".\n";
+                found = news;
+            }
             int first = all.Count + 1;
             all.AddRange(found);
             StringBuilder sb = new StringBuilder("Free pictures for \"" + what + "\"" + (ctx.Cfg.Vision ? ", numbered as on the sheet below" : "") + ":\n");
@@ -207,6 +257,7 @@ namespace MinGent
                 if (named.Count > 0 && Flat(p.Title).IndexOf(Flat(named[0]), StringComparison.OrdinalIgnoreCase) < 0) sb.Append(", its title doesn't name ").Append(named[0]);
                 sb.Append('\n');
             }
+            sb.Append(shown);
             if (part) sb.Append("Wikimedia Commons was busy, so some are missing: the same words again in a minute find more.\n");
             sb.Append("A place, building, person or product with a name is only shown by a picture that names it: people who know it see any other at once. Search by the name first. If there is no good one, take a picture that claims nothing (water, sky, a rope, hands at work) and tell the user that a photograph of their own belongs there.\n");
             sb.Append("Choose like a picture editor: one clear subject, good light, room for the headline, nothing that looks like a stock agency. Save with take. If none is right, search again with other plain words for the thing itself.");
@@ -303,6 +354,7 @@ namespace MinGent
         ToolOutcome Check(ToolContext ctx, Dictionary<string, object> a, string path)
         {
             string low = path.ToLowerInvariant(), url, name, save = (S(a, "save_as") ?? "").Trim(), ext = "", made = null;
+            List<string> drawn = new List<string>(), blank = new List<string>();
             bool web = low.StartsWith("http://", StringComparison.Ordinal) || low.StartsWith("https://", StringComparison.Ordinal), paperPage = false;
             if (!web && (low.StartsWith("localhost", StringComparison.Ordinal) || low.StartsWith("127.0.0.1", StringComparison.Ordinal))) { path = "http://" + path; web = true; }
             if (web)
@@ -331,8 +383,11 @@ namespace MinGent
                 if (ctx.Browser == null || !ctx.Browser.Available) return ToolOutcome.Fail("The built-in browser is not available on this PC, so this can't be checked here.");
                 try
                 {
-                    string head = File.ReadAllText(full);
+                    string head = File.ReadAllText(full), filled = PageIcons.Fill(head, null, drawn, blank);
                     paperPage = Printed(head);
+                    ToolOutcome no;
+                    string mineToo = filled == head ? null : FileJobTool.Output(ctx, full, null, out no);
+                    if (mineToo != null) File.WriteAllText(mineToo, filled, new UTF8Encoding(false)); else drawn.Clear();
                 }
                 catch (IOException) { }
                 ctx.Browser.AllowFolder(Path.GetDirectoryName(full));
@@ -412,9 +467,11 @@ namespace MinGent
                     foreach (PageLook l in looks) if (l.Phone == looks[looks.Count - 1].Phone) foreach (WordLine k in Wording.Lines(Json.Get(l.Found, "words"))) if (had.Add(k.Text)) words.Add(k);
                 }
                 bool all = paper != null || looks.Count > 1;
+                if (drawn.Count > 0) made = "Added the icons " + string.Join(", ", drawn.ToArray()) + ".\n" + made;
+                foreach (string b in blank) { string near2 = PageIcons.Near(b); made += "- There is no icon called " + b + ", so nothing shows there" + (near2.Length > 0 ? ". There are: " + near2 : "") + ".\n"; }
                 text = (made ?? "") + text + Eyes(ctx, name, kind, words, all && shown.Count > 0, about, shown, strip, draft);
                 if (!string.IsNullOrEmpty(S(a, "close_up")) && near == null && paper == null) text += "close_up: nothing on the page matches \"" + S(a, "close_up") + "\"\n";
-                ToolOutcome o = ToolOutcome.Ok(text, made != null ? made.Trim() : faults == 0 ? "No problems found" : faults + (faults == 1 ? " thing to fix" : " things to fix"));
+                ToolOutcome o = ToolOutcome.Ok(text, files.Count > 0 ? made.Trim() : faults == 0 ? "No problems found" : faults + (faults == 1 ? " thing to fix" : " things to fix"));
                 o.Untrusted = web ? !Net.IsLocal(url) : AgentPaths.Foreign(new Uri(url).LocalPath);
                 if (files.Count > 0) o.Paths = files;
                 o.Page = page;
@@ -452,7 +509,7 @@ namespace MinGent
                 List<ImageData> sheets = new List<ImageData>(shown);
                 ImageData face = sheets[sheets.Count - 1];
                 if (strip != null) sheets.Add(strip);
-                if (kind == "web page" && ctx.Session.Plan != null) about += " The first screen (menu, headline, photograph, the line and the button below it) was chosen by another designer and is settled, so don't mention it. The two columns, the wide distances and the coloured end belong to the design as well. Good photographs of the subject stay. Judge whether each section below the first screen earns its place, is in the right order and form, and is complete and tidy. Text in [brackets] waits for facts from the customer.";
+                if (kind == "web page" && ctx.Session.Plan != null) about += " The first screen (menu, headline, picture, line and button) was chosen by another designer and is settled, so don't mention it. The two columns, the wide distances and the coloured end belong to the design as well. Good photographs of the subject stay. Judge whether each section below the first screen earns its place, is in the right order and form, and is complete and tidy. Text in [brackets] waits for facts from the customer.";
                 second = SecondLook.See(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, face);
             }
             if (reader != null) while (!reader.Join(200)) if (ctx.Ct.IsCancelled) break;

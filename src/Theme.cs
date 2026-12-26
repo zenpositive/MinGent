@@ -421,7 +421,14 @@ namespace MinGent
                     if (detail) meter.TextRight = e.TextRectangle.Right - MeterMenuItem.Inset(font, fl, true);
                     else meter.TextLeft = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
                 }
-                if (choice != null) choice.TextLeft = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
+                int left = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
+                if (choice != null) choice.TextLeft = left;
+                if (((ToolStripMenuItem)it).Checked && !detail)
+                {
+                    Rectangle row = Content(it, e.TextRectangle);
+                    int edge = (it.Owner is ThemedMenu ? UI.S(6) : UI.S(3)) - it.Bounds.X, size = UI.S(16);
+                    Tick(e.Graphics, new Rectangle(edge + (left - edge - size) / 2, row.Y + (row.Height - size) / 2, size, size), HoverFore(it));
+                }
                 TextRenderer.DrawText(e.Graphics, e.Text, font, Content(it, e.TextRectangle), c, fl);
                 return;
             }
@@ -441,16 +448,14 @@ namespace MinGent
 
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            Rectangle r = e.ImageRectangle;
-            if (e.Item != null && e.Item.IsOnDropDown)
-            {
-                Rectangle box = Content(e.Item, r);
-                r.Y = box.Y + (box.Height - r.Height) / 2;
-            }
-            Graphics g = e.Graphics;
+            if (!(e.Item is ToolStripMenuItem && e.Item.IsOnDropDown)) Tick(e.Graphics, e.ImageRectangle, HoverFore(e.Item));
+        }
+
+        void Tick(Graphics g, Rectangle r, bool hot)
+        {
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen p = new Pen(HoverFore(e.Item) ? t.MenuHoverFore : t.HighContrast ? t.MenuFore : t.Accent, Math.Max(1.6f, r.Height / 9f)))
+            using (Pen p = new Pen(hot ? t.MenuHoverFore : t.HighContrast ? t.MenuFore : t.Accent, Math.Max(1.6f, r.Height / 9f)))
             {
                 g.DrawLines(p, new PointF[] {
                     new PointF(r.Left + r.Width * 0.22f, r.Top + r.Height * 0.52f),

@@ -1322,6 +1322,74 @@ namespace MinGent
         }
     }
 
+    sealed class FontCare : IMessageFilter
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        sealed class Shape
+        {
+            public int Height, Width, Escapement, Orientation, Weight;
+            public byte Italic, Underline, StrikeOut, CharSet, OutPrecision, ClipPrecision, Quality, PitchAndFamily;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)] public string Face;
+        }
+
+        [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetObjectW")] static extern int GetObject(IntPtr h, int size, [System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out] Shape shape);
+
+        static readonly Type store = typeof(TextRenderer).Assembly.GetType("System.Windows.Forms.Internal.WindowsGraphicsCacheManager");
+        static readonly System.Reflection.FieldInfo kept = store == null ? null : store.GetField("windowsFontCache", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        static System.Reflection.PropertyInfo font, handle, face, height;
+        static readonly Shape shape = new Shape();
+        static bool installed, mended, off;
+        static int last;
+
+        public static void Install()
+        {
+            if (installed || kept == null) return;
+            installed = true;
+            try { Application.AddMessageFilter(new FontCare()); } catch (Exception) { }
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg == 0x000F) Mend();
+            return false;
+        }
+
+        public static int Lost()
+        {
+            System.Collections.IList l = kept == null ? null : kept.GetValue(null) as System.Collections.IList;
+            int n = 0;
+            for (int i = 0; l != null && i < l.Count; i++)
+            {
+                object pair = l[i];
+                if (font == null) font = pair.GetType().GetProperty("Value");
+                object one = font.GetValue(pair, null);
+                if (one == null) continue;
+                if (handle == null)
+                {
+                    face = one.GetType().GetProperty("Name");
+                    height = one.GetType().GetProperty("LogFontHeight");
+                    handle = one.GetType().GetProperty("Hfont");
+                }
+                if (GetObject((IntPtr)handle.GetValue(one, null), 92, shape) == 0 || shape.Height != (int)height.GetValue(one, null) || shape.Face != (string)face.GetValue(one, null)) n++;
+            }
+            return n;
+        }
+
+        public static void Mend()
+        {
+            if (off || mended && unchecked(Environment.TickCount - last) < 1000) return;
+            try
+            {
+                if (Lost() == 0) return;
+                kept.SetValue(null, null);
+                mended = true;
+                last = Environment.TickCount;
+                foreach (Form f in new List<Form>(System.Linq.Enumerable.Cast<Form>(Application.OpenForms))) if (!f.InvokeRequired) f.Invalidate(true);
+            }
+            catch (Exception) { off = true; }
+        }
+    }
+
     class ScrollHost : Control, IThemed
     {
         Theme th;

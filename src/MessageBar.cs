@@ -3,37 +3,87 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace MinGent
 {
-    class TextChip : Control
+    abstract class WordChip : Control
     {
-        readonly Glows glow, push;
-        Theme th = Theme.Light(Color.SteelBlue);
+        protected readonly Glows glow, push;
+        protected Theme th = Theme.Light(Color.SteelBlue);
+        readonly Tween turn;
+        float seen = 1;
         public Color Surface = Color.Empty;
-        public bool Alarm;
+        public event Action Turning;
 
-        public TextChip()
+        protected WordChip()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
             Font = UI.Font;
             Cursor = Cursors.Hand;
-            AccessibleRole = AccessibleRole.ButtonDropDown;
             glow = Glows.Hover(this);
             push = Glows.Press(this);
+            turn = new Tween(this, 1, delegate { Invalidate(); if (Turning != null) Turning(); });
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { glow.Dispose(); push.Dispose(); }
+            if (disposing) { glow.Dispose(); push.Dispose(); turn.Dispose(); }
             base.Dispose(disposing);
         }
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
 
-        public int PreferredWidth { get { return TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + UI.S(16); } }
+        public bool Settled { get { return turn.Value >= 1; } }
+        protected float Turned { get { return (float)Curve.Ease(turn.Value); } }
+        protected float Leaving { get { return seen * Math.Max(0, 1 - turn.Value / 0.45f); } }
+        protected float Coming { get { return Math.Max(0, (turn.Value - 0.3f) / 0.7f); } }
+
+        protected void Change(bool animate)
+        {
+            seen = Coming;
+            turn.Value = 0;
+            turn.To(1, 200, animate, Curve.Flat);
+        }
+
+        protected Color Ground(Graphics g, Color plain)
+        {
+            Color c = Surface.IsEmpty ? plain : Surface;
+            Composer.Behind(g, this, c);
+            return c;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x46) return;
+            int at = IntPtr.Size * 2 + 16, how = Marshal.ReadInt32(m.LParam, at);
+            if ((how & 1) == 0) Marshal.WriteInt32(m.LParam, at, how | 0x100);
+        }
+    }
+
+    class TextChip : WordChip
+    {
+        string was = "";
+        bool alarm, alarmed;
+
+        public TextChip() { AccessibleRole = AccessibleRole.ButtonDropDown; }
+
+        public void Say(string text, bool warn)
+        {
+            if (text == Text && warn == alarm) return;
+            was = Text;
+            alarmed = alarm;
+            alarm = warn;
+            Text = text;
+            Change(was.Length > 0);
+        }
+
+        int Need(string t) { return TextRenderer.MeasureText(t, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + UI.S(16); }
+
+        public int PreferredWidth { get { int n = Need(Text); return Settled ? n : (int)Math.Round(Need(was) + (n - Need(was)) * Turned); } }
 
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
@@ -41,15 +91,22 @@ namespace MinGent
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) push.On = true; }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); push.On = false; }
 
-        void Ground(Graphics g) { Composer.Behind(g, this, Surface.IsEmpty ? th.Back : Surface); }
+        void Word(Graphics g, string t, bool warn, Color ground, float a)
+        {
+            if (a <= 0 || t.Length == 0) return;
+            Color c = warn && !th.HighContrast ? th.Error : Theme.Blend(th.ChromeFore, th.Fore, glow.Value);
+            TextRenderer.DrawText(g, t, Font, ClientRectangle, a >= 1 ? c : Theme.Blend(ground, c, a),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            Ground(g);
+            Color ground = Ground(g, th.Back);
             Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(0, 0, Width - 1, Height - 1), UI.S(8), glow.Value, push.Value);
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Alarm && !th.HighContrast ? th.Error : Theme.Blend(th.ChromeFore, th.Fore, glow.Value),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            ground = Theme.Blend(ground, th.ButtonHover, glow.Value);
+            if (!Settled) Word(g, was, alarmed, ground, Leaving);
+            Word(g, Text, alarm, ground, Coming);
         }
     }
 
@@ -120,7 +177,7 @@ namespace MinGent
             Box.Font = new Font(UI.Font.FontFamily, Settings.ChatSize * UI.Grow);
             Box.Cue = IdleCue;
             levelChip.AccessibleName = "Permission mode";
-            levelChip.Text = "Manual";
+            levelChip.Say("Manual", false);
             Controls.Add(Box);
             Controls.Add(Model);
             Controls.Add(levelChip);
@@ -129,6 +186,8 @@ namespace MinGent
             sound.Told = delegate { return ReadAloud.Level; };
             sound.FaceClicked += delegate { if (speaking) ReadAloud.Stop(); };
             Controls.Add(sound);
+            levelChip.Turning += Under;
+            Model.Turning += delegate { if (Model.Settled) Under(); };
             Model.ZoneChanged += delegate { ModelTip(); };
             ModelTip();
             tip.SetToolTip(levelChip, LevelTip);
@@ -290,8 +349,7 @@ namespace MinGent
             set
             {
                 level = value == "auto" || value == "full" ? value : "manual";
-                levelChip.Text = level == "full" ? "Full auto" : level == "auto" ? "Auto" : "Manual";
-                levelChip.Alarm = level == "full";
+                levelChip.Say(level == "full" ? "Full auto" : level == "auto" ? "Auto" : "Manual", level == "full");
                 tip.SetToolTip(levelChip, LevelTip);
                 PerformLayout();
             }

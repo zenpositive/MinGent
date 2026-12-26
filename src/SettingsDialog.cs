@@ -344,7 +344,6 @@ namespace MinGent
             BuildVoice();
             BuildAgent();
             BuildMemory();
-            BuildScheduled();
             BuildSafety();
             BuildPrivacy();
             Select(0);
@@ -905,191 +904,6 @@ namespace MinGent
             Finish(p);
         }
 
-        List<ScheduledTask> tasks;
-        int taskAt = -1;
-        bool taskLoading;
-        ThemedCombo taskPick, taskKind, taskFolder;
-        readonly List<string> taskFolders = new List<string>();
-        InputBox taskName, taskPrompt, taskDay, taskTime;
-        SwitchRow taskOn;
-
-        string[] TaskNames()
-        {
-            List<string> names = new List<string>();
-            foreach (ScheduledTask t in tasks) names.Add(t.Name);
-            names.Add("New task");
-            return names.ToArray();
-        }
-
-
-        void DayNeeded()
-        {
-            if (taskDay == null || taskKind == null) return;
-            string kind = Schedule.Kinds[Math.Max(0, Math.Min(Schedule.Kinds.Length - 1, taskKind.SelectedIndex))];
-            string day = DateTime.Now.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            taskDay.Cue = kind == ScheduledTask.Weekly ? "Monday" : kind == ScheduledTask.Monthly ? "1 to 31" : kind == ScheduledTask.Once ? day : "";
-            bool needed = taskDay.Cue.Length > 0;
-            if (!needed) taskDay.Box.Text = "";
-            taskDays.Pick(kind == ScheduledTask.Weekly ? 1 : 0);
-            if (kind == ScheduledTask.Weekly && !taskLoading) taskDay.Box.Text = Weekdays[Math.Max(0, taskWeekday.SelectedIndex)];
-            else if (!taskLoading && Array.IndexOf(Weekdays, taskDay.Box.Text) >= 0) taskDay.Box.Text = "";
-            if ((taskCard.Show(tasks.Count > 0, taskPickRow) | taskCard.Show(taskAt >= 0, taskOn, taskRemoveRow) | taskCard.Show(needed, taskDayRow)) && taskCard.Height > 0) taskCard.Grow();
-        }
-
-        FieldRow taskDayRow, taskPickRow, taskRemoveRow;
-        Card taskCard;
-        ThemedCombo taskWeekday;
-        OneOf taskDays;
-        static readonly string[] Weekdays = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
-
-        void ShowTask(int at)
-        {
-            taskLoading = true;
-            taskAt = at >= 0 && at < tasks.Count ? at : -1;
-            ScheduledTask t = taskAt >= 0 ? tasks[taskAt] : new ScheduledTask();
-            taskPick.SetItems(TaskNames(), taskAt >= 0 ? taskAt : tasks.Count);
-            for (int i = 0; i < tasks.Count; i++) taskPick.SetNote(i, tasks[i].On ? Schedule.When(tasks[i]) : "switched off");
-            taskName.Box.Text = t.Name;
-            taskPrompt.Box.Text = t.Prompt.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            taskKind.SelectedIndex = Math.Max(0, Array.IndexOf(Schedule.Kinds, t.Kind));
-            taskDay.Box.Text = Schedule.DayText(t);
-            taskWeekday.SelectedIndex = Math.Max(0, Array.IndexOf(Weekdays, taskDay.Box.Text));
-            taskTime.Box.Text = t.Hour.ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ":" + t.Minute.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
-            taskOn.Checked = t.On;
-            DayNeeded();
-            FolderChoices(WorkFolders.Clean(t.Folder));
-            taskLoading = false;
-        }
-
-        void FolderChoices(string chosen)
-        {
-            taskFolders.Clear();
-            taskFolders.Add("");
-            List<string> shown = new List<string>();
-            shown.Add("Its own folder");
-            if (chosen != null) { taskFolders.Add(chosen); shown.Add(WorkFolders.Name(chosen)); }
-            shown.Add("Choose a folder...");
-            taskFolder.SetItems(shown.ToArray(), chosen != null ? 1 : 0);
-            string name = taskName != null ? taskName.Box.Text.Trim() : "";
-            taskFolder.SetNote(0, WorkFolders.TaskFolder(s.DefaultWorkspace, name.Length > 0 ? name : "the task\u2019s name"));
-            if (chosen != null) taskFolder.SetNote(1, chosen);
-            taskFolderAt = taskFolder.SelectedIndex;
-        }
-
-        int taskFolderAt;
-
-        void PickTaskFolder()
-        {
-            if (taskLoading || taskFolder.SelectedIndex != taskFolders.Count) { taskFolderAt = taskFolder.SelectedIndex; return; }
-            string start = taskFolderAt > 0 && taskFolderAt < taskFolders.Count ? taskFolders[taskFolderAt] : "";
-            if (start.Length == 0) { try { start = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { } }
-            string picked = FolderPicker.Pick(this, "Work in a folder", "Choose the folder the task works in.", start);
-            string why = string.IsNullOrEmpty(picked) ? "" : WorkFolders.Check(picked);
-            taskLoading = true;
-            if (string.IsNullOrEmpty(picked) || why != null) taskFolder.SelectedIndex = taskFolderAt;
-            else FolderChoices(WorkFolders.Clean(picked));
-            taskLoading = false;
-            if (!string.IsNullOrEmpty(why)) Alert.Show(this, Th, why, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-
-        string StoreTask()
-        {
-            string name = taskName.Box.Text.Trim(), prompt = taskPrompt.Box.Text.Replace("\r\n", "\n").Trim();
-            if (taskAt < 0 && name.Length == 0 && prompt.Length == 0) return null;
-            ScheduledTask t = taskAt >= 0 ? tasks[taskAt].Copy() : new ScheduledTask();
-            t.Name = name;
-            t.Prompt = prompt;
-            t.Kind = Schedule.Kinds[Math.Max(0, Math.Min(Schedule.Kinds.Length - 1, taskKind.SelectedIndex))];
-            int hour, minute;
-            if (!Schedule.TryTime(taskTime.Box.Text, out hour, out minute)) return "Time is a time of day such as 8:00 or 17:30.";
-            t.Hour = hour;
-            t.Minute = minute;
-            string wrong = Schedule.SetDay(t, taskDay.Box.Text);
-            if (wrong != null) return wrong;
-            t.On = taskOn.Checked;
-            int pick = taskFolder.SelectedIndex;
-            t.Folder = pick > 0 && pick < taskFolders.Count ? taskFolders[pick] : "";
-            DateTime now = DateTime.Now;
-            ScheduledTask was = taskAt >= 0 ? tasks[taskAt] : null;
-            bool moved = was == null || was.Kind != t.Kind || was.Hour != t.Hour || was.Minute != t.Minute || was.Day != t.Day || was.Date != t.Date || (t.On && !was.On);
-            if (moved && t.Kind == ScheduledTask.Once) t.LastRun = DateTime.MinValue;
-            wrong = Schedule.Check(t, moved ? now : DateTime.MinValue);
-            if (wrong != null) return wrong;
-            if (moved) t.Created = now;
-            if (was == null)
-            {
-                if (tasks.Count >= Schedule.Most) return "There is room for " + Schedule.Most + " scheduled tasks. Delete one first.";
-                t.Id = Guid.NewGuid().ToString("N");
-                tasks.Add(t);
-                taskAt = tasks.Count - 1;
-            }
-            else tasks[taskAt] = t;
-            return null;
-        }
-
-        void BuildScheduled()
-        {
-            ScrollHost p = AddPage("Scheduled", "history");
-            Note(p, "Tasks run in a new chat while Mingent is open. A missed one is made up for at the next start.");
-            Card c = NewCard(p);
-            taskCard = c;
-            tasks = Schedule.Load();
-            taskPick = MakeCombo(new string[] { "New task" }, 0);
-            taskPickRow = Row(c, "Task", "In Manual mode a run waits for your OK.", taskPick, FieldW);
-            taskName = MakeField("", false, false);
-            taskName.Box.AccessibleName = "Task name";
-            c.Add(new FieldRow(Th, "Name", null, taskName, FieldW, Relief.High, false, null));
-            taskPrompt = MakeField("", false, true);
-            taskPrompt.Box.AccessibleName = "What the task should do";
-            taskPrompt.Cue = "Write it the way you would ask in the chat";
-            c.Add(new FieldRow(Th, "What to do", null, taskPrompt, 0, UI.S(110), true, null));
-            taskKind = MakeCombo(Schedule.KindNames, 0);
-            Row(c, "How often", null, taskKind, FieldW);
-            taskKind.SelectedIndexChanged += delegate { DayNeeded(); };
-            taskDay = MakeField("", false, false);
-            taskDay.Box.AccessibleName = "Day";
-            taskWeekday = MakeCombo(Weekdays, 0);
-            taskWeekday.AccessibleName = "Day of the week";
-            taskWeekday.SelectedIndexChanged += delegate { if (!taskLoading) taskDay.Box.Text = Weekdays[Math.Max(0, taskWeekday.SelectedIndex)]; };
-            taskDays = new OneOf(taskDay, taskWeekday);
-            taskDayRow = new FieldRow(Th, "Day", null, taskDays, FieldW, Relief.High, false, null);
-            c.Add(taskDayRow);
-            taskTime = MakeField("08:00", false, false);
-            taskTime.Box.AccessibleName = "Time";
-            taskTime.Cue = "17:30";
-            c.Add(new FieldRow(Th, "Time", null, taskTime, FieldW, Relief.High, false, null));
-            taskFolder = MakeCombo(new string[] { "Its own folder" }, 0);
-            taskFolder.SelectedIndexChanged += delegate { PickTaskFolder(); };
-            Row(c, "Work in", "Its own folder collects what every run makes.", taskFolder, FieldW);
-            taskOn = Switch(c, "On", "Off keeps the task and stops running it.", true);
-            PillButton remove = new PillButton("Delete", Th, false);
-            remove.Danger = true;
-            remove.Click += delegate
-            {
-                if (taskAt >= 0) tasks.RemoveAt(taskAt);
-                ShowTask(tasks.Count > 0 ? 0 : -1);
-            };
-            taskRemoveRow = Row(c, "Delete this task", "Nothing is deleted until you press Save.", remove, remove.Width);
-            Place(p, c);
-            Finish(p);
-            taskPick.SelectedIndexChanged += delegate
-            {
-                if (taskLoading) return;
-                int want = taskPick.SelectedIndex;
-                string wrong = StoreTask();
-                if (wrong != null)
-                {
-                    taskLoading = true;
-                    taskPick.SelectedIndex = taskAt >= 0 ? taskAt : tasks.Count;
-                    taskLoading = false;
-                    Alert.Show(this, Th, wrong, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                ShowTask(want >= 0 && want < tasks.Count ? want : -1);
-            };
-            ShowTask(tasks.Count > 0 ? 0 : -1);
-        }
-
         void BuildSafety()
         {
             ScrollHost p = AddPage("Safety", "shield");
@@ -1304,13 +1118,6 @@ namespace MinGent
 
         bool Apply()
         {
-            string taskWrong = StoreTask();
-            if (taskWrong != null)
-            {
-                Select(pageTitles.IndexOf("Scheduled"));
-                Alert.Show(this, Th, taskWrong, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return false;
-            }
             string wsText = workspace.Box.Text.Trim();
             if (wsText.Length > 0 && !string.Equals(wsText, s.DefaultWorkspace, StringComparison.OrdinalIgnoreCase))
             {
@@ -1420,10 +1227,6 @@ namespace MinGent
             s.AiAutoReview = autoReview.Checked;
             string mem = memoryBox.Box.Text.Replace("\r\n", "\n").Trim();
             if (mem != memoryOriginal.Replace("\r\n", "\n").Trim()) MemoryStore.SaveRaw(mem);
-            foreach (ScheduledTask saved in Schedule.Load())
-                foreach (ScheduledTask t in tasks)
-                    if (t.Id == saved.Id && saved.LastRun > t.LastRun) t.LastRun = saved.LastRun;
-            Schedule.Save(tasks);
             return true;
         }
     }

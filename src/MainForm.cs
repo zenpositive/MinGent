@@ -544,6 +544,19 @@ namespace MinGent
         void RefreshUpdateRow()
         {
             if (sidebar == null || sidebar.IsDisposed) return;
+            UpdateJob app = UpdateJob.OfApp, part = UpdateJob.OfEngine;
+            if (app != null)
+            {
+                if (app.Ready) sidebar.SetUpdate("Restart to update", null);
+                else if (app.Over) sidebar.SetUpdate("Update didn\u2019t work", null);
+                else sidebar.SetUpdate("Updating Mingent", app.Percent + "%", app.Goal);
+                return;
+            }
+            if (part != null)
+            {
+                if (part.Over) sidebar.SetUpdate("Update didn\u2019t work", null); else sidebar.SetUpdate("Updating the engine", part.Percent + "%", part.Goal);
+                return;
+            }
             if (appUpdate != null && ReleaseVersion.Compare(appUpdate, Updater.Current) > 0) { sidebar.SetUpdate("Update to " + ReleaseVersion.Display(appUpdate), null); return; }
             Engine e = Engine.Instance;
             EngineRelease newer = EngineUpdates.Available;
@@ -554,18 +567,19 @@ namespace MinGent
 
         void UpdateClicked()
         {
-            if (appUpdate == null) { UpdateEngine(); return; }
+            if (UpdateJob.OfApp != null && UpdateJob.OfApp.Ready) { InstallUpdate(UpdateJob.OfApp.Offer.Version); return; }
+            if (UpdateJob.OfApp == null && (UpdateJob.OfEngine != null || appUpdate == null)) { UpdateEngine(); return; }
             UpdateFlow.Run(this, theme, delegate (string version) { InstallUpdate(version); });
         }
 
         public void UpdateEngine()
         {
-            EngineRelease r = EngineUpdates.Available;
-            if (Engine.Instance.OlderThanTested && (r == null || Engine.TagNumber(r.Tag) <= Engine.TagNumber(Engine.BuildTag))) r = Engine.Tested(Engine.Instance.InstalledBackend);
+            if (library != null && !library.IsDisposed && library.Busy) { ShowModelLibrary(); return; }
+            EngineRelease r = UpdateJob.OfEngine != null ? UpdateJob.OfEngine.Release : EngineUpdates.Available;
+            if (UpdateJob.OfEngine == null && Engine.Instance.OlderThanTested && (r == null || Engine.TagNumber(r.Tag) <= Engine.TagNumber(Engine.BuildTag))) r = Engine.Tested(Engine.Instance.InstalledBackend);
             if (r == null) { ShowModelLibrary(); return; }
-            bool busy = false;
-            foreach (AiPanel p in panels) if (p.OnEngine) busy = true;
-            if (UpdateFlow.Engine(this, theme, r, busy)) RefreshUpdateRow();
+            UpdateFlow.Engine(this, theme, r);
+            RefreshUpdateRow();
         }
 
         void InstallUpdate(string version)
@@ -582,6 +596,7 @@ namespace MinGent
         public MainForm(string[] args, bool primary)
         {
             this.primary = primary;
+            FontCare.Install();
             Text = Program.AppName;
             Font = UI.Font;
             AutoScaleMode = AutoScaleMode.None;
@@ -681,8 +696,13 @@ namespace MinGent
             sidebar.RenameClicked += RenameChat;
             sidebar.SettingsClicked += delegate { ShowSettings(); };
             sidebar.LibraryClicked += delegate { ShowModelLibrary(); };
+            sidebar.ScheduledClicked += delegate { ShowScheduled(); };
+            sidebar.SetScheduled(Schedule.Load().Count);
+            Schedule.Changed += OnScheduled;
             sidebar.UpdateClicked += delegate { UpdateClicked(); };
             EngineUpdates.Changed += OnEngineUpdates;
+            UpdateJob.Changed += OnEngineUpdates;
+            Engine.InUse = delegate { foreach (AiPanel p in panels.ToArray()) if (p.OnEngine) return true; return false; };
             sidebar.CollapseClicked += delegate { ToggleSidebar(); };
 
             if (!settings.AgentVisible) settings.NotesVisible = true;
@@ -2376,6 +2396,10 @@ namespace MinGent
 
         ModelLibraryDialog library;
 
+        void OnScheduled() { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(delegate { sidebar.SetScheduled(Schedule.Load().Count); })); } catch (InvalidOperationException) { } }
+
+        public void ShowScheduled() { using (ScheduleWindow w = new ScheduleWindow(settings, theme)) w.ShowDialog(this); }
+
         public void ShowModelLibrary()
         {
             if (library == null || library.IsDisposed)
@@ -4028,6 +4052,9 @@ namespace MinGent
             base.OnFormClosed(e);
             updateTimer.Stop();
             EngineUpdates.Changed -= OnEngineUpdates;
+            UpdateJob.Changed -= OnEngineUpdates;
+            Schedule.Changed -= OnScheduled;
+            UpdateJob.Quit();
             try { Hide(); } catch { }
             AppHighlight.Close();
             if (library != null && !library.IsDisposed) { try { library.Hide(); } catch { } }
@@ -4111,6 +4138,7 @@ namespace MinGent
         public void ShowSettings(string page) { main.ShowSettings(page); }
         public void ShowModelLibrary() { main.ShowModelLibrary(); }
         public void UpdateEngine() { main.UpdateEngine(); }
+        public void ShowScheduled() { main.ShowScheduled(); }
         public void ShowBrowser() { if (Front) main.ShowBrowser(); }
         public void OpenLink(string target) { main.OpenLink(target); }
         public void RevealAssistant() { if (Front) main.RevealAssistant(); }

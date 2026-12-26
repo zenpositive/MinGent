@@ -31,6 +31,56 @@ namespace MinGent
         public bool Daily { get { return Version == Tag; } }
     }
 
+    static class ServerPort
+    {
+        static readonly System.Text.RegularExpressions.Regex Address = new System.Text.RegularExpressions.Regex(@"\blistening\b.*?\bhttps?://(?:\[[^\]\s]+\]|[^\s:/\[\]]+):(\d{1,5})\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+        static extern int GetExtendedTcpTable(IntPtr table, ref int size, bool sorted, int family, int kind, int reserved);
+
+        public static int Said(string line)
+        {
+            System.Text.RegularExpressions.Match m = Address.Match(line);
+            int v;
+            return m.Success && int.TryParse(m.Groups[1].Value, out v) && v <= 65535 ? v : 0;
+        }
+
+        public static List<int> Of(int said, Process p)
+        {
+            List<int> l = new List<int>();
+            if (said > 0) l.Add(said);
+            try { Open(p.Id, l); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            catch (InvalidOperationException) { }
+            return l;
+        }
+
+        static void Open(int pid, List<int> l)
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 3, 0);
+            for (int i = 0; i < 4 && size > 0; i++)
+            {
+                IntPtr t = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+                try
+                {
+                    int how = GetExtendedTcpTable(t, ref size, false, 2, 3, 0);
+                    if (how == 122) continue;
+                    if (how != 0) return;
+                    for (int n = System.Runtime.InteropServices.Marshal.ReadInt32(t), row = 4; n > 0; n--, row += 24)
+                    {
+                        if (System.Runtime.InteropServices.Marshal.ReadInt32(t, row + 20) != pid) continue;
+                        int v = System.Runtime.InteropServices.Marshal.ReadInt32(t, row + 8), port = (v & 255) << 8 | v >> 8 & 255;
+                        if (port > 0 && !l.Contains(port)) l.Add(port);
+                    }
+                    return;
+                }
+                finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(t); }
+            }
+        }
+    }
+
     static class EngineUpdates
     {
         public const string LatestApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
@@ -247,7 +297,6 @@ namespace MinGent
         public string LastError;
         int generation;
         volatile int listenPort;
-        static readonly System.Text.RegularExpressions.Regex Listening = new System.Text.RegularExpressions.Regex(@"listening on https?://127\.0\.0\.1:(\d{1,5})\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         public int Generation { get { lock (gate) return generation; } }
 
@@ -378,28 +427,41 @@ namespace MinGent
             return b == null ? null : new EngineRelease { Tag = BuildTag, Version = BuildVersion, Backend = backend, Assets = b.Assets, Sha256 = b.Sha256, Bytes = b.ApproxBytes };
         }
 
-        public string Install(string backend, Action<string, long, long> progress, CancelToken ct)
+        public static Func<bool> InUse;
+
+        public static bool Held() { Func<bool> f = InUse; try { return f != null && f(); } catch (Exception) { return true; } }
+
+        public string Install(string backend, Action<string, long, long> progress, CancelToken ct) { return InstallTested(backend, false, progress, ct); }
+
+        string InstallTested(string backend, bool patient, Action<string, long, long> progress, CancelToken ct)
         {
             EngineBuild b = BuildFor(backend);
             if (b == null) return "Unknown engine build.";
-            return InstallFiles(BuildTag, null, backend, b.Assets, b.Sha256, b.ApproxBytes, false, progress, ct);
+            return InstallFiles(BuildTag, null, backend, b.Assets, b.Sha256, b.ApproxBytes, false, patient, progress, ct);
         }
 
         public string Install(EngineRelease r, Action<string, long, long> progress, CancelToken ct)
         {
-            if (r != null && r.Tag == BuildTag) return Install(r.Backend, progress, ct);
+            if (r != null && r.Tag == BuildTag) return InstallTested(r.Backend, true, progress, ct);
             if (r == null || BuildFor(r.Backend) == null || TagNumber(r.Tag) < 0 || r.Assets == null || r.Sha256 == null || r.Assets.Length != r.Sha256.Length || r.Assets.Length == 0)
                 return "Unknown engine build.";
-            return InstallFiles(r.Tag, r.Version, r.Backend, r.Assets, r.Sha256, r.Bytes, true, progress, ct);
+            return InstallFiles(r.Tag, r.Version, r.Backend, r.Assets, r.Sha256, r.Bytes, true, true, progress, ct);
         }
 
-        string InstallFiles(string tag, string version, string backend, string[] assets, string[] sha, long approx, bool listed, Action<string, long, long> progress, CancelToken ct)
+        string InstallFiles(string tag, string version, string backend, string[] assets, string[] sha, long approx, bool listed, bool patient, Action<string, long, long> progress, CancelToken ct)
         {
             if (Net.Offline) return "Offline mode is on (Settings > Privacy), so Mingent can\u2019t download the engine.";
             foreach (string a in assets)
                 if (string.IsNullOrEmpty(a) || a.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0 || a.Contains("..")) return "Unknown engine build.";
             string dir = DirFor(tag, backend);
             string tmp = Path.Combine(Root, "download-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                if (Directory.Exists(Root))
+                    foreach (string left in Directory.GetDirectories(Root, "download-*"))
+                        if ((DateTime.UtcNow - Directory.GetCreationTimeUtc(left)).TotalHours > 6) try { Directory.Delete(left, true); } catch { }
+            }
+            catch { }
             Directory.CreateDirectory(tmp);
             try
             {
@@ -432,6 +494,12 @@ namespace MinGent
                 {
                     string dst = Path.Combine(src, Path.GetFileName(f));
                     if (!File.Exists(dst)) File.Move(f, dst);
+                }
+                for (bool said = false; patient && Held(); said = true)
+                {
+                    if (ct != null && ct.IsCancelled) return "Cancelled.";
+                    if (!said && progress != null) progress("Waiting until the answer is finished", done, Math.Max(total, done));
+                    Thread.Sleep(250);
                 }
                 Stop();
                 if (Directory.Exists(dir)) Retire(dir);
@@ -754,15 +822,12 @@ namespace MinGent
                         LastError = why;
                         return why;
                     }
-                    int lp = listenPort;
-                    if (lp > 0 && Http.Get("http://127.0.0.1:" + lp + "/health", null, 3000, ct).Status == 200)
-                    {
-                        port = lp;
-                        break;
-                    }
+                    List<int> open = ServerPort.Of(listenPort, p);
+                    foreach (int lp in open) if (port == 0 && Http.Get("http://127.0.0.1:" + lp + "/health", null, 3000, ct).Status == 200) port = lp;
+                    if (port > 0) break;
                     if ((DateTime.UtcNow - start).TotalMinutes > 15) { Stop(); Starting = false; return "The model took too long to load."; }
                     if (progress != null) progress("Loading " + model.DisplayName);
-                    Thread.Sleep(lp > 0 ? 300 : 500);
+                    Thread.Sleep(open.Count > 0 ? 300 : 500);
                 }
                 lock (gate)
                 {
@@ -891,11 +956,8 @@ namespace MinGent
                 log.Append(line).Append('\n');
                 if (log.Length > 200000) log.Remove(0, log.Length - 100000);
             }
-            if (line.IndexOf("listening on", StringComparison.Ordinal) < 0) return;
-            System.Text.RegularExpressions.Match m = Listening.Match(line);
-            int v;
-            if (!m.Success || !int.TryParse(m.Groups[1].Value, out v) || v <= 0 || v > 65535) return;
-            lock (gate) if (gen == generation) listenPort = v;
+            int v = ServerPort.Said(line);
+            if (v > 0) lock (gate) if (gen == generation) listenPort = v;
         }
 
         public string LogTail(int lines)

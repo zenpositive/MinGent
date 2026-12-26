@@ -31,6 +31,8 @@ p, li, dd { max-width: 60ch; text-wrap: pretty; overflow-wrap: break-word; }
 ul, ol, dl { padding: 0; list-style: none; }
 img, svg, video { display: block; max-width: 100%; height: auto; }
 small { font-size: var(--s); line-height: 1.45; }
+.i { flex: none; width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: var(--pen, 1.8); stroke-linecap: var(--cap, round); stroke-linejoin: var(--join, round); }
+:is(b, strong, .button, h2, h3) > .i { stroke-width: calc(var(--pen, 1.8) + .45); }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; }
@@ -169,6 +171,131 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rest); p
 .steps li { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: .35rem 0; max-width: none; counter-increment: step; }
 .steps li::before { content: counter(step); grid-row: 1 / 3; font: var(--head); font-size: var(--h3); line-height: 1.15; color: var(--mark); font-variant-numeric: tabular-nums; }
 .steps li > * { grid-column: 2; }
+</style>" },
+            new[] { "facts", "what people ask first (when, where, how much), each with its icon", @"<section class=""section"" id=""facts"">
+  <h2>[What people want to know first]</h2>
+  <dl class=""facts-list"">
+    <div><svg class=""i"" aria-hidden=""true""><use href=""#i-clock""/></svg><dt>[Open]</dt><dd>[Monday to Friday 8 to 16]</dd></div>
+  </dl>
+</section>
+<style>
+.facts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 1.5rem var(--gap); }
+.facts-list > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 .9rem; align-content: start; }
+.facts-list .i { grid-row: 1 / 3; width: 1.75rem; height: 1.75rem; margin-top: .1rem; color: var(--mark); }
+.facts-list dt { color: var(--soft); font-size: var(--s); line-height: 1.5; }
+.facts-list dd { grid-column: 2; font-weight: 600; line-height: 1.45; }
+.facts-list > div:not(:has(.i)) { grid-template-columns: minmax(0, 1fr); }
+.facts-list > div:not(:has(.i)) dd { grid-column: 1; }
+</style>" },
+            new[] { "topics", "the ways into a page or site that holds a lot: a topic, one fact, its icon", @"<section class=""topics"" id=""topics"">
+  <h2>[What you can do here]</h2>
+  <ul>
+    <li><a href=""#[its section]""><svg class=""i"" aria-hidden=""true""><use href=""#i-[name]""/></svg><b>[Topic]</b><small>[One fact about it]</small></a></li>
+  </ul>
+</section>
+<style>
+.topics { padding-inline: var(--edge); }
+.topics h2 { margin-bottom: 1.5rem; }
+.topics ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 0 var(--gap); }
+.topics li { max-width: none; border-top: 1px solid var(--line); }
+.topics a { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 1.1rem; align-content: center; min-height: 5.25rem; padding-block: 1rem; text-decoration: none; }
+.topics .i { grid-row: 1 / 3; align-self: center; width: 2.1rem; height: 2.1rem; color: var(--mark); }
+.topics b { align-self: end; font: var(--head); font-size: var(--h3); line-height: 1.25; letter-spacing: calc(var(--track) / 3); }
+.topics small { grid-column: 2; color: var(--soft); }
+.topics a:not(:has(small)) b { grid-row: 1 / 3; align-self: center; }
+.topics a:not(:has(.i)) { grid-template-columns: minmax(0, 1fr); }
+.topics a:not(:has(.i)) small { grid-column: 1; }
+@media (hover: hover) { .topics a:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; } }
+</style>" },
+            new[] { "plans", "two to four offers side by side, compared line by line; on phones one after the other", @"<section class=""plans"" id=""plans"">
+  <h2>[What there is to choose from]</h2>
+  <table>
+    <thead><tr><td></td><th scope=""col""><b>[Name]</b><span>[price]</span><small>[for whom]</small></th></tr></thead>
+    <tbody>
+      <tr><th scope=""row"">[What differs]</th><td>[value]</td></tr>
+      <tr><th scope=""row"">[What is included]</th><td><svg class=""i"" role=""img"" aria-label=""yes""><use href=""#i-check""/></svg></td></tr>
+    </tbody>
+    <tfoot><tr><td></td><td><a class=""button"" href=""#[order]"">[Choose this one]</a></td></tr></tfoot>
+  </table>
+</section>
+<style>
+.plans { padding-inline: var(--edge); }
+.plans h2 { margin-bottom: 1.5rem; }
+.plans table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.plans th, .plans td { padding: .85rem 1rem .85rem 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; line-height: 1.45; }
+.plans tbody th { color: var(--soft); }
+.plans td { font-variant-numeric: tabular-nums; }
+.plans thead :is(th, td), .plans tfoot td { border: 0; }
+.plans thead th { padding-bottom: 1.25rem; }
+.plans thead b { display: block; font: var(--head); font-size: var(--h3); line-height: 1.25; }
+.plans thead span { display: block; margin-top: .15rem; font: var(--head); font-size: var(--h2); line-height: 1.25; }
+.plans thead small { display: block; margin-top: .3rem; color: var(--soft); }
+.plans tfoot td { padding-top: 1.35rem; }
+.plans .i { color: var(--mark); }
+.plans tr > :is(th, td):first-child { width: 28%; }
+.plans tbody tr { position: relative; z-index: 0; }
+.plans tbody th:first-child::before { content: """"; position: absolute; z-index: -1; inset: 0 -.9rem; border-radius: var(--radius); }
+@media (hover: hover) { .plans tbody tr:hover th:first-child::before { background: color-mix(in oklch, var(--ink) 5%, transparent); } }
+@media (max-width: 52rem) {
+  .plans table, .plans :is(thead, tbody, tfoot) { display: block; }
+  .plans.apart table { display: grid; gap: 2.75rem; }
+  .plans .one { display: grid; gap: .1rem; }
+  .plans .one > b { font: var(--head); font-size: var(--h3); }
+  .plans .one > span { font: var(--head); font-size: var(--h2); line-height: 1.25; }
+  .plans .one > small { color: var(--soft); }
+  .plans .one dl { margin-block: .9rem 1.1rem; }
+  .plans .one dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; padding-block: .6rem; border-top: 1px solid var(--line); }
+  .plans .one dt { color: var(--soft); }
+  .plans .one dd { text-align: right; }
+}
+</style>
+<script>
+for (const plans of document.querySelectorAll('.plans')) {
+  const table = plans.querySelector('table'), whole = table.innerHTML, small = matchMedia('(max-width: 52rem)');
+  const lay = () => {
+    plans.classList.toggle('apart', small.matches);
+    if (!small.matches) { table.innerHTML = whole; return; }
+    const keep = document.createElement('table');
+    keep.innerHTML = whole;
+    const heads = [...keep.querySelectorAll('thead th')], rows = [...keep.querySelectorAll('tbody tr')], ends = [...keep.querySelectorAll('tfoot td')];
+    table.replaceChildren(...heads.map((head, n) => {
+      const one = document.createElement('div'), list = document.createElement('dl');
+      one.className = 'one';
+      one.innerHTML = head.innerHTML;
+      for (const row of rows) {
+        const value = row.children[n + 1], line = document.createElement('div');
+        if (!value || !value.innerHTML.trim()) continue;
+        line.innerHTML = `<dt>${row.children[0].innerHTML}</dt><dd>${value.innerHTML}</dd>`;
+        list.append(line);
+      }
+      one.append(list);
+      if (ends[n + 1]) one.append(...ends[n + 1].childNodes);
+      return one;
+    }));
+  };
+  small.addEventListener('change', lay);
+  lay();
+}
+</script>" },
+            new[] { "people", "who does what and how to reach them, with a photograph if there is one", @"<section class=""section"" id=""people"">
+  <h2>[Who you deal with]</h2>
+  <ul class=""people"">
+    <li><b>[Name]</b><span>[What this person does here]</span><a href=""tel:[+358...]"">[phone or email]</a></li>
+  </ul>
+</section>
+<style>
+.people li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: .1rem var(--gap); align-items: baseline; max-width: none; padding-block: .95rem; border-top: 1px solid var(--line); }
+.people li:has(img) { grid-template-columns: 4.5rem minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: center; }
+.people img { width: 4.5rem; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); }
+.people span { color: var(--soft); }
+.people a { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 52rem) {
+  .people li { grid-template-columns: minmax(0, 1fr) auto; }
+  .people span { grid-area: 2 / 1; }
+  .people li:has(img) { grid-template-columns: 4.5rem minmax(0, 1fr); }
+  .people li:has(img) img { grid-row: 1 / 4; }
+  .people li:has(img) > :not(img) { grid-area: auto / 2; }
+}
 </style>" },
             new[] { "split", "a picture that runs off one side and drifts while the page scrolls, text beside it. class=\"split turned\" puts it on the left", @"<section class=""split"" id=""about"">
   <img src=""[picture]"" alt=""[what it shows]"" width=""1600"" height=""1200"" loading=""lazy"">
@@ -1932,7 +2059,7 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
 
         static readonly string[] Sections = { "prices", "words", "steps", "split", "wide", "catalogue", "hours", "contact", "booking" };
 
-        static readonly Dictionary<string, string> Also = new Dictionary<string, string> { { "answers", "accordion" }, { "faq", "accordion" }, { "questions", "accordion" }, { "form", "contact" }, { "reservation", "booking" }, { "reservations", "booking" }, { "calendar", "booking" }, { "appointment", "booking" }, { "tickets", "booking" }, { "pricing", "prices" }, { "opening", "hours" }, { "text", "words" } };
+        static readonly Dictionary<string, string> Also = new Dictionary<string, string> { { "answers", "accordion" }, { "faq", "accordion" }, { "questions", "accordion" }, { "form", "contact" }, { "reservation", "booking" }, { "reservations", "booking" }, { "calendar", "booking" }, { "appointment", "booking" }, { "tickets", "booking" }, { "pricing", "prices" }, { "packages", "plans" }, { "comparison", "plans" }, { "team", "people" }, { "staff", "people" }, { "services", "topics" }, { "opening", "hours" }, { "text", "words" } };
 
         static readonly string[] Alone = { "base", "sheet", "report", "slides", "wpf", "winforms", "tkinter" };
 

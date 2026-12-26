@@ -493,7 +493,9 @@ namespace MinGent
             string page, folder;
             try
             {
-                Uri u = new Uri(currentUrl ?? "");
+                string bare, suffix;
+                LocalUrl.Split(currentUrl ?? "", out bare, out suffix);
+                Uri u = new Uri(bare);
                 if (!u.IsFile) return;
                 page = System.IO.Path.GetFullPath(u.LocalPath);
                 folder = System.IO.Path.GetDirectoryName(page);
@@ -531,14 +533,18 @@ namespace MinGent
         static string Whole(string url)
         {
             Uri u;
-            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(url, UriKind.Absolute, out u)) return url ?? "";
-            return u.Query.Length + u.Fragment.Length > 0 ? url : u.LocalPath;
+            string bare, suffix;
+            LocalUrl.Split(url, out bare, out suffix);
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(bare, UriKind.Absolute, out u)) return url ?? "";
+            return suffix.Length > 0 ? url : u.LocalPath;
         }
 
         static string Shown(string url)
         {
             Uri u;
-            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(url, UriKind.Absolute, out u)) return url ?? "";
+            string bare, suffix;
+            LocalUrl.Split(url, out bare, out suffix);
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(bare, UriKind.Absolute, out u)) return url ?? "";
             string file = System.IO.Path.GetFileName(u.LocalPath), folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(u.LocalPath) ?? "");
             return file.Length == 0 ? u.LocalPath : folder.Length > 0 && folder.Length <= 28 ? folder + " \u203A " + file : file;
         }
@@ -2910,10 +2916,13 @@ namespace MinGent
                 {
                     try
                     {
-                        Uri u = new Uri(address);
+                        string bare, suffix;
+                        LocalUrl.Split(address, out bare, out suffix);
+                        Uri u = new Uri(bare);
                         if (u.IsFile) allowedFolder = Path.GetDirectoryName(u.LocalPath);
+                        string to = u.AbsoluteUri + suffix;
                         ShowForAgent();
-                        if (wv != null) wv.Navigate(u.AbsoluteUri); else { pendingUrl = u.AbsoluteUri; if (Visible) CreateView(); }
+                        if (wv != null) wv.Navigate(to); else { pendingUrl = to; if (Visible) CreateView(); }
                     }
                     catch (Exception) { }
                 }));

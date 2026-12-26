@@ -1179,6 +1179,7 @@ namespace MinGent
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            FontCare.Mend();
             Graphics g = e.Graphics;
             if (stir) { stir = false; if (!Quiet && seen.Count > 0 && Items.Count > 0) Act(); toggled = null; }
             Backdrop.Paint(g, th, ClientRectangle, Top);

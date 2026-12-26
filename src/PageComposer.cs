@@ -35,7 +35,10 @@ namespace MinGent
     sealed class PagePlan
     {
         public readonly List<PageLayout> Layouts = new List<PageLayout>();
-        public string File, Picture, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look, Sign, About;
+        public string File, Picture, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look, Sign, About, Tone = "loud";
+        public bool Echo;
+        public List<object> Facts;
+        public bool Calm { get { return Tone != "loud"; } }
         public byte[] Front;
         public bool Invented, Screened;
         public PaperSize Paper;
@@ -174,26 +177,22 @@ namespace MinGent
             string headline = S(want, "headline").TrimEnd('.'), line = S(want, "line"), button = S(want, "button"), name = S(want, "name");
             PaperSize paper = PaperSize.Read(S(want, "format"));
             if (paper != null && headline.Length == 0) return ToolOutcome.Fail("headline is missing: one to seven words, set huge.");
-            if (paper == null && (headline.Length == 0 || line.Length == 0 || button.Length == 0))
-            {
-                List<string> lack = new List<string>();
-                if (headline.Length == 0) lack.Add("headline (at most seven words that say what it is)");
-                if (line.Length == 0) lack.Add("line (one sentence of facts)");
-                if (button.Length == 0) lack.Add("button (what the main button says, like \"Book a place\")");
-                return ToolOutcome.Fail("Still missing: " + string.Join(", ", lack.ToArray()) + ". Send the same call with everything you had and " + (lack.Count == 1 ? "this" : "these") + " as well" + (name.Length == 0 ? ", and name, the name of the business or place, if the user gave one" : "") + ". For an app or a program send screen and list instead.");
-            }
-            List<object> groups = paper != null && !paper.Slide ? SheetList.Read(Lines(want, "list")) : null;
+            string tone = Tone(S(want, "look"));
+            if (paper == null && headline.Length == 0) return ToolOutcome.Fail("headline is missing: a few words that say what it is.");
+            if (paper == null && tone == null) return ToolOutcome.Fail("Say with look how loud this page is, and send the same call again: loud (one picture or huge letters fill the first screen; for what wants to be noticed: an event, a brand, food, travel), plain (a title of normal size and what people need at once; for what they look up: a club, a clinic, a school, a service, hosting, a shop) or quiet (for reading: a guide, documentation, a blog).");
+            bool calm = paper == null && tone != "loud";
+            List<object> groups = paper != null && !paper.Slide || calm ? SheetList.Read(Lines(want, "list")) : null;
             int pages;
             if (!int.TryParse(Regex.Match(S(want, "pages"), @"\d+").Value, out pages) || pages < 1) pages = 1;
-            if (headline.Split(' ').Length > 9 || headline.Length > 64) return ToolOutcome.Fail("The headline is too long to be set large. Say what it is in at most seven words, the rest goes into line.");
+            if (calm ? headline.Length > 110 : headline.Split(' ').Length > 9 || headline.Length > 64) return ToolOutcome.Fail(calm ? "The headline is too long. Say what it is in one short line, the rest goes into line." : "The headline is too long to be set large. Say what it is in at most seven words, the rest goes into line.");
             if (paper == null && Regex.IsMatch(line, @"\b(?:below|scroll(?: down)?|(?:on )?this (?:page|site|website)|further down|see more|read on|here you(?:'ll| will)? find)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return ToolOutcome.Fail("line talks about the page itself. Say the facts instead: what exactly, where, when, how much.");
             string pic = S(want, "picture"), full = null;
             List<object> colours = new List<object>();
             foreach (Match m in Regex.Matches(S(want, "colours") + " " + S(want, "colors"), @"#[0-9a-fA-F]{6}\b")) if (colours.Count < 4) colours.Add(m.Value);
-            if (pic.Length == 0)
+            bool bare = Regex.IsMatch(pic, @"^(no|none|without|-|no picture|no photo(graph)?)$", RegexOptions.IgnoreCase);
+            if (pic.Length == 0 || bare)
             {
-                if (ctx.Session.Taken.Count > 0) full = ctx.Session.Lead ?? ctx.Session.Taken[ctx.Session.Taken.Count - 1].File;
-                else if (colours.Count == 0 && ctx.Session.Nudged.Add("no photograph")) return ToolOutcome.Fail("The first screen is built around a photograph. Find one with pictures, save it with take, then send the same call again. If there is really nothing to photograph, send the same call once more: then the letters carry it, in the colours you give or in clear ones the tool chooses. For an app or a program the picture is its own main screen: make that with screen in a file of its own (path app.html) and give the file as picture, or a screenshot of its window.");
+                if (!bare && ctx.Session.Taken.Count > 0) full = ctx.Session.Lead ?? ctx.Session.Taken[ctx.Session.Taken.Count - 1].File;
             }
             else
             {
@@ -205,11 +204,34 @@ namespace MinGent
             }
             if (full != null && !File.Exists(full)) return ToolOutcome.Fail("picture not found: " + full);
             bool screened = full != null && Regex.IsMatch(full, @"\.html?$", RegexOptions.IgnoreCase);
-            if (ctx.Session.Faces.Count == 0) return ToolOutcome.Fail("Choose the typefaces first: send the same call together with fonts, like \"Big Shoulders 800, Libre Franklin 400 600\". The first one is for headlines, the second for text.");
+            if (ctx.Session.Faces.Count == 0) return ToolOutcome.Fail("Choose the typefaces first: send the same call together with fonts that suit this subject, written like these: " + DesignGuide.Pairs(calm) + ". The first one is for headlines, the second for text.");
             BrowserPane pane = ctx.Browser as BrowserPane;
             if (pane != null && pane.Available) pane = pane.Backstage;
             if (pane == null || !pane.Available) return ToolOutcome.Fail("The built-in browser is not available on this PC, so the first screen can't be worked out here. Build it from the parts base and page.");
-            PagePlan made = new PagePlan { Sign = S(want, "sign"), About = S(want, "alt"), Picture = full, Name = name.Length > 0 ? name : headline, Headline = headline, Line = line, Lang = S(want, "lang"), Paper = paper, Groups = groups, Pages = groups == null ? 1 : Math.Min(6, pages) };
+            List<object> facts = calm ? Facts(want) : null;
+            List<string> twice = new List<string>();
+            bool echo = false;
+            if (calm)
+            {
+                Action<string> drop = delegate(string said)
+                {
+                    HashSet<string> there = new HashSet<string>(Kernels(said));
+                    facts.RemoveAll(delegate(object x)
+                    {
+                        List<string> k = Kernels(Json.Str(x, "value"));
+                        if (k.Count == 0 || !k.TrueForAll(delegate(string w) { return there.Contains(w); })) return false;
+                        twice.Add(Json.Str(x, "label"));
+                        return true;
+                    });
+                };
+                drop(headline + " " + name);
+                echo = Echoes(line, headline, facts);
+                if (!echo) drop(headline + " " + name + " " + line);
+                if (tone == "plain" && facts.Count == 0 && groups == null && full == null && ctx.Session.Nudged.Add("beside"))
+                    return ToolOutcome.Fail((twice.Count > 0 ? "The facts (" + string.Join(", ", twice.ToArray()) + ") only say again what the headline and the line say, so nothing stands beside the headline and half of the first screen would be empty." : "Nothing stands beside the headline, so half of the first screen would be empty.") +
+                        " Send the same call again with facts: three to five things people ask first and the headline doesn't say, one per line as label | value | icon (open, price from, how long it takes, what is included, how to begin; a [gap] for what you don't know), or with list: what there is to choose from, or what is on.");
+            }
+            PagePlan made = new PagePlan { Echo = echo, Facts = facts, Tone = calm ? tone : "loud", Sign = S(want, "sign"), About = S(want, "alt"), Picture = full, Name = name.Length > 0 ? name : headline, Headline = headline, Line = line, Lang = S(want, "lang"), Paper = paper, Groups = groups, Pages = groups == null ? 1 : Math.Min(6, pages) };
             string temp = Path.Combine(Path.GetTempPath(), "mingent-design-" + Guid.NewGuid().ToString("N").Substring(0, 12));
             try
             {
@@ -278,11 +300,27 @@ namespace MinGent
             sheet = null;
             pick = 0;
             said = null;
-            Dictionary<string, object> spec = Json.O("headline", plan.Headline, "word", plan.Name, "name", plan.Name, "line", plan.Line, "button", button, "links", Links(want), "alt", S(want, "alt").Length > 0 ? S(want, "alt") : About(ctx, plan), "seed", Seed(plan.Name + plan.Headline));
+            Dictionary<string, object> spec = Json.O("headline", plan.Headline, "word", plan.Name, "name", plan.Name, "line", plan.Echo ? "" : plan.Line, "button", button, "links", Links(want), "alt", S(want, "alt").Length > 0 ? S(want, "alt") : About(ctx, plan), "seed", Seed(plan.Name + plan.Headline));
             if (colours.Count > 0) spec["colours"] = colours;
             spec["free"] = ctx.Session.Wished;
             if (plan.Paper != null) spec["format"] = Json.O("w", plan.Paper.W, "h", plan.Paper.H, "slide", plan.Paper.Slide, "unit", plan.Paper.Unit, "px", plan.Paper.Px);
             if (plan.Groups != null) { spec["groups"] = plan.Groups; spec["pages"] = plan.Pages; }
+            if (plan.Calm)
+            {
+                string second = S(want, "second");
+                spec["tone"] = plan.Tone;
+                spec["facts"] = plan.Facts;
+                spec["second"] = second;
+                spec["secondIcon"] = Regex.IsMatch(second, @"^[+\d][\d\s()-]{5,}$") ? PageIcons.Draw("phone") : second.IndexOf('@') > 0 ? PageIcons.Draw("mail") : "";
+                spec["symbol"] = plan.Sign.Length > 0 && Seed(plan.Name) % 2 == 1 ? PageIcons.Draw(plan.Sign) : "";
+                foreach (object g in plan.Groups ?? new List<object>())
+                    foreach (object o in Json.List(g, "items"))
+                    {
+                        List<object> cells = Json.List(o, "cells");
+                        Dictionary<string, object> it = (Dictionary<string, object>)o;
+                        it["d"] = cells != null && cells.Count > 3 ? PageIcons.Draw(Convert.ToString(cells[3], CultureInfo.InvariantCulture)) : "";
+                    }
+            }
             int w, h;
             string frontFile = null;
             if (plan.Picture != null) using (Bitmap pic = Load(plan.Picture))
@@ -320,7 +358,7 @@ namespace MinGent
             if (ctx.Ui != null) ctx.Ui.Phase("Working out the first screen from the picture");
             object found;
             Bitmap shot;
-            string err = pane.Work(host, 1200, 800, "(async()=>{" + ComposeScript.Code + "\nreturn await openings(" + Json.Write(spec) + ");})()", false, ctx.Ct, out found, out shot);
+            string err = pane.Work(host, 1200, 800, "(async()=>{" + ComposeScript.Code + "\nreturn await " + (plan.Calm ? "plainly(" : "openings(") + Json.Write(spec) + ");})()", false, ctx.Ct, out found, out shot);
             if (err != null) return err;
             foreach (object o in Json.List(found, "list") ?? new List<object>())
                 plan.Layouts.Add(new PageLayout { Name = Json.Str(o, "name") ?? "", Vars = Json.Str(o, "vars") ?? "", Css = Json.Str(o, "css") ?? "", Html = Json.Str(o, "html") ?? "", Score = Json.Num(o, "score") });
@@ -349,9 +387,9 @@ namespace MinGent
             double best = plan.Layouts[top].Score, next = 0;
             string own = plan.Layouts[top].Name.Split(',')[0];
             for (int i = 0; i < plan.Layouts.Count; i++) if (plan.Layouts[i].Name.Split(',')[0] != own) next = Math.Max(next, plan.Layouts[i].Score);
-            if (plan.Paper == null && plan.Picture != null && best >= 3.2 && best - next >= 0.35) { pick = top; return null; }
+            if (plan.Paper == null && !plan.Calm && plan.Picture != null && best >= 3.2 && best - next >= 0.35) { pick = top; return null; }
             pick = SecondLook.Choose(ctx, sheet, plan.Layouts.Count, plan.Paper == null ? "The sheet shows the same first screen of a website in " + plan.Layouts.Count + " layouts, numbered, each on a computer and beside it on a phone." : plan.Groups != null ? "The sheet shows the same printed list (" + plan.Headline + ") in " + plan.Layouts.Count + " layouts, numbered" + (plan.Pages > 1 ? ", with its pages side by side" : "") + ". Every name and price has to be found and read at once." : "The sheet shows the same " + (plan.Paper.Slide ? "title slide of a presentation" : "poster or post") + " in " + plan.Layouts.Count + " layouts, numbered.", out said) - 1;
-            if (plan.Paper == null && plan.Picture != null && pick >= 0 && plan.Layouts[pick].Score < best - 0.6) { pick = top; said = null; }
+            if (plan.Paper == null && !plan.Calm && plan.Picture != null && pick >= 0 && plan.Layouts[pick].Score < best - 0.6) { pick = top; said = null; }
             return null;
         }
 
@@ -396,6 +434,54 @@ namespace MinGent
         static string N(double v) { return v.ToString("0.####", CultureInfo.InvariantCulture); }
 
         static int Seed(string s) { int n = 7; foreach (char c in s) n = unchecked(n * 31 + c) & 0xFFFF; return n; }
+
+        static string Tone(string s)
+        {
+            s = s.Trim().ToLowerInvariant();
+            if (Regex.IsMatch(s, "loud|poster|bold|big|huge|hero")) return "loud";
+            if (Regex.IsMatch(s, "quiet|read|text|doc|editorial|minimal")) return "quiet";
+            return Regex.IsMatch(s, "plain|calm|every|normal|casual|simple|useful") ? "plain" : null;
+        }
+
+        static readonly HashSet<string> Fillers = new HashSet<string>("a an the of in at to and or for is are on with by from every each our your we you it its this that all as be".Split(' '));
+
+        static bool Echoes(string line, string headline, List<object> facts)
+        {
+            if (line.Length == 0 || facts.Count == 0) return false;
+            StringBuilder sb = new StringBuilder(headline);
+            foreach (object f in facts) sb.Append(' ').Append(Json.Str(f, "label")).Append(' ').Append(Json.Str(f, "value"));
+            HashSet<string> there = new HashSet<string>(Kernels(sb.ToString()));
+            List<string> said = Kernels(line);
+            return said.Count > 0 && said.FindAll(delegate(string w) { return there.Contains(w); }).Count * 5 >= said.Count * 4;
+        }
+
+        static List<string> Kernels(string s)
+        {
+            List<string> l = new List<string>();
+            foreach (Match m in Regex.Matches(s.ToLowerInvariant(), @"\d+(?:[.:,]\d+)*|\p{L}+"))
+            {
+                string w = m.Value;
+                if (Fillers.Contains(w)) continue;
+                if (char.IsDigit(w[0])) w = Regex.Replace(w, "[.:]00$", "");
+                else if (w.Length > 4 && w.EndsWith("s", StringComparison.Ordinal)) w = w.Substring(0, w.Length - 1);
+                l.Add(w);
+            }
+            return l;
+        }
+
+        static List<object> Facts(object want)
+        {
+            List<object> l = new List<object>();
+            foreach (string raw in Lines(want, "facts").Replace("\r", "").Split('\n'))
+            {
+                string[] p = raw.Trim().TrimStart('-', '*').Trim().Split('|');
+                if (p.Length < 2 && raw.IndexOf(": ", StringComparison.Ordinal) > 0) p = raw.Split(new[] { ": " }, 2, StringSplitOptions.None);
+                if (p.Length < 2 || p[1].Trim().Length == 0 || l.Count == 6) continue;
+                string icon = p.Length > 2 ? PageIcons.Draw(p[2]) : "";
+                l.Add(Json.O("label", p[0].Trim(), "value", p[1].Trim(), "d", icon.Length > 0 ? icon : PageIcons.Fact(p[0])));
+            }
+            return l;
+        }
 
         static List<object> Links(object want)
         {
@@ -532,12 +618,12 @@ namespace MinGent
                 else told.Append(rel).Append(had == null ? " is written, with typefaces, colours, sizes, the first screen (layout " : " has a new first screen now (layout ").Append(pick + 1).Append(") and the styles of the parts.");
                 if (plan.Paper == null && !string.IsNullOrEmpty(said)) told.Append(" A second designer chose it: ").Append(said);
                 if (plan.Paper == null && sheet != null && plan.Layouts.Count > 1) told.Append(ctx.Cfg.Vision ? "\nThe sheet shows every layout on a computer and on a phone. If you would rather have another one, send {\"layout\": N}; the sections stay as they are." : "");
-                if (plan.Paper == null) told.Append("\nText, colours and distances are variables at the top of the page: leave the first screen as it is and don't write new styles for what is there.");
+                if (plan.Paper == null) told.Append(plan.Echo ? "\nThe line said what the facts beside it say, so it only stands in the description for search engines. If there is something else worth saying (what people do there, who it is for, what to bring), add it under the headline as <p class=\"line\">." : "").Append("\nColours, sizes and distances are variables at the top of the page. It is your page now: change what doesn't fit the subject.");
                 if (had == null && plan.Paper == null) told.Append("\nNow write the sections with edit_file; you don't have to read the page first. The end of it is exactly this:\n").Append(Rest(ctx, plan)).Append("The sections go into <main>. The last one (contact, booking or opening hours) goes into the footer above <div class=\"print\">, where the ground is the accent. Links in the menu lead to the id of a section. A second good photograph further down does the page good. The check saves the opening as share.jpg, the picture that other apps show under a link; once the site is online, its full address goes in front of that name in og:image.");
             }
-            if (had == null && page && !foreign && plan.Paper == null) told.Append(Moment(ctx, plan, parts));
+            if (had == null && page && !foreign && plan.Paper == null) told.Append(plan.Calm ? "\nPeople come here to look things up, so write out what they ask before they decide, in the order they ask it, and give each thing the form it needs: topics, plans, facts, prices, people, steps, table, accordion with full answers, hours, contact. Icons: write <svg class=\"i\" aria-hidden=\"true\"><use href=\"#i-clock\"/></svg> with any plain English name; the check with path draws them in." : Moment(ctx, plan, parts));
             if (shapes.Length > 0) told.Append("\nReplace everything in [brackets]. What you don't know stays in brackets and is named in your answer.").Append(shapes);
-            else if (had == null && page && !foreign && plan.Paper == null) told.Append(" Get the ones you need with parts and path: prices, words, steps, split, wide, catalogue, hours, contact, booking (people choose a day), accordion and the others in the guide.");
+            else if (had == null && page && !foreign && plan.Paper == null) told.Append(" Write them yourself, or get the usual ones with parts and path: prices, words, steps, split, wide, catalogue, hours, contact, booking (people choose a day), accordion and the others in the guide.");
             if (unknown.Count > 0) told.Append("\n\nThere is no part called ").Append(string.Join(" or ", unknown.ToArray())).Append('.');
             string thing = plan.Paper == null ? "the first screen" : plan.Paper.Slide ? "the title slide" : "the sheet";
             ToolOutcome o = ToolOutcome.Ok(told.ToString(), (had == null ? "Built " : "Changed ") + thing);
