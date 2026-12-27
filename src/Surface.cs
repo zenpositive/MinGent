@@ -236,6 +236,13 @@ namespace MinGent.Workspace
             return new Surface { V = V, T = T, G = G, F = f };
         }
 
+        public Surface Marked(int part)
+        {
+            Facet[] f = new Facet[F.Length];
+            for (int i = 0; i < f.Length; i++) f[i] = new Facet(F[i].N, F[i].W, F[i].Color, F[i].Part == 0 ? part : F[i].Part);
+            return new Surface { V = V, T = T, G = G, F = f };
+        }
+
         public static Surface Join(Surface a, Surface b)
         {
             Vec3[] v = new Vec3[a.V.Length + b.V.Length];

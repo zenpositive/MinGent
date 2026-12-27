@@ -25,6 +25,9 @@ namespace MinGent.Workspace
             new StrengthMaterial("resin", "cast", 2200, 0.38, 42, 42),
             new StrengthMaterial("acrylic", "cut", 3000, 0.37, 55, 55),
             new StrengthMaterial("plywood", "cut", 7000, 0.3, 30, 30),
+            new StrengthMaterial("pine", "cut", 9000, 0.35, 20, 20),
+            new StrengthMaterial("MDF", "cut", 2700, 0.3, 18, 18),
+            new StrengthMaterial("chipboard", "cut", 2000, 0.3, 9, 9),
             new StrengthMaterial("aluminium", "metal", 69000, 0.33, 150, 150),
             new StrengthMaterial("steel", "metal", 205000, 0.29, 235, 235)
         };
@@ -39,7 +42,9 @@ namespace MinGent.Workspace
             if (n == "pa" || n == "pa6" || n == "pa12") n = "nylon";
             if (n == "polycarbonate") n = "pc";
             if (n == "pla+" || n == "petg-cf" || n == "pla-cf") n = n.Substring(0, n.IndexOfAny(new[] { '+', '-' }));
-            if (n == "wood" || n == "mdf") n = "plywood";
+            if (n == "wood" || n == "spruce" || n == "fir" || n == "softwood" || n == "larch" || n == "timber") n = "pine";
+            if (n == "birch plywood" || n == "birch" || n == "oak" || n == "beech") n = "plywood";
+            if (n == "particleboard" || n == "osb") n = "chipboard";
             if (n == "stainless steel" || n == "stainless") n = "steel";
             foreach (StrengthMaterial m in All) if (m.Name.ToLowerInvariant() == n) return m;
             return null;
@@ -121,6 +126,26 @@ namespace MinGent.Workspace
         }
 
         double Part(Vec3 v) { return axis == 0 ? v.X : axis == 1 ? v.Y : v.Z; }
+
+        internal bool On(PartBody b, Box3 whole)
+        {
+            Box3 own = b.Mesh.Bounds;
+            Vec3 best;
+            if (axis >= 0)
+            {
+                double want = end ? (low ? Part(whole.Min) : Part(whole.Max)) : at;
+                return Part(own.Min) <= want + 0.3 && Part(own.Max) >= want - 0.3;
+            }
+            if (radius >= 0) return b.Index.Nearest(lo, Math.Max(radius, 1), out best);
+            Vec3 mid = (lo + hi) * 0.5;
+            if (!b.Index.Nearest(mid, (hi - lo).Length / 2 + 0.1, out best)) return false;
+            foreach (int[] t in b.Mesh.Triangles)
+            {
+                best = TriDist.ClosestOnTriangle(mid, b.Mesh.Vertices[t[0]], b.Mesh.Vertices[t[1]], b.Mesh.Vertices[t[2]]);
+                if (best.X >= lo.X - 0.05 && best.Y >= lo.Y - 0.05 && best.Z >= lo.Z - 0.05 && best.X <= hi.X + 0.05 && best.Y <= hi.Y + 0.05 && best.Z <= hi.Z + 0.05) return true;
+            }
+            return false;
+        }
     }
 
     public sealed class StrengthLoad
@@ -139,6 +164,7 @@ namespace MinGent.Workspace
         public readonly List<StrengthLoad> Loads = new List<StrengthLoad>();
         public StrengthMaterial Material = StrengthMaterial.All[0];
         public double Walls = ModelCheck.WallShell, Infill = ModelCheck.Infill;
+        public string Part;
 
         internal static bool Number(object o, out double v)
         {
@@ -165,6 +191,7 @@ namespace MinGent.Workspace
             problem = null;
             StrengthAsk r = new StrengthAsk();
             object o;
+            if (a.TryGetValue("part", out o) && o is string && ((string)o).Trim().Length > 0) r.Part = ((string)o).Trim();
             if (!a.TryGetValue("hold", out o) || o == null) { problem = "strength needs hold: where the part is held, like \"back\", \"z=0\" or [x, y, z, radius] for a screw"; return null; }
             List<object> places = o as List<object>;
             double n;
@@ -193,7 +220,7 @@ namespace MinGent.Workspace
                 r.Loads.Add(q);
             }
             if (r.Loads.Count == 0) { problem = "strength needs at least one load"; return null; }
-            if (r.Loads.Count > 1 && r.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) { problem = "check a move on its own, without other loads"; return null; }
+            if (r.Loads.Count > 1 && r.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) { problem = "a move is tested on its own, with no other load: hold one side and move the other by the whole distance it has to open"; return null; }
             if (a.TryGetValue("material", out o) && o != null)
             {
                 string name = Convert.ToString(o, CultureInfo.InvariantCulture);
@@ -1081,12 +1108,53 @@ namespace MinGent.Workspace
         Func<bool> stop;
         MeshIndex index;
 
+        string alone;
+        bool glued;
+
         public static Strength Of(Mesh mesh, StrengthAsk ask, int budget = 25000, Func<bool> stop = null)
         {
             Strength s = new Strength { Material = ask.Material, ask = ask, stop = stop };
-            s.Work(mesh, budget);
+            s.Work(mesh, mesh.Bounds, budget);
             return s;
         }
+
+        public static Strength Of(Mesh mesh, List<PartBody> bodies, StrengthAsk ask)
+        {
+            List<PartBody> own = new List<PartBody>();
+            if (bodies != null) foreach (PartBody b in bodies) if (!b.Ghost && b.Mesh != null && b.Mesh.Triangles.Count > 0) own.Add(b);
+            if (own.Count < 2) return Of(mesh, ask);
+            Strength s = new Strength { Material = ask.Material, ask = ask };
+            PartBody one = null;
+            int fit = 0;
+            foreach (PartBody b in own)
+            {
+                if (ask.Part != null)
+                {
+                    if (one != null || !(Same(b.Name, ask.Part) || Same(b.Kin, ask.Part))) continue;
+                    one = b;
+                    fit = 1;
+                    continue;
+                }
+                bool on = true;
+                foreach (StrengthPlace p in ask.Held) on &= p.On(b, mesh.Bounds);
+                foreach (StrengthLoad q in ask.Loads) on &= q.Where.On(b, mesh.Bounds);
+                if (on) { one = b; fit++; }
+            }
+            if (ask.Part != null && one == null)
+            {
+                List<string> names = new List<string>();
+                foreach (PartBody b in own) if (!names.Contains(b.Name)) names.Add(b.Name);
+                s.Problem = "there is no part called " + ask.Part + "; the parts are " + string.Join(", ", names.ToArray());
+                return s;
+            }
+            s.alone = fit == 1 ? one.Name : null;
+            s.glued = fit != 1;
+            Mesh m = fit == 1 ? one.Mesh : mesh;
+            s.Work(m, ask.Part == null ? mesh.Bounds : m.Bounds, 25000);
+            return s;
+        }
+
+        static bool Same(string a, string b) { return a != null && string.Equals(a.Trim(), b, StringComparison.OrdinalIgnoreCase); }
 
         void Check() { if (stop != null && stop()) throw new OperationCanceledException(); }
 
@@ -1121,11 +1189,10 @@ namespace MinGent.Workspace
             return new StrengthGrid(mesh, b, c[0], c[1], c[2]);
         }
 
-        void Work(Mesh mesh, int budget)
+        void Work(Mesh mesh, Box3 box, int budget)
         {
             StrengthGrid g = Divide(mesh, budget);
             if (g.Part.Length == 0) { Problem = "the part is too small to test"; return; }
-            Box3 box = mesh.Bounds;
             HashSet<int> held = new HashSet<int>(), pushed = new HashSet<int>();
             foreach (StrengthPlace p in ask.Held)
             {
@@ -1383,7 +1450,7 @@ namespace MinGent.Workspace
 
         public string Report()
         {
-            string says = "strength (" + ask.Says() + "): ";
+            string says = "strength" + (alone == null ? "" : " of " + alone + " alone") + " (" + ask.Says() + (glued ? "; parts that touch count as glued together, name one with part to test it alone" : "") + "): ";
             if (Problem != null) return says + Problem;
             StringBuilder s = new StringBuilder(says);
             string times = Safety >= 10 ? Safety.ToString("0", CultureInfo.InvariantCulture) : Safety.ToString("0.0#", CultureInfo.InvariantCulture);

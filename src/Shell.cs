@@ -24,7 +24,8 @@ namespace MinGent
         public int ExitCode = -1;
         public string Ending = "";
         public string ScriptFile;
-        public bool Background, Sandboxed, GitWarned;
+        public bool Background, Sandboxed, GitWarned, Moved, Told, Asked;
+        public object Owner;
         public string SandboxNote, GitWatch;
         public long Dropped;
 
@@ -162,8 +163,8 @@ namespace MinGent
                 Directory.CreateDirectory(dir);
                 j.ScriptFile = Path.Combine(dir, "cmd-" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".ps1");
                 StringBuilder sb = new StringBuilder();
-                sb.Append("$ProgressPreference = 'SilentlyContinue'\r\n");
-                sb.Append("try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}\r\n");
+                sb.Append("$ProgressPreference = 'SilentlyContinue'; foreach ($c in 'Get-Content', 'Import-Csv', 'Select-String', 'Out-File') { $PSDefaultParameterValues[$c + ':Encoding'] = 'UTF8' }; Remove-Variable c\r\n");
+                sb.Append("try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}; try { $w = $Host.UI.RawUI.BufferSize; if ($w.Width -lt 200) { $w.Width = 200; $Host.UI.RawUI.BufferSize = $w }; Remove-Variable w } catch {}\r\n");
                 sb.Append("$global:LASTEXITCODE = 0\r\n");
                 sb.Append(command.Replace("\r\n", "\n").Replace("\n", "\r\n")).Append("\r\n");
                 sb.Append("if ($global:LASTEXITCODE -ne 0 -and $global:LASTEXITCODE -ne $null) { exit $global:LASTEXITCODE }\r\n");
@@ -434,6 +435,20 @@ namespace MinGent
             return false;
         }
 
+        public static List<ShellJob> Ended(object owner)
+        {
+            List<ShellJob> l = new List<ShellJob>();
+            lock (jobs) foreach (ShellJob j in jobs) if (j.Background && j.Exited && !j.Told && j.Owner == owner) l.Add(j);
+            return l;
+        }
+
+        public static List<ShellJob> Moved(object owner)
+        {
+            List<ShellJob> l = new List<ShellJob>();
+            lock (jobs) foreach (ShellJob j in jobs) if (j.Moved && !j.Exited && !j.Asked && j.Owner == owner) l.Add(j);
+            return l;
+        }
+
         public static void KillAll()
         {
             ShellJob[] all;
@@ -443,10 +458,16 @@ namespace MinGent
 
         public static string Decode(byte[] b)
         {
-            try { return Document.NormalizeNewlines(new UTF8Encoding(false, true).GetString(b)); }
+            try { return Lines(new UTF8Encoding(false, true).GetString(b)); }
             catch (DecoderFallbackException) { }
-            try { return Document.NormalizeNewlines(Encoding.GetEncoding(Program.Regional.TextInfo.OEMCodePage).GetString(b)); }
-            catch { return Document.NormalizeNewlines(Encoding.Default.GetString(b)); }
+            try { return Lines(Encoding.GetEncoding(Program.Regional.TextInfo.OEMCodePage).GetString(b)); }
+            catch { return Lines(Encoding.Default.GetString(b)); }
+        }
+
+        static string Lines(string s)
+        {
+            s = s.Replace("\r\n", "\n");
+            return Document.NormalizeNewlines(s.IndexOf('\r') < 0 ? s : Overwritten.Replace(s, ""));
         }
 
         public static string StripAnsi(string s)
@@ -462,12 +483,65 @@ namespace MinGent
             return "..." + (cut >= 0 ? s.Substring(cut) : s.Substring(s.Length - n));
         }
 
-        public static string ForModel(string output, int max)
+        static readonly Regex Overwritten = new Regex(@"[^\n]*\r(?=[^\r\n])", RegexOptions.CultureInvariant),
+            Category = new Regex(@"\n {4}\+ (?:CategoryInfo|FullyQualifiedErrorId) *:[^\n]*(?:\n {3}\S[^\n]*)*", RegexOptions.CultureInvariant),
+            Script = new Regex(@"^At (?:[^\n]*\n)??[^\n]*?cmd-\d+-[0-9a-f]{12}\.ps1:(\d+)\s+char:(\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant),
+            Ends = new Regex(@"[ \t]+(?=\n|$)", RegexOptions.CultureInvariant),
+            Bar = new Regex(@"[\d.,]+|[#=\-.\u2588\u2591\u2592\u2593\u2501\u2578>]{2,}", RegexOptions.CultureInvariant);
+
+        static string NotText(string output)
         {
-            output = StripAnsi(output).TrimEnd();
+            int odd = 0;
+            foreach (char c in output) if (c == '\uFFFD' || c < ' ' && c != '\n' && c != '\t' && c != '\r') odd++;
+            if (odd < 12) return output;
+            string[] l = output.Split('\n');
+            StringBuilder sb = new StringBuilder(output.Length);
+            bool last = false;
+            for (int i = 0; i < l.Length; i++)
+            {
+                int bad = 0;
+                foreach (char c in l[i]) if (c == '\uFFFD' || c < ' ' && c != '\t') bad++;
+                bool raw = bad > 0 && bad * 12 >= l[i].Length;
+                if (raw && last) continue;
+                if (i > 0) sb.Append('\n');
+                sb.Append(raw ? "(binary data)" : l[i]);
+                last = raw;
+            }
+            return sb.ToString();
+        }
+
+        static string Plain(string output)
+        {
+            output = NotText(output);
+            output = Script.Replace(Category.Replace(output, ""), delegate(Match m) { return "At line " + Math.Max(1, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) - 3) + ", character " + m.Groups[2].Value; });
+            string[] l = Ends.Replace(output, "").Split('\n');
+            StringBuilder sb = new StringBuilder(output.Length);
+            for (int i = 0; i < l.Length; )
+            {
+                int same = i + 1, bar = i + 1;
+                while (same < l.Length && l[same] == l[i]) same++;
+                if (l[i].IndexOf('%') >= 0)
+                {
+                    string key = Bar.Replace(l[i], "#");
+                    while (bar < l.Length && l[bar].IndexOf('%') >= 0 && Bar.Replace(l[bar], "#") == key) bar++;
+                }
+                if (i > 0) sb.Append('\n');
+                if (bar - i > 4 && bar >= same) { sb.Append(l[bar - 1]); i = bar; continue; }
+                sb.Append(l[i]);
+                if (same - i > 3 && l[i].Trim().Length > 0) { sb.Append("\n(the same line ").Append(same - i - 1).Append(" more times)"); i = same; continue; }
+                i++;
+            }
+            return sb.ToString();
+        }
+
+        public static string ForModel(string output, int max) { return ForModel(output, max, null); }
+
+        public static string ForModel(string output, int max, ShellJob j)
+        {
+            output = Plain(StripAnsi(output)).TrimEnd();
             if (output.Length <= max) return output;
             int head = max / 4, tail = max - head;
-            return output.Substring(0, head) + "\n\n... (" + (output.Length - max).ToString("N0", CultureInfo.InvariantCulture) + " characters of output omitted) ...\n\n" + output.Substring(output.Length - tail);
+            return output.Substring(0, head) + "\n\n... (" + (output.Length - max).ToString("N0", CultureInfo.InvariantCulture) + " characters left out" + (j == null ? "" : ": command_status with id " + j.Id + " and find shows the lines you look for") + ") ...\n\n" + output.Substring(output.Length - tail);
         }
     }
 

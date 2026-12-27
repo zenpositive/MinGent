@@ -537,7 +537,7 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             g.Clear(th.Side);
-            PaintAction(g, NewRect, "newchat", "New chat", hoverZone == ZNew ? "Ctrl+Shift+N" : null, hoverZone == ZNew);
+            PaintAction(g, NewRect, "newchat", "New chat", "Ctrl+Shift+N", hoverZone == ZNew);
             Rectangle sr = SearchRect;
             Color sf = SearchFill;
             if (th.HighContrast) Glyphs.DrawRound(g, search.Focused ? SystemColors.Highlight : th.Border, new Rectangle(sr.X, sr.Y, sr.Width - 1, sr.Height - 1), UI.S(9));
@@ -591,8 +591,9 @@ namespace MinGent
             int tx = r.X + UI.S(38);
             TextRenderer.DrawText(g, text, Font, new Rectangle(tx, r.Y, r.Right - tx - UI.S(8), r.Height), th.Fore,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-            if (hint != null)
-                TextRenderer.DrawText(g, hint, Font, new Rectangle(tx, r.Y, r.Right - tx - UI.S(10), r.Height), th.ChromeDim,
+            double near = key != "newchat" ? 1 : Math.Max(0, Math.Min(1, (double)glow[key]));
+            if (hint != null && (th.HighContrast ? hot || key != "newchat" : near > 0.03))
+                TextRenderer.DrawText(g, hint, Font, new Rectangle(tx, r.Y, r.Right - tx - UI.S(10), r.Height), th.HighContrast ? th.ChromeDim : key != "newchat" ? th.ChromeDim : Theme.Blend(Theme.Blend(th.Side, th.SideHover, near), th.ChromeDim, near),
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
 

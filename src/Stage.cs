@@ -380,6 +380,7 @@ namespace MinGent
         int length;
         double began;
         bool shown, ended;
+        public bool Beneath;
 
         Stage(Control w, IDCompositionVisual r)
         {
@@ -423,7 +424,7 @@ namespace MinGent
             {
                 if (!shown)
                 {
-                    root.AddVisual(Top.Visual, false, null);
+                    root.AddVisual(Top.Visual, Beneath, null);
                     playing.Add(this);
                     shown = true;
                 }
@@ -477,20 +478,38 @@ namespace MinGent
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr w, IntPtr dc);
         [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int rop);
 
-        public static void Edges(Control window, Control at, Rectangle area, Graphics g)
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+        public static void Edges(Control window, Control at, Rectangle area, Graphics g, bool seen)
         {
             foreach (Control c in at.Controls)
             {
                 if (!c.Visible) continue;
                 EdgeFade f = c as EdgeFade;
-                if (f == null) { if (c.HasChildren) Edges(window, c, area, g); continue; }
+                WebGround web = c as WebGround;
+                if (web != null && web.Live)
+                {
+                    Rectangle w = window.RectangleToClient(web.RectangleToScreen(web.ClientRectangle));
+                    w.Offset(-area.X, -area.Y);
+                    if (w.Right <= 0 || w.Bottom <= 0 || w.X >= area.Width || w.Y >= area.Height) continue;
+                    if (!seen) { using (SolidBrush b = new SolidBrush(web.BackColor)) g.FillRectangle(b, w); continue; }
+                    Point p = web.PointToScreen(Point.Empty);
+                    IntPtr to = g.GetHdc(), screen = GetWindowDC(IntPtr.Zero);
+                    BitBlt(to, w.X, w.Y, w.Width, w.Height, screen, p.X, p.Y, 0x00CC0020);
+                    ReleaseDC(IntPtr.Zero, screen);
+                    g.ReleaseHdc(to);
+                    continue;
+                }
+                if (f == null) { if (c.HasChildren) Edges(window, c, area, g, seen); continue; }
                 Rectangle r = window.RectangleToClient(f.RectangleToScreen(f.ClientRectangle));
                 r.Offset(-area.X, -area.Y);
                 if (r.Right > 0 && r.Bottom > 0 && r.X < area.Width && r.Y < area.Height) f.Onto(g, r);
             }
         }
 
-        public static Bitmap Grab(Control window, Rectangle area)
+        public static Bitmap Grab(Control window, Rectangle area) { return Grab(window, area, false); }
+
+        public static Bitmap Grab(Control window, Rectangle area, bool seen)
         {
             Bitmap b = new Bitmap(Math.Max(1, area.Width), Math.Max(1, area.Height), PixelFormat.Format32bppRgb);
             Point corner = window.PointToScreen(Point.Empty);
@@ -501,7 +520,7 @@ namespace MinGent
                 BitBlt(to, 0, 0, b.Width, b.Height, from, area.X + dx, area.Y + dy, 0x00CC0020);
                 ReleaseDC(window.Handle, from);
                 g.ReleaseHdc(to);
-                Edges(window, window, area, g);
+                Edges(window, window, area, g, seen && GetForegroundWindow() == window.Handle);
             }
             return Solid(b);
         }
@@ -575,25 +594,134 @@ namespace MinGent
             return c;
         }
 
-        static int Weight(int c) { return (c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255); }
-
-        public static Bitmap Shared(Bitmap a, Bitmap b, bool dark)
+        static int[] Pixels(Bitmap b)
         {
-            Bitmap c = new Bitmap(a.Width, a.Height, PixelFormat.Format32bppPArgb);
-            Rectangle r = new Rectangle(0, 0, a.Width, a.Height);
-            BitmapData x = a.LockBits(r, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb), y = b.LockBits(r, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb), z = c.LockBits(r, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-            int[] p = new int[r.Width], q = new int[r.Width];
-            for (int i = 0; i < r.Height; i++)
+            int[] p = new int[b.Width * b.Height];
+            BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+            for (int y = 0; y < b.Height; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), p, y * b.Width, b.Width);
+            b.UnlockBits(d);
+            return p;
+        }
+
+        static bool Plain(int[] p, out int color)
+        {
+            Dictionary<int, int> seen = new Dictionary<int, int>();
+            int all = 0, most = 0;
+            color = 0;
+            for (int i = 0; i < p.Length; i += 7)
             {
-                Marshal.Copy(new IntPtr(x.Scan0.ToInt64() + (long)i * x.Stride), p, 0, p.Length);
-                Marshal.Copy(new IntPtr(y.Scan0.ToInt64() + (long)i * y.Stride), q, 0, q.Length);
-                for (int k = 0; k < p.Length; k++) if (p[k] != q[k] && Weight(p[k]) > Weight(q[k]) == dark) p[k] = q[k];
-                Marshal.Copy(p, 0, new IntPtr(z.Scan0.ToInt64() + (long)i * z.Stride), p.Length);
+                int n;
+                seen.TryGetValue(p[i], out n);
+                seen[p[i]] = ++n;
+                all++;
+                if (n > most) { most = n; color = p[i]; }
             }
-            a.UnlockBits(x);
-            b.UnlockBits(y);
-            c.UnlockBits(z);
-            return c;
+            return most * 10 >= all * 4;
+        }
+
+        static bool Near(int a, int b) { return a == b || Math.Abs((a >> 16 & 255) - (b >> 16 & 255)) < 3 && Math.Abs((a >> 8 & 255) - (b >> 8 & 255)) < 3 && Math.Abs((a & 255) - (b & 255)) < 3; }
+
+        static Rectangle Whole(int[] p, int[] q, int w, int h, Rectangle r, int ground)
+        {
+            Func<int, bool> column = delegate(int x) { for (int y = r.Top; y < r.Bottom; y++) if (!Near(p[y * w + x], ground) || !Near(q[y * w + x], ground)) return true; return false; };
+            Func<int, bool> row = delegate(int y) { for (int x = r.Left; x < r.Right; x++) if (!Near(p[y * w + x], ground) || !Near(q[y * w + x], ground)) return true; return false; };
+            for (bool grew = true; grew; )
+            {
+                grew = false;
+                int gap = Math.Max(3, Math.Min(r.Height, 40) / 5);
+                for (int k = gap; k > 0 && !grew; k--) if (r.Left - k >= 0 && column(r.Left - k)) { r = Rectangle.FromLTRB(r.Left - k, r.Top, r.Right, r.Bottom); grew = true; }
+                for (int k = gap, was = r.Right; k > 0 && r.Right == was; k--) if (r.Right + k <= w && column(r.Right + k - 1)) { r.Width += k; grew = true; }
+                for (int k = 2, was = r.Top; k > 0 && r.Top == was; k--) if (r.Top - k >= 0 && row(r.Top - k)) { r = Rectangle.FromLTRB(r.Left, r.Top - k, r.Right, r.Bottom); grew = true; }
+                for (int k = 2, was = r.Bottom; k > 0 && r.Bottom == was; k--) if (r.Bottom + k <= h && row(r.Bottom + k - 1)) { r.Height += k; grew = true; }
+            }
+            return r;
+        }
+
+        static int Ground(int[] p, int w, int h, Rectangle r, out bool even)
+        {
+            Dictionary<int, int> seen = new Dictionary<int, int>();
+            int all = 0, best = 0, most = 0;
+            Action<int, int> look = delegate(int x, int y)
+            {
+                if (x < 0 || y < 0 || x >= w || y >= h) return;
+                int c = p[y * w + x], n;
+                seen.TryGetValue(c, out n);
+                seen[c] = ++n;
+                all++;
+                if (n > most) { most = n; best = c; }
+            };
+            for (int x = r.Left - 2; x < r.Right + 2; x++) { look(x, r.Top - 2); look(x, r.Bottom + 1); }
+            for (int y = r.Top - 1; y < r.Bottom + 1; y++) { look(r.Left - 2, y); look(r.Right + 1, y); }
+            even = all > 0 && most * 10 >= all * 6;
+            return best;
+        }
+
+        public static Bitmap Shared(Bitmap a, Bitmap b)
+        {
+            const int CellW = 8, CellH = 4;
+            int w = a.Width, h = a.Height, gw = (w + CellW - 1) / CellW, gh = (h + CellH - 1) / CellH;
+            int[] p = Pixels(a), q = Pixels(b);
+            Rectangle[] cells = new Rectangle[gw * gh];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (p[i] == q[i]) continue;
+                    int k = y / CellH * gw + x / CellW;
+                    cells[k] = cells[k].IsEmpty ? new Rectangle(x, y, 1, 1) : Rectangle.Union(cells[k], new Rectangle(x, y, 1, 1));
+                }
+            Queue<int> next = new Queue<int>();
+            List<Rectangle> parts = new List<Rectangle>();
+            for (int k = 0; k < cells.Length; k++)
+            {
+                if (cells[k].IsEmpty) continue;
+                Rectangle r = cells[k];
+                cells[k] = Rectangle.Empty;
+                next.Enqueue(k);
+                while (next.Count > 0)
+                {
+                    int at = next.Dequeue(), cx = at % gw, cy = at / gw;
+                    for (int y = Math.Max(0, cy - 1); y <= Math.Min(gh - 1, cy + 1); y++)
+                        for (int x = Math.Max(0, cx - 2); x <= Math.Min(gw - 1, cx + 2); x++)
+                        {
+                            int n = y * gw + x;
+                            if (cells[n].IsEmpty) continue;
+                            r = Rectangle.Union(r, cells[n]);
+                            cells[n] = Rectangle.Empty;
+                            next.Enqueue(n);
+                        }
+                }
+                parts.Add(r);
+            }
+            int[] c = (int[])p.Clone();
+            int plain;
+            bool flat = Plain(p, out plain);
+            foreach (Rectangle part in parts)
+            {
+                bool even = flat;
+                Rectangle r = flat ? Whole(p, q, w, h, part, plain) : part;
+                int ground = flat ? plain : Ground(p, w, h, r, out even);
+                for (int y = r.Top; y < r.Bottom; y++)
+                {
+                    int left = r.Left > 0 ? p[y * w + r.Left - 1] : ground, right = r.Right < w ? p[y * w + r.Right] : left;
+                    if (r.Left == 0) left = right;
+                    for (int x = r.Left; x < r.Right; x++)
+                    {
+                        int v = ground;
+                        if (!even)
+                        {
+                            int t = (x - r.Left) * 256 / r.Width, s = 256 - t;
+                            v = unchecked((int)0xFF000000) | ((left >> 16 & 255) * s + (right >> 16 & 255) * t >> 8) << 16 | ((left >> 8 & 255) * s + (right >> 8 & 255) * t >> 8) << 8 | (left & 255) * s + (right & 255) * t >> 8;
+                        }
+                        c[y * w + x] = v;
+                    }
+                }
+            }
+            Bitmap o = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            BitmapData z = o.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            for (int y = 0; y < h; y++) Marshal.Copy(c, y * w, new IntPtr(z.Scan0.ToInt64() + (long)y * z.Stride), w);
+            o.UnlockBits(z);
+            return o;
         }
 
         public static Bitmap Ink(int w, int h, Color color, Action<Graphics> white)

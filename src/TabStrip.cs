@@ -236,9 +236,94 @@ namespace MinGent
 
         readonly Glows glow, cross, push;
 
+        sealed class Slot
+        {
+            public Document Doc;
+            public string Name;
+            public bool Gone;
+            public float X, W, A, F, X0, W0, A0, F0, X1, W1, A1, F1;
+
+            public void From() { X0 = X; W0 = W; A0 = A; F0 = F; }
+            public void At(float t) { X = X0 + (X1 - X0) * t; W = W0 + (W1 - W0) * t; A = A0 + (A1 - A0) * t; F = F0 + (F1 - F0) * t; }
+        }
+
+        List<Slot> slots = new List<Slot>();
+        float plus, plus0, plus1, roll, roll0, roll1, dragX, grab;
+        int laidFor = -1;
+        Motion glide;
+        Document held;
+
+        void Lay()
+        {
+            int n = Docs.Count;
+            List<Slot> order = new List<Slot>();
+            bool known = false, changed = false;
+            for (int i = 0; i < n; i++)
+            {
+                Document d = Docs[i];
+                Slot s = slots.Find(delegate(Slot x) { return x.Doc == d; });
+                if (s == null) { s = new Slot(); s.Doc = d; s.X = float.NaN; changed = true; } else known = true;
+                if (s.Gone) { s.Gone = false; changed = true; }
+                order.Add(s);
+            }
+            bool jump = laidFor != Width || !known || !Motion.Allowed(this);
+            laidFor = Width;
+            if (!jump)
+                for (int k = 0; k < slots.Count; k++)
+                {
+                    Slot s = slots[k];
+                    if (order.Contains(s)) continue;
+                    if (!s.Gone) { s.Gone = true; changed = true; }
+                    int at = 0;
+                    for (int b = k - 1; b >= 0; b--) { int p = order.IndexOf(slots[b]); if (p >= 0) { at = p + 1; break; } }
+                    order.Insert(at, s);
+                }
+            float x1 = 0, edge = 0;
+            for (int i = 0, k = 0; i < order.Count; i++)
+            {
+                Slot s = order[i];
+                float w1 = s.Gone ? 0 : tabW, a1 = s.Gone ? 0 : 1, f1 = !s.Gone && k == Active ? 1 : 0;
+                if (!s.Gone) { s.Name = s.Doc.DisplayName; k++; }
+                if (float.IsNaN(s.X)) { s.X = edge; s.W = 0; s.A = 0; s.F = f1; }
+                if (s.X1 != x1 || s.W1 != w1 || s.A1 != a1 || s.F1 != f1) changed = true;
+                s.X1 = x1; s.W1 = w1; s.A1 = a1; s.F1 = f1;
+                x1 += w1;
+                edge = s.X + s.W;
+            }
+            if (plus1 != x1 || roll1 != scrollX) changed = true;
+            plus1 = x1;
+            roll1 = scrollX;
+            slots = order;
+            if (jump)
+            {
+                if (glide != null) { glide.Stop(); glide = null; }
+                foreach (Slot s in slots) { s.X0 = s.X1; s.W0 = s.W1; s.A0 = s.A1; s.F0 = s.F1; s.At(1); }
+                plus = plus1;
+                roll = roll1;
+                return;
+            }
+            if (changed) Glide();
+        }
+
+        void Glide()
+        {
+            if (glide != null) glide.Stop();
+            foreach (Slot s in slots) s.From();
+            plus0 = plus;
+            roll0 = roll;
+            glide = Motion.Run(this, 180, Curve.Out, delegate(double v)
+            {
+                float t = (float)v;
+                foreach (Slot s in slots) s.At(t);
+                plus = plus0 + (plus1 - plus0) * t;
+                roll = roll0 + (roll1 - roll0) * t;
+                Invalidate();
+            }, delegate { glide = null; slots.RemoveAll(delegate(Slot s) { return s.Gone; }); });
+        }
+
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { tip.Dispose(); glow.Dispose(); cross.Dispose(); push.Dispose(); }
+            if (disposing) { if (glide != null) glide.Stop(); tip.Dispose(); glow.Dispose(); cross.Dispose(); push.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -322,38 +407,16 @@ namespace MinGent
         {
             Graphics g = e.Graphics;
             Calc();
+            Lay();
             Backdrop.Behind(g, this, th);
-            int n = Docs.Count;
-            int tall = UI.S(34), top = (Height - tall) / 2, radius = Relief.Round;
             g.SetClip(new Rectangle(0, 0, visW, Height));
-            for (int i = 0; i < n; i++)
-            {
-                Rectangle r = TabRect(i);
-                if (r.Right < 0 || r.Left > visW) continue;
-                bool act = i == Active, hov = i == hover && !dragging;
-                Rectangle tr = new Rectangle(r.Left + UI.S(1), top, r.Width - UI.S(3), tall);
-                if (act && th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(tr.X, tr.Y, tr.Width - 1, tr.Height - 1), radius);
-                else if (act) Relief.Fill(g, tr, radius, th.ButtonHover, th.ButtonHover, Color.Empty, th.Shine);
-                else Glyphs.Hover(g, th, th.TabHover, tr, radius, glow["t" + i], push["t" + i]);
-                if (!act && !hov && i + 1 != Active && i != hover - 1 && i + 1 < n)
-                {
-                    using (Pen p = new Pen(th.TabBorder))
-                        g.DrawLine(p, r.Right - 1, top + UI.S(9), r.Right - 1, top + tall - UI.S(9));
-                }
-
-                Rectangle textR = new Rectangle(tr.Left + UI.S(12), tr.Top, Math.Max(0, tr.Width - UI.S(12) - UI.S(32)), tr.Height);
-                TextRenderer.DrawText(g, Docs[i].DisplayName, Font, textR, act ? th.Fore : th.ChromeDim,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
-
-                Rectangle cr = CloseRect(i);
-                bool overClose = hov && hoverClose;
-                Glyphs.Hover(g, th, act ? Theme.Blend(th.ButtonHover, th.Fore, 0.1) : th.ButtonHover, cr, UI.S(6), cross["t" + i], push["x" + i]);
-                if (Docs[i].Modified && !overClose) Glyphs.Dot(g, cr, act ? th.Fore : th.ChromeDim, UI.S(8));
-                else if (act || hov) Glyphs.X(g, cr, act ? th.Fore : th.ChromeDim, UI.S(4));
-            }
+            Slot top = null;
+            foreach (Slot s in slots) if (dragging && s.Doc == held) { top = s; s.X = dragX; } else Paint(g, s, false);
+            if (top != null) Paint(g, top, true);
             g.ResetClip();
 
             Rectangle pr = PlusRect();
+            if (!overflow) pr.X += (int)Math.Round(plus - roll - (plus1 - roll1));
             Glyphs.Hover(g, th, th.ButtonHover, pr, UI.S(6), glow["+"], push["+"]);
             Glyphs.Plus(g, pr, th.ChromeFore, UI.S(6));
             if (overflow)
@@ -362,6 +425,39 @@ namespace MinGent
                 Glyphs.Hover(g, th, th.ButtonHover, lr, UI.S(6), glow["v"], push["v"]);
                 Glyphs.Chevron(g, lr, th.ChromeFore, UI.S(5), false);
             }
+        }
+
+        void Paint(Graphics g, Slot s, bool lifted)
+        {
+            int left = UI.S(4) + (int)Math.Round(s.X - roll), right = UI.S(4) + (int)Math.Round(s.X + s.W - roll);
+            if (right < 0 || left > visW || right - left < UI.S(8)) return;
+            int i = s.Gone ? -1 : Docs.IndexOf(s.Doc), n = Docs.Count, tall = UI.S(34), top = (Height - tall) / 2, radius = Relief.Round;
+            bool act = i >= 0 && i == Active, hov = i >= 0 && i == hover && !dragging;
+            Rectangle tr = new Rectangle(left + UI.S(1), top, right - left - UI.S(3), tall);
+            if (lifted) Glyphs.FillRound(g, th.Pane, tr, radius);
+            if (act && th.HighContrast) Glyphs.DrawRound(g, th.Fore, new Rectangle(tr.X, tr.Y, tr.Width - 1, tr.Height - 1), radius);
+            else if (s.F > 0.99f && s.A > 0.99f) Relief.Fill(g, tr, radius, th.ButtonHover, th.ButtonHover, Color.Empty, th.Shine);
+            else
+            {
+                if (s.F * s.A > 0.01f) Glyphs.FillRound(g, Color.FromArgb((int)(th.ButtonHover.A * s.F * s.A), th.ButtonHover), tr, radius);
+                if (i >= 0) Glyphs.Hover(g, th, th.TabHover, tr, radius, glow["t" + i] * (1 - s.F), push["t" + i] * (1 - s.F));
+            }
+            if (i >= 0 && !act && !hov && i + 1 != Active && i != hover - 1 && i + 1 < n && !dragging)
+            {
+                using (Pen p = new Pen(Color.FromArgb((int)(th.TabBorder.A * s.A), th.TabBorder)))
+                    g.DrawLine(p, right - 1, top + UI.S(9), right - 1, top + tall - UI.S(9));
+            }
+            Color ink = Theme.Blend(th.Pane, Theme.Blend(th.ChromeDim, th.Fore, s.F), s.A);
+            Rectangle textR = new Rectangle(tr.Left + UI.S(12), tr.Top, Math.Max(0, tr.Width - UI.S(12) - UI.S(32)), tr.Height);
+            if (textR.Width > UI.S(10)) TextRenderer.DrawText(g, s.Name, Font, textR, ink,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+            if (i < 0 || tr.Width < UI.S(60)) return;
+            int sz = UI.S(22);
+            Rectangle cr = new Rectangle(right - sz - UI.S(7), (Height - sz) / 2, sz, sz);
+            bool overClose = hov && hoverClose;
+            Glyphs.Hover(g, th, act ? Theme.Blend(th.ButtonHover, th.Fore, 0.1) : th.ButtonHover, cr, UI.S(6), cross["t" + i], push["x" + i]);
+            if (s.Doc.Modified && !overClose) Glyphs.Dot(g, cr, ink, UI.S(8));
+            else if (act || hov) Glyphs.X(g, cr, ink, UI.S(4));
         }
 
         void UpdateTip()
@@ -381,10 +477,12 @@ namespace MinGent
             base.OnMouseMove(e);
             if (pressIdx >= 0 && (e.Button & MouseButtons.Left) != 0)
             {
-                if (!dragging && Math.Abs(e.X - pressPt.X) > SystemInformation.DragSize.Width) dragging = true;
+                if (!dragging && Math.Abs(e.X - pressPt.X) > SystemInformation.DragSize.Width) { dragging = true; push.To(null); glow.To(null); }
                 if (dragging)
                 {
-                    int target = Math.Max(0, Math.Min(Docs.Count - 1, (e.X - UI.S(4) + scrollX) / Math.Max(1, tabW)));
+                    if (pressIdx < Docs.Count) held = Docs[pressIdx];
+                    dragX = Math.Max(0, Math.Min((Docs.Count - 1) * tabW, e.X - UI.S(4) + scrollX - grab));
+                    int target = Math.Max(0, Math.Min(Docs.Count - 1, (int)((dragX + tabW / 2f) / Math.Max(1, tabW))));
                     if (target != pressIdx && MoveRequested != null)
                     {
                         MoveRequested(pressIdx, target);
@@ -438,6 +536,7 @@ namespace MinGent
                 if (CloseRect(i).Contains(e.Location)) { closePress = i; return; }
                 pressIdx = i;
                 pressPt = e.Location;
+                grab = e.X - TabRect(i).X;
                 dragging = false;
                 if (i != Active && SelectRequested != null) SelectRequested(i);
             }
@@ -461,7 +560,7 @@ namespace MinGent
                 middlePress = -1;
             }
             pressIdx = -1;
-            if (dragging) { dragging = false; Invalidate(); }
+            if (dragging) { dragging = false; held = null; Glide(); Invalidate(); }
         }
 
         DateTime lastClose = DateTime.MinValue;

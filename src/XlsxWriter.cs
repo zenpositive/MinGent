@@ -22,6 +22,7 @@ namespace MinGent
         public string Name = "";
         public readonly List<List<XlsxCell>> Rows = new List<List<XlsxCell>>();
         public bool Header;
+        public List<Dictionary<string, object>> Edits;
     }
 
     static class XlsxWriter
@@ -339,20 +340,22 @@ namespace MinGent
             List<object> list = Json.List(obj, "sheets");
             if (list != null)
             {
+                Dictionary<string, object> whole = new Dictionary<string, object>();
+                foreach (string k in new[] { "names", "charts", "chart", "edits", "conditions", "choices" }) { object x; if (obj.TryGetValue(k, out x)) whole[k] = x; }
                 foreach (object o in list)
                 {
                     Dictionary<string, object> sh = o as Dictionary<string, object>;
                     if (sh == null) continue;
                     List<object> rows = Json.List(sh, "rows") ?? Json.List(sh, "data");
                     if (rows == null) continue;
-                    object hv;
-                    bool? header = sh.TryGetValue("header", out hv) && hv is bool ? (bool?)(bool)hv : null;
-                    AddJsonSheet(Json.Str(sh, "name") ?? Json.Str(sh, "title"), rows, sheets, problems, header);
+                    AddJsonSheet(Json.Str(sh, "name") ?? Json.Str(sh, "title"), rows, sheets, problems, Head(sh));
+                    if (sheets.Count > 0) sheets[sheets.Count - 1].Edits = SheetMaker.Ops(sh, sheets[sheets.Count - 1].Name);
                 }
+                if (sheets.Count > 0 && whole.Count > 0) sheets[sheets.Count - 1].Edits.AddRange(SheetMaker.Ops(whole, null));
                 return;
             }
             List<object> single = Json.List(obj, "rows") ?? Json.List(obj, "data");
-            if (single != null) { AddJsonSheet(Json.Str(obj, "name") ?? Json.Str(obj, "title"), single, sheets, problems, null); return; }
+            if (single != null) { AddJsonSheet(Json.Str(obj, "name") ?? Json.Str(obj, "title"), single, sheets, problems, Head(obj)); if (sheets.Count > 0) sheets[0].Edits = SheetMaker.Ops(obj, sheets[0].Name); return; }
             foreach (KeyValuePair<string, object> kv in obj)
             {
                 List<object> rows = kv.Value as List<object>;
@@ -360,7 +363,15 @@ namespace MinGent
             }
         }
 
-        static void AddJsonSheet(string name, List<object> rows, List<XlsxSheet> sheets, List<string> problems, bool? header)
+        internal static bool? Head(Dictionary<string, object> sh)
+        {
+            object v;
+            if (!sh.TryGetValue("header", out v) || v == null) return null;
+            if (v is bool) return (bool)v;
+            return v is double ? (bool?)((double)v == 1) : null;
+        }
+
+        internal static void AddJsonSheet(string name, List<object> rows, List<XlsxSheet> sheets, List<string> problems, bool? header)
         {
             XlsxSheet sh = new XlsxSheet();
             sh.Name = SheetName(name ?? "Sheet" + (sheets.Count + 1).ToString(CultureInfo.InvariantCulture), sheets);
@@ -436,7 +447,8 @@ namespace MinGent
                 filled++;
                 if (c.Kind == XlsxCell.Text) text++;
             }
-            return filled > 0 && text == filled;
+            if (filled == 1 && first.Count < 2) foreach (List<XlsxCell> r in sh.Rows) if (r.Count > 1) { int n = 0; foreach (XlsxCell c in r) if (c.Kind != XlsxCell.Empty) n++; if (n > 1) return false; }
+            return filled > 0 && text == filled && !(filled == 1 && first.Count > 1);
         }
 
         static bool FromMarkdown(string text, List<XlsxSheet> sheets, List<string> problems)
@@ -591,6 +603,7 @@ namespace MinGent
             int Fmt(string code)
             {
                 if (string.IsNullOrEmpty(code)) return 0;
+                if (code == "yyyy-mm-dd") return 14;
                 int id;
                 if (fmts.TryGetValue(code, out id)) return id;
                 id = 164 + fmts.Count;
@@ -670,7 +683,7 @@ namespace MinGent
             }
         }
 
-        static double Units(string s)
+        internal static double Units(string s)
         {
             double n = 0;
             foreach (string line in s.Split('\n'))

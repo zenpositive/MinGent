@@ -720,7 +720,6 @@ namespace MinGent
             string bg = A(C(Parts.Xml(Doc), "background"), "color");
             StringBuilder fam = new StringBuilder();
             foreach (KeyValuePair<string, int> f in families) fam.Append(".f").Append(f.Value).Append("{font-family:").Append(Family(f.Key)).Append(";line-height:calc(var(--l,1)*var(--r").Append(f.Value).Append(",1.2))}\n");
-            bool chart = Charts > 0;
             return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>" + Faces + fam + css + @"
 *{box-sizing:border-box}html,body{margin:0;background:" + (Hex(bg) ? "#" + bg : "#fff") + @"}
 body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -734,7 +733,7 @@ ins{color:#0a6b2d;text-decoration:underline}del{color:#b3261e;text-decoration:li
 .notes{margin-top:18px;border-top:1px solid #999;padding-top:6px;font:9pt/1.35 Calibri,Carlito,sans-serif}.cmt{border-color:#c79a2d}
 #heads{position:absolute;visibility:hidden}
 @media screen{body{width:" + N(column + margin[1] + margin[3]) + @"px}}
-</style>" + (chart ? ChartPart() : "") + "</head><body>" + heads + text + "<script>" + Script(families.Count) + "</script></body></html>";
+</style></head><body>" + heads + text + "<script>" + Script(families.Count) + "</script></body></html>";
         }
 
         static string Script(int fonts)

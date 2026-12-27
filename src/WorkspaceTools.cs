@@ -59,7 +59,7 @@ namespace MinGent
 
         internal static string Rel(ToolContext ctx, string full)
         {
-            return full.StartsWith(ctx.Workspace + "\\", StringComparison.OrdinalIgnoreCase) || full.StartsWith(ctx.Workspace + "/", StringComparison.OrdinalIgnoreCase) ? full.Substring(ctx.Workspace.Length + 1) : full;
+            return full.StartsWith(ctx.Workspace + "\\", StringComparison.OrdinalIgnoreCase) || full.StartsWith(ctx.Workspace + "/", StringComparison.OrdinalIgnoreCase) ? full.Substring(ctx.Workspace.Length + 1) : AgentPaths.Called(ctx.Workspace, full) ?? full;
         }
 
         protected static string Sibling(string full, string suffix, string ext)
@@ -90,7 +90,7 @@ namespace MinGent
             return l;
         }
 
-        protected static List<ImageData> Show(ToolContext ctx, List<string> files, int most)
+        protected static List<ImageData> Show(ToolContext ctx, List<string> files, int most, int side = 1568)
         {
             if (!ctx.Cfg.Vision || files == null) return null;
             List<ImageData> l = new List<ImageData>();
@@ -98,7 +98,7 @@ namespace MinGent
             {
                 if (l.Count >= most) break;
                 string err;
-                ImageData d = ToolKit.LoadImage(f, out err);
+                ImageData d = ToolKit.LoadImage(f, out err, side);
                 if (d != null) l.Add(d);
             }
             return l.Count > 0 ? l : null;
@@ -110,7 +110,7 @@ namespace MinGent
         static readonly string[] Actions = { "info", "images", "ocr", "edit", "fill", "sign", "mark", "redact", "stamp", "watermark", "merge", "pages", "delete", "split", "rotate", "compress", "protect", "unlock", "pictures", "compare", "steps" };
 
         public override string Name { get { return "pdf"; } }
-        public override string Description { get { return "Look at and change PDF files on the user's PC. info (pages, size, form fields), images (look at pages; with output they are saved as pictures), ocr (read scanned pages), edit (replace words where they stand, in the same typeface), fill (form fields), sign (put a picture of a signature, or any picture, on a page), mark (highlight, underline or strike words, with a note), redact (black out words, all emails, phones, ibans or cards, or areas, and take them out of the file for good), stamp (text on pages, page numbers too), watermark, merge, pages (pick or reorder), delete (pages), split, rotate, compress, protect and unlock (password), pictures (save the pictures in it) and compare (what changed between two versions; Word and text files too). Several changes to one file go into one call with steps. Page lists look like \"1-3,5\", \"8-\", \"last\", \"odd\". The result is a new file unless output names the original. Changed pages are shown to you: check them."; } }
+        public override string Description { get { return "Look at and change PDF files. info (pages, size, form fields), images (look at pages; with output saved as pictures), ocr (read scanned pages), edit (replace words where they stand, in the same typeface), fill (form fields), sign (put a picture of a signature, or any picture, on a page), mark (highlight, underline or strike words, with a note), redact (black out words, all emails, phones, ibans or cards, or areas, and take them out of the file for good), stamp (text on pages, page numbers too), watermark, merge, pages (pick or reorder), delete (pages), split, rotate, compress, protect and unlock (password), pictures (save the pictures in it), compare (what changed between two versions; Word and text files too). Several changes to one file go into one call with steps. Pages look like \"1-3,5\", \"8-\", \"last\", \"odd\". The result is a new file unless output names the original, and changed pages are shown to you: check them."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -118,53 +118,53 @@ namespace MinGent
             {
                 Dictionary<string, object> action = P("string", "What to do");
                 action["enum"] = Json.A(Actions);
-                Dictionary<string, object> paths = P("array", "merge: the PDFs in order; add :pages to take only some, like \"report.pdf:1-3\"");
+                Dictionary<string, object> paths = P("array", "merge: in order; \"report.pdf:1-3\" takes only some pages");
                 paths["items"] = Json.O("type", "string");
-                Dictionary<string, object> values = P("object", "fill: field name to value; checkboxes take yes or no, radio groups and lists one of the options info shows");
-                Dictionary<string, object> find = P("array", "The words as they stand on the page: edit, mark and redact. For redact also emails, phones, ibans or cards");
+                Dictionary<string, object> values = P("object", "fill: field name to value; checkboxes take yes or no, radio groups and lists an option that info shows");
+                Dictionary<string, object> find = P("array", "edit, mark, redact: the words as they stand on the page; for redact also emails, phones, ibans or cards");
                 find["items"] = Json.O("type", "string");
-                Dictionary<string, object> areas = P("array", "redact: areas as [page, x, y, width, height]");
+                Dictionary<string, object> areas = P("array", "redact: [page, x, y, width, height]");
                 areas["items"] = Json.O("type", "array", "items", Json.O("type", "number"));
-                Dictionary<string, object> side = P("string", "sign: where next to near (default above, for a line with the name under it)");
+                Dictionary<string, object> side = P("string", "sign: beside near (default above)");
                 side["enum"] = Json.A(new[] { "above", "right", "below", "on" });
-                Dictionary<string, object> at = P("string", "stamp: a place on the page instead of x and y");
+                Dictionary<string, object> at = P("string", "stamp: instead of x and y");
                 at["enum"] = Json.A(new[] { "top-left", "top-center", "top-right", "center", "bottom-left", "bottom-center", "bottom-right" });
-                Dictionary<string, object> against = P("string", "protect: opening (nobody opens it without the password, the default) or changes (everybody opens and prints it, changing it needs the password: right for an invoice, offer or contract that others get)");
+                Dictionary<string, object> against = P("string", "protect: opening (default: nobody opens it without the password) or changes (everybody opens and prints it: right for an invoice, offer or contract)");
                 against["enum"] = Json.A(new[] { "opening", "changes" });
-                Dictionary<string, object> steps = P("array", "Several changes to one PDF in one go, saved once, instead of one call for each: objects like {\"action\": \"edit\", \"find\": [\"Mill Road 3\"], \"replace\": \"Quay 9\"}, {\"action\": \"sign\", \"picture\": \"sign.jpg\", \"near\": \"Anna Berg\"}, {\"action\": \"redact\", \"find\": [\"phones\"]}, {\"action\": \"protect\", \"password\": \"...\", \"against\": \"changes\"}. protect comes last. Leave action out or set it to steps");
+                Dictionary<string, object> steps = P("array", "Several changes in one go, objects like {\"action\": \"edit\", \"find\": [\"Mill Road 3\"], \"replace\": \"Quay 9\"}, {\"action\": \"protect\", \"password\": \"...\"}. protect comes last");
                 steps["items"] = Json.O("type", "object");
                 Dictionary<string, object> style = P("string", "mark: default highlight");
                 style["enum"] = Json.A(new[] { "highlight", "underline", "strike" });
                 return Obj("action", action, false,
-                           "path", P("string", "The PDF (all actions but merge)"), false,
+                           "path", P("string", "The PDF"), false,
                            "paths", paths, false,
                            "other", P("string", "compare: the newer version"), false,
-                           "pages", P("string", "Which pages (default all; for pages and delete, the pages to keep or drop)"), false,
-                           "output", P("string", "Where to save: a .pdf, or a folder for split, images and pictures (default: next to the input)"), false,
+                           "pages", P("string", "Default all; for pages and delete the ones to keep or drop"), false,
+                           "output", P("string", "A .pdf, or a folder for split, images and pictures (default: next to the input)"), false,
                            "values", values, false,
                            "find", find, false,
-                           "replace", P("string", "edit: the new words, empty to delete (a list as long as find for several). To rewrite more than a few words give the whole paragraph as find, so that its lines are filled again"), false,
-                           "nth", P("integer", "edit: only this one of the places found (default all)"), false,
+                           "replace", P("string", "edit: the new words, empty to delete (a list as long as find for several). To rewrite more than a few words give the whole paragraph as find"), false,
+                           "nth", P("integer", "edit: only this one of the places found"), false,
                            "areas", areas, false,
-                           "picture", P("string", "sign: the picture. A photo or scan of a signature on paper is cut out by itself"), false,
+                           "picture", P("string", "sign: a photo or scan of a signature on paper is cut out by itself"), false,
                            "near", P("string", "sign: words on the page it goes next to, instead of x and y"), false,
                            "side", side, false,
-                           "note", P("string", "mark: a comment; without find it sits at x and y"), false,
+                           "note", P("string", "mark: a comment"), false,
                            "style", style, false,
-                           "text", P("string", "stamp and watermark: the text; {page} and {pages} count"), false,
+                           "text", P("string", "stamp and watermark; {page} and {pages} count"), false,
                            "at", at, false,
-                           "x", P("number", "Points from the left edge of the page as you see it (a point is 1/72 inch, an A4 page is 595 x 842; negative: from the right)"), false,
-                           "y", P("number", "Points from the top edge (negative: from the bottom)"), false,
-                           "width", P("number", "images: picture width in pixels (default 1600). sign: width in points (default 130)"), false,
-                           "size", P("number", "stamp: font size in points (default 10)"), false,
-                           "font", P("string", "stamp: typeface (default Arial), like Segoe Script"), false,
-                           "color", P("string", "stamp, mark, redact: like #c00000"), false,
+                           "x", P("number", "Points from the left (72 are an inch, A4 is 595 x 842; negative: from the right)"), false,
+                           "y", P("number", "Points from the top (negative: from the bottom)"), false,
+                           "width", P("number", "images: in pixels (default 1600). sign: in points (default 130)"), false,
+                           "size", P("number", "stamp: points (default 10)"), false,
+                           "font", P("string", "stamp (default Arial)"), false,
+                           "color", P("string", "Like #c00000"), false,
                            "degrees", P("integer", "rotate: 90, 180 or 270"), false,
                            "every", P("integer", "split: pages per file (default 1)"), false,
-                           "password", P("string", "The password the PDF opens with; for protect the new one. Only one the user gave you"), false,
+                           "password", P("string", "Only one the user gave you; for protect the new one"), false,
                            "against", against, false,
                            "steps", steps, false,
-                           "language", P("string", "ocr: language tag like en or fi (default: the user's)"), false);
+                           "language", P("string", "ocr: like en or fi"), false);
             }
         }
 
@@ -469,10 +469,19 @@ namespace MinGent
             byte[] data;
             string said, sum;
             List<int> seen;
+            bool mine = act == "edit" && string.IsNullOrEmpty(S(a, "output")) && (ctx.Changes.WasMade(input) || ctx.Session.Made.Contains(input));
+            string source = mine ? ReadFileTool.Written(ctx, input) : null;
+            if (source != null)
+            {
+                List<string> find = Strings(a, "find"), with = Strings(a, "replace");
+                List<object> edits = new List<object>();
+                for (int i = 0; i < find.Count && i < with.Count; i++) if (TextMatch.Count(source, find[i]) > 0) edits.Add(Json.O("old_string", find[i], "new_string", with[i], "replace_all", true));
+                if (edits.Count > 0 && edits.Count == find.Count && find.Count == with.Count) return new EditFileTool().Run(ctx, Json.O("path", input, "edits", edits));
+            }
             ToolOutcome fail = Make(ctx, a, act, input, pages, out data, out said, out sum, out seen);
             if (fail != null) return fail;
             string suffix = act == "edit" ? "edited" : act == "sign" ? "signed" : act == "mark" ? "marked" : act == "redact" ? "redacted" : act == "stamp" ? "stamped" : act == "compress" ? "small" : act == "protect" ? "locked" : "open";
-            string full = Output(ctx, S(a, "output"), Sibling(input, "-" + suffix, ".pdf"), out fail);
+            string full = Output(ctx, S(a, "output"), mine ? input : Sibling(input, "-" + suffix, ".pdf"), out fail);
             if (full == null) return fail;
             File.WriteAllBytes(full, data);
             ToolOutcome o = Saved(ctx, full, said + "\nSaved as " + Rel(ctx, full) + ".", sum);
@@ -736,50 +745,63 @@ namespace MinGent
         static readonly string[] Views = { "all", "3d", "front", "back", "left", "right", "top", "bottom", "none" };
 
         public override string Name { get { return "model_3d"; } }
-        public override string Description { get { return "Design and check 3D models on the user's PC with nothing installed: parts to 3D print (brackets, holders, cases, hinges, clips, threads, gears), CAD parts, and 2D shapes for laser cutting. Before the first design in a chat, send only brief and read the design guide it answers with: the shapes it knows and how to get a part right. Then send OpenSCAD code (mm; BOSL2's common parts are built in, plus exact edge rounding). It saves the model (.stl, .3mf or .step; a 2D result as .svg or .dxf) with the code beside it as .scad and shows pictures: a 3D view plus front, right and top views on one scale with sizes; look_from and close_up add a view from any angle or up close, see_through shows hidden edges, sections cut the model open, compare puts a photo or sketch next to it. It reports size, volume, wall thickness (thin walls red), overhangs and a better side to print on, how named parts fit together, the clearance to a reference model, how much load it holds (strength) and whether moving parts hit anything (moves). path checks or converts an existing .scad, .stl or .3mf."; } }
+        public override string Description { get { return "Design and check physical things with nothing installed: parts to 3D print (brackets, holders, cases, hinges, clips, threads, gears), CAD parts, furniture and boxes from wood, and shapes for laser cutting. Before the first design in a chat send only brief: it answers with the design guide, the shapes it knows and how to get a part right. Then send OpenSCAD code (mm; BOSL2's common parts are built in, plus exact edge rounding). It saves the model with the code beside it as .scad and shows a 3D view plus front, right and top views with sizes, thin walls red, overhangs and a better side to print on, how named parts fit together and the clearance to a reference; strength and moves test it. Parts can also be sawn from boards, cut from sheets or bought: you get the cut list, laser outlines, shopping list and building steps. path checks or converts an existing .scad, .stl or .3mf; path with edits changes a saved .scad."; } }
 
         public override Dictionary<string, object> Schema
         {
             get
             {
-                Dictionary<string, object> view = P("string", "Pictures: all (default: 3D view plus front, right and top), one view for a big picture (3d, front, back, left, right, top, bottom), or none");
+                Dictionary<string, object> view = P("string", "Default all; one view for a big picture");
                 view["enum"] = Json.A(Views);
                 Dictionary<string, object> sections = P("array", "Cuts to show, like [\"y=40\", \"z=3\"] (mm)");
                 sections["items"] = Json.O("type", "string");
-                return Obj("brief", P("string", "On its own, before the first design: what the part is for, what it must fit, the sizes known so far and the look. Answers with the design guide"), false,
-                           "code", P("string", "OpenSCAD code for the model, in mm"), false,
-                           "path", P("string", "Instead of code: an existing .scad, .stl or .3mf to check, picture or convert"), false,
-                           "output", P("string", "Where to save: .stl (default model.stl in your work folder), .3mf, or .step for CAD programs; .svg or .dxf for a 2D shape. Use the same name to replace an earlier version"), false,
+                return Obj("brief", P("string", "First: what the part is for, what it must fit, the sizes known so far and the look"), false,
+                           "code", P("string", "OpenSCAD code, in mm"), false,
+                           "path", P("string", "Instead of code: a .scad, .stl or .3mf to check, picture or convert"), false,
+                           "edits", EditsSpec(), false,
+                           "output", P("string", ".stl (default model.stl), .3mf, or .step for CAD programs; .svg or .dxf for a 2D shape"), false,
                            "reference", P("string", "An .stl, .3mf or .scad of what the model must fit, placed where it really is"), false,
                            "view", view, false,
                            "sections", sections, false,
-                           "look_from", Triple("A camera direction for an extra 3D view from any angle, like [-1, -1, 0.5] (from the front left, a little above)"), false,
-                           "close_up", Triple("A point [x, y, z] in mm to zoom in on; everything outside the close-up is cut away and the cut faces are yellow, so you can see inside pockets and joints"), false,
-                           "close_up_size", P("number", "How wide the close-up is, in mm (default 20)"), false,
-                           "compare", P("string", "A photo or sketch (.png, .jpg) of what the part should look like; it is shown next to the model seen from look_from, so pick look_from to match the photo's angle"), false,
-                           "see_through", P("boolean", "Show hidden edges through the part, to check holes, pockets and parts inside"), false,
+                           "look_from", Triple("Direction for an extra 3D view, like [-1, -1, 0.5] (from the front left, a little above)"), false,
+                           "close_up", Triple("A point [x, y, z] to zoom in on, cut open there"), false,
+                           "close_up_size", P("number", "In mm (default 20)"), false,
+                           "compare", P("string", "A photo or sketch of what it should look like, shown next to the model seen from look_from"), false,
+                           "see_through", P("boolean", "Show hidden edges through the part"), false,
                            "strength", StrengthSpec(), false,
                            "moves", MovesSpec(), false,
-                           "print_in_place", P("boolean", "True only when the named parts come off the printer working, like a chain or a hinge printed in one go: each one has to start on the bed or right above another. Otherwise every part(\"name\") is saved as its own file, laid flat on its best side"), false,
-                           "thin_wall", P("number", "Walls thinner than this are flagged and shown red, in mm (default 0.8)"), false);
+                           "assembly", AssemblySpec(), false,
+                           "print_in_place", P("boolean", "Only when the named parts come off the printer working, like a chain"), false,
+                           "thin_wall", P("number", "Walls thinner than this are flagged, in mm (default 0.8)"), false);
             }
+        }
+
+        static Dictionary<string, object> EditsSpec()
+        {
+            Dictionary<string, object> d = P("array", "With path to a saved .scad: what to change in it, each {old_string, new_string}, instead of sending all the code again");
+            d["items"] = Json.O("type", "object");
+            return d;
+        }
+
+        static Dictionary<string, object> AssemblySpec()
+        {
+            Dictionary<string, object> d = P("string", "Pictures of named parts: apart pulls them apart with their names, steps draws one picture for every building step, for instructions");
+            d["enum"] = Json.A("apart", "steps");
+            return d;
         }
 
         static Dictionary<string, object> StrengthSpec()
         {
-            const string place = "a side of the part (bottom, top, left, right, front or back: the outermost face that way), a flat face like \"z=12\", a spot [x, y, z, radius], or a box [x0, y0, z0, x1, y1, z1]";
-            Dictionary<string, object> d = P("object", "Test the finished part under load: finds the weakest spot, how many times the load it holds and how far it bends, and shows it in a picture. Use it for anything that carries weight, clips in or gets pulled");
-            Dictionary<string, object> loads = P("array", "What pushes or pulls, all at once. at: " + place + ". With it one of kg (a weight, straight down), force ([x, y, z] in newtons) or move ([x, y, z] in mm: how far a clip must bend to snap in)");
+            Dictionary<string, object> hold = P("array", "Places where it is held"), loads = P("array", "Each {at: place} with kg, force or move"), d = P("object", "Test the part under load, for anything that carries, clips in or gets pulled. The guide says how places and loads are given");
             loads["items"] = Json.O("type", "object");
-            d["properties"] = Json.O("hold", P("array", "Where it is held: a list of places, each " + place + ". A screw is a spot at its hole"), "loads", loads,
-                "material", P("string", StrengthMaterial.Names + " (default PLA)"), "walls", P("number", "Printed walls (default 2)"), "infill", P("number", "Infill in percent (default 15)"));
+            d["properties"] = Json.O("hold", hold, "loads", loads, "part", P("string", "Named part to test alone"), "material", P("string"), "walls", P("number"), "infill", P("number"));
             d["required"] = Json.A("hold", "loads");
             return d;
         }
 
         static Dictionary<string, object> MovesSpec()
         {
-            Dictionary<string, object> d = P("array", "Check that named parts move without hitting the others: a lid that opens, a drawer that slides out, a cap that unscrews (turn and slide together), or a part on its way into place. Model every part where it sits when assembled, each in its own part(\"name\"). Each move: part (a name, or a list that moves together), turn (degrees, right-handed) with axis (x, y, z or a direction) and about (a point on the axis), and/or slide ([x, y, z] in mm). For a lid or clip that snaps, snap: over how many degrees (or mm of slide) at the start it presses past the catch");
+            Dictionary<string, object> d = P("array", "Check that named parts move without hitting the others: [{part, turn, axis, about, slide, snap}]");
             d["items"] = Json.O("type", "object");
             return d;
         }
@@ -824,6 +846,30 @@ namespace MinGent
             return "Check " + ReadFileTool.Short(path);
         }
 
+        static string Drafted(ToolContext ctx, Dictionary<string, object> a, bool fromCode, string input, string code)
+        {
+            if (!fromCode || string.IsNullOrEmpty(code) || code.Length < 400) return "";
+            string full = input;
+            if (full == null)
+            {
+                ToolOutcome no;
+                string o = Output(ctx, S(a, "output"), "model.stl", out no);
+                if (o == null) return "";
+                full = Path.ChangeExtension(o, ".scad");
+            }
+            ctx.Session.ModelDrafts[full] = code;
+            return "\nThis code is kept as a draft. Don't send all of it again: send path \"" + Rel(ctx, full) + "\" with edits for the lines that change.";
+        }
+
+        static string Again(ToolContext ctx, string scad)
+        {
+            string stem = Path.ChangeExtension(scad, null);
+            lock (ctx.Session.ModelFiles)
+                foreach (string k in ctx.Session.ModelFiles.Keys) if (string.Equals(Path.ChangeExtension(k, null), stem, StringComparison.OrdinalIgnoreCase)) return k;
+            foreach (string x in new[] { ".step", ".svg", ".dxf" }) if (File.Exists(stem + x) && !File.Exists(stem + ".stl")) return stem + x;
+            return stem + (File.Exists(stem + ".3mf") && !File.Exists(stem + ".stl") ? ".3mf" : ".stl");
+        }
+
         static string Called(string file)
         {
             string n = "";
@@ -835,7 +881,8 @@ namespace MinGent
         sealed class Job
         {
             public ScadResult Result;
-            public Mesh Mesh, Reference;
+            public Mesh Mesh, Reference, Prints;
+            public bool Mixed;
             public Shape2D Shape;
             public ModelCheck Check;
             public Strength Strength;
@@ -843,6 +890,9 @@ namespace MinGent
             public string PartInfo;
             public List<PartBody> Bodies;
             public Plate Plate;
+            public Stock Stock;
+            public Together Together;
+            public List<string> Made = new List<string>();
             public List<string> Infos = new List<string>();
         }
 
@@ -854,7 +904,7 @@ namespace MinGent
             {
                 if (string.IsNullOrEmpty(S(a, "brief"))) return ToolOutcome.Fail("send brief to start a design, code (OpenSCAD), or a path to an .scad, .stl or .3mf");
                 bool known = ModelGuide.Known(ctx);
-                return ToolOutcome.Ok((known ? "You have the design guide above." : ModelGuide.Text) + ModelExamples.Near(S(a, "brief"), delegate(string s) { return Shown(ctx, s); }) + SecondLook.Idea(ctx, SecondLook.PartMaker, SecondLook.PartIdea, S(a, "brief"), null) + (known ? "\n\nNow write the code." : ""), "Read the design guide");
+                return ToolOutcome.Ok((known ? "You have the design guide above." + ModelGuide.Later(ctx, S(a, "brief")) : ModelGuide.For(S(a, "brief"))) + ModelExamples.Near(S(a, "brief"), delegate(string s) { return Shown(ctx, s); }) + SecondLook.Idea(ctx, ModelGuide.Built(S(a, "brief")) ? SecondLook.ShopMaker : SecondLook.PartMaker, ModelGuide.Built(S(a, "brief")) ? SecondLook.ShopIdea : SecondLook.PartIdea, S(a, "brief"), null) + (known ? "\n\nNow write the code." : ""), "Read the design guide");
             }
             if (!string.IsNullOrEmpty(code) && !string.IsNullOrEmpty(path)) return ToolOutcome.Fail("send code or path, not both: code models new OpenSCAD, path checks or converts an existing file");
             Vec3 lookFrom, closeAt;
@@ -876,17 +926,37 @@ namespace MinGent
             if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
             string baseFolder = ctx.Workspace, input = null, inputExt = null;
             bool fromCode = !string.IsNullOrEmpty(code);
+            List<object> edits = a.ContainsKey("edits") ? a["edits"] as List<object> : null;
+            if (edits != null && edits.Count == 0) edits = null;
+            if (edits != null && fromCode) return ToolOutcome.Fail("edits change a saved .scad, so send them with its path instead of code");
+            string changed = null;
+            string draft0 = null;
+            if (!fromCode && edits != null)
+            {
+                string bad, full = AgentPaths.Resolve(path, ctx.Workspace, out bad);
+                if (full != null && Path.GetExtension(full).Equals(".scad", StringComparison.OrdinalIgnoreCase)) ctx.Session.ModelDrafts.TryGetValue(full, out draft0);
+                if (draft0 != null) input = full;
+            }
             if (!fromCode)
             {
-                input = Input(ctx, path, out fail);
+                if (input == null) input = Input(ctx, path, out fail); else fail = null;
                 if (input == null) return fail;
                 inputExt = Path.GetExtension(input).ToLowerInvariant();
                 if (inputExt != ".scad" && !ModelShot.CanDraw(input)) return ToolOutcome.Fail("path must be an .scad, .stl, .3mf or .step file");
                 baseFolder = Path.GetDirectoryName(input);
                 if (inputExt == ".scad")
                 {
-                    try { code = File.ReadAllText(input); }
+                    try { code = draft0 ?? File.ReadAllText(input); }
                     catch (Exception e) { return ToolOutcome.Fail("could not read " + Path.GetFileName(input) + ": " + Problem(e)); }
+                }
+                if (edits != null)
+                {
+                    if (inputExt != ".scad") return ToolOutcome.Fail("edits need the path of a .scad; an .stl or .3mf is changed by new code that starts from import(\"" + Path.GetFileName(input) + "\")");
+                    string wrong = EditFileTool.Change1(ctx, code, edits, Path.GetFileName(input), out changed);
+                    if (wrong != null) return ToolOutcome.Fail(wrong);
+                    code = changed;
+                    fromCode = true;
+                    if (string.IsNullOrEmpty(S(a, "output"))) a["output"] = Again(ctx, input);
                 }
             }
             string refFull = null;
@@ -927,8 +997,10 @@ namespace MinGent
                 return full;
             };
             bool together = B(a, "print_in_place", false);
+            string build = (S(a, "assembly") ?? "").Trim().ToLowerInvariant();
+            if (build != "apart" && build != "steps") build = "";
             string kind = Path.GetExtension(S(a, "output") ?? "").ToLowerInvariant();
-            bool lay = fromCode && !together && (kind.Length == 0 || kind == ".stl" || kind == ".3mf");
+            bool lay = (fromCode || inputExt == ".scad") && !together && (kind.Length == 0 || kind == ".stl" || kind == ".3mf");
             List<MoveAsk> moves = new List<MoveAsk>();
             if (a.TryGetValue("moves", out asked) && asked != null)
             {
@@ -936,6 +1008,14 @@ namespace MinGent
                 moves = MoveAsk.Read(asked, out wrong);
                 if (moves == null) return ToolOutcome.Fail(wrong);
             }
+            string told = thin.ToString(CultureInfo.InvariantCulture) + (together ? "t" : "") + refPath + "|" + (code != null ? code.Replace("\r", "").Trim() : input + "|" + RunChangeLog.Stamp(input));
+            bool same = !fromCode && (told == ctx.Session.ModelTold || refPath == null && string.Equals(input, ctx.Session.ModelToldOut, StringComparison.OrdinalIgnoreCase) && RunChangeLog.Stamp(input) == ctx.Session.ModelToldStamp) && Shown(ctx, "\nsize ");
+            if (same && !string.IsNullOrEmpty(S(a, "output")))
+            {
+                string bad, to = AgentPaths.Resolve(S(a, "output"), ctx.Workspace, out bad);
+                if (to != null && string.Equals(to, ctx.Session.ModelToldOut, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.ChangeExtension(input, ".scad"))) a.Remove("output"); else same = false;
+            }
+            if (same && string.IsNullOrEmpty(S(a, "view"))) view = "none";
             Job job;
             string it = Called(fromCode ? S(a, "output") : path);
             Action<string> now = delegate(string s) { if (ctx.Ui != null) ctx.Ui.Phase(s); };
@@ -959,10 +1039,15 @@ namespace MinGent
                             {
                                 Scad.Doing = "the parts";
                                 List<PartBody> bodies = PartBody.Of(j.Result.Solid, j.Result.Parts, j.Result.Ghosts);
-                                List<PartBody> real = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; });
+                                foreach (PartBody b in bodies) { j.Result.Of.TryGetValue(b.Name, out b.From); j.Result.Bought.TryGetValue(b.Name, out b.Bought); }
+                                if (!together) bodies = PartBody.Copies(bodies);
+                                List<PartBody> real = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; }), printed = real.FindAll(delegate(PartBody b) { return b.Printed; });
                                 j.Bodies = bodies;
+                                j.Mixed = printed.Count < real.Count;
+                                if (j.Mixed) j.Stock = Stock.Of(bodies);
+                                if (j.Mixed && printed.Count > 0) j.Prints = Solid.UnionAll(printed.ConvertAll(delegate(PartBody b) { return b.Solid; })).ToMesh();
                                 if (real.Count > 1) j.Mesh.Colors = j.Result.Solid.Shell != null ? j.Result.Solid.Shell.Painted(delegate(int id) { return PartBody.TintOf(id, j.Result.Parts, j.Result.Ghosts); }) : j.Mesh.Colors;
-                                if (real.Count > 1 && !together) j.Plate = Plate.Of(bodies);
+                                if (!together && printed.Count > (j.Mixed ? 0 : 1)) j.Plate = Plate.Of(bodies);
                                 if (real.Count > 0 && real.Count < bodies.Count)
                                 {
                                     Solid ghosts = Solid.UnionAll(bodies.FindAll(delegate(PartBody b) { return b.Ghost; }).ConvertAll(delegate(PartBody b) { return b.Solid; })), kept = Solid.UnionAll(real.ConvertAll(delegate(PartBody b) { return b.Solid; }));
@@ -970,7 +1055,9 @@ namespace MinGent
                                     if (real.Count > 1 && kept.Shell != null) j.Mesh.Colors = kept.Shell.Painted(delegate(int id) { return PartBody.TintOf(id, j.Result.Parts, j.Result.Ghosts); });
                                     if (refFull == null) j.Reference = ghosts.ToMesh();
                                 }
-                                if (j.Result.Parts.Count > 0) j.PartInfo = PartBody.Report(bodies, j.Result.Parts, j.Plate);
+                                if (j.Result.Parts.Count > 0) j.PartInfo = PartBody.Report(bodies, j.Result.Parts, j.Plate, j.Plate != null ? j.Plate.Faults : j.Made);
+                                if (j.Stock != null) j.Made.AddRange(j.Stock.Faults);
+                                if (real.Count > 1 && !together || !string.IsNullOrEmpty(build)) { Scad.Doing = "the building order"; j.Together = Together.Of(bodies); j.Made.AddRange(j.Together.Faults); }
                                 if (moves.Count > 0) now("Testing how the parts of " + it + " move");
                                 foreach (MoveAsk m in moves) { Scad.Doing = "the move of " + string.Join(" and ", m.Parts.ToArray()); j.Moves.Add(MoveCheck.Of(m, bodies)); }
                             }
@@ -991,26 +1078,27 @@ namespace MinGent
                     }
                     Scad.Doing = "the check of the finished model";
                     now("Checking " + it + " for gaps, thin walls and overhangs");
-                    if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin, j.Plate != null, j.Result != null, lay, together && j.Bodies != null ? delegate(Vec3 at) { return PartBody.At(j.Bodies, at); } : (Func<Vec3, string>)null);
+                    if (j.Mesh != null && j.Mixed) j.Check = ModelCheck.Whole(j.Mesh, j.Reference, j.Prints == null ? null : ModelCheck.Of(j.Prints, null, thin, true, true, false, null));
+                    else if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin, j.Plate != null, j.Result != null, lay, together && j.Bodies != null ? delegate(Vec3 at) { return PartBody.At(j.Bodies, at); } : (Func<Vec3, string>)null);
                     if (j.Mesh != null && load != null)
                     {
                         Scad.Doing = "the strength check";
                         now("Testing how much weight " + it + " holds");
-                        j.Strength = Strength.Of(j.Mesh, load);
+                        j.Strength = Strength.Of(j.Mesh, j.Bodies, load);
                     }
                     return j;
                 }, delegate() { late = (DateTime.UtcNow - began).TotalSeconds > 150; return late || (ctx.Ct != null && ctx.Ct.IsCancelled); });
             }
-            catch (ScadException e) { return ToolOutcome.Fail(ScadError(code ?? "", e)); }
+            catch (ScadException e) { return ToolOutcome.Fail(ScadError(code ?? "", e) + Drafted(ctx, a, fromCode, input, code)); }
             catch (OperationCanceledException)
             {
-                return ToolOutcome.Fail(!late ? "stopped" : "the model took over 2.5 minutes, so it was stopped. It was working on " + (Scad.Doing ?? "the code") + ". Make that part simpler: round edges with offset_sweep, cuboid(rounding=...) or smooth(r) instead of minkowski, use a lower $fn on small details, and cut or join shapes in 2D before you extrude them.");
+                return ToolOutcome.Fail(!late ? "stopped" : "the model took over 2.5 minutes, so it was stopped. It was working on " + (Scad.Doing ?? "the code") + ". Make that part simpler: round edges with offset_sweep, cuboid(rounding=...) or smooth(r) instead of minkowski, use a lower $fn on small details, and cut or join shapes in 2D before you extrude them." + (late ? Drafted(ctx, a, fromCode, input, code) : ""));
             }
             catch (Exception e) { return ToolOutcome.Fail(Problem(e)); }
             if (job.Mesh == null && job.Shape == null)
             {
                 string why = job.Result != null && job.Result.Warnings.Count > 0 ? "\n" + string.Join("\n", job.Result.Warnings.ToArray()) : "";
-                return ToolOutcome.Fail("the code made no shape" + why);
+                return ToolOutcome.Fail("the code made no shape" + why + Drafted(ctx, a, fromCode, input, code));
             }
             bool twoD = job.Mesh == null;
             string output = S(a, "output");
@@ -1022,6 +1110,9 @@ namespace MinGent
                 if (!string.IsNullOrEmpty(output))
                 {
                     string ox = Path.GetExtension(output).ToLowerInvariant();
+                    if (output.EndsWith("\\") || output.EndsWith("/")) output += fallback;
+                    else if (ox == ".scad" || ox == "" || (!twoD && job.Mixed && (ox == ".svg" || ox == ".dxf"))) output = Path.ChangeExtension(output, Path.GetExtension(fallback));
+                    ox = Path.GetExtension(output).ToLowerInvariant();
                     if (twoD && ox != ".svg" && ox != ".dxf") return ToolOutcome.Fail("the code made a 2D shape: save it as .svg or .dxf, or wrap it in linear_extrude(height) to make a solid");
                     if (!twoD && ox != ".stl" && ox != ".3mf" && ox != ".step" && ox != ".stp") return ToolOutcome.Fail("save a 3D model as .stl, .3mf or .step");
                 }
@@ -1029,7 +1120,7 @@ namespace MinGent
                 if (outFull == null) return fail;
                 if (fromCode)
                 {
-                    scadFull = Output(ctx, Path.ChangeExtension(outFull, ".scad"), null, out fail);
+                    scadFull = Output(ctx, changed != null && string.IsNullOrEmpty(S(a, "output")) ? input : Path.ChangeExtension(outFull, ".scad"), null, out fail);
                     if (scadFull == null) return fail;
                 }
             }
@@ -1045,15 +1136,19 @@ namespace MinGent
                         if (f == null) return fail;
                         partFiles.Add(f);
                     }
-                if (ox == ".stl" || ox == ".3mf")
-                {
-                    wholeFile = Output(ctx, root + "-assembled.3mf", null, out fail);
-                    if (wholeFile == null) return fail;
-                }
                 if (view != "none")
                 {
                     plateFile = Output(ctx, root + "-plate.png", null, out fail);
                     if (plateFile == null) return fail;
+                }
+            }
+            if (outFull != null && (job.Plate != null || job.Mixed))
+            {
+                string ox = Path.GetExtension(outFull).ToLowerInvariant();
+                if (ox == ".stl" || ox == ".3mf")
+                {
+                    wholeFile = Output(ctx, Path.ChangeExtension(outFull, null) + "-assembled.3mf", null, out fail);
+                    if (wholeFile == null) return fail;
                 }
             }
             string stem = outFull != null ? Path.ChangeExtension(outFull, null) : Path.Combine(ctx.Workspace, Path.GetFileNameWithoutExtension(input));
@@ -1093,6 +1188,31 @@ namespace MinGent
                     if (f == null) return fail;
                     sectionFiles.Add(f);
                 }
+            List<string> cutFiles = new List<string>(), stepFiles = new List<string>();
+            string cutsFile = null, buildFile = null, doneFile = null;
+            if (outFull != null && job.Stock != null && job.Stock.Cuts.Count > 0)
+            {
+                foreach (string n in job.Stock.Files(Path.ChangeExtension(outFull, null)))
+                {
+                    string f = Output(ctx, n, null, out fail);
+                    if (f == null) return fail;
+                    cutFiles.Add(f);
+                }
+                cutsFile = Output(ctx, Path.ChangeExtension(outFull, null) + "-cuts.png", null, out fail);
+                if (cutsFile == null) return fail;
+            }
+            if (build.Length > 0 && job.Together != null && job.Together.Stages.Count > 1)
+            {
+                buildFile = Output(ctx, stem + "-" + build + ".png", null, out fail);
+                if (buildFile == null) return fail;
+                if (build == "steps") doneFile = Output(ctx, stem + "-finished.png", null, out fail);
+                for (int i = 0; build == "steps" && i < job.Together.Stages.Count && i < 24; i++)
+                {
+                    string f = Output(ctx, stem + "-step" + (i + 1) + ".png", null, out fail);
+                    if (f == null) return fail;
+                    stepFiles.Add(f);
+                }
+            }
             string shapeInfo = null;
             if (view != "none" || lookFile != null) now("Drawing pictures of " + it);
             try
@@ -1105,10 +1225,28 @@ namespace MinGent
                         else if (partFiles.Count > 0) for (int i = 0; i < partFiles.Count; i++) job.Plate.Sheets[i].Mesh.SaveStl(partFiles[i]);
                         else if (job.Plate != null && wholeFile != null) Mesh.Save3mf(outFull, job.Plate.Meshes, job.Plate.Names, job.Plate.Tints);
                         else (job.Check.Side == 0 ? job.Mesh : Plate.Laid(job.Mesh, job.Check.Side)).Save(outFull);
-                        if (wholeFile != null) Mesh.Save3mf(wholeFile, job.Plate.Modelled, job.Plate.Names, job.Plate.Tints);
-                        if (fromCode && !twoD && Path.GetExtension(outFull).ToLowerInvariant() == ".stl") Leftovers(ctx, outFull, partFiles, wholeFile);
+                        if (wholeFile != null)
+                        {
+                            List<PartBody> all = job.Bodies.FindAll(delegate(PartBody b) { return !b.Ghost; });
+                            Mesh.Save3mf(wholeFile, all.ConvertAll(delegate(PartBody b) { return b.Mesh; }), all.ConvertAll(delegate(PartBody b) { return b.Name; }), all.ConvertAll(delegate(PartBody b) { return b.Tint == 0 ? PartBody.Tints[0] : b.Tint; }));
+                        }
+                        if (fromCode && !twoD && Path.GetExtension(outFull).ToLowerInvariant() == ".stl") Leftovers(ctx, outFull, partFiles, wholeFile, cutFiles);
+                    }
+                    if (cutsFile != null)
+                    {
+                        job.Stock.Save(cutFiles);
+                        using (System.Drawing.Bitmap b = job.Stock.Picture()) if (b != null) b.Save(cutsFile, System.Drawing.Imaging.ImageFormat.Png); else cutsFile = null;
+                    }
+                    if (buildFile != null && build == "apart") using (System.Drawing.Bitmap b = Render3D.Apart(job.Together)) b.Save(buildFile, System.Drawing.Imaging.ImageFormat.Png);
+                    if (buildFile != null && build == "steps")
+                    {
+                        using (System.Drawing.Bitmap b = Render3D.Sheet(job.Together)) b.Save(buildFile, System.Drawing.Imaging.ImageFormat.Png);
+                        if (doneFile != null) using (System.Drawing.Bitmap b = Render3D.Finished(job.Together)) b.Save(doneFile, System.Drawing.Imaging.ImageFormat.Png);
+                        List<System.Drawing.Bitmap> each = Render3D.Steps(job.Together, stepFiles.Count);
+                        for (int i = 0; i < stepFiles.Count; i++) using (each[i]) each[i].Save(stepFiles[i], System.Drawing.Imaging.ImageFormat.Png);
                     }
                     if (plateFile != null) using (System.Drawing.Bitmap b = Render3D.Plate(job.Plate.All)) b.Save(plateFile, System.Drawing.Imaging.ImageFormat.Png);
+                    if (scadFull != null) ctx.Session.ModelDrafts.Remove(scadFull);
                     if (scadFull != null) File.WriteAllText(scadFull, code.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
                     if (viewsFile != null)
                     {
@@ -1141,6 +1279,8 @@ namespace MinGent
             catch (OperationCanceledException) { return ToolOutcome.Fail("stopped"); }
             catch (Exception e) { return ToolOutcome.Fail("could not save: " + Problem(e)); }
             if (viewsFile != null) pictures.Add(viewsFile);
+            if (cutsFile != null && !same) pictures.Add(cutsFile);
+            if (buildFile != null) pictures.Add(buildFile);
             if (plateFile != null) pictures.Add(plateFile);
             if (loadFile != null) pictures.Add(loadFile);
             pictures.AddRange(moveFiles);
@@ -1149,23 +1289,35 @@ namespace MinGent
             StringBuilder sb = new StringBuilder();
             ToolOutcome o = ToolOutcome.Ok("", "");
             o.Paths = new List<string>();
+            bool look = job.Mixed && job.Plate == null;
+            string stepped = stepFiles.Count == 0 ? "" : Rel(ctx, stepFiles[0]) + " to " + Path.GetFileName(stepFiles[stepFiles.Count - 1]) + " (one picture per building step, without words, for instructions)" + (doneFile == null ? "" : ", " + Rel(ctx, doneFile) + " (the finished thing on white)");
             if (outFull != null)
             {
                 List<string> made = partFiles.Count > 0 ? partFiles : new List<string> { outFull };
                 sb.Append("Saved ").Append(string.Join(", ", made.ConvertAll(delegate(string f) { return Rel(ctx, f); }).ToArray()));
                 if (partFiles.Count > 0) sb.Append(" (every part lies the way it prints").Append(job.Plate.Told).Append(')');
+                else if (look) sb.Append(" (the whole thing; nothing of it is printed)");
                 else if (wholeFile != null) sb.Append(" (every part its own object, laid out the way it prints)");
                 if (wholeFile != null) sb.Append(", ").Append(Rel(ctx, wholeFile)).Append(" (put together, in colour, to look at)");
+                if (cutFiles.Count > 0) sb.Append(", ").Append(string.Join(", ", cutFiles.ConvertAll(delegate(string f) { return Rel(ctx, f); }).ToArray())).Append(" (outlines to cut)");
+                if (cutsFile != null) sb.Append(", ").Append(Rel(ctx, cutsFile)).Append(" (every cut part flat with its sizes and holes, for the workshop)");
+                if (stepFiles.Count > 0) sb.Append(", ").Append(stepped);
                 if (scadFull != null) sb.Append(" and the code as ").Append(Rel(ctx, scadFull));
-                sb.Append(".\n");
+                sb.Append(Rel(ctx, outFull) != outFull ? ". Folder: " + Path.GetDirectoryName(outFull) + "\n" : ".\n");
                 o.Paths.AddRange(made);
+                o.Paths.AddRange(cutFiles);
+                if (cutsFile != null) o.Paths.Add(cutsFile);
                 if (wholeFile != null) o.Paths.Add(wholeFile);
                 if (scadFull != null) o.Paths.Add(scadFull);
             }
-            if (!twoD)
+            else if (stepFiles.Count > 0) sb.Append("Saved ").Append(stepped).Append(Rel(ctx, stepFiles[0]) != stepFiles[0] ? ". Folder: " + Path.GetDirectoryName(stepFiles[0]) + "\n" : ".\n");
+            if (same) sb.Append("The model is the one you had the report for, so here is only what is new:\n");
+            else { ctx.Session.ModelTold = told; ctx.Session.ModelToldOut = outFull; ctx.Session.ModelToldStamp = outFull == null ? null : RunChangeLog.Stamp(outFull); }
+            if (!twoD && !same)
             {
                 List<string> first = new List<string>(job.Check.Faults);
                 if (job.Plate != null) first.AddRange(job.Plate.Faults);
+                first.AddRange(job.Made);
                 foreach (MoveCheck m in job.Moves) if (m.Fault != null) first.Add(m.Fault);
                 if (job.Strength != null && job.Strength.Fault != null) first.Add(job.Strength.Fault);
                 sb.Append(first.Count > 0 ? "Fix first: " + string.Join("; ", first.ToArray()) + ".\n" : "The checks found nothing that has to be fixed.\n");
@@ -1173,20 +1325,29 @@ namespace MinGent
             }
             bool draft = fromCode && outFull != null && !Shown(ctx, "Saved " + Path.GetFileNameWithoutExtension(outFull));
             string second = twoD || !fromCode || outFull == null || !SecondLook.Wanted(ctx, outFull) ? "" : Judged(ctx, job, outFull, code ?? "", viewsFile, plateFile);
-            if (draft && job.Plate != null && moves.Count == 0 && !B(a, "print_in_place", false))
+            if (draft && job.Plate != null && !job.Mixed && moves.Count == 0 && !B(a, "print_in_place", false))
             {
                 Vec3 whole = job.Mesh.Bounds.Size;
                 if (Math.Max(whole.X, Math.Max(whole.Y, whole.Z)) < 300)
                     sb.Append("It has ").Append(job.Plate.Names.Count).Append(" parts to put together. If nothing has to open, turn or come off, and nothing needs another material, make it one piece.\n");
             }
-            if (job.Result != null)
+            if (job.Result != null && !same)
             {
                 foreach (string e in job.Result.Echo) sb.Append(e).Append('\n');
                 foreach (string w in job.Result.Warnings) sb.Append("Warning: ").Append(w).Append('\n');
             }
             if (twoD) sb.Append(shapeInfo ?? "2D shape").Append('\n');
-            else sb.Append(job.Check.Report).Append('\n');
-            if (!twoD && job.PartInfo != null) sb.Append(job.PartInfo).Append('\n');
+            else if (!same) sb.Append(job.Check.Report).Append('\n');
+            if (!twoD && !same)
+            {
+                double grams = job.Check.Grams, tall = job.Mesh.Bounds.Size.Z;
+                if (job.Plate != null) tall = job.Plate.Tall; else if (job.Check.Side > 1) tall = job.Check.Side < 4 ? job.Mesh.Bounds.Size.Y : job.Mesh.Bounds.Size.X;
+                string time = job.Mixed && job.Prints == null ? null : ModelCheck.Time(grams, tall);
+                if (time != null) sb.Append(time).Append('\n');
+            }
+            if (!twoD && !same && job.PartInfo != null) sb.Append(job.PartInfo).Append('\n');
+            if (job.Stock != null && !same) sb.Append(job.Stock.Report()).Append('\n');
+            if (job.Together != null && (!same || build.Length > 0)) { string order = job.Together.Report(); if (order != null) sb.Append(order).Append('\n'); }
             foreach (MoveCheck m in job.Moves) sb.Append(m.Report()).Append('\n');
             if (moves.Count > 0 && job.Moves.Count == 0) sb.Append("move: parts can only move in a model made from code with part(\"name\") { ... }\n");
             if (job.Strength != null) sb.Append(job.Strength.Report()).Append('\n');
@@ -1196,12 +1357,13 @@ namespace MinGent
             {
                 sb.Append("Pictures: ");
                 for (int i = 0; i < pictures.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Rel(ctx, pictures[i]));
-                sb.Append(!ctx.Cfg.Vision ? ".\n" : " (shown below). " + (draft && second.Length == 0 ? "This is the first draft, so look at it like a picky buyer: what are the three weakest points of its shape (blocky, stubby, kinked or stacked forms, straight cuts where a curve would flow, clumsy proportions, raw edges, something that looks stuck on)? Fix those and run again before you answer, unless it is a plain technical piece nobody looks at." : "Look at them as a product designer before you answer: does it do its job and fit (sizes, gaps, the reference), does it look finished and well proportioned, and will it print well on the side shown. Fix what you find and run again; zoom in on any spot you are unsure about.") + " Put the work where the person would notice it: shape, fit, strength, how it prints. A small note above that nobody would see or feel in the finished part can stay.\n");
+                bool heard = !(draft && second.Length == 0) && (same || Shown(ctx, "Look at them as a product designer"));
+                sb.Append(!ctx.Cfg.Vision ? ".\n" : heard ? " (shown below).\n" : " (shown below). " + (draft && second.Length == 0 ? "This is the first draft, so look at it like a picky buyer: what are the three weakest points of its shape (blocky, stubby, kinked or stacked forms, straight cuts where a curve would flow, clumsy proportions, raw edges, something that looks stuck on)? Fix those and run again before you answer, unless it is a plain technical piece nobody looks at." : "Look at them as a product designer before you answer: does it do its job and fit (sizes, gaps, the reference), does it look finished and well proportioned, " + (look ? "and can it be cut and put together like this" : "and will it print well on the side shown") + ". Fix what you find and run again; zoom in on any spot you are unsure about.") + " Put the work where the person would notice it: shape, fit, strength, how it " + (look ? "goes together" : "prints") + ". A small note above that nobody would see or feel in the finished part can stay.\n");
                 o.Paths.AddRange(pictures);
-                o.Images = Show(ctx, pictures, 6);
+                o.Images = Show(ctx, pictures, 6, 1200);
             }
             sb.Append(second);
-            if (fromCode && ctx.Cfg.ContextTokens >= 16000 && !ModelGuide.Known(ctx)) sb.Append("\nYou haven't read the design guide in this chat, so here it is. Check this version against it and improve it before you answer.\n\n").Append(ModelGuide.Text).Append(ModelExamples.Near(Path.GetFileNameWithoutExtension(output ?? "") + " " + Remarks(code), null));
+            if (fromCode && ctx.Cfg.ContextTokens >= 16000 && !ModelGuide.Known(ctx)) sb.Append("\nYou haven't read the design guide in this chat, so here it is. Check this version against it and improve it before you answer.\n\n").Append(ModelGuide.For(code)).Append(ModelExamples.Near(Path.GetFileNameWithoutExtension(output ?? "") + " " + Remarks(code), null));
             o.Text = sb.ToString();
             if (twoD) o.Summary = "2D shape";
             else
@@ -1227,7 +1389,13 @@ namespace MinGent
                 else if (l.Length > 0) break;
             }
             string about = "The maker calls it " + Path.GetFileNameWithoutExtension(file) + (words.ToString().Trim().Length > 12 ? " and describes it like this: " + words.ToString().Trim() : "") + "\nThe pictures: " + (views != null ? "four views with sizes in mm, where grey see-through shapes only show the fit and aren't part of it; then the " : "the ") + "part alone from the front and from behind" + (plate != null ? "; last, the separate parts the way they lie on the printer." : ".");
-            return SecondLook.See(ctx, file, Called(file), SecondLook.Part, SecondLook.PartAsk, about, pictures, face);
+            string who = SecondLook.Part, ask = SecondLook.PartAsk;
+            if (job.Mixed)
+            {
+                who = who.Replace("are made on a 3D printer", "people build at home from boards, sheets, bought hardware and printed parts").Replace("modelled a part", "modelled one");
+                ask = ask.Replace("the printed thing", "the finished thing");
+            }
+            return SecondLook.See(ctx, file, Called(file), who, ask, about, pictures, face);
         }
 
         static List<ImageData> Sides(Job job, string views, string plate)
@@ -1243,10 +1411,11 @@ namespace MinGent
             return l;
         }
 
-        static void Leftovers(ToolContext ctx, string outFull, List<string> parts, string whole)
+        static void Leftovers(ToolContext ctx, string outFull, List<string> parts, string whole, List<string> cuts)
         {
             List<string> now = parts.Count > 0 ? new List<string>(parts) : new List<string> { outFull }, before;
             if (whole != null) now.Add(whole);
+            now.AddRange(cuts);
             lock (ctx.Session.ModelFiles)
             {
                 if (ctx.Session.ModelFiles.TryGetValue(outFull, out before))
@@ -1294,133 +1463,6 @@ namespace MinGent
                 for (int i = Math.Max(1, e.Line - 1); i <= Math.Min(lines.Length, e.Line + 1); i++)
                     sb.Append('\n').Append(i == e.Line ? "> " : "  ").Append(i).Append(" | ").Append(lines[i - 1]);
             return sb.ToString();
-        }
-    }
-
-    class DataTool : FileJobTool
-    {
-        public override string Name { get { return "query_data"; } }
-        public override string Description { get { return "Analyse tables on the user's PC with SQL: load CSV, TSV, Excel or JSON files (each becomes a table named after the file: lowercase, _ for other characters) and run a SQLite query. Without sql it shows each table's columns and first rows. SQL extras: median, percentile(x, p), stdev, variance, corr, slope, intercept, r2, sqrt, pow, ln, log. Can save the result as .csv, .xlsx or .json and draw it as a chart (bar, hbar, stacked, line, area, scatter, histogram, pie, donut, box). For anything bigger, use run_code."; } }
-
-        public override Dictionary<string, object> Schema
-        {
-            get
-            {
-                Dictionary<string, object> files = P("array", "The data files");
-                files["items"] = Json.O("type", "string");
-                Dictionary<string, object> y = P("array", "chart: value columns (default: every number column)");
-                y["items"] = Json.O("type", "string");
-                Dictionary<string, object> colors = P("array", "chart: one colour per y column, only when a colour means something (losses in red); otherwise colours are picked for you");
-                colors["items"] = Json.O("type", "string");
-                Dictionary<string, object> chart = Json.O("type", "object", "description", "Draw the result: type, title, x (label or x column), y, x_label and y_label (axis titles with units), file (.png), colors",
-                    "properties", Json.O("type", Json.O("type", "string"), "title", Json.O("type", "string"), "x", Json.O("type", "string"), "y", y, "x_label", Json.O("type", "string"), "y_label", Json.O("type", "string"), "file", Json.O("type", "string"), "colors", colors));
-                return Obj("files", files, true,
-                           "sql", P("string", "A SQLite query over the tables"), false,
-                           "output", P("string", "Save the result as .csv, .xlsx or .json"), false,
-                           "chart", chart, false,
-                           "max_rows", P("integer", "Rows to show (default 50, max 500)"), false);
-            }
-        }
-
-        public override string Label(Dictionary<string, object> a) { string t;
-            object c;
-            List<string> files = Strings(a, "files");
-            string from = files.Count == 0 ? "the data" : ReadFileTool.Short(files[0]) + (files.Count == 1 ? "" : files.Count == 2 ? " and " + ReadFileTool.Short(files[1]) : " and " + (files.Count - 1) + " more files");
-            Dictionary<string, object> chart = a.TryGetValue("chart", out c) ? c as Dictionary<string, object> : null;
-            if (chart != null && !string.IsNullOrEmpty(t = Json.Str(chart, "title"))) return "Draw the chart \u201C" + (t.Length > 50 ? t.Substring(0, 50) + "\u2026" : t) + "\u201D";
-            return (chart != null ? "Draw a chart from " : string.IsNullOrEmpty(S(a, "sql")) ? "Look at " : "Analyze ") + from;
-        }
-
-        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
-        {
-            List<string> files = Strings(a, "files");
-            if (files.Count == 0) return ToolOutcome.Fail("files is required");
-            if (Sqlite.Version() == null) return ToolOutcome.Fail("SQLite is not available on this PC (Windows 10 or newer ships it). Use run_code with Table and Stats instead.");
-            ToolOutcome fail;
-            int max = Math.Max(1, Math.Min(500, I(a, "max_rows", 50)));
-            StringBuilder sb = new StringBuilder();
-            ToolOutcome o = ToolOutcome.Ok("", "");
-            o.Untrusted = true;
-            try
-            {
-                using (Db db = Db.Open())
-                {
-                    foreach (string f in files)
-                    {
-                        string full = Input(ctx, f, out fail);
-                        if (full == null) return fail;
-                        db.Import(full);
-                    }
-                    string sql = S(a, "sql");
-                    if (string.IsNullOrEmpty(sql))
-                    {
-                        sb.Append(db.Describe());
-                        foreach (string t in db.Tables())
-                        {
-                            sb.Append("\nFirst rows of ").Append(t).Append(":\n");
-                            sb.Append(db.Query("select * from " + Db.Name(t) + " limit 5").ToMarkdown(5));
-                        }
-                        o.Text = sb.ToString();
-                        o.Summary = "Looked at " + files.Count + (files.Count == 1 ? " file" : " files");
-                        return o;
-                    }
-                    Table r;
-                    try { r = db.Query(sql); }
-                    catch (IOException e) { return ToolOutcome.Fail(e.Message + "\nTables: " + db.Describe().Trim()); }
-                    sb.Append(r.Count).Append(r.Count == 1 ? " row" : " rows").Append(":\n").Append(r.ToMarkdown(max));
-                    string output = S(a, "output");
-                    if (!string.IsNullOrEmpty(output))
-                    {
-                        string outFull = Output(ctx, output, null, out fail);
-                        if (outFull == null) return fail;
-                        string ext = Path.GetExtension(outFull).ToLowerInvariant();
-                        if (ext == ".xlsx") r.SaveXlsx(outFull);
-                        else if (ext == ".json") File.WriteAllText(outFull, ToJson(r), new UTF8Encoding(false));
-                        else r.SaveCsv(outFull);
-                        sb.Append("Saved the result as ").Append(Rel(ctx, outFull)).Append(".\n");
-                        o.Paths = new List<string> { outFull };
-                    }
-                    Dictionary<string, object> chart = a.ContainsKey("chart") ? a["chart"] as Dictionary<string, object> : null;
-                    if (chart == null && a.ContainsKey("chart") && a["chart"] is string) chart = MinGent.Json.Parse((string)a["chart"]) as Dictionary<string, object>;
-                    if (chart != null && r.Count > 0)
-                    {
-                        string type = S(chart, "type") ?? "bar", x = S(chart, "x");
-                        List<string> ys = Strings(chart, "y");
-                        if (x == null && r.Columns.Length > 0 && type != "histogram" && type != "box") x = r.Columns[0];
-                        Chart c = type == "histogram" || type == "box" ? new Chart(type) : Chart.From(r, type, x, ys.ToArray());
-                        if (type == "histogram" || type == "box")
-                            foreach (string col in ys.Count > 0 ? ys : new List<string> { r.Columns[r.Columns.Length - 1] }) c.Add(col, r.Numbers(col));
-                        c.Title = S(chart, "title") ?? "";
-                        List<string> shades = Strings(chart, "colors");
-                        for (int i = 0; i < shades.Count && i < c.Series.Count; i++) c.Series[i].Color = shades[i];
-                        if (!string.IsNullOrEmpty(S(chart, "x_label"))) c.XLabel = S(chart, "x_label");
-                        if (!string.IsNullOrEmpty(S(chart, "y_label"))) c.YLabel = S(chart, "y_label");
-                        string file = Output(ctx, S(chart, "file"), "chart.png", out fail);
-                        if (file == null) return fail;
-                        c.Save(file);
-                        sb.Append("Drew the chart in ").Append(Rel(ctx, file)).Append(ctx.Cfg.Vision ? " (shown below).\n" : ".\n");
-                        o.Images = Show(ctx, new List<string> { file }, 1);
-                        if (o.Paths == null) o.Paths = new List<string>();
-                        o.Paths.Add(file);
-                    }
-                    o.Summary = r.Count + (r.Count == 1 ? " row" : " rows");
-                }
-            }
-            catch (Exception e) { return ToolOutcome.Fail(Problem(e)); }
-            o.Text = sb.ToString();
-            return o;
-        }
-
-        static string ToJson(Table t)
-        {
-            List<object> rows = new List<object>();
-            foreach (object[] r in t.Rows)
-            {
-                Dictionary<string, object> d = new Dictionary<string, object>();
-                for (int i = 0; i < t.Columns.Length; i++) d[t.Columns[i]] = r[i] is long ? (double)(long)r[i] : r[i];
-                rows.Add(d);
-            }
-            return MinGent.Json.Write(rows);
         }
     }
 }

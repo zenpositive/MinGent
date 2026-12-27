@@ -37,7 +37,7 @@ namespace MinGent.Workspace
         }
     }
 
-    public static class Stats
+    public static partial class Stats
     {
         static double[] Clean(double[] x)
         {
