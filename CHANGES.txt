@@ -1,6 +1,62 @@
 Mingent - what changed
 ======================
 
+Version 2.0.0
+- 3D parts are designed for what they have to do. Say what a part holds, fits or
+  clears. Mingent measures it, tests it in the direction it is printed, moves it
+  through its whole travel and lists every place where two parts touch. New are
+  worm wheels, snap fits, torque, knocks and falling weights, and screws,
+  bearings and other hardware in the sizes they are sold in.
+- CAD files from makers (STEP) open with every part in its place, so a case is
+  built around the real circuit board.
+- Print files are 3MF, and STL when you ask for it. Several colours go into one
+  file, each on its own filament. Say which Bambu Lab printer you have, and the
+  file opens in Bambu Studio ready to slice.
+- Models you downloaded can be changed: made wider or longer, holes moved or
+  countersunk.
+- A picture of the finished part on a table or a wall that looks like a photo,
+  and clearer pictures for every step of building.
+- Any number of chats can work at the same time. The list keeps its order while
+  they do.
+- Checks tell the model what they found instead of stopping it. Only your safety
+  settings decide what it may not do, and designs that look made by AI still go
+  back for another round.
+- Controlling web pages and programs is two to three times as fast. Clicks,
+  typing and drawing no longer wait a fixed time after every step. When a model
+  asks to wait five seconds, the wait ends as soon as the page or program is
+  ready, and in a game as soon as the other side has moved. A step can be marked
+  as "only if it is there", such as closing a cookie notice.
+- Web pages and small tools are tried out at the size of a phone or tablet, with
+  touch.
+- Excel: one formula fills a whole column, and results of a query are saved with
+  real dates and formulas.
+- Long jobs with Claude cost less. What was already read stays in Claude's cache
+  while a tool works and for an hour after a pause.
+- Answers and progress arrive live, also while a long file is being written, and
+  the status line says what Claude is thinking about.
+- Full auto asks nothing any more, not even before a scheduled task. If Mingent
+  was closed in the middle of a job, "Continue in Full auto" goes on with it.
+- Undo works for several replies in a row that changed the same file, and for
+  a folder that was edited and then renamed.
+- Mingent doesn't write over changes you made to a file since it last read it.
+  Files with two kinds of line ends, such as tables from Excel, keep them.
+- Messages you sent while Mingent was working are still there after it was
+  closed. If a chat can't be saved, Mingent says so.
+- Tabs from a drive that isn't connected come back when it is, and a server that
+  can't be reached no longer freezes the window.
+- Long model downloads wait for the connection instead of giving up, go on in
+  the same folder, and models that Hugging Face stored as links are found.
+- When several chats use programs at the same time, each keeps to its own
+  windows.
+- Fixed: a workbook saved from a query could have a name Excel refuses, heavy
+  headlines over a picture were reported as unreadable, pictures you asked for
+  could be tidied away, a chat showed the start page for a moment when it was
+  opened, the window lost its size after it was minimised, it could open behind
+  the taskbar, the short explanations in Settings covered the words they
+  explain, edges of the window stayed unpainted while it was resized, and a
+  Windows program couldn't be given another of the looks that were drawn for it.
+- Building Mingent no longer prints pages of harmless compiler hints.
+
 Version 1.32.0
 - Charts live in the chat. Point at them to read the values, switch to the table
   behind them, and copy them as a picture or as numbers. Documents, slides, web

@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.32.0. Report problems at
+This is version 2.0.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -80,7 +80,7 @@ themselves. Each of those is a way in: a hijacked maintainer account or a
 look-alike package runs its code on your PC, next to your files, keys and
 sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
-  of it is in "src": about 196,000 lines of C# you can read, and the
+  of it is in "src": about 225,000 lines of C# you can read, and the
   optional Gemini helper for your browser, about 300 lines of JavaScript.
 - No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
@@ -111,7 +111,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.32.0.zip
+In PowerShell: Get-FileHash .\MinGent-2.0.0.zip
 
 
 THE WINDOW
@@ -129,7 +129,7 @@ THE WINDOW
   Settings > Privacy deletes archived chats too.
 - Several chats can work at once. When you open another chat or start a new
   one while the agent works, the first chat keeps working in the background,
-  up to five chats at a time. In the list a working chat has a green dot, one
+  and there is no limit to how many do. In the list a working chat has a green dot, one
   that waits for your OK or an answer an amber one, and one that has finished
   while you were elsewhere a blue one. Each chat has its own
   browser. With a model on this PC (the built-in engine, LM Studio or your
@@ -735,28 +735,32 @@ Data, PDFs, pictures and programs
   size, reports as PDF with page numbers. If your project has its own look,
   the agent stays inside it.
 - 3D models: it designs parts in an OpenSCAD-style language with BOSL2's
-  common parts built in, and saves STL, 3MF or STEP (SVG or DXF for flat
-  shapes). It rounds or chamfers any edges of a finished part exactly, inside
-  corners and curved faces too, and makes screws and threads, screw holes,
-  gears, grip textures, reliefs, swept and blended shapes. It looks at the
-  result from four sides, from any angle, up close, see-through and in cut
-  views, next to a photo or sketch you give it.
-  It tests what it designs: thin walls, overhangs and the best side to print
-  on, how the parts of an assembly fit and the gaps between them, whether a
-  lid opens, a drawer slides or a cap unscrews without hitting anything, and
-  how much weight a part holds: the weakest spot, how far it bends and how
-  many times the load it takes, for the material, walls and infill you print
-  with. The strength is an estimate; test a part before people or valuables
-  depend on it.
-  Things are also built from boards, from sheets for a laser cutter and from
-  parts you buy. You get a cut list, a plan of how the pieces fit on the boards
-  or sheets, the outlines for the laser, a shopping list and the order of
+  common parts built in, and saves 3MF, STL or STEP (SVG or DXF for flat
+  shapes). A part in several colours is one 3MF file with every colour on its
+  own filament. If you say which Bambu Lab printer you have, the file opens in
+  Bambu Studio with the right settings, ready to slice. Mingent never sends
+  anything to a printer. It rounds or chamfers any edges of a finished part
+  exactly, inside corners and curved faces too, and makes screws and threads,
+  screw holes, gears, worm wheels, grip textures, reliefs, swept and blended
+  shapes. It opens STL, 3MF, OBJ and STEP files, also CAD files from makers
+  with every part in its place, to change them or to build around them. It
+  looks at the result from four sides, from any angle, up close, see-through
+  and in cut views, next to a photo or sketch you give it. It tests what it
+  designs: thin walls, overhangs and the best side to print on, how the parts
+  of an assembly fit and the gaps between them, whether a lid opens, a drawer
+  slides or a cap unscrews without hitting anything, and how much weight,
+  torque or impact a part takes: the weakest spot, how far it bends and how
+  many times the load it holds, for the material, walls and infill you print
+  with. It lists every place where two parts touch. The strength is an
+  estimate; test a part before people or valuables depend on it. Things are
+  also built from boards, from sheets for a laser cutter and from parts you
+  buy. You get a cut list, a plan of how the pieces fit on the boards or
+  sheets, the outlines for the laser, a shopping list and the order of
   building with a picture of every step. The viewer takes a model apart and
   puts it together again. A change to a saved model changes only the lines it
-  needs.
-  A second designer proposes an idea before the agent starts and looks at the
-  pictures afterwards the way a customer would (separate requests to the same
-  model).
+  needs. A second designer proposes an idea before the agent starts and looks
+  at the pictures afterwards the way a customer would (separate requests to
+  the same model).
 - Video and sound: it looks into your recordings first: frames of every shot,
   what is said and when, the pauses, how loud it is, the beat of music. Then it
   cuts them by the clock or by what is said, takes out long pauses and ums,
@@ -913,9 +917,9 @@ Scheduled tasks
   site and write what changed to site.md"). It can add, change, pause,
   remove and list tasks. Before anything is saved, Mingent shows you the
   task's name, when it runs and the whole instruction, and waits for your
-  OK - also in Full auto, so nothing the agent reads can set up a task
-  behind your back. Helpers can't schedule tasks. Tasks are saved on this
-  PC only.
+  OK. In Full auto it is saved without asking, and you find it under
+  Scheduled in the list of chats. Helpers can't schedule tasks. Tasks are
+  saved on this PC only.
 
 Programs on your PC
 - The agent does a job with its file, command and browser tools when they
