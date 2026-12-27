@@ -385,7 +385,7 @@ namespace MinGent
                            "sql", P("string", ""), false,
                            "test", P("object", "Real or chance? {value, group}: do the groups differ (raw rows, one per case; 0/1 values for yes/no). {x, y}: do two columns go together. {before, after}: did the same cases change. {trend}: does a column rise or fall row by row. Columns of the last result"), false,
                            "chart", P("object", "Draw the last result: the options of the chart tool, with x, y and by naming columns"), false,
-                           "output", P("string", "Save the last result as .csv, .xlsx or .json"), false,
+                           "output", P("string", "Save the last result as .csv, .xlsx or .json. In .xlsx dates are real dates, and a column of texts that start with = becomes formulas"), false,
                            "max_rows", P("integer", "Per result (default 50, max 500)"), false);
             }
         }
@@ -484,7 +484,7 @@ namespace MinGent
                         string outFull = Output(ctx, output, null, out fail);
                         if (outFull == null) return fail;
                         string ext = Path.GetExtension(outFull).ToLowerInvariant();
-                        if (ext == ".xlsx") r.SaveXlsx(outFull);
+                        if (ext == ".xlsx") { r.Name = Path.GetFileNameWithoutExtension(outFull); r.SaveXlsx(outFull); }
                         else if (ext == ".json") File.WriteAllText(outFull, ToJson(r), new UTF8Encoding(false));
                         else r.SaveCsv(outFull);
                         sb.Append("Saved the result as ").Append(Rel(ctx, outFull)).Append(".\n");

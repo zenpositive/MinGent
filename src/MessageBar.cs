@@ -664,7 +664,8 @@ namespace MinGent
             }
             if (t.Length > 6000) t = t.Substring(0, 6000);
             Size s = TextRenderer.MeasureText(t.EndsWith("\n") ? t + " " : t, Box.Font, new Size(width - UI.S(4), 10000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
-            return Math.Max(1, (int)Math.Ceiling(s.Height / (double)Box.Font.GetHeight()));
+            int one = Math.Max(1, TextRenderer.MeasureText("Ag", Box.Font, new Size(10000, 10000), TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix).Height);
+            return Math.Max(1, (int)Math.Round(s.Height / (double)one));
         }
 
         public int LeastHeight { get { return RowH + UnderH; } }
@@ -678,6 +679,8 @@ namespace MinGent
             int t = LayoutTiles(width, null);
             return h + t + (t > 0 ? UI.S(4) : 0);
         }
+
+        bool again;
 
         void Relayout()
         {
@@ -700,6 +703,12 @@ namespace MinGent
                 int top = UI.S(14) + (ShowContextLine ? UI.S(30) : 0) + tile;
                 Box.SetBounds(UI.S(17), top, Width - UI.S(34), Math.Max(LineH, CardH - Row - top + UI.S(2)));
                 if (Box.LinesAll <= Box.LinesShown) Native.ScrollLines(Box, -Native.FirstLine(Box));
+                if (!again && PreferredHeight(Width) != lastH)
+                {
+                    again = true;
+                    try { Relayout(); }
+                    finally { again = false; }
+                }
             }
             else
             {

@@ -423,6 +423,27 @@ namespace MinGent
             return l;
         }
 
+        string Worded(Graphics g, string text, int w)
+        {
+            const string many = "00000000000000000000000000000000000000000000000000";
+            double one = Math.Max(1, TextRenderer.MeasureText(g, many, fonts.Mono, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width / 50.0);
+            int most = Math.Max(20, (int)(w / one));
+            List<string> l = new List<string>();
+            foreach (string line in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                string left = line;
+                while (left.Length > most)
+                {
+                    int cut = left.LastIndexOf(' ', most);
+                    if (cut <= 0) break;
+                    l.Add(left.Substring(0, cut));
+                    left = left.Substring(cut + 1);
+                }
+                l.Add(left);
+            }
+            return string.Join("\n", l.ToArray());
+        }
+
         int MeasurePermission(Graphics g, ChatItem it, int w)
         {
             it.Md = null;
@@ -432,7 +453,7 @@ namespace MinGent
             foreach (string t in new[] { a.Summary, a.About, a.Reading }) if (!string.IsNullOrEmpty(t)) h += Fonts.Height(t, fonts.Body, inner) + UI.S(8);
             if (!string.IsNullOrEmpty(a.Detail))
             {
-                it.Md = MdRenderer.PlainBox(g, a.Detail, inner, fonts, it.Expanded ? 600 : 14);
+                it.Md = MdRenderer.PlainBox(g, a.Prose ? Worded(g, a.Detail, inner - UI.S(34)) : a.Detail, inner, fonts, it.Expanded ? 600 : 14);
                 h += it.Md.Height + UI.S(8);
                 if (it.Md.Hidden > 0 || it.Expanded) h += fonts.SmallLineH + UI.S(8);
             }

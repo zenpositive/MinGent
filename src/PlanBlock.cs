@@ -1,10 +1,55 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace MinGent
 {
+    static class StepList
+    {
+        const string Key = "todo";
+        static readonly HashSet<string> Work = new HashSet<string>(StringComparer.Ordinal) { "model_3d", "run_code", "run_command", "write_file", "edit_file", "read_file", "design", "web_search", "web_fetch", "office", "pdf", "chart", "image", "edit_media", "query_data", "move_files", "delegate", "browser", "app", "watch_video", "list_directory", "search_text" };
+
+        public static Dictionary<string, object> With(string tool, Dictionary<string, object> schema)
+        {
+            Dictionary<string, object> had = Json.Obj(schema, "properties");
+            if (!Work.Contains(tool ?? "") || had == null || had.ContainsKey(Key)) return schema;
+            Dictionary<string, object> all = new Dictionary<string, object>(had);
+            all[Key] = Json.O("type", "integer", "description", "Number of the checklist item this is for");
+            Dictionary<string, object> s = new Dictionary<string, object>(schema);
+            s["properties"] = all;
+            return s;
+        }
+
+        public static void Read(List<ToolCall> calls)
+        {
+            foreach (ToolCall c in calls)
+            {
+                object v;
+                if (!Work.Contains(c.Name ?? "") || c.Args == null || !c.Args.TryGetValue(Key, out v)) continue;
+                double n;
+                if (v is double) n = (double)v; else if (!double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out n)) n = 0;
+                c.Args.Remove(Key);
+                c.Item = n >= 1 && n <= 40 ? (int)n : 0;
+            }
+        }
+
+        public static List<TodoItem> Moved(List<TodoItem> items, int at)
+        {
+            if (items == null || at < 1 || at > items.Count) return null;
+            List<TodoItem> l = new List<TodoItem>();
+            bool any = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                string now = i + 1 < at ? "completed" : i + 1 == at ? "in_progress" : items[i].Status == "in_progress" ? "pending" : items[i].Status;
+                any |= now != items[i].Status;
+                l.Add(new TodoItem { Content = items[i].Content, Status = now });
+            }
+            return any ? l : null;
+        }
+    }
+
     static class PlanBlock
     {
         public const string Fence = "```plan";

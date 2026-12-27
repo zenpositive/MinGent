@@ -400,7 +400,7 @@ namespace MinGent
             PermissionState ps = ctx.Session.Perms;
             PermissionAsk ask = new PermissionAsk();
             ask.Kind = "schedule";
-            ask.EvenInFull = true;
+            ask.Prose = true;
             ask.AllowRemember = false;
             ask.Category = "";
             if (act != "remove")
@@ -1198,9 +1198,9 @@ namespace MinGent
         static void Approach(int x, int y, int settle)
         {
             MoveTo(x - 6, y - 6);
-            Thread.Sleep(25);
+            Rest(10, 3);
             MoveTo(x, y);
-            Thread.Sleep(settle);
+            Rest(settle, 6);
         }
 
         public static void UserAnswered()
@@ -3399,10 +3399,14 @@ namespace MinGent
             SendInput(1, i, InputSize);
         }
 
+        [ThreadStatic] public static bool Hurry;
+
+        static void Rest(int ms, int hurried) { Thread.Sleep(Hurry ? hurried : ms); }
+
         static void ShowPointer(int x, int y, bool click)
         {
             int wait = AgentCursor.PointAt(new Point(x, y), click);
-            if (click && wait > 0) Thread.Sleep(Math.Min(wait, 200));
+            if (click && wait > 0 && !Hurry) Thread.Sleep(Math.Min(wait, 90));
         }
 
         public static string InFront(AppWindow w, int x, int y, string spot)
@@ -3418,7 +3422,9 @@ namespace MinGent
                 IntPtr root = GetAncestor(h, 2);
                 if (root == IntPtr.Zero) root = h;
                 if (root == w.Hwnd || root == GetAncestor(w.Hwnd, 2) || OwnedBy(root, w.Hwnd)) return null;
-                return (pid == OwnPid ? "Mingent's own window" : "another window") + " is in front of " + spot;
+                string whose = null;
+                try { using (Process p = Process.GetProcessById(pid)) whose = p.ProcessName; } catch { }
+                return (pid == OwnPid ? "Mingent's own window" : string.IsNullOrEmpty(whose) ? "another window" : "a window of " + whose) + " is in front of " + spot;
             }
             catch { return spot + " could not be checked"; }
         }
@@ -3469,7 +3475,7 @@ namespace MinGent
             ShowPointer(x, y, true);
             POINT old;
             GetCursorPos(out old);
-            Approach(x, y, 40);
+            Approach(x, y, 15);
             front = InFront(w, x, y, "that spot");
             if (front != null) { MoveTo(old.X, old.Y); return front; }
             Mods(m, false);
@@ -3478,13 +3484,13 @@ namespace MinGent
                 for (int i = 0; i < Math.Max(1, m.Clicks); i++)
                 {
                     Button(m.Button, false);
-                    Thread.Sleep(m.HoldMs > 0 && i == m.Clicks - 1 ? m.HoldMs : 40);
+                    if (m.HoldMs > 0 && i == m.Clicks - 1) Thread.Sleep(m.HoldMs); else Rest(20, 8);
                     Button(m.Button, true);
-                    Thread.Sleep(40);
+                    Rest(15, 6);
                 }
             }
             finally { Mods(m, true); }
-            Thread.Sleep(60);
+            Rest(25, 6);
             if (m.HoldMs == 0) { Unstick(); MoveTo(old.X, old.Y); }
             return null;
         }
@@ -3508,7 +3514,7 @@ namespace MinGent
             ShowPointer(x, y, false);
             POINT old;
             GetCursorPos(out old);
-            Approach(x, y, 40);
+            Approach(x, y, 15);
             front = InFront(w, x, y, "that spot");
             if (front != null) { MoveTo(old.X, old.Y); return front; }
             int left = Math.Max(-200, Math.Min(200, notches));
@@ -3521,9 +3527,9 @@ namespace MinGent
                 i[0].u.mi.mouseData = unchecked((uint)(step * 120));
                 SendInput(1, i, InputSize);
                 left -= step;
-                Thread.Sleep(30);
+                Thread.Sleep(12);
             }
-            Thread.Sleep(80);
+            Thread.Sleep(40);
             MoveTo(old.X, old.Y);
             return null;
         }
@@ -3536,23 +3542,23 @@ namespace MinGent
             AgentCursor.PointAt(new Point(x2, y2), false);
             POINT old;
             GetCursorPos(out old);
-            Approach(x1, y1, 150);
+            Approach(x1, y1, 50);
             front = InFront(w, x1, y1, "the start of the drag");
             if (front != null) { MoveTo(old.X, old.Y); return front; }
             Button("left", false);
             try
             {
-                Thread.Sleep(120);
-                const int steps = 15;
+                Rest(40, 15);
+                const int steps = 12;
                 for (int k = 1; k <= steps; k++)
                 {
                     MoveTo(x1 + (x2 - x1) * k / steps, y1 + (y2 - y1) * k / steps);
-                    Thread.Sleep(20);
+                    Rest(8, 4);
                 }
-                Thread.Sleep(120);
+                Rest(40, 15);
             }
             finally { Button("left", true); }
-            Thread.Sleep(80);
+            Rest(25, 8);
             Unstick();
             MoveTo(old.X, old.Y);
             return null;
@@ -3658,7 +3664,7 @@ namespace MinGent
                     string lost = Hold(w, vk, ext, mods, with, withExt, holdMs, ct);
                     if (lost != null) return lost;
                 }
-                if (n + 1 < keys.Count) Thread.Sleep(k.Code == "Enter" || k.Code == "Tab" ? 90 : 25);
+                if (n + 1 < keys.Count) Thread.Sleep(k.Code == "Enter" || k.Code == "Tab" ? 50 : 12);
             }
             return null;
         }
@@ -3760,7 +3766,7 @@ namespace MinGent
                 inputs[1].type = 1; inputs[1].u.ki.scan = c; inputs[1].u.ki.flags = 0x0004 | 0x0002;
                 SendInput(2, inputs, InputSize);
                 sent++;
-                Thread.Sleep(4);
+                if (sent % 4 == 0) Thread.Sleep(3);
             }
             return null;
         }
@@ -3777,7 +3783,7 @@ namespace MinGent
             l.Add(up);
             if (mods != null) for (int i = mods.Count - 1; i >= 0; i--) l.Add(KeyInput(mods[i], true));
             SendInput((uint)l.Count, l.ToArray(), InputSize);
-            Thread.Sleep(30);
+            Rest(12, 4);
         }
 
         static INPUT KeyInput(ushort vk, bool up)
@@ -3840,7 +3846,30 @@ namespace MinGent
 
     class AppSession
     {
+        public int CutShort;
+        public readonly HashSet<int> Turns = new HashSet<int>();
         public readonly Dictionary<string, AppElement> Refs = new Dictionary<string, AppElement>();
+        readonly Dictionary<string, AppElement> gone = new Dictionary<string, AppElement>();
+
+        public void Put(IntPtr window)
+        {
+            if (gone.Count > 1500) gone.Clear();
+            if (RefsWindow == window) foreach (KeyValuePair<string, AppElement> kv in Refs) gone[kv.Key] = kv.Value; else gone.Clear();
+            Refs.Clear();
+        }
+
+        public bool Get(string r, out AppElement el)
+        {
+            if (Refs.TryGetValue(r, out el)) return true;
+            AppElement was;
+            if (!gone.TryGetValue(r, out was) || (was.Name ?? "").Trim().Length == 0) return false;
+            AppElement same = null;
+            foreach (AppElement e in Refs.Values)
+                if (e.Role == was.Role && e.Name == was.Name) { if (same != null) return false; same = e; }
+            el = same;
+            return same != null;
+        }
+
         public HashSet<IntPtr> Before, BeforeAll;
         public int BeforePid;
         public readonly Dictionary<IntPtr, DateTime> Woken = new Dictionary<IntPtr, DateTime>();
@@ -3854,7 +3883,7 @@ namespace MinGent
         }
         public readonly Dictionary<string, Dictionary<string, AppMark>> Marks = new Dictionary<string, Dictionary<string, AppMark>>(StringComparer.Ordinal);
         public IntPtr RefsWindow = IntPtr.Zero, Shown = IntPtr.Zero, Opened = IntPtr.Zero;
-        public bool Quick;
+        public bool Quick; public bool Soon;
 
         public bool Knew(string id)
         {
@@ -4277,7 +4306,7 @@ namespace MinGent
             if (r.Length > 0)
             {
                 AppElement el;
-                if (!st.Refs.TryGetValue(r, out el)) return UnknownRef(r);
+                if (!st.Get(r, out el)) return UnknownRef(r);
                 AppControl.Relocate(el);
                 if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return r + " has no position on screen (it may be hidden or scrolled away). " + (vision ? "Look at a picture and click by position instead." : "Scroll it into view and read the window again, or use x,y.");
                 if (AppControl.OutOfView(el, w.Rect)) return r + " is out of view, scrolled away or outside the window, so its place on screen belongs to something else. Scroll it into view first.";
@@ -4353,6 +4382,7 @@ namespace MinGent
             string left = Elsewhere(ctx, w);
             if (left != null) note = note != null ? note + " " + left : left;
             if (first != null) note = first + "." + (note != null ? " " + note : "");
+            if (now != null && how.IndexOf("Alt+F4", StringComparison.OrdinalIgnoreCase) >= 0 && AppControl.Exists(w.Hwnd)) note = "The window \u201C" + w.Title + "\u201D is still open." + (note != null ? " " + note : "");
             if (now == null) return ToolOutcome.Ok(how + "." + (note != null ? " " + note : "") + " The program has no open windows now.", how);
             if (ctx.Cfg.SideBySide && AppHighlight.Unzoom(now.Hwnd))
             {
@@ -4369,7 +4399,7 @@ namespace MinGent
         protected static AppWindow Settle(ToolContext ctx, AppWindow w, int ms, out string note)
         {
             note = null;
-            ctx.Ct.Sleep(State(ctx).Quick ? Math.Min(ms, 120) : ms);
+            ctx.Ct.Sleep(State(ctx).Quick ? Math.Min(ms, 20) : State(ctx).Soon ? Math.Min(ms, 60) : ms * 6 / 10);
             for (int i = 0; i < 30 && !ctx.Ct.IsCancelled; i++)
             {
                 if (!AppControl.Exists(w.Hwnd) || AppControl.Enabled(w.Hwnd)) break;
@@ -4729,7 +4759,7 @@ namespace MinGent
             }
             if (controls.Count > 0 || st.RefsWindow == w.Hwnd || !AppControl.Exists(st.RefsWindow))
             {
-                st.Refs.Clear();
+                st.Put(w.Hwnd);
                 st.RefsWindow = w.Hwnd;
             }
             StringBuilder sb = new StringBuilder();
@@ -4921,6 +4951,23 @@ namespace MinGent
             return sb.ToString();
         }
 
+        static readonly Dictionary<object, KeyValuePair<string, DateTime>> Asked = new Dictionary<object, KeyValuePair<string, DateTime>>();
+
+        static bool Fits(AppWindow w, string name)
+        {
+            string n = Regex.Replace(name ?? "", @"[^\p{L}\p{N}]", "").ToLowerInvariant(), t = Regex.Replace(w.Title ?? "", @"[^\p{L}\p{N}]", "").ToLowerInvariant(), p = Regex.Replace(w.Process ?? "", @"[^\p{L}\p{N}]", "").ToLowerInvariant();
+            return n.Length > 1 && (t.IndexOf(n, StringComparison.Ordinal) >= 0 || p.Length > 2 && (p.IndexOf(n, StringComparison.Ordinal) >= 0 || n.IndexOf(p, StringComparison.Ordinal) >= 0));
+        }
+
+        static bool ForOther(ToolContext ctx, AppWindow w, string name)
+        {
+            if (Fits(w, name)) return false;
+            lock (Asked)
+                foreach (KeyValuePair<object, KeyValuePair<string, DateTime>> kv in Asked)
+                    if (kv.Key != ctx.Session && (DateTime.UtcNow - kv.Value.Value).TotalSeconds < 60 && Fits(w, kv.Value.Key)) return true;
+            return false;
+        }
+
         static List<AppWindow> WaitFresh(ToolContext ctx, Dictionary<IntPtr, bool> before, DateTime until, out List<AppWindow> all)
         {
             List<AppWindow> fresh = new List<AppWindow>();
@@ -5038,13 +5085,14 @@ namespace MinGent
             }
             catch (Exception ex) { return ToolOutcome.Fail("Windows could not open " + name + ": " + ex.Message); }
             AppControl.Opening(id, name, now);
+            lock (Asked) Asked[ctx.Session] = new KeyValuePair<string, DateTime>(name, now);
             List<AppWindow> all = null;
             List<AppWindow> fresh = new List<AppWindow>();
             for (int i = 0; i < 20 && fresh.Count == 0 && !ctx.Ct.IsCancelled; i++)
             {
                 Thread.Sleep(400);
                 all = All(ctx);
-                foreach (AppWindow w in all) if (!before.ContainsKey(w.Hwnd)) fresh.Add(w);
+                foreach (AppWindow w in all) if (!before.ContainsKey(w.Hwnd) && !ForOther(ctx, w, name)) fresh.Add(w);
             }
             DateTime splashUntil = DateTime.UtcNow.AddSeconds(6), giveUp = DateTime.UtcNow.AddSeconds(20);
             while (fresh.Count > 0 && fresh.TrueForAll(AppControl.Splash) && DateTime.UtcNow < splashUntil && DateTime.UtcNow < giveUp && !ctx.Ct.IsCancelled)
@@ -5052,10 +5100,10 @@ namespace MinGent
                 Thread.Sleep(400);
                 all = All(ctx);
                 List<AppWindow> later = new List<AppWindow>();
-                foreach (AppWindow w in all) if (!before.ContainsKey(w.Hwnd)) later.Add(w);
+                foreach (AppWindow w in all) if (!before.ContainsKey(w.Hwnd) && !ForOther(ctx, w, name)) later.Add(w);
                 if (later.Count > 0) fresh = later;
                 else fresh.RemoveAll(delegate (AppWindow x) { return !AppControl.Exists(x.Hwnd); });
-                if (fresh.Count == 0) { splashUntil = DateTime.UtcNow.AddSeconds(6); fresh = WaitFresh(ctx, before, splashUntil < giveUp ? splashUntil : giveUp, out all); }
+                if (fresh.Count == 0) { splashUntil = DateTime.UtcNow.AddSeconds(6); fresh = WaitFresh(ctx, before, splashUntil < giveUp ? splashUntil : giveUp, out all); fresh.RemoveAll(delegate (AppWindow x) { return ForOther(ctx, x, name); }); }
             }
             if (fresh.Exists(delegate (AppWindow x) { return !AppControl.Splash(x); })) fresh.RemoveAll(AppControl.Splash);
             if (fresh.Count == 0)
@@ -5263,7 +5311,7 @@ namespace MinGent
             if (r.Length > 0 && !AppZoom.Asked(a))
             {
                 AppSession rs = State(ctx);
-                if (!rs.Refs.TryGetValue(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
+                if (!rs.Get(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
                 string rwhy;
                 w = RefWindow(ctx, a, w, rs, out rwhy, "ref");
                 if (w == null) return ToolOutcome.Fail(rwhy);
@@ -5483,7 +5531,7 @@ namespace MinGent
             AppElement el = null;
             if (r.Length > 0)
             {
-                if (!st.Refs.TryGetValue(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
+                if (!st.Get(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
                 string rwhy;
                 w = RefWindow(ctx, a, w, st, out rwhy, "ref");
                 if (w == null) return ToolOutcome.Fail(rwhy);
@@ -5630,9 +5678,9 @@ namespace MinGent
             string front = AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, false, false);
             if (front != null) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "nothing was chosen")).Brief("Covered, nothing chosen");
             List<string> names = new List<string>();
-            for (int i = 0; i < 6 && names.Count == 0 && ctx.Ct.Sleep(250); i++)
+            for (int i = 0; i < 18 && names.Count == 0 && ctx.Ct.Sleep(80); i++)
             {
-                if (i == 3) AppControl.Tap(0x73, 1);
+                if (i == 9) AppControl.Tap(0x73, 1);
                 names = Offered(ctx, w, before, had);
             }
             if (names.Count == 0)
@@ -5650,9 +5698,9 @@ namespace MinGent
                 return ToolOutcome.Fail("no option of " + who + " matches \"" + text + "\". It has: " + string.Join(" | ", some.ToArray()) + (names.Count > 40 ? " | and " + (names.Count - 40) + " more" : "") + ".");
             }
             AppControl.Tap(0x24, 1);
-            ctx.Ct.Sleep(60);
+            ctx.Ct.Sleep(25);
             AppControl.Tap(0x28, at);
-            ctx.Ct.Sleep(60);
+            ctx.Ct.Sleep(25);
             AppControl.Tap(0x0D, 1);
             return After(ctx, w, 400, "Chose \"" + names[at] + "\" in " + who);
         }
@@ -5660,14 +5708,14 @@ namespace MinGent
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             string text = S(a, "text") ?? "";
-            if (text.Length > 4000) return ToolOutcome.Fail("type at most 4000 characters at a time");
+            if (text.Length > 20000) return ToolOutcome.Fail("type at most 20000 characters at a time, or put more into a file and open that");
             string err;
             AppWindow w = Find(ctx, a, out err);
             if (w == null) return ToolOutcome.Fail(err);
             AppSession st = State(ctx);
             string r = (S(a, "ref") ?? "").Trim();
             AppElement el = null;
-            if (r.Length > 0 && !st.Refs.TryGetValue(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
+            if (r.Length > 0 && !st.Get(r, out el)) return ToolOutcome.Fail(UnknownRef(r)).Brief("Not done: the window needs reading first");
             AppElement box = AppControl.EditInside(el, st.Refs.Values);
             if (box != null) el = box;
             if (el != null && AppControl.StillDisabled(el))
@@ -5717,7 +5765,7 @@ namespace MinGent
                 string front = inView ? AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, false, false) : null;
                 if (front != null && !focused) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "nothing was typed")).Brief("Covered, nothing typed");
                 if (!inView && !focused) return ToolOutcome.Fail(r + " is out of view and did not take the keyboard focus, so nothing was typed. Scroll it into view, then type with its new ref.");
-                Thread.Sleep(80);
+                Thread.Sleep(AppControl.Hurry ? 8 : 30);
                 if (AppControl.IsTextField(el) && AppControl.IsFileDialog(w))
                 {
                     if (!AppControl.StaysFocused(w)) return ToolOutcome.Fail("typing stopped because another window came to the front");
@@ -5744,6 +5792,8 @@ namespace MinGent
             if (w.Terminal) return TerminalType(ctx, w, text, B(a, "enter", false), S(a, "description"));
             string terr = AppControl.Type(w, text, ctx.Ct);
             if (terr != null) return ToolOutcome.Fail(terr);
+            bool emptied = text.Length == 0 && where.StartsWith(" in place", StringComparison.Ordinal);
+            if (emptied) AppControl.Key(0x2E, null);
             if (text.Length > 100)
             {
                 List<string> typed = State(ctx).Typed;
@@ -5762,7 +5812,7 @@ namespace MinGent
             string first = popup ?? LeftNote(ctx, w, left);
             if (first != null) note = first + "." + (note != null ? " " + note : "");
             if (AppControl.EditableCombo(el) && !B(a, "enter", false)) note = "A box like this may only take the new value once Tab or Enter is pressed, and some take only one of the two: check that it did." + (note != null ? " " + note : "");
-            string summary = "Typed " + text.Length + " characters" + where + (B(a, "enter", false) ? " and pressed Enter" : "");
+            string summary = (emptied ? "Emptied the field" : "Typed " + text.Length + " characters" + where) + (B(a, "enter", false) ? " and pressed Enter" : "");
             if (now == null) return ToolOutcome.Ok(summary + ". The program has no open windows now.", summary);
             ToolOutcome o = ToolOutcome.Ok(Read(ctx, now, st, summary + "." + (note != null ? " " + note : "")), summary);
             o.Untrusted = true;

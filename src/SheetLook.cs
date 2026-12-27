@@ -64,7 +64,7 @@ namespace MinGent
         public Dictionary<int, double> Widths = new Dictionary<int, double>(), Heights = new Dictionary<int, double>();
         public Dictionary<int, int> ColStyles = new Dictionary<int, int>(), RowStyles = new Dictionary<int, int>();
         public List<SheetJoin> Joins = new List<SheetJoin>();
-        public Dictionary<long, SheetJoin> Joined = new Dictionary<long, SheetJoin>();
+        public Dictionary<long, SheetJoin> Joined = new Dictionary<long, SheetJoin>(MinGent.Workspace.LongKeys.Mixed);
         public List<SheetRule> Rules = new List<SheetRule>();
         public List<SheetThing> Things = new List<SheetThing>();
         public List<SheetTable> Tables = new List<SheetTable>();

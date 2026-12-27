@@ -380,7 +380,7 @@ namespace MinGent
                     for (int c = c0; c <= c1; c++) if (Page.X[c + 1] > Page.X[c]) g.DrawLine(grid, X(c + 1) - 1, clip.Y, X(c + 1) - 1, end);
                     for (int r = r0; r <= r1; r++) if (Page.Y[r] > Page.Y[r - 1]) g.DrawLine(grid, clip.X, Y(r + 1) - 1, far, Y(r + 1) - 1);
                 }
-            Dictionary<long, Dress> dress = new Dictionary<long, Dress>();
+            Dictionary<long, Dress> dress = new Dictionary<long, Dress>(MinGent.Workspace.LongKeys.Mixed);
             HashSet<SheetJoin> done = new HashSet<SheetJoin>();
             List<KeyValuePair<RectangleF, KeyValuePair<long, long>>> cells = new List<KeyValuePair<RectangleF, KeyValuePair<long, long>>>();
             for (int r = r0; r <= r1; r++)

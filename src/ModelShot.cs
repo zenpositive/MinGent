@@ -189,7 +189,7 @@ namespace MinGent.Workspace
                 Vec3 c = (m.Vertices[t[1]] - m.Vertices[t[0]]).Cross(m.Vertices[t[2]] - m.Vertices[t[0]]);
                 fa[i] = c.Length;
                 fn[i] = fa[i] > 0 ? c * (1 / fa[i]) : new Vec3(0, 0, 0);
-                paint[i] = i < m.Colors.Count && m.Colors[i] != 0 ? m.Colors[i] & 0xFFFFFF : Painted ? 0xC9CED6 : 0xFFFFFF;
+                paint[i] = i < m.Colors.Count && m.Colors[i] != 0 ? Render3D.Lit(m.Colors[i], 0.4) : Painted ? 0xC9CED6 : 0xFFFFFF;
             }
             for (int i = 0; i < nv; i++) start[i + 1] += start[i];
             int[] around = new int[start[nv]], fill = new int[nv];
@@ -248,12 +248,21 @@ namespace MinGent.Workspace
                     most = shows;
                     first.Yaw = yaw + turn;
                 }
+                if (Painted)
+                {
+                    double above = Dyes(first.Yaw, first.Pitch), under = Dyes(yaw, -first.Pitch);
+                    if (under > 2 * above + 60) { first.Yaw = yaw; first.Pitch = -first.Pitch; }
+                }
                 looked = true;
                 return first;
             }
         }
 
-        double Shows(double yaw, double pitch)
+        double Shows(double yaw, double pitch) { return Seen(yaw, pitch, false); }
+
+        double Dyes(double yaw, double pitch) { return Seen(yaw, pitch, true); }
+
+        double Seen(double yaw, double pitch, bool dyes)
         {
             const int n = 170;
             Lens l = new Lens(yaw, pitch);
@@ -281,6 +290,7 @@ namespace MinGent.Workspace
                 {
                     int o = k == 0 ? i + 1 : i + n;
                     if (o >= depth.Length || k == 0 && o % n == 0 || float.IsPositiveInfinity(depth[o]) || who[o] == who[i]) continue;
+                    if (dyes) { if (paint[who[o]] != paint[who[i]]) { seen++; break; } continue; }
                     int p = who[i] * 9, q = who[o] * 9;
                     if (normals[p] * normals[q] + normals[p + 1] * normals[q + 1] + normals[p + 2] * normals[q + 2] < 0.9 || Math.Abs(depth[o] - depth[i]) * l.S > 7) { seen++; break; }
                 }

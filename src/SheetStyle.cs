@@ -684,7 +684,7 @@ namespace MinGent
                 if (g == null) continue;
                 bool mine = fresh || Fresh.Contains(sh.Name);
                 XmlDocument sd = pkg.Xml(sh.Part);
-                HashSet<long> joined = new HashSet<long>();
+                HashSet<long> joined = new HashSet<long>(MinGent.Workspace.LongKeys.Mixed);
                 foreach (XmlElement m in OfficeXml.All(sd, S, "mergeCell")) { int c1, r1, c2, r2; if (Area(m.GetAttribute("ref"), out c1, out r1, out c2, out r2) && c2 > c1) joined.Add(SheetGrid.Key(c1, r1)); }
                 Dictionary<int, double> need = new Dictionary<int, double>(), numbers = new Dictionary<int, double>();
                 Dictionary<int, int> many = new Dictionary<int, int>();
@@ -754,7 +754,7 @@ namespace MinGent
                 last = Math.Max(last, col);
             }
             if (rows.Count == 0 || rows.Count > 20000) return;
-            Dictionary<long, int[]> joined = new Dictionary<long, int[]>();
+            Dictionary<long, int[]> joined = new Dictionary<long, int[]>(MinGent.Workspace.LongKeys.Mixed);
             foreach (XmlElement m in OfficeXml.All(sd, S, "mergeCell")) { int c1, r1, c2, r2; if (Area(m.GetAttribute("ref"), out c1, out r1, out c2, out r2)) joined[SheetGrid.Key(c1, r1)] = new[] { c2, r2 }; }
             Dictionary<int, double> px = new Dictionary<int, double>();
             Func<int, int, double> span = delegate(int from, int to) { double w = 0; for (int c = from; c <= to; c++) { double one; if (!px.TryGetValue(c, out one)) px[c] = one = Wide(sd, c); w += one; } return w; };

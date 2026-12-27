@@ -938,6 +938,7 @@ namespace MinGent
             if (Program.Erased) return false;
             ScheduledTask t = Schedule.FirstDue(Scheduled(), now);
             if (t == null || !FreeForTask(away, quietMs)) return false;
+            if (!LocalModelPicked() && !Schedule.Connected()) return false;
             Schedule.Ran(t, now);
             Schedule.Save(scheduled);
             scheduled = null;
@@ -1412,8 +1413,11 @@ namespace MinGent
         string level = "manual";
         static readonly string FullMark = "full " + Guid.NewGuid().ToString("N");
 
+        bool wasFull;
+
         void TakeLevel(string kept)
         {
+            wasFull = kept != null && kept != FullMark && kept.StartsWith("full ", StringComparison.Ordinal);
             level = kept == FullMark ? "full" : string.IsNullOrEmpty(kept) ? (settings.AiMode == "auto" ? "auto" : "manual") : kept == "manual" ? "manual" : "auto";
             composer.Level = level;
             session.Perms.Mode = level;
@@ -3303,6 +3307,7 @@ namespace MinGent
                 }
             }
             ChatItem user = reuse ?? new ChatItem();
+            asked = DateTime.UtcNow.Ticks;
             curTurn = ++turnCounter;
             if (chatModel == null && MyModel.Length > 0) chatModel = MyModel;
             user.Turn = curTurn;
@@ -3399,7 +3404,7 @@ namespace MinGent
             curActivity.JoyTill = 0;
             curActivity.Phase = "Reading your message";
             curActivity.Note = null;
-            curActivity.LastDoing = null;
+            curActivity.LastDoing = curActivity.After = null;
             curActivity.DoingSeq = curActivity.TaskSeq = 0;
             stepTools = 0;
             chat.Changed(curActivity);
@@ -4214,6 +4219,12 @@ namespace MinGent
 
         void OnToolEnd(ToolCall c, ToolOutcome o)
         {
+            if (c.Under == null && curActivity != null && running)
+            {
+                string after = StatusWords.After(c.Name, c.Name == "model_3d" && c.Args != null && !c.Args.ContainsKey("code") && !c.Args.ContainsKey("path"));
+                if (after != null) curActivity.After = after;
+                curActivity.AfterAt = DateTime.UtcNow;
+            }
             if (c.Under == null && stepTools > 0 && --stepTools == 0 && curActivity != null && running && curActivity.Note != null)
             {
                 curActivity.LastDoing = curActivity.Note;
@@ -4597,6 +4608,7 @@ namespace MinGent
             todo.SetItems(new List<TodoItem>());
             chatFile = null;
             savedJson = null;
+            asked = 0;
             cutOff = false;
             chatTitle = "";
             if (!sameChat) { chatFolder = ""; ownFolder = ""; chatModel = null; TakeLevel(null); }
@@ -4625,7 +4637,7 @@ namespace MinGent
         {
             if (!running) { act(); return; }
             DialogResult r = Alert.Choose(FindForm(), th, "The agent is still working in this chat. Stop it and " + what + "?" + (HandOffNote != null ? "\n\n" + HandOffNote : ""), Program.AppName, MessageBoxIcon.Question,
-                new string[] { "Stop it", "Keep working" }, new DialogResult[] { DialogResult.Yes, DialogResult.No }, 0, 1);
+                new string[] { "Stop it", "Keep working" }, new DialogResult[] { DialogResult.Yes, DialogResult.No }, 1, 1, 0);
             if (r != DialogResult.Yes) return;
             if (!running) { act(); return; }
             afterStop.Add(act);
@@ -4649,7 +4661,7 @@ namespace MinGent
             }
         }
 
-        public Func<AiPanel> HandOff;
+        public Func<Action<AiPanel>, AiPanel> HandOff;
         public bool InFront = true;
         public string HandOffNote;
         public bool IsTemporary { get { return temporary; } }
@@ -4704,8 +4716,7 @@ namespace MinGent
         {
             if (!running) { act(this); return; }
             HandOffNote = null;
-            AiPanel other = HandOff != null ? HandOff() : null;
-            if (other != null) { act(other); return; }
+            if (HandOff != null && HandOff(act) != null) return;
             WhenIdle(what, delegate { act(this); });
             HandOffNote = null;
         }
@@ -5049,6 +5060,7 @@ namespace MinGent
             KeyValuePair<DateTime, string> c;
             if (titleCache.TryGetValue(f, out c) && c.Key == when) return c.Value;
             string title = "", own = "";
+            long sent = 0;
             bool namedNow = false, setNow = false;
             try
             {
@@ -5061,6 +5073,8 @@ namespace MinGent
                     if (mt.Success) title = Json.TryParse("\"" + mt.Groups[1].Value + "\"") as string ?? "";
                     int body = head.IndexOf("\"items\":", StringComparison.Ordinal);
                     string top = body > 0 ? head.Substring(0, body) : head;
+                    System.Text.RegularExpressions.Match ma = System.Text.RegularExpressions.Regex.Match(top, "\"asked\":\"(\\d{15,19})\"");
+                    if (ma.Success) long.TryParse(ma.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out sent);
                     setNow = top.IndexOf("\"titleSet\":true", StringComparison.Ordinal) >= 0;
                     namedNow = setNow || top.IndexOf("\"named\":true", StringComparison.Ordinal) >= 0;
                     System.Text.RegularExpressions.Match mf = System.Text.RegularExpressions.Regex.Match(head, "^\\{\"version\":\\d+,\"title\":\"(?:[^\"\\\\]|\\\\.)*\",\"folder\":\"((?:[^\"\\\\]|\\\\.)*)\"(?:,\"own\":\"((?:[^\"\\\\]|\\\\.)*)\")?");
@@ -5072,6 +5086,7 @@ namespace MinGent
             if (setNow) ownNames.Add(f); else ownNames.Remove(f);
             titleCache[f] = new KeyValuePair<DateTime, string>(when, title);
             ownCache[f] = new KeyValuePair<DateTime, string>(when, own);
+            askedCache[f] = new KeyValuePair<DateTime, long>(when, sent);
             return title;
         }
 
@@ -5135,17 +5150,30 @@ namespace MinGent
                 c.Title = open && (chatTitle ?? "").Length > 0 ? chatTitle : ReadTitle(f, w);
                 if (!(open ? titleSet || named : namedCache.Contains(f))) c.Title = ChatNames.Short(c.Title);
                 else if (!(open ? titleSet : ownNames.Contains(f))) c.Title = ChatNames.Fit(c.Title);
+                c.When = AskedAt(f, w);
                 list.Add(c);
             }
-            list.Sort(delegate (ChatInfo a, ChatInfo b) { return b.When.CompareTo(a.When); });
+            list.Sort(delegate (ChatInfo a, ChatInfo b) { int by = b.When.CompareTo(a.When); return by != 0 ? by : string.CompareOrdinal(b.Path, a.Path); });
             return list;
         }
 
         string savedJson;
+        long asked;
+        readonly Dictionary<string, KeyValuePair<DateTime, long>> askedCache = new Dictionary<string, KeyValuePair<DateTime, long>>(StringComparer.OrdinalIgnoreCase);
+
+        DateTime AskedAt(string f, DateTime when)
+        {
+            KeyValuePair<DateTime, long> c;
+            long t = askedCache.TryGetValue(f, out c) && c.Key == when ? c.Value : 0;
+            if (string.Equals(f, chatFile, StringComparison.OrdinalIgnoreCase) && asked > 0) t = asked;
+            try { return t > 0 ? new DateTime(t, DateTimeKind.Utc).ToLocalTime() : when.ToLocalTime(); } catch (ArgumentException) { return when.ToLocalTime(); }
+        }
 
         string ChatJson()
         {
-            Dictionary<string, object> root = Json.O("version", 2, "title", chatTitle, "folder", Program.ToStored(chatFolder) ?? "", "own", Program.ToStored(ownFolder) ?? "", "model", MyModel, "mode", level == "full" ? FullMark : level, "summary", session.Summary ?? "");
+            Dictionary<string, object> root = Json.O("version", 2, "title", chatTitle, "folder", Program.ToStored(chatFolder) ?? "", "own", Program.ToStored(ownFolder) ?? "", "model", MyModel, "mode", level == "full" ? FullMark : level, "asked", asked.ToString(CultureInfo.InvariantCulture), "summary", session.Summary ?? "");
+            string unread = Waiting();
+            if (unread.Length > 0) root["waiting"] = unread;
             if (titleSet) root["titleSet"] = true;
             if (running || cutOff) root["busy"] = true;
             if (named) root["named"] = true;
@@ -5276,6 +5304,7 @@ namespace MinGent
                 try { if (keep != DateTime.MinValue) File.SetLastWriteTimeUtc(chatFile, keep); } catch { }
                 savedJson = json;
                 savedShape = shape;
+                saveTrouble = false;
                 try { chatStamp = File.GetLastWriteTimeUtc(chatFile); } catch { chatStamp = DateTime.MinValue; }
                 if (passing) return;
                 titleCache.Remove(chatFile);
@@ -5283,11 +5312,30 @@ namespace MinGent
                 settings.Save();
                 Prune();
             }
-            catch { }
+            catch (Exception ex) { SaveTrouble(ex); }
             if (ChatsChanged != null) ChatsChanged(this, EventArgs.Empty);
         }
 
         static string Clip(string s, int n) { s = s ?? ""; return s.Length > n ? s.Substring(0, n) : s; }
+
+        bool saveTrouble;
+
+        void SaveTrouble(Exception ex)
+        {
+            Program.LogError(ex);
+            if (saveTrouble) return;
+            saveTrouble = true;
+            if (!IsHandleCreated || IsDisposed) return;
+            string why = (ex.Message ?? "").Split('\n')[0].Trim();
+            BeginInvoke(new Action(delegate { Notice("This chat can\u2019t be saved right now: " + why + " Mingent keeps trying. Leave this chat open until it works, because closing it or opening another one would lose what is new in it.", 2); }));
+        }
+
+        string Waiting()
+        {
+            List<string> l = new List<string>();
+            foreach (ChatItem u in queued) if (u.Queued && !string.IsNullOrEmpty(u.Text)) l.Add(u.Text);
+            return string.Join("\n\n", l.ToArray());
+        }
 
         DateTime chatStamp = DateTime.MinValue;
 
@@ -5444,11 +5492,14 @@ namespace MinGent
             chatTitle = Json.Str(root, "title") ?? "";
             chatFolder = WorkFolders.Clean(Program.FromStored(Json.Str(root, "folder"))) ?? "";
             ownFolder = WorkFolders.Clean(Program.FromStored(Json.Str(root, "own"))) ?? "";
+            long.TryParse(Json.Str(root, "asked") ?? "", NumberStyles.None, CultureInfo.InvariantCulture, out asked);
             titleSet = Json.Bool(root, "titleSet");
             named = Json.Bool(root, "named");
             CutOff(loaded);
             cutOff = false;
             if (Json.Bool(root, "busy")) OfferToContinue();
+            string unread = Json.Str(root, "waiting");
+            if (!string.IsNullOrEmpty(unread) && composer.Text.Trim().Length == 0) composer.Text = unread;
             savedJson = null;
             try { savedJson = ChatJson(); } catch { }
             for (int i = loaded.Count - 1, feet = 0; i >= 0 && feet < 4; i--)
@@ -5480,6 +5531,16 @@ namespace MinGent
             {
                 if (!running) Retry(msg, "Mingent was closed while you were working.");
             };
+            if (wasFull)
+            {
+                it.SecondLabel = "Continue in Full auto";
+                it.Second = delegate
+                {
+                    if (running) return;
+                    SetLevel("full");
+                    if (level == "full") Retry(msg, "Mingent was closed while you were working.");
+                };
+            }
             chat.Items.Add(it);
         }
 
@@ -5978,7 +6039,7 @@ namespace MinGent
             UpdateTemporaryUi();
             Invalidate();
             Changed();
-            Notice("Saved to your chats. Memory is back on for new messages.", 0);
+            if (!saveTrouble) Notice("Saved to your chats. Memory is back on for new messages.", 0);
         }
 
         bool Slash(string text)

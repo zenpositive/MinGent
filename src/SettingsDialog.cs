@@ -508,7 +508,7 @@ namespace MinGent
         {
             SwitchRow r = c.Add(new SwitchRow(Th, title, null, value));
             r.Hint = hint;
-            hints.SetToolTip(r, hint);
+            hints.Under(r, hint);
             return r;
         }
 
@@ -518,7 +518,7 @@ namespace MinGent
         {
             if (string.IsNullOrEmpty(hint)) return r;
             r.Describe(hint);
-            hints.SetToolTip(r, hint);
+            hints.Under(r, hint);
             return r;
         }
 
@@ -719,7 +719,7 @@ namespace MinGent
             {
                 dictRow.SetNote(DictNote());
                 dictModels.Pick(dictMode.SelectedIndex == 2 ? 1 : 0);
-                hints.SetToolTip(dictModelRow, dictMode.SelectedIndex == 2 ? byLength : Cap(SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Note) + ".");
+                hints.Under(dictModelRow, dictMode.SelectedIndex == 2 ? byLength : Cap(SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Note) + ".");
             };
             dictPicked(null, null);
             dictMode.SelectedIndexChanged += dictPicked;
@@ -771,7 +771,7 @@ namespace MinGent
                 speechRow.SetNote(SpeechNote());
                 bool cloud = speechMode.SelectedIndex == 1;
                 speechModels.Pick(cloud ? 1 : 0);
-                hints.SetToolTip(speechModelRow, cloud ? byText : Cap(VoiceModels.LocalNotes[Math.Max(0, speechLocal.SelectedIndex)]) + ".");
+                hints.Under(speechModelRow, cloud ? byText : Cap(VoiceModels.LocalNotes[Math.Max(0, speechLocal.SelectedIndex)]) + ".");
             };
             picked(null, null);
             speechMode.SelectedIndexChanged += picked;

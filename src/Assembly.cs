@@ -12,8 +12,55 @@ namespace MinGent.Workspace
         public Solid Solid;
         public Mesh Mesh;
         public bool Ghost;
-        public int Tint;
-        public string From, Bought, Kin;
+        public int Tint, Lies = -1;
+        public string From, Bought, Kin, Filament;
+        public List<KeyValuePair<int, Solid>> Inks, Look;
+        Mesh dyed;
+
+        public Mesh Dyed { get { return dyed ?? (dyed = Look == null || Look.Count < 2 ? Mesh : Painted(Look, Tint)); } }
+
+        public static Mesh Painted(List<KeyValuePair<int, Solid>> inks, int plain)
+        {
+            Mesh m = new Mesh();
+            foreach (KeyValuePair<int, Solid> k in inks)
+            {
+                Mesh x = k.Value.ToMesh();
+                int from = m.Vertices.Count, tint = k.Key < 0 ? plain : k.Key | unchecked((int)0xFF000000);
+                m.Vertices.AddRange(x.Vertices);
+                foreach (int[] t in x.Triangles) { m.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from }); m.Colors.Add(tint); }
+            }
+            return m;
+        }
+
+        public static List<PartBody> Shown(List<PartBody> bodies)
+        {
+            List<PartBody> l = new List<PartBody>();
+            foreach (PartBody b in bodies)
+            {
+                if (b.Look == null || b.Look.Count < 2) { l.Add(b); continue; }
+                foreach (KeyValuePair<int, Solid> k in b.Look) l.Add(new PartBody { Name = b.Name, Solid = k.Value, Mesh = k.Value.ToMesh(), Tint = k.Key < 0 ? b.Tint : k.Key | unchecked((int)0xFF000000), Ghost = b.Ghost, From = b.From, Bought = b.Bought });
+            }
+            return l;
+        }
+
+        public string Dyes()
+        {
+            if (Look == null || Look.Count < 2) return null;
+            Box3 all = Mesh.Bounds;
+            int main = 0;
+            for (int i = 1; i < Look.Count; i++) if (Math.Abs(Look[i].Value.Volume) > Math.Abs(Look[main].Value.Volume)) main = i;
+            List<string> l = new List<string>();
+            for (int i = 0; i < Look.Count; i++)
+            {
+                string name = Look[i].Key < 0 ? "without a colour" : ColourNames.Of(Look[i].Key) + " #" + Look[i].Key.ToString("X6");
+                if (i == main) { l.Insert(0, name + " for most of it"); continue; }
+                Box3 b = Look[i].Value.Bounds;
+                string flush = Math.Abs(b.Max.Z - all.Max.Z) < 0.01 ? ", level with the top" : Math.Abs(b.Min.Z - all.Min.Z) < 0.01 ? ", level with the bottom" : Math.Abs(b.Min.Y - all.Min.Y) < 0.01 ? ", level with the front" : Math.Abs(b.Max.Y - all.Max.Y) < 0.01 ? ", level with the back" : Math.Abs(b.Min.X - all.Min.X) < 0.01 ? ", level with the left side" : Math.Abs(b.Max.X - all.Max.X) < 0.01 ? ", level with the right side" : "";
+                l.Add(name + " at x " + ModelCheck.Mm(b.Min.X) + " to " + ModelCheck.Mm(b.Max.X) + ", y " + ModelCheck.Mm(b.Min.Y) + " to " + ModelCheck.Mm(b.Max.Y) + ", z " + ModelCheck.Mm(b.Min.Z) + " to " + ModelCheck.Mm(b.Max.Z) + flush);
+            }
+            return "colours of " + Name + ": " + string.Join("; ", l.ToArray());
+        }
+
         public bool Printed { get { return !Ghost && From == null && Bought == null; } }
         MeshIndex index;
 
@@ -65,7 +112,7 @@ namespace MinGent.Workspace
             foreach (PartBody b in bodies)
             {
                 List<Mesh> l = b.Printed ? Stock.Split(b.Mesh) : null;
-                bool alike = l != null && l.Count > 1 && l.Count <= 40;
+                bool alike = l != null && l.Count > 1 && l.Count <= 40 && (b.Inks == null || b.Inks.Count < 2);
                 if (alike)
                 {
                     Vec3 s = l[0].Bounds.Size;
@@ -82,7 +129,7 @@ namespace MinGent.Workspace
                     }
                 }
                 if (!alike) { r.Add(b); continue; }
-                for (int i = 0; i < l.Count; i++) r.Add(new PartBody { Name = b.Name + " " + (i + 1).ToString(CultureInfo.InvariantCulture), Kin = b.Name, Solid = Solid.FromMesh(l[i]), Mesh = l[i], Tint = b.Tint });
+                for (int i = 0; i < l.Count; i++) r.Add(new PartBody { Name = b.Name + " " + (i + 1).ToString(CultureInfo.InvariantCulture), Kin = b.Name, Solid = Solid.FromMesh(l[i]), Mesh = l[i], Tint = b.Tint, Lies = b.Lies, Filament = b.Filament, Inks = b.Inks });
             }
             return r;
         }
@@ -149,10 +196,19 @@ namespace MinGent.Workspace
                         else if (over < 0.01) { double gap = TriDist.Min(a.Index, b.Index, out pa, out pb); if (gap > 0.05 && gap < 4) pairs.Add(new KeyValuePair<double, string>(gap, a.Name + " and " + b.Name + " are " + ModelCheck.Mm(gap) + " mm apart at the closest, near " + ModelCheck.P(pa))); }
                         continue;
                     }
-                    if (over > 0.01) { pairs.Add(new KeyValuePair<double, string>(-over, a.Name + " and " + b.Name + " overlap by " + Cubic(over) + " near " + ModelCheck.P(at))); continue; }
+                    if (over > 0.01)
+                    {
+                        List<Contact> bits = Contacts.Pieces(a.Solid.Intersection(b.Solid).ToMesh());
+                        bits.RemoveAll(delegate(Contact c) { return c.Size < 0.02 * over; });
+                        pairs.Add(new KeyValuePair<double, string>(-over, a.Name + " and " + b.Name + " overlap by " + Cubic(over) + (bits.Count < 2 ? " near " + ModelCheck.P(at) : " in " + bits.Count + " places, near " + Contacts.Places(bits, 5))));
+                        continue;
+                    }
                     double d = TriDist.Min(a.Index, b.Index, out pa, out pb);
                     if (d > far) continue;
-                    pairs.Add(new KeyValuePair<double, string>(d, a.Name + " and " + b.Name + (d < 0.002 ? " touch near " : " are " + ModelCheck.Mm(d) + " mm apart at the closest, near ") + ModelCheck.P(pa)));
+                    List<Contact> spots = d < 0.1 ? Contacts.Of(a.Index, b.Index) : null;
+                    double most = spots != null && spots.Count > 0 ? spots[0].Size : 0;
+                    if (spots != null) spots.RemoveAll(delegate(Contact c) { return c.Size < (c.Gap > 0.01 ? 0.05 : 0.01) * most; });
+                    pairs.Add(new KeyValuePair<double, string>(d, a.Name + " and " + b.Name + (d < 0.002 ? " touch" : " are " + ModelCheck.Mm(d) + " mm apart at the closest,") + (spots != null && spots.Count > 0 ? (spots.Count == 1 ? " at " : " in " + spots.Count + " places: ") + Contacts.Says(spots, b.Name) : " near " + ModelCheck.P(pa))));
                 }
             if (pairs.Count == 0) return s.ToString().TrimEnd();
             pairs.Sort(delegate(KeyValuePair<double, string> p, KeyValuePair<double, string> q) { return p.Key.CompareTo(q.Key); });
@@ -172,6 +228,7 @@ namespace MinGent.Workspace
         sealed class Item
         {
             public PartBody Body;
+            public Mat4 Set;
             public Mesh Flat;
             public int Down;
             public double Over, Bed;
@@ -179,6 +236,17 @@ namespace MinGent.Workspace
 
         public readonly List<string> Faults = new List<string>();
         readonly List<Item> items = new List<Item>();
+        public List<PartBody> Laying { get { return items.ConvertAll(delegate(Item i) { return i.Body; }); } }
+        public List<Mat4> Spots { get { return items.ConvertAll(delegate(Item i) { return i.Set; }); } }
+
+        public static Mat4 LaidBy(Mesh m, int side)
+        {
+            if (side == 0) return Mat4.Identity;
+            Mat4 turn = new Mat4(Turn(side));
+            Box3 b = Turned(m, turn, 0).Bounds;
+            return Mat4.Translate(-b.Center.X, -b.Center.Y, -b.Min.Z) * turn;
+        }
+
         public List<Mesh> Meshes { get { return items.ConvertAll(delegate(Item i) { return i.Flat; }); } }
         public List<int> Tints { get { return items.ConvertAll(delegate(Item i) { return i.Body.Tint == 0 ? PartBody.Tints[0] : i.Body.Tint; }); } }
         public List<Mesh> Modelled { get { return items.ConvertAll(delegate(Item i) { return i.Body.Mesh; }); } }
@@ -221,7 +289,7 @@ namespace MinGent.Workspace
             return s.Length == name.Length ? "" : s;
         }
 
-        static string Listed(List<string> names)
+        internal static string Listed(List<string> names)
         {
             Match first = Regex.Match(names[0], @"^(.*?)(\d{1,4})$");
             bool row = names.Count > 2 && first.Success;
@@ -363,12 +431,13 @@ namespace MinGent.Workspace
                 if (!b.Printed) continue;
                 double[] bed, over;
                 Item i = new Item { Body = b, Down = ModelCheck.BestDown(b.Index, out bed, out over) };
+                if (b.Lies >= 0) i.Down = b.Lies;
                 Item twin = p.items.Find(delegate(Item other)
                 {
                     Vec3 s = b.Mesh.Bounds.Size, t = other.Body.Mesh.Bounds.Size;
                     return Near(s.X, t.X, 0.03) && Near(s.Y, t.Y, 0.03) && Near(s.Z, t.Z, 0.03) && Math.Abs(Math.Abs(b.Mesh.Volume) - Math.Abs(other.Body.Mesh.Volume)) < 0.1 * Math.Abs(b.Mesh.Volume);
                 });
-                if (twin != null && bed[twin.Down] >= 1) i.Down = twin.Down;
+                if (b.Lies < 0 && twin != null && bed[twin.Down] >= 1) i.Down = twin.Down;
                 i.Over = over[i.Down];
                 i.Bed = bed[i.Down];
                 i.Flat = Turned(b.Mesh, new Mat4(Turn(i.Down)), b.Tint);
@@ -396,10 +465,12 @@ namespace MinGent.Workspace
             {
                 Vec3 to = at[i] - mid;
                 i.Flat = Turned(i.Flat, Mat4.Translate(to.X, to.Y, to.Z), i.Body.Tint);
+                i.Set = Mat4.Translate(to.X, to.Y, to.Z) * new Mat4(Turn(i.Down));
                 int from = p.All.Vertices.Count;
-                p.All.Vertices.AddRange(i.Flat.Vertices);
-                foreach (int[] t in i.Flat.Triangles) p.All.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from });
-                p.All.Colors.AddRange(i.Flat.Colors);
+                Mesh seen = i.Body.Dyed == i.Body.Mesh ? i.Flat : Turned(Turned(i.Body.Dyed, new Mat4(Turn(i.Down)), 0), Mat4.Translate(to.X, to.Y, to.Z), 0);
+                p.All.Vertices.AddRange(seen.Vertices);
+                foreach (int[] t in seen.Triangles) p.All.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from });
+                p.All.Colors.AddRange(seen.Colors);
             }
             return p;
         }
@@ -419,7 +490,8 @@ namespace MinGent.Workspace
             if (worst == null) return;
             int free;
             string way = ModelCheck.Instead(worst.Body.Index, worst.Down, g.Count > 1, out free);
-            if (free >= 0)
+            bool chosen = g.Exists(delegate(Item i) { return i.Body.Lies >= 0; });
+            if (free >= 0 && !chosen)
             {
                 foreach (Item i in g)
                 {
@@ -433,9 +505,11 @@ namespace MinGent.Workspace
                 return;
             }
             Support = true;
+            Needy.AddRange(g);
             if (hangs != null) Faults.Add(Listed(hang) + (hang.Count == 1 ? " needs" : " need") + " support to print, " + (hang.Count == 1 ? "" : "on " + hang[0] + " ") + hangs + ModelCheck.Steeper);
             if (floats != null) Faults.Add(Listed(start) + ", lying on " + (start.Count == 1 ? "its " : "their ") + Sides[g[0].Down] + (start.Count == 1 ? ", starts" : ", start") + " in mid-air " + (start.Count == 1 ? "" : "(positions of " + start[0] + ") ") + floats + ModelCheck.Grounded);
             if (way != null) Faults.Add(Listed(g.ConvertAll(delegate(Item i) { return i.Body.Name; })) + way);
+            if (free >= 0) Faults.Add(Listed(g.ConvertAll(delegate(Item i) { return i.Body.Name; })) + ": lying on " + (g.Count == 1 ? "its " : "their ") + Sides[free] + " instead of the side given with bed, no support is needed");
         }
 
         static Mesh Turned(Mesh m, Mat4 by, int tint)
@@ -447,13 +521,22 @@ namespace MinGent.Workspace
             return r;
         }
 
+        public int DownOf(PartBody b)
+        {
+            Item i = items.Find(delegate(Item x) { return x.Body == b; });
+            return i == null ? 0 : i.Down;
+        }
+
+        readonly List<Item> Needy = new List<Item>();
+
         public string Says(PartBody b)
         {
             Item i = items.Find(delegate(Item x) { return x.Body == b; });
             if (i == null) return "";
             string s = "prints " + new[] { "as modelled", "upside down", "with its front down", "with its back down", "with its left side down", "with its right side down" }[i.Down];
             if (i.Bed < 1) return s + ", but no flat side of it lies on the bed: give it one";
-            return s + (i.Over < Math.Max(20, 0.02 * b.Mesh.Area) ? ", no support needed" : ", " + ModelCheck.Sq(i.Over) + " mm2 of it hang over more than 45 degrees");
+            string spots = i.Over < 12 ? null : ModelCheck.Spots(b.Index, i.Down);
+            return s + (Needy.Contains(i) ? ", needs support" : ", no support needed") + (spots == null ? "" : Needy.Contains(i) ? ", see above; past 45 degrees: " + spots : "; what leans more than 45 degrees is short enough to print in the air: " + spots);
         }
     }
 
@@ -518,9 +601,10 @@ namespace MinGent.Workspace
 
     public sealed class MoveAsk
     {
-        public readonly List<string> Parts = new List<string>();
+        public readonly List<string> Parts = new List<string>(), Past = new List<string>();
         public double Turn, Snap;
         public Vec3 Axis = new Vec3(0, 0, 1), About, Slide;
+        public readonly List<MoveAsk> With = new List<MoveAsk>();
 
         public static List<MoveAsk> Read(object o, out string problem)
         {
@@ -535,6 +619,11 @@ namespace MinGent.Workspace
                 MoveAsk m = new MoveAsk();
                 List<object> names = v as List<object>;
                 if (names == null) m.Parts.Add(Convert.ToString(v, CultureInfo.InvariantCulture)); else foreach (object n in names) m.Parts.Add(Convert.ToString(n, CultureInfo.InvariantCulture));
+                if (d.TryGetValue("ignore", out v) && v != null)
+                {
+                    List<object> past = v as List<object> ?? new List<object> { v };
+                    foreach (object n in past) m.Past.Add(Convert.ToString(n, CultureInfo.InvariantCulture));
+                }
                 double turn;
                 if (d.TryGetValue("turn", out v) && StrengthAsk.Number(v, out turn)) m.Turn = turn;
                 Vec3 p;
@@ -559,6 +648,12 @@ namespace MinGent.Workspace
                 double snap;
                 if (d.TryGetValue("snap", out v) && StrengthAsk.Number(v, out snap)) m.Snap = Math.Abs(snap);
                 if (m.Turn == 0 && m.Slide.Length == 0) { problem = "a move needs turn (degrees) or slide ([x, y, z] in mm)"; return null; }
+                if (d.TryGetValue("with", out v) && v != null)
+                {
+                    List<MoveAsk> also = Read(v, out problem);
+                    if (also == null) return null;
+                    foreach (MoveAsk w in also) { m.With.Add(w); m.With.AddRange(w.With); w.With.Clear(); }
+                }
                 r.Add(m);
             }
             return r;
@@ -578,6 +673,8 @@ namespace MinGent.Workspace
                 string s = string.Join(" and ", Parts.ToArray());
                 if (Turn != 0) s += " turned " + ModelCheck.Mm(Turn) + " degrees about " + ModelCheck.P(About) + " along " + (Axis.X == 1 ? "x" : Axis.Y == 1 ? "y" : Axis.Z == 1 ? "z" : ModelCheck.P(Axis));
                 if (Slide.Length > 0) s += (Turn != 0 ? " while it slides " : " slid by ") + ModelCheck.P(Slide);
+                foreach (MoveAsk w in With) s += ", at the same time " + w.Says;
+                if (Past.Count > 0) s += ", " + string.Join(" and ", Past.ToArray()) + " left out";
                 return s;
             }
         }
@@ -594,12 +691,33 @@ namespace MinGent.Workspace
         public string Problem, Hits;
         public string Fault { get { return Problem != null || Free ? null : !Starts ? string.Join(" and ", Ask.Parts.ToArray()) + " already cuts into " + Hits + " before it moves" : string.Join(" and ", Ask.Parts.ToArray()) + " hits " + Hits + " after " + Ask.Stage(HitAt); } }
         public bool Free, Starts = true, Rubs;
-        public double HitAt = 1, Least = double.NaN, LeastAt, Click;
-        public Vec3 ClickPoint;
+        public double HitAt = 1, Least = double.NaN, LeastAt;
+        readonly List<Contact> clicks = new List<Contact>();
+        bool stuck;
         public Vec3 HitPoint, LeastPoint;
-        public Mesh Still, Moving;
+        public Mesh Still;
+        public readonly List<KeyValuePair<Mesh, MoveAsk>> Moving = new List<KeyValuePair<Mesh, MoveAsk>>();
+        public readonly List<string> Carried = new List<string>(), Along = new List<string>();
+        public string LeastPair, RubPair;
+
+        sealed class Mover { public PartBody Body; public MoveAsk Ask; }
+
+        sealed class Pair { public Mover A, B; public PartBody Still; public bool Touch; public string Names { get { return A.Body.Name + " and " + Other; } } public string Other { get { return Still != null ? Still.Name : B.Body.Name; } } }
+
+        readonly List<Mover> movers = new List<Mover>();
+        readonly List<Pair> pairs = new List<Pair>();
+
+        static readonly System.Text.RegularExpressions.Regex Fastener = new System.Text.RegularExpressions.Regex(@"\b(screws?|bolts?|(?:lock)?nuts?|washers?|pins?|inserts?|dowels?|rivets?|nails?|anchors?|wall ?plugs?|studs?|circlips?)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        public static bool Fastens(PartBody b) { return b.Bought != null && (Together.Fixes(b) || Fastener.IsMatch(b.Name) || Fastener.IsMatch(b.Bought)); }
 
         const double Slack = 0.05;
+
+        public IEnumerable<string[]> Passed()
+        {
+            if (!Free || Problem != null) yield break;
+            foreach (Pair p in pairs) { yield return new[] { p.A.Body.Name, p.Other }; yield return new[] { p.Other, p.A.Body.Name }; }
+        }
 
         public static MoveCheck Of(MoveAsk ask, List<PartBody> bodies)
         {
@@ -608,10 +726,11 @@ namespace MinGent.Workspace
             return c;
         }
 
-        void Run(List<PartBody> bodies)
+        static List<PartBody> Named(MoveAsk ask, List<PartBody> bodies, out string problem)
         {
-            List<PartBody> go = new List<PartBody>(), stay = new List<PartBody>();
-            foreach (string n in Ask.Parts)
+            List<PartBody> go = new List<PartBody>();
+            problem = null;
+            foreach (string n in ask.Parts)
             {
                 PartBody b = bodies.Find(delegate(PartBody x) { return string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase); });
                 if (b == null)
@@ -622,39 +741,99 @@ namespace MinGent.Workspace
                 if (b == null)
                 {
                     List<string> known = bodies.FindAll(delegate(PartBody x) { return x.Name != "the rest"; }).ConvertAll(delegate(PartBody x) { return x.Name; });
-                    Problem = "there is no part named \"" + n + "\"" + (known.Count == 0 ? "; wrap it in part(\"" + n + "\") { ... }" : "; the parts are " + string.Join(", ", known.ToArray()));
-                    return;
+                    problem = "there is no part named \"" + n + "\"" + (known.Count == 0 ? "; wrap it in part(\"" + n + "\") { ... }" : "; the parts are " + string.Join(", ", known.ToArray()));
+                    return null;
                 }
                 go.Add(b);
             }
-            foreach (PartBody b in bodies) if (!go.Contains(b)) stay.Add(b);
-            Moving = Joined(go);
-            Still = Joined(stay);
-            if (stay.Count == 0) { Problem = "nothing else is in the model for it to move against"; return; }
-            double speed = Ask.Slide.Length;
-            if (Ask.Turn != 0)
+            return go;
+        }
+
+        void Take(List<PartBody> bodies)
+        {
+            List<Mover> named = new List<Mover>(movers);
+            foreach (PartBody b in bodies)
             {
-                double far = 0;
-                foreach (Vec3 v in Moving.Vertices) { Vec3 a = v - Ask.About; far = Math.Max(far, (a - Ask.Axis * a.Dot(Ask.Axis)).Length); }
-                speed += far * Math.Abs(Ask.Turn) * Math.PI / 180;
+                if (!Fastens(b) || movers.Exists(delegate(Mover m) { return m.Body == b; })) continue;
+                Vec3 mid = b.Index.Bounds.Center, p, q;
+                double close = 0.4;
+                MoveAsk with = null;
+                foreach (Mover m in named)
+                    if (m.Body.Index.Bounds.Overlaps(new Box3(mid, mid), 1))
+                    {
+                        double d = TriDist.Min(m.Body.Index, b.Index, out p, out q);
+                        if (d < close) { close = d; with = m.Ask; }
+                    }
+                if (with == null || bodies.Exists(delegate(PartBody s) { return s != b && !s.Ghost && !Fastens(s) && !named.Exists(delegate(Mover m) { return m.Body == s; }) && s.Index.Bounds.Overlaps(b.Index.Bounds, close) && TriDist.Min(s.Index, b.Index, out p, out q) <= close; })) continue;
+                movers.Add(new Mover { Body = b, Ask = with });
+                Carried.Add(b.Name);
             }
-            speed = Math.Max(speed, 1e-6);
+        }
+
+        void Run(List<PartBody> bodies)
+        {
+            List<MoveAsk> all = new List<MoveAsk> { Ask };
+            all.AddRange(Ask.With);
+            foreach (MoveAsk ask in all)
+            {
+                List<PartBody> go = Named(ask, bodies, out Problem);
+                if (go == null) return;
+                foreach (PartBody b in go)
+                {
+                    if (movers.Exists(delegate(Mover m) { return m.Body == b; })) { Problem = b.Name + " is in this move twice"; return; }
+                    movers.Add(new Mover { Body = b, Ask = ask });
+                }
+            }
+            Take(bodies);
+            List<PartBody> stay = bodies.FindAll(delegate(PartBody b) { return !movers.Exists(delegate(Mover m) { return m.Body == b; }) && !Ask.Past.Exists(delegate(string n) { return string.Equals(n, b.Name, StringComparison.OrdinalIgnoreCase) || string.Equals(n, b.Kin, StringComparison.OrdinalIgnoreCase); }); });
+            double speed = 0, second = 0;
+            foreach (MoveAsk ask in all)
+            {
+                Mesh part = Joined(movers.FindAll(delegate(Mover m) { return m.Ask == ask; }).ConvertAll(delegate(Mover m) { return m.Body; }));
+                Moving.Add(new KeyValuePair<Mesh, MoveAsk>(part, ask));
+                double s = ask.Slide.Length;
+                if (ask.Turn != 0)
+                {
+                    double far = 0;
+                    foreach (Vec3 v in part.Vertices) { Vec3 a = v - ask.About; far = Math.Max(far, (a - ask.Axis * a.Dot(ask.Axis)).Length); }
+                    s += far * Math.Abs(ask.Turn) * Math.PI / 180;
+                }
+                if (s > speed) { second = speed; speed = s; } else second = Math.Max(second, s);
+            }
+            Still = Joined(stay);
+            foreach (Mover m in movers)
+            {
+                foreach (PartBody b in stay) pairs.Add(new Pair { A = m, Still = b });
+                foreach (Mover o in movers) if (o.Ask != m.Ask && movers.IndexOf(o) > movers.IndexOf(m)) pairs.Add(new Pair { A = m, B = o });
+            }
+            if (pairs.Count == 0) { Problem = "nothing else is in the model for it to move against"; return; }
+            speed = Math.Max(speed + second, 1e-6);
             string who;
             Vec3 at;
             double begin = Ask.Snap <= 0 ? 0 : Math.Min(0.9, Ask.Snap / Math.Max(1e-9, Ask.Turn != 0 ? Math.Abs(Ask.Turn) : Ask.Slide.Length));
-            for (int k = 0; k <= 12 && begin > 0; k++) Press(go, stay, begin * k / 12);
-            if (Crosses(go, stay, begin, out who, out at)) { Starts = begin > 0; HitAt = begin; Hits = who; HitPoint = at; return; }
+            for (int k = 0; k <= 12 && begin > 0; k++) Press(begin * k / 12);
+            if (Crosses(begin, out who, out at)) { Starts = begin > 0; stuck = begin > 0; HitAt = begin; Hits = who; HitPoint = at; return; }
+            foreach (Pair p in pairs)
+            {
+                Vec3 u, v;
+                MeshIndex one = new MeshIndex(p.A.Body.Index, p.A.Ask.At(begin)), two = p.Still != null ? p.Still.Index : new MeshIndex(p.B.Body.Index, p.B.Ask.At(begin));
+                p.Touch = Apart(one.Bounds, two.Bounds) < 0.002 && TriDist.Min(one, two, out u, out v) < 0.002;
+                if (p.Touch) Along.Add(p.Names);
+            }
+            const double Grid = 1 / 24.0;
             double small = Math.Min(0.05, Math.Max(1 / 160.0, 0.25 / speed)), t = begin, last = begin;
             int rubs = 0, steps = 0;
             for (; ; steps++)
             {
                 Vec3 near;
-                double d = Gap(go, stay, t, out near);
-                if (double.IsNaN(Least) || d < Least - 1e-9) { Least = d; LeastAt = t; LeastPoint = near; }
-                if (d < 0.002)
+                Pair pair;
+                double d = Gap(t, out near, out pair);
+                if (double.IsNaN(Least) || d < Least - 1e-9) { Least = d; LeastAt = t; LeastPoint = near; LeastPair = pair == null ? null : pair.Names; }
+                if (d < 0.002 && pair != null) RubPair = pair.Names;
+                if (d < 0.002 || Along.Count > 0)
                 {
-                    rubs++;
-                    if (Crosses(go, stay, t, out who, out at))
+                    if (d < 0.002) rubs++;
+                    if (Crosses(t, out who, out at))
                     {
                         double lo = last, hi = t;
                         for (int k = 0; k < 7; k++)
@@ -662,7 +841,7 @@ namespace MinGent.Workspace
                             double mid = (lo + hi) / 2;
                             string w;
                             Vec3 p;
-                            if (Crosses(go, stay, mid, out w, out p)) { hi = mid; who = w; at = p; } else lo = mid;
+                            if (Crosses(mid, out w, out p)) { hi = mid; who = w; at = p; } else lo = mid;
                         }
                         HitAt = hi; Hits = who; HitPoint = at;
                         return;
@@ -670,57 +849,66 @@ namespace MinGent.Workspace
                 }
                 last = t;
                 if (t >= 1) break;
-                t = Math.Min(1, t + Math.Max(small, 0.9 * d / speed));
+                t = Math.Min(1, t + Math.Min(Along.Count > 0 ? Grid : 1, Math.Max(small, 0.9 * d / speed)));
             }
             Free = true;
             Rubs = rubs > 1 + steps / 2;
         }
 
-        double Gap(List<PartBody> go, List<PartBody> stay, double t, out Vec3 at)
+        double Gap(double t, out Vec3 at, out Pair who)
         {
-            Mat4 m = Ask.At(t);
             double best = double.MaxValue;
             at = new Vec3(0, 0, 0);
-            foreach (PartBody a in go)
+            who = null;
+            Dictionary<Mover, MeshIndex> now = new Dictionary<Mover, MeshIndex>();
+            foreach (Mover m in movers) now[m] = new MeshIndex(m.Body.Index, m.Ask.At(t));
+            List<KeyValuePair<double, Pair>> order = new List<KeyValuePair<double, Pair>>();
+            foreach (Pair p in pairs) if (!p.Touch) order.Add(new KeyValuePair<double, Pair>(Apart(now[p.A].Bounds, p.Still != null ? p.Still.Index.Bounds : now[p.B].Bounds), p));
+            order.Sort(delegate(KeyValuePair<double, Pair> x, KeyValuePair<double, Pair> y) { return x.Key.CompareTo(y.Key); });
+            foreach (KeyValuePair<double, Pair> o in order)
             {
-                MeshIndex moved = new MeshIndex(a.Index, m);
-                foreach (PartBody b in stay)
-                {
-                    if (!moved.Bounds.Overlaps(b.Index.Bounds, Math.Min(best, 1e6))) continue;
-                    Vec3 p, q;
-                    double d = TriDist.Min(moved, b.Index, out p, out q);
-                    if (d < best) { best = d; at = q; }
-                }
+                if (o.Key >= best) break;
+                Vec3 p, q;
+                double d = TriDist.Min(now[o.Value.A], o.Value.Still != null ? o.Value.Still.Index : now[o.Value.B], out p, out q);
+                if (d < best) { best = d; at = q; who = o.Value; }
             }
             return best;
         }
 
-        void Press(List<PartBody> go, List<PartBody> stay, double t)
+        static double Apart(Box3 a, Box3 b)
         {
-            Mat4 m = Ask.At(t);
-            foreach (PartBody a in go)
+            double x = Math.Max(0, Math.Max(a.Min.X - b.Max.X, b.Min.X - a.Max.X)), y = Math.Max(0, Math.Max(a.Min.Y - b.Max.Y, b.Min.Y - a.Max.Y)), z = Math.Max(0, Math.Max(a.Min.Z - b.Max.Z, b.Min.Z - a.Max.Z));
+            return Math.Sqrt(x * x + y * y + z * z);
+        }
+
+        void Press(double t)
+        {
+            foreach (Pair p in pairs)
             {
-                Solid moved = a.Solid.Transform(m);
-                foreach (PartBody b in stay)
+                Solid moved = p.A.Body.Solid.Transform(p.A.Ask.At(t)), other = p.Still != null ? p.Still.Solid : p.B.Body.Solid.Transform(p.B.Ask.At(t));
+                if (!moved.Bounds.Overlaps(other.Bounds, 0)) continue;
+                Solid both = moved.Intersection(other);
+                if (both.IsEmpty) continue;
+                if (both.Volume <= Slack) continue;
+                foreach (Contact c in Contacts.Pieces(both.ToMesh()))
                 {
-                    if (!moved.Bounds.Overlaps(b.Solid.Bounds, 0)) continue;
-                    Solid both = moved.Intersection(b.Solid);
-                    if (both.IsEmpty) continue;
-                    Vec3 s = both.Bounds.Size;
-                    double deep = Math.Min(s.X, Math.Min(s.Y, s.Z));
-                    if (both.Volume > Slack && deep > Click) { Click = deep; ClickPoint = both.Bounds.Center; }
+                    if (c.Deep < 0.02) continue;
+                    Contact old = clicks.Find(delegate(Contact o) { return o.Box.Overlaps(c.Box, 1); });
+                    if (old == null) { clicks.Add(c); continue; }
+                    if (c.Deep > old.Deep) { old.Deep = c.Deep; old.At = c.At; }
+                    old.Box = new Box3(Vec3.Min(old.Box.Min, c.Box.Min), Vec3.Max(old.Box.Max, c.Box.Max));
                 }
             }
         }
 
-        bool Crosses(List<PartBody> go, List<PartBody> stay, double t, out string who, out Vec3 at)
+        bool Crosses(double t, out string who, out Vec3 at)
         {
-            Mat4 m = Ask.At(t);
-            foreach (PartBody a in go)
+            Dictionary<Mover, Solid> now = new Dictionary<Mover, Solid>();
+            foreach (Mover m in movers) now[m] = m.Body.Solid.Transform(m.Ask.At(t));
+            foreach (Pair p in pairs)
             {
-                Solid moved = a.Solid.Transform(m);
-                foreach (PartBody b in stay)
-                    if (moved.Bounds.Overlaps(b.Solid.Bounds, 0) && PartBody.Overlap(moved, b.Solid, out at) > Slack) { who = b.Name; return true; }
+                Solid other = p.Still != null ? p.Still.Solid : now[p.B];
+                if (now[p.A].Bounds.Overlaps(other.Bounds, 0) && PartBody.Overlap(now[p.A], other, out at) > Slack) { who = (Carried.Contains(p.A.Body.Name) ? p.A.Body.Name + " against " : "") + p.Other; return true; }
             }
             who = null;
             at = new Vec3(0, 0, 0);
@@ -746,15 +934,29 @@ namespace MinGent.Workspace
             return HitAt < 0.02 ? new List<double> { 0, HitAt, 0.5, 1 } : new List<double> { 0, HitAt / 2, HitAt, 1 };
         }
 
+        string Clicked()
+        {
+            clicks.Sort(delegate(Contact x, Contact y) { return x.Deep.CompareTo(y.Deep); });
+            if (clicks.Count == 0 || clicks[clicks.Count - 1].Deep < 0.1) return "nothing touches in the first " + ModelCheck.Mm(Ask.Snap) + (Ask.Turn != 0 ? " degrees" : " mm") + ", so it won't click";
+            double usual = clicks[(clicks.Count - 1) / 2].Deep, most = Math.Max(0.8, 2.5 * usual);
+            List<Contact> snaps = clicks.FindAll(delegate(Contact c) { return c.Deep <= most; }), hits = clicks.FindAll(delegate(Contact c) { return c.Deep > most; });
+            string s = "at first it presses past ";
+            if (snaps.Count > 0) s += (snaps.Count == 1 ? "one catch, " : snaps.Count + " catches, ") + ModelCheck.Mm(snaps[0].Deep) + (snaps[snaps.Count - 1].Deep - snaps[0].Deep < 0.05 ? "" : " to " + ModelCheck.Mm(snaps[snaps.Count - 1].Deep)) + " mm deep, near " + Contacts.Places(snaps, 6);
+            if (hits.Count > 0) s += (snaps.Count > 0 ? ", and runs " : "a place ") + ModelCheck.Mm(hits[hits.Count - 1].Deep) + " mm deep into something near " + Contacts.Places(hits, 4) + ", which is more than a catch gives (0.2 to 0.6 mm clicks well): that has to move out of the way";
+            return s;
+        }
+
         public string Report()
         {
-            string s = "move: " + Ask.Says + ": ";
+            string s = "move: " + Ask.Says + (Carried.Count == 0 ? "" : " (" + string.Join(", ", Carried.ToArray()) + (Carried.Count == 1 ? " sits in it and goes along)" : " sit in it and go along)")) + ": ";
             if (Problem != null) return s + Problem;
             if (!Starts) return s + "it can't start, because it already overlaps " + Hits + " where it is modelled, near " + ModelCheck.P(HitPoint);
-            if (!Free) return s + (HitAt < 0.005 ? "it is blocked right away by " : "free up to " + Ask.Stage(HitAt) + ", then it hits ") + Hits + " near " + ModelCheck.P(HitPoint);
-            if (Ask.Snap > 0) s += Click < 0.1 ? "nothing touches in the first " + ModelCheck.Mm(Ask.Snap) + (Ask.Turn != 0 ? " degrees" : " mm") + ", so it won't click; after that " : "at first it presses past the snap, up to " + ModelCheck.Mm(Click) + " mm deep near " + ModelCheck.P(ClickPoint) + (Click > 0.8 ? " (a lot: 0.2 to 0.6 mm clicks well in a wall that can give)" : "") + ", after that ";
-            if (Rubs) return s + "free all the way, but it rubs along another part without any play; leave a gap of 0.3 mm or so to move freely";
-            return s + "free all the way" + (Least < 1e6 ? "; closest " + ModelCheck.Mm(Least) + " mm" + (LeastAt <= 0 ? " at the start" : " at " + Ask.Stage(LeastAt)) + ", near " + ModelCheck.P(LeastPoint) : "");
+            if (stuck) return s + Clicked() + "; after " + Ask.Stage(HitAt) + ", where the snap should be over, it still overlaps " + Hits + " near " + ModelCheck.P(HitPoint) + ": give snap a longer way if the catch isn't past by then, or clear what is in the way";
+            if (!Free) return s + (Ask.Snap > 0 ? Clicked() + ", then " : "") + (HitAt < 0.005 ? "it is blocked right away by " : "free up to " + Ask.Stage(HitAt) + ", then it hits ") + Hits + " near " + ModelCheck.P(HitPoint);
+            if (Ask.Snap > 0) s += Clicked() + ", after that ";
+            string along = Along.Count == 0 ? "" : "; touching from the start, like a shaft in its bearing: " + string.Join("; ", Along.GetRange(0, Math.Min(5, Along.Count)).ToArray()) + (Along.Count > 5 ? " and " + (Along.Count - 5) + " more" : "") + " (what should move freely needs 0.3 mm)";
+            if (Rubs) return s + "free all the way, but " + RubPair + " rub along each other without any play; leave a gap of 0.3 mm or so to move freely" + along;
+            return s + "free all the way" + (Least < 1e6 ? "; closest " + ModelCheck.Mm(Least) + " mm" + (LeastPair == null ? "" : ", between " + LeastPair + ",") + (LeastAt <= 0 ? " at the start" : " at " + Ask.Stage(LeastAt)) + ", near " + ModelCheck.P(LeastPoint) : "") + along;
         }
     }
 }

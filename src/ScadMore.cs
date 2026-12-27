@@ -6,7 +6,7 @@ namespace MinGent.Workspace
     sealed partial class ScadInterp
     {
         bool skinTold;
-        internal static readonly string[] MoreModules = { "acme_threaded_rod", "bevel_gear", "blend", "buttress_threaded_rod", "chamfer_edges", "cylindrical_extrude", "fillet", "heightfield", "insert_hole", "linear_sweep", "nut", "path_extrude", "path_sweep", "path_sweep2d", "rack", "rack2d", "ring_gear", "ring_gear2d", "rotate_sweep", "round_edges", "screw", "screw_hole", "skin", "spiral_sweep", "spur_gear", "spur_gear2d", "square_threaded_rod", "stroke", "threaded_nut", "threaded_rod", "trapezoidal_threaded_rod", "worm" };
+        internal static readonly string[] MoreModules = { "acme_threaded_rod", "bevel_gear", "blend", "buttress_threaded_rod", "chamfer_edges", "cylindrical_extrude", "fillet", "heightfield", "insert_hole", "linear_sweep", "nut", "path_extrude", "path_sweep", "path_sweep2d", "rack", "rack2d", "ring_gear", "ring_gear2d", "rotate_sweep", "round_edges", "screw", "screw_hole", "skin", "spiral_sweep", "spur_gear", "spur_gear2d", "square_threaded_rod", "stroke", "threaded_nut", "threaded_rod", "trapezoidal_threaded_rod", "worm", "worm_gear" };
 
         static double First(Dictionary<string, object> a, double def, params string[] keys)
         {
@@ -134,14 +134,14 @@ namespace MinGent.Workspace
             return null;
         }
 
-        Solid ThreadedRod(double d, double l, double pitch, int starts, bool left, bool inside, double depth, double crest, double flank, double b1, double b2, double slop, ScadEnv env, int line)
+        Solid ThreadedRod(double d, double l, double pitch, int starts, bool left, bool inside, double depth, double crest, double flank, double b1, double b2, double slop, ScadEnv env, int line, double phase = 0)
         {
             if (d <= 0 || l <= 0 || pitch <= 0) throw new ScadException("a thread needs a diameter, a length and a pitch above 0", line);
             if (depth >= d / 2) throw new ScadException("the thread is deeper than the rod is thick; use a smaller pitch", line);
             int seg = Math.Max(24, Frags(env, d / 2));
             if (l / pitch * seg > 60000) throw new ScadException("that thread has too many turns to draw; make it shorter or use a lower $fn", line);
             List<double[]> profile = Forms.ThreadProfile(d / 2, pitch, depth, crest, flank, inside ? slop : 0);
-            return Forms.Thread(l, pitch, starts, left, profile, d / 2 + (inside ? slop : 0), b1, b2, inside, seg);
+            return Forms.Thread(l, pitch, starts, left, profile, d / 2 + (inside ? slop : 0), b1, b2, inside, seg, phase);
         }
 
         List<Geom> ThreadModule(string n, SCall c, ScadEnv env, ScadEnv local)
@@ -374,13 +374,27 @@ namespace MinGent.Workspace
                     }
                 case "spur_gear": case "spur_gear2d": case "ring_gear": case "ring_gear2d": case "rack": case "rack2d": case "bevel_gear":
                     return GearModule(n, c, env, local);
+                case "worm_gear":
+                    {
+                        Dictionary<string, object> a = Bind(c.Args, new[] { "circ_pitch", "teeth", "worm_d", "thickness" }, env, local);
+                        double mod = Module(a), d = First(a, mod * 10, "worm_d", "worm_diam", "d"), pa = First(a, 20, "pressure_angle");
+                        int teeth = (int)Math.Round(First(a, 30, "teeth"));
+                        if (mod <= 0) throw new ScadException("worm_gear needs mod (or circ_pitch) above 0", c.Line);
+                        if (teeth < 10) throw new ScadException("worm_gear needs at least 10 teeth", c.Line);
+                        if (d < mod * 5) throw new ScadException("worm_gear needs worm_d, the d of its worm: at least " + NumStr(mod * 5) + " mm for mod " + NumStr(mod), c.Line);
+                        double thick = First(a, Math.Round(Forms.WormFace(mod, d)), "thickness", "h", "height", "width"), clearance = First(a, mod / 4, "clearance");
+                        Solid s = Forms.WormGear(mod, teeth, d, thick, (int)First(a, 1, "starts", "worm_starts"), Truthy(Get(a, "left_handed")), pa, clearance, First(a, 0.3, "backlash"), First(a, 0, "shaft_diam"));
+                        double spin = First(a, 0, "gear_spin"), outer = mod * teeth / 2 + mod;
+                        if (spin != 0) s = s.Rotate(0, 0, spin);
+                        return One(Place(s, new Vec3(2 * outer, 2 * outer, thick), a, new Vec3(0, 0, 0), c.Line, Frame.Round(outer, outer, thick)));
+                    }
                 case "worm":
                     {
                         Dictionary<string, object> a = Bind(c.Args, new[] { "circ_pitch", "d", "l" }, env, local);
                         double mod = Module(a), d = First(a, mod * 10, "d"), l = First(a, mod * 20, "l", "h", "length"), pa = First(a, 20, "pressure_angle");
                         int starts = (int)First(a, 1, "starts");
                         double depth = 2.25 * mod, crest = Math.PI * mod / 2 - 2 * mod * Math.Tan(pa * Math.PI / 180) - First(a, 0, "backlash") / 2;
-                        Solid s = ThreadedRod(d + 2 * mod, l, Math.PI * mod, starts, Truthy(Get(a, "left_handed")), false, depth, crest, pa, mod, mod, 0, local, c.Line);
+                        Solid s = ThreadedRod(d + 2 * mod, l, Math.PI * mod, starts, Truthy(Get(a, "left_handed")), false, depth, crest, pa, mod, mod, 0, local, c.Line, l / 2 - Math.PI * mod / 2);
                         return One(Place(s, new Vec3(d + 2 * mod, d + 2 * mod, l), a, new Vec3(0, 0, 0), c.Line));
                     }
                 case "path_sweep":
@@ -451,10 +465,10 @@ namespace MinGent.Workspace
                         string method = Get(a, "method") as string;
                         object slv = Get(a, "slices");
                         bool flow = Truthy(Get(a, "smooth"));
-                        if (!(Get(a, "smooth") is bool) && Forms.Creased(profiles) > 0)
+                        if (!(Get(a, "smooth") is bool) && !(slv is double) && Forms.Creased(profiles) > 0)
                         {
                             flow = true;
-                            if (!skinTold) Warn("skin is drawn as one flowing curve through its outlines; smooth=false makes it run straight from one to the next", c.Line);
+                            if (!skinTold && profiles.Count <= 12) Warn("skin is drawn as one flowing curve through its outlines; smooth=false makes it run straight from one to the next", c.Line);
                             skinTold = true;
                         }
                         try { return One(Forms.Skin(profiles, method != null && method != "direct", flow, Truthy(Get(a, "closed")), slv is double ? (int)(double)slv : 0)); }
@@ -547,7 +561,7 @@ namespace MinGent.Workspace
                         try { done = EdgeWork.Add(solid, step, notes, later); }
                         catch (ArgumentException e) { throw new ScadException(e.Message, c.Line); }
                         foreach (string note in notes) step.Say(note);
-                        return One(done);
+                        return One(done.Kept(solid));
                     }
                 case "heightfield":
                     {

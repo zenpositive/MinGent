@@ -105,7 +105,7 @@ namespace MinGent.Workspace
     {
         internal static readonly string[] AttachModules = { "align", "attach", "attachable", "color_this", "conv_hull", "diff", "force_tag", "hide", "hide_this", "intersect", "orient", "position", "recolor", "show_only", "tag", "tag_diff", "tag_intersect", "tag_conv_hull", "tag_scope", "tag_this", "text3d" };
         static readonly HashSet<string> Carriers = new HashSet<string> { "union", "group", "render", "difference", "color", "recolor", "color_this", "part", "diff", "tag_diff", "intersect", "tag_intersect", "tag", "force_tag", "tag_this", "tag_scope", "hide_this", "children" };
-        static readonly HashSet<string> Wholes = new HashSet<string> { "union", "group", "render", "difference", "intersection", "hull", "minkowski", "diff", "tag_diff", "intersect", "tag_intersect", "conv_hull", "tag_conv_hull", "round_edges", "chamfer_edges", "blend", "smooth", "path_sweep", "path_extrude", "offset_sweep", "skin", "stroke" };
+        static readonly HashSet<string> Wholes = new HashSet<string> { "union", "group", "render", "difference", "intersection", "hull", "minkowski", "diff", "tag_diff", "intersect", "tag_intersect", "conv_hull", "tag_conv_hull", "round_edges", "chamfer_edges", "blend", "smooth", "stretch", "path_sweep", "path_extrude", "offset_sweep", "skin", "stroke" };
         static readonly HashSet<string> Shifts = new HashSet<string> { "up", "down", "left", "right", "fwd", "back", "move", "xmove", "ymove", "zmove", "xrot", "yrot", "zrot", "rot", "xflip", "yflip", "zflip", "xscale", "yscale", "zscale", "xcopies", "ycopies", "zcopies", "line_copies", "grid_copies", "mirror_copy", "xflip_copy", "yflip_copy", "zflip_copy", "rot_copies", "xrot_copies", "yrot_copies", "zrot_copies", "arc_copies" };
 
         Frame placed, parent;
@@ -187,6 +187,13 @@ namespace MinGent.Workspace
                 sum += new Vec3(d[0], d[1], d[2]);
             }
             return sum;
+        }
+
+        int SideOf(object v, int line)
+        {
+            Vec3 d = AnchorOf(v, line);
+            for (int i = 0; i < 6; i++) if ((ModelCheck.Down(i) - d).Length < 0.01) return i;
+            throw new ScadException("bed takes the one side that lies on the printer: BOTTOM, TOP, FRONT, BACK, LEFT or RIGHT", line);
         }
 
         List<Vec3> AnchorsOf(object v, int line)

@@ -634,7 +634,7 @@ namespace MinGent
 
     static class AgentCursor
     {
-        const int GlideMs = 170, RippleMs = 460, IdleMs = 5000;
+        const int GlideMs = 120, RippleMs = 460, IdleMs = 5000;
         static Pointer pointer;
 
         public static int PointAt(Point screen, bool click)

@@ -217,9 +217,86 @@ namespace MinGent
             return s;
         }
 
+        static readonly Dictionary<string, Type> Short = new Dictionary<string, Type>(StringComparer.Ordinal) { { "int", typeof(int) }, { "double", typeof(double) }, { "long", typeof(long) }, { "float", typeof(float) }, { "decimal", typeof(decimal) }, { "bool", typeof(bool) }, { "byte", typeof(byte) }, { "short", typeof(short) }, { "char", typeof(char) }, { "uint", typeof(uint) }, { "ulong", typeof(ulong) }, { "string", typeof(string) }, { "object", typeof(object) } };
+
+        static string Written(Type t)
+        {
+            foreach (KeyValuePair<string, Type> k in Short) if (k.Value == t) return k.Key;
+            if (t.IsArray) { string e = Written(t.GetElementType()); return e == null ? null : e + "[]"; }
+            if (t.IsGenericParameter || t.ContainsGenericParameters || t.IsPointer) return null;
+            if (!t.IsGenericType) return "global::" + (t.FullName ?? "").Replace('+', '.');
+            List<string> args = new List<string>();
+            foreach (Type x in t.GetGenericArguments()) { string e = Written(x); if (e == null) return null; args.Add(e); }
+            string n = t.GetGenericTypeDefinition().FullName;
+            return "global::" + n.Substring(0, n.IndexOf('`')).Replace('+', '.') + "<" + string.Join(", ", args.ToArray()) + ">";
+        }
+
+        static string Given(string s, int at)
+        {
+            int deep = 0, i = at - 1, before = 0;
+            for (; i >= 0; i--)
+            {
+                char c = s[i];
+                if (c == ')' || c == ']' || c == '}') deep++;
+                else if (c == '(' && deep == 0) break;
+                else if (c == '(' || c == '[' || c == '{') deep--;
+                else if (c == ',' && deep == 0) before++;
+            }
+            int close = i < 0 ? -1 : Match(s, i, '(', ')');
+            if (close < 0) return null;
+            int count = before + 1;
+            deep = 0;
+            for (int k = at; k < close; k++) { char c = s[k]; if (c == '(' || c == '[' || c == '{') deep++; else if (c == ')' || c == ']' || c == '}') deep--; else if (c == ',' && deep == 0) count++; }
+            Match call = Regex.Match(s.Substring(0, i), @"(?:([\w.]+)\s*\.\s*)?(\w+)\s*$");
+            if (!call.Success) return null;
+            string on = call.Groups[1].Value, name = call.Groups[2].Value;
+            if (name == "TryGetValue" || name == "TryRemove")
+            {
+                string own = on.Substring(on.LastIndexOf('.') + 1);
+                Match made = Regex.Match(s, @"Dictionary\s*<([^;(){}=]+)>\s+" + Regex.Escape(own) + @"\b|\b" + Regex.Escape(own) + @"\s*=\s*new\s+\w*Dictionary\s*<([^;(){}=]+)>\s*[({]");
+                if (own.Length == 0 || !made.Success) return null;
+                string args = made.Groups[1].Success ? made.Groups[1].Value : made.Groups[2].Value;
+                int d = 0;
+                for (int k = 0; k < args.Length; k++) { if (args[k] == '<') d++; else if (args[k] == '>') d--; else if (args[k] == ',' && d == 0) return args.Substring(k + 1).Trim(); }
+                return null;
+            }
+            Type fixedOn;
+            Short.TryGetValue(on, out fixedOn);
+            HashSet<Type> found = new HashSet<Type>();
+            foreach (System.Reflection.Assembly a in new[] { typeof(string).Assembly, typeof(Uri).Assembly, typeof(System.Linq.Enumerable).Assembly, typeof(System.Drawing.Bitmap).Assembly, typeof(OldSharp).Assembly })
+            {
+                Type[] types;
+                try { types = fixedOn != null ? new[] { fixedOn } : a.GetTypes(); } catch (System.Reflection.ReflectionTypeLoadException) { continue; }
+                foreach (Type t in types)
+                {
+                    if (!t.IsPublic && !t.IsNestedPublic || fixedOn == null && on.Length > 0 && char.IsUpper(on[0]) && on.IndexOf('.') < 0 && t.Name != on && a != typeof(OldSharp).Assembly) continue;
+                    foreach (System.Reflection.MethodInfo m in t.GetMethods())
+                    {
+                        if (m.Name != name) continue;
+                        System.Reflection.ParameterInfo[] p = m.GetParameters();
+                        if (p.Length == count && p[before].IsOut) found.Add(p[before].ParameterType.GetElementType());
+                    }
+                }
+                if (fixedOn != null) break;
+            }
+            if (found.Count != 1) return null;
+            foreach (Type t in found) return Written(t);
+            return null;
+        }
+
         static string Outs(string s)
         {
-            Regex r = new Regex(@"\bout\s+(" + Type + @")\s+(\w+)(?=\s*[,)])");
+            Regex plain = new Regex(@"\bout\s+(?:var\s+(\w+)|(_))(?=\s*[,)])");
+            int skip = 0, nr = 0;
+            for (Match m = plain.Match(s); m.Success; m = plain.Match(s, skip))
+            {
+                string t = Declares(s, m.Index) ? null : Given(s, m.Index), n = m.Groups[1].Value;
+                skip = m.Index + 4;
+                if (t == null) continue;
+                if (n.Length == 0 || n == "_") n = "unused" + ++nr;
+                s = s.Substring(0, m.Index) + "out " + t + " " + n + s.Substring(m.Index + m.Length);
+            }
+            Regex r = new Regex(@"\bout\s+((?:global::)?" + Type + @")\s+(\w+)(?=\s*[,)])");
             for (int guard = 0; guard < 200; guard++)
             {
                 Match m = null;

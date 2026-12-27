@@ -37,6 +37,7 @@ namespace MinGent
         static readonly Regex Clock = new Regex(@"\b\d{1,2}[:.]\d{2}\s?(?:[-\u2013]|to|bis|am\b|pm\b)|\b\d{1,2}\s?(?:am|pm)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Phone = new Regex(@"\+\d[\d\s()-]{7,}|\b0\d{1,4}[\s/-]?\d[\d\s-]{4,}", RegexOptions.CultureInvariant);
         static readonly Regex Numbered = new Regex(@"(?<![\w.])v?\d{1,4}\.\d+(?:\.\d+)*(?![\w%])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Counts = new Regex(@"\b(?:how (?:much|many|long|far|fast|loud|old)|limits?|max(?:imum)?|min(?:imum)?|percent(?:age)?|rate|amount|number of|temperature|speed|db|decibels?|raja\w*|enint\u00e4\u00e4n|v\u00e4hint\u00e4\u00e4n|montako|paljonko|kuinka (?:paljon|monta|pitk\u00e4)|m\u00e4\u00e4r\u00e4|prosent\w*|wie (?:viel|viele|lange|hoch)|grenzwert\w*|h\u00f6chstens|mindestens|hur (?:mycket|m\u00e5nga|l\u00e5ng)|gr\u00e4nsv\u00e4rde\w*)\b|%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Dated = new Regex(@"\b(?:19|20)\d{2}\b", RegexOptions.CultureInvariant);
 
         sealed class Term { public List<string> Keys = new List<string>(); public Regex Shape; public double Weight = 1; }
@@ -97,6 +98,7 @@ namespace MinGent
             double mean = Math.Max(12, all / n);
             Dictionary<string, double[]> paths = new Dictionary<string, double[]>();
             double[] own = new double[n], score = new double[n];
+            bool figures = Counts.IsMatch(what);
             for (int i = 0; i < n; i++)
             {
                 WebBlock b = blocks[i];
@@ -121,6 +123,7 @@ namespace MinGent
                     s += part;
                 }
                 own[i] = s * (.35 + .65 * seen / terms.Count);
+                if (figures && own[i] > 0) { bool has = false; foreach (char c in b.Text) if (char.IsDigit(c)) { has = true; break; } own[i] *= has ? 1.3 : .7; }
                 if (b.Kind == 'n') own[i] *= .3;
                 if (Pic(b)) own[i] *= .35;
                 if (b.Kind == 'h') own[i] *= .8;
@@ -971,6 +974,7 @@ namespace MinGent
             if (notes.Length > 0) sb.Append(notes).Append('\n');
             int good = 0, at = 0;
             HashSet<string> read = new HashSet<string>();
+            HashSet<string> said = new HashSet<string>();
             List<string> twice = new List<string>();
             List<WebDoc> all = new List<WebDoc>(docs);
             Stopwatch clock = Stopwatch.StartNew();
@@ -993,6 +997,11 @@ namespace MinGent
                 if (d.Ok && good < 5 && d.Text.Length > 150) { got = d.Text.Length < 1500 ? d.Text : Passages.Find(d.Blocks, what, good < 2 ? 1900 : 1300, out found); if (d.Text.Length >= 1500 && found == 0) got = null; }
                 string link = h.Closed ? d.Final ?? d.Url : h.Url;
                 if (got != null && (got = SeenPages.Fresh(ctx, link, got)) == null) { twice.Add("- " + (h.Title.Length > 0 ? h.Title : link) + ", " + link); continue; }
+                if (got != null)
+                {
+                    string gist = Regex.Replace(got, @"\W+", "").ToLowerInvariant();
+                    if (gist.Length > 80 && !said.Add(gist.Length > 300 ? gist.Substring(0, 300) : gist)) { twice.Add("- " + (h.Title.Length > 0 ? h.Title : link) + ", " + link); continue; }
+                }
                 if (got == null) { rest.Insert(Math.Min(at++, rest.Count), h); if (!d.Ok && d.Block != null) h.Snippet = "(could not be opened) " + h.Snippet; continue; }
                 good++;
                 string date = d.Page == null ? "" : d.Page.Modified.Length > 0 ? "updated " + d.Page.Modified : d.Page.Published.Length > 0 ? "published " + d.Page.Published : "";

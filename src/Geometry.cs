@@ -575,6 +575,11 @@ namespace MinGent.Workspace
         Box3 bounds;
         int mine;
         Dictionary<int, List<Solid>> apart;
+        const int Wide = 1 << 20;
+        [ThreadStatic] internal static List<int> Dyes;
+        [ThreadStatic] internal static Plastic Shades;
+        [ThreadStatic] internal static Dictionary<int, int> Matched;
+        [ThreadStatic] internal static HashSet<int> Asked;
         internal Solid Raw;
         internal List<EdgeStep> Steps;
         internal bool Waiting;
@@ -992,11 +997,60 @@ namespace MinGent.Workspace
 
         internal Dictionary<int, Solid> Bodies()
         {
-            Dictionary<int, Solid> r = new Dictionary<int, Solid>();
+            Dictionary<int, List<Solid>> all = new Dictionary<int, List<Solid>>();
             foreach (KeyValuePair<int, List<Solid>> kv in Pieces())
+            {
+                List<Solid> l;
+                if (!all.TryGetValue(kv.Key % Wide, out l)) all[kv.Key % Wide] = l = new List<Solid>();
+                l.AddRange(kv.Value);
+            }
+            Dictionary<int, Solid> r = new Dictionary<int, Solid>();
+            foreach (KeyValuePair<int, List<Solid>> kv in all)
             {
                 Solid s = UnionAll(kv.Value);
                 if (!s.IsEmpty) r[kv.Key] = s;
+            }
+            return r;
+        }
+
+        void Rekey(Func<int, int> change)
+        {
+            if (apart == null) { mine = change(mine); return; }
+            Dictionary<int, List<Solid>> old = apart;
+            apart = new Dictionary<int, List<Solid>>();
+            foreach (KeyValuePair<int, List<Solid>> kv in old)
+            {
+                int id = change(kv.Key);
+                List<Solid> l;
+                if (!apart.TryGetValue(id, out l)) apart[id] = l = new List<Solid>();
+                l.AddRange(kv.Value);
+            }
+        }
+
+        internal Solid Kept(Solid from)
+        {
+            if (Dyes != null && !ReferenceEquals(this, from) && from.apart == null && apart == null) mine = from.mine;
+            return this;
+        }
+
+        internal Dictionary<int, List<KeyValuePair<int, Solid>>> Inks(List<int> dyes)
+        {
+            Dictionary<int, List<KeyValuePair<int, Solid>>> r = new Dictionary<int, List<KeyValuePair<int, Solid>>>();
+            foreach (KeyValuePair<int, List<Solid>> kv in Pieces())
+            {
+                Solid s = UnionAll(kv.Value);
+                if (s.IsEmpty) continue;
+                int dye = kv.Key / Wide;
+                List<KeyValuePair<int, Solid>> l;
+                if (!r.TryGetValue(kv.Key % Wide, out l)) r[kv.Key % Wide] = l = new List<KeyValuePair<int, Solid>>();
+                l.Add(new KeyValuePair<int, Solid>(dye > 0 && dye < dyes.Count ? dyes[dye] : -1, s));
+            }
+            foreach (List<KeyValuePair<int, Solid>> l in r.Values)
+            {
+                for (int i = 0; i < l.Count; i++)
+                    for (int k = i + 1; k < l.Count; k++)
+                        if (l[i].Value.Bounds.Overlaps(l[k].Value.Bounds, 0)) l[i] = new KeyValuePair<int, Solid>(l[i].Key, l[i].Value.Difference(l[k].Value));
+                l.RemoveAll(delegate(KeyValuePair<int, Solid> x) { return x.Value.IsEmpty || Math.Abs(x.Value.Volume) < 0.01; });
             }
             return r;
         }
@@ -1025,6 +1079,19 @@ namespace MinGent.Workspace
 
         public Solid Tagged(int part, bool over)
         {
+            if (Dyes != null)
+            {
+                bool bare = mine % Wide == 0;
+                if (apart != null) foreach (int k in apart.Keys) bare &= k % Wide == 0;
+                if (over || bare)
+                {
+                    Solid d = Tagged(part);
+                    d.mine = mine;
+                    d.apart = apart;
+                    d.Rekey(delegate(int id) { return part + id / Wide * Wide; });
+                    return d;
+                }
+            }
             if (over || mine == 0 && apart == null) return Tagged(part);
             if (apart == null) return this;
             Solid r;
@@ -1038,7 +1105,7 @@ namespace MinGent.Workspace
             r.apart = new Dictionary<int, List<Solid>>();
             foreach (KeyValuePair<int, List<Solid>> kv in apart)
             {
-                int id = kv.Key == 0 ? part : kv.Key;
+                int id = kv.Key % Wide == 0 ? kv.Key + part : kv.Key;
                 List<Solid> l;
                 if (!r.apart.TryGetValue(id, out l)) r.apart[id] = l = new List<Solid>();
                 l.AddRange(kv.Value);
@@ -1062,7 +1129,73 @@ namespace MinGent.Workspace
         public Solid Scale(double s) { return Transform(Mat4.Scale(s, s, s)); }
         public Solid Mirror(double x, double y, double z) { return Transform(Mat4.Mirror(new Vec3(x, y, z))); }
 
-        public Solid Color(int argb) { return Painted(argb).Like(this, delegate(Solid s) { return s.Painted(argb); }); }
+        static double Along(Vec3 v, int d) { return d == 0 ? v.X : d == 1 ? v.Y : v.Z; }
+
+        public Solid Stretch(int d, double cut, double by, bool both)
+        {
+            if (Math.Abs(by) < 1e-9 || IsEmpty) return this;
+            return Pulled(d, cut, by, both).Like(this, delegate(Solid s) { return s.Pulled(d, cut, by, both); });
+        }
+
+        Solid Pulled(int d, double cut, double by, bool both)
+        {
+            Vec3 way = d == 0 ? new Vec3(1, 0, 0) : d == 1 ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1), low = way * (both ? -by / 2 : 0), high = way * (both ? by / 2 : by);
+            if (by < 0)
+            {
+                Box3 b = Bounds;
+                double big = 2 * b.Size.Length + 10, from = both ? cut + by / 2 : cut, to = from - by;
+                Vec3 mid = b.Center, at = mid + way * (from - big / 2 - Along(mid, d)), next = mid + way * (to + big / 2 - Along(mid, d));
+                Solid box = Cube(big, true), a = Intersection(this, box.Moved(Mat4.Translate(at.X, at.Y, at.Z))), c = Intersection(this, box.Moved(Mat4.Translate(next.X, next.Y, next.Z)));
+                return a.Moved(Mat4.Translate(low.X, low.Y, low.Z)).Union(c.Moved(Mat4.Translate(high.X, high.Y, high.Z)));
+            }
+            List<CsgPolygon> r = new List<CsgPolygon>();
+            foreach (CsgPolygon p in Polys)
+            {
+                int n = p.V.Count;
+                List<Vec3> l = new List<Vec3>(), h = new List<Vec3>();
+                Vec3 up = way, down = way;
+                bool rises = false, falls = false;
+                for (int i = 0; i < n; i++)
+                {
+                    Vec3 v = p.V[i], w = p.V[(i + 1) % n];
+                    bool vh = Along(v, d) > cut + 1e-7, wh = Along(w, d) > cut + 1e-7;
+                    if (vh) h.Add(v + high); else l.Add(v + low);
+                    if (vh == wh) continue;
+                    double t = Math.Max(0, Math.Min(1, (cut - Along(v, d)) / (Along(w, d) - Along(v, d))));
+                    Vec3 x = v + (w - v) * t;
+                    x = x + way * (cut - Along(x, d));
+                    l.Add(x + low);
+                    h.Add(x + high);
+                    if (wh) { up = x; rises = true; } else { down = x; falls = true; }
+                }
+                foreach (List<Vec3> v in new[] { l, h, rises && falls ? new List<Vec3> { down + low, up + low, up + high, down + high } : null })
+                {
+                    if (v == null || v.Count < 3) continue;
+                    CsgPolygon q = CsgPolygon.Make(v, p.Color);
+                    if (q == null) continue;
+                    q.Part = p.Part;
+                    r.Add(q);
+                }
+            }
+            return new Solid(r);
+        }
+
+        public Solid Color(int argb)
+        {
+            if (Asked != null && argb != 0) Asked.Add(argb & 0xFFFFFF);
+            if (Dyes != null && Shades != null && argb != 0)
+            {
+                int near = Shades.Nearest(argb), asked = argb & 0xFFFFFF;
+                if (Matched != null && near != asked) Matched[asked] = near;
+                argb = near | unchecked((int)0xFF000000);
+            }
+            Solid r = Painted(argb).Like(this, delegate(Solid s) { return s.Painted(argb); });
+            if (Dyes == null) return r;
+            int k = Dyes.IndexOf(argb & 0xFFFFFF);
+            if (k < 1) { k = Dyes.Count; Dyes.Add(argb & 0xFFFFFF); }
+            r.Rekey(delegate(int id) { return id % Wide + k * Wide; });
+            return r;
+        }
 
         Solid Painted(int argb)
         {
@@ -1204,7 +1337,7 @@ namespace MinGent.Workspace
 
         public void Save(string path) { ToMesh().Save(path); }
 
-        public static Solid Load(string path) { return FromMesh(Mesh.Load(path)); }
+        public static Solid Load(string path) { return FromMesh(Mesh.Load(path).Whole()); }
 
         internal IEnumerable<List<Vec3>> Faces()
         {
@@ -1234,6 +1367,8 @@ namespace MinGent.Workspace
         public List<int> Colors = new List<int>();
         public readonly List<KeyValuePair<int, string>> Named = new List<KeyValuePair<int, string>>();
         public int Side;
+        public List<string> Told;
+        public int Pieces = 1;
 
         sealed class Welder
         {
@@ -1912,7 +2047,7 @@ namespace MinGent.Workspace
         public void Save(string path)
         {
             string ext = Path.GetExtension(path).ToLowerInvariant();
-            if (ext == ".3mf") Save3mf(path, Path.GetFileNameWithoutExtension(path));
+            if (ext == ".3mf") SavePlain(path, new List<Mesh> { this }, new List<string> { Path.GetFileNameWithoutExtension(path) });
             else if (ext == ".stl") SaveStl(path);
             else if (ext == ".step" || ext == ".stp") StepFile.Save(this, path, Path.GetFileNameWithoutExtension(path));
             else throw new ArgumentException("save 3D models as .stl, .3mf or .step, not " + (ext.Length > 0 ? ext : "a file without an extension"));
@@ -1943,6 +2078,263 @@ namespace MinGent.Workspace
             }
         }
 
+        public sealed class Ink
+        {
+            public string Name;
+            public readonly List<KeyValuePair<int, Mesh>> Volumes = new List<KeyValuePair<int, Mesh>>();
+        }
+
+        const string Types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/><Default Extension=\"txt\" ContentType=\"text/plain\"/></Types>";
+        const string Rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>";
+        const string Head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"";
+        Mesh Slim()
+        {
+            int n = Triangles.Count;
+            Dictionary<long, int[]> edges = new Dictionary<long, int[]>(LongKeys.Mixed);
+            for (int i = 0; i < n; i++)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = Triangles[i][k], b = Triangles[i][(k + 1) % 3];
+                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    int[] e;
+                    if (!edges.TryGetValue(key, out e)) edges[key] = new[] { 1, i, -1 };
+                    else { e[0]++; e[2] = i; }
+                }
+            int[] up = new int[n];
+            for (int i = 0; i < n; i++) up[i] = i;
+            Func<int, int> root = delegate(int x) { while (up[x] != x) { up[x] = up[up[x]]; x = up[x]; } return x; };
+            foreach (int[] e in edges.Values) if (e[0] == 2) up[root(e[1])] = root(e[2]);
+            Dictionary<int, double[]> size = new Dictionary<int, double[]>();
+            for (int i = 0; i < n; i++)
+            {
+                int[] t = Triangles[i];
+                double[] s;
+                int r = root(i);
+                if (!size.TryGetValue(r, out s)) size[r] = s = new double[2];
+                Vec3 o = Vertices[Triangles[r][0]], a = Vertices[t[0]] - o, b = Vertices[t[1]] - o, c = Vertices[t[2]] - o;
+                s[0] += (b - a).Cross(c - a).Length / 2;
+                s[1] += a.Dot(b.Cross(c)) / 6;
+            }
+            if (size.Count < 2) return this;
+            Mesh m = new Mesh();
+            Dictionary<int, int> at = new Dictionary<int, int>();
+            for (int i = 0; i < n; i++)
+            {
+                double[] s = size[root(i)];
+                int[] t = Triangles[i], q = new int[3];
+                if (Math.Abs(s[1]) < s[0] * 2e-4)
+                {
+                    for (int k = 0; k < 3; k++) edges[t[k] < t[(k + 1) % 3] ? ((long)t[k] << 32) | (uint)t[(k + 1) % 3] : ((long)t[(k + 1) % 3] << 32) | (uint)t[k]][0]--;
+                    continue;
+                }
+                for (int k = 0; k < 3; k++) if (!at.TryGetValue(t[k], out q[k])) { q[k] = at[t[k]] = m.Vertices.Count; m.Vertices.Add(Vertices[t[k]]); }
+                m.Triangles.Add(q);
+                m.Colors.Add(i < Colors.Count ? Colors[i] : 0);
+            }
+            if (m.Triangles.Count == n || m.Triangles.Count == 0) return this;
+            foreach (int[] e in edges.Values) if (e[0] % 2 != 0) return this;
+            return m;
+        }
+
+        public Mesh Whole()
+        {
+            int n = Triangles.Count;
+            if (n == 0 || n > 200000 || Pieces > 1 || !new MeshIndex(this).Touching) return this;
+            int[] up = new int[Vertices.Count];
+            for (int i = 0; i < up.Length; i++) up[i] = i;
+            Func<int, int> root = delegate(int x) { while (up[x] != x) { up[x] = up[up[x]]; x = up[x]; } return x; };
+            foreach (int[] t in Triangles) { up[root(t[0])] = root(t[1]); up[root(t[1])] = root(t[2]); }
+            Dictionary<int, Mesh> shells = new Dictionary<int, Mesh>();
+            Dictionary<int, int> at = new Dictionary<int, int>();
+            for (int i = 0; i < n; i++)
+            {
+                int[] t = Triangles[i], q = new int[3];
+                int r = root(t[0]);
+                Mesh m;
+                if (!shells.TryGetValue(r, out m)) shells[r] = m = new Mesh();
+                for (int k = 0; k < 3; k++) if (!at.TryGetValue(t[k], out q[k])) { q[k] = at[t[k]] = m.Vertices.Count; m.Vertices.Add(Vertices[t[k]]); }
+                m.Triangles.Add(q);
+                m.Colors.Add(i < Colors.Count ? Colors[i] : 0);
+            }
+            List<Mesh> solid = new List<Mesh>(), hollow = new List<Mesh>();
+            foreach (Mesh m in shells.Values) if (m.Volume > 0) solid.Add(m); else if (m.Volume < 0) hollow.Add(m);
+            if (solid.Count < 2 || solid.Count > 400) return this;
+            foreach (Mesh h in hollow)
+            {
+                Box3 b = h.Bounds;
+                Mesh home = null;
+                foreach (Mesh m in solid)
+                {
+                    Box3 o = m.Bounds;
+                    if (o.Min.X > b.Min.X || o.Min.Y > b.Min.Y || o.Min.Z > b.Min.Z || o.Max.X < b.Max.X || o.Max.Y < b.Max.Y || o.Max.Z < b.Max.Z) continue;
+                    if (home == null || m.Volume < home.Volume) home = m;
+                }
+                if (home == null) return this;
+                int from = home.Vertices.Count;
+                home.Vertices.AddRange(h.Vertices);
+                foreach (int[] t in h.Triangles) home.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from });
+                home.Colors.AddRange(h.Colors);
+            }
+            Mesh one = Solid.UnionAll(solid.ConvertAll(delegate(Mesh m) { return Solid.FromMesh(m); })).ToMesh().Slim();
+            double was = Math.Abs(Volume), now = Math.Abs(one.Volume);
+            if (one.Triangles.Count == 0 || now > was * 1.005 || now < was * 0.5) return this;
+            one.Side = Side;
+            one.Told = Told;
+            one.Pieces = Pieces;
+            return one;
+        }
+
+        const string Looks = "Mingent/colours.txt", Lies = "Mingent/side.txt";
+
+        public static void NoteSide(string path, int side)
+        {
+            if (side < 1 || side > 5 || !File.Exists(path)) return;
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Update)) WriteEntry(zip, Lies, side.ToString(CultureInfo.InvariantCulture));
+        }
+
+        static string Xml(string s) { return System.Security.SecurityElement.Escape(s ?? ""); }
+
+        public static void SavePlain(string path, List<Mesh> meshes, List<string> names)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                WriteEntry(zip, "[Content_Types].xml", Types);
+                WriteEntry(zip, "_rels/.rels", Rels);
+                using (StreamWriter w = new StreamWriter(zip.CreateEntry("3D/3dmodel.model", CompressionLevel.Optimal).Open(), new UTF8Encoding(false)))
+                {
+                    w.Write(Head + ">\n<resources>\n");
+                    for (int i = 0; i < meshes.Count; i++) { w.Write("<object id=\"" + (i + 1) + "\" type=\"model\" name=\"" + Xml(names[i]) + "\">\n"); meshes[i].Write3mf(w, null, 0); w.Write("</object>\n"); }
+                    w.Write("</resources>\n<build>\n");
+                    for (int i = 0; i < meshes.Count; i++) w.Write("<item objectid=\"" + (i + 1) + "\"/>\n");
+                    w.Write("</build>\n</model>\n");
+                }
+                SaveLooks(zip, meshes);
+            }
+        }
+
+        internal static void SaveLooks(ZipArchive zip, List<Mesh> meshes)
+        {
+            if (!meshes.Exists(delegate(Mesh m) { return m.Colors.Exists(delegate(int c) { return c != 0; }); })) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < meshes.Count; i++)
+            {
+                sb.Append(i + 1).Append(':');
+                List<int> c = meshes[i].Colors;
+                for (int t = 0; t < meshes[i].Triangles.Count; )
+                {
+                    int now = t < c.Count ? c[t] : 0, n = t;
+                    while (n < meshes[i].Triangles.Count && (n < c.Count ? c[n] : 0) == now) n++;
+                    sb.Append(' ').Append(n - t).Append('x').Append((now & 0xFFFFFF).ToString("X6")).Append(now == 0 ? "-" : "");
+                    t = n;
+                }
+                sb.Append('\n');
+            }
+            WriteEntry(zip, Looks, sb.ToString());
+        }
+
+        public static void SaveInks(string path, List<Ink> parts)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            List<int> paints = new List<int>();
+            foreach (Ink p in parts)
+                foreach (KeyValuePair<int, Mesh> v in p.Volumes)
+                {
+                    if (!paints.Contains(v.Key)) paints.Add(v.Key);
+                    if (Painted(v.Value)) for (int t = 0; t < v.Value.Triangles.Count; t++) { int c = v.Value.PaintOf(t, v.Key); if (!paints.Contains(c) && paints.Count < 60) paints.Add(c); }
+                }
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                WriteEntry(zip, "[Content_Types].xml", Types);
+                WriteEntry(zip, "_rels/.rels", Rels);
+                using (StreamWriter w = new StreamWriter(zip.CreateEntry("3D/3dmodel.model", CompressionLevel.Optimal).Open(), new UTF8Encoding(false)))
+                {
+                    w.Write(Head + " xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n<resources>\n<m:colorgroup id=\"1\">\n");
+                    foreach (int c in paints) w.Write("<m:color color=\"#" + c.ToString("X6") + "\"/>\n");
+                    w.Write("</m:colorgroup>\n");
+                    int id = 2;
+                    List<int> build = new List<int>();
+                    foreach (Ink p in parts)
+                    {
+                        List<int> own = new List<int>();
+                        foreach (KeyValuePair<int, Mesh> v in p.Volumes)
+                        {
+                            int main = paints.IndexOf(v.Key);
+                            w.Write("<object id=\"" + id + "\" type=\"model\" name=\"" + Xml(p.Volumes.Count == 1 ? p.Name : p.Name + ", " + ColourNames.Of(v.Key)) + "\" pid=\"1\" pindex=\"" + main + "\">\n");
+                            v.Value.Inked(w, paints, v.Key);
+                            w.Write("</object>\n");
+                            own.Add(id++);
+                        }
+                        if (own.Count == 0) continue;
+                        if (own.Count == 1) { build.Add(own[0]); continue; }
+                        w.Write("<object id=\"" + id + "\" type=\"model\" name=\"" + Xml(p.Name) + "\">\n<components>\n");
+                        foreach (int o in own) w.Write("<component objectid=\"" + o + "\"/>\n");
+                        w.Write("</components>\n</object>\n");
+                        build.Add(id++);
+                    }
+                    w.Write("</resources>\n<build>\n");
+                    foreach (int b in build) w.Write("<item objectid=\"" + b + "\"/>\n");
+                    w.Write("</build>\n</model>\n");
+                }
+            }
+        }
+
+        static bool Painted(Mesh m)
+        {
+            int first = 0;
+            foreach (int c in m.Colors) { if (c == 0) continue; if (first == 0) first = c; else if (c != first) return true; }
+            return false;
+        }
+
+        internal void Bare(StreamWriter w, Vec3 from)
+        {
+            w.Write("   <mesh>\n    <vertices>\n");
+            foreach (Vec3 v in Vertices) { w.Write("<vertex x=\""); w.Write(F(v.X - from.X)); w.Write("\" y=\""); w.Write(F(v.Y - from.Y)); w.Write("\" z=\""); w.Write(F(v.Z - from.Z)); w.Write("\"/>\n"); }
+            w.Write("    </vertices>\n    <triangles>\n");
+            foreach (int[] t in Triangles) { w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]); w.Write("\"/>\n"); }
+            w.Write("    </triangles>\n   </mesh>\n");
+        }
+
+        void Inked(StreamWriter w, List<int> paints, int main)
+        {
+            bool own = Painted(this);
+            int at = paints.IndexOf(main);
+            w.Write("<mesh>\n<vertices>\n");
+            foreach (Vec3 v in Vertices) { w.Write("<vertex x=\""); w.Write(F(v.X)); w.Write("\" y=\""); w.Write(F(v.Y)); w.Write("\" z=\""); w.Write(F(v.Z)); w.Write("\"/>\n"); }
+            w.Write("</vertices>\n<triangles>\n");
+            for (int i = 0; i < Triangles.Count; i++)
+            {
+                int[] t = Triangles[i];
+                int c = own ? Math.Max(0, paints.IndexOf(PaintOf(i, main))) : at;
+                w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]); w.Write("\" pid=\"1\" p1=\""); w.Write(c); w.Write("\"/>\n");
+            }
+            w.Write("</triangles>\n</mesh>\n");
+        }
+
+        static void Colour(Mesh m, string looks)
+        {
+            Dictionary<string, List<int>> by = new Dictionary<string, List<int>>();
+            foreach (string line in looks.Split('\n'))
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                List<int> l = new List<int>();
+                foreach (string run in line.Substring(colon + 1).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int x = run.IndexOf('x'), n, c;
+                    if (x <= 0 || run.Length < x + 7 || !int.TryParse(run.Substring(0, x), out n) || n < 0 || l.Count + n > m.Triangles.Count || !int.TryParse(run.Substring(x + 1, 6), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out c)) return;
+                    c = run.EndsWith("-", StringComparison.Ordinal) ? 0 : c | unchecked((int)0xFF000000);
+                    for (int i = 0; i < n; i++) l.Add(c);
+                }
+                by[line.Substring(0, colon).Trim()] = l;
+            }
+            List<int> all = new List<int>();
+            for (int i = 1; by.ContainsKey(i.ToString(CultureInfo.InvariantCulture)); i++) all.AddRange(by[i.ToString(CultureInfo.InvariantCulture)]);
+            if (all.Count != m.Triangles.Count) return;
+            m.Colors.Clear();
+            m.Colors.AddRange(all);
+        }
+
         public static void Save3mf(string path, List<Mesh> meshes, List<string> names, List<int> colors)
         {
             if (File.Exists(path)) File.Delete(path);
@@ -1955,9 +2347,25 @@ namespace MinGent.Workspace
                 using (StreamWriter w = new StreamWriter(s, new UTF8Encoding(false)))
                 {
                     w.Write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<resources>\n<basematerials id=\"1\">\n");
-                    for (int i = 0; i < meshes.Count; i++) w.Write("<base name=\"" + System.Security.SecurityElement.Escape(names[i]) + "\" displaycolor=\"#" + (colors[i] & 0xFFFFFF).ToString("X6") + "\"/>\n");
+                    List<KeyValuePair<string, int>> paints = new List<KeyValuePair<string, int>>();
+                    Dictionary<int, int>[] own = new Dictionary<int, int>[meshes.Count];
+                    for (int i = 0; i < meshes.Count; i++)
+                    {
+                        int main = meshes[i].Shade(colors[i]);
+                        own[i] = new Dictionary<int, int>();
+                        own[i][main] = paints.Count;
+                        paints.Add(new KeyValuePair<string, int>(names[i], main));
+                        for (int t = 0; t < meshes[i].Triangles.Count; t++)
+                        {
+                            int c = meshes[i].PaintOf(t, main);
+                            if (own[i].ContainsKey(c) || own[i].Count > 40) continue;
+                            own[i][c] = paints.Count;
+                            paints.Add(new KeyValuePair<string, int>(names[i] + ", colour " + (own[i].Count), c));
+                        }
+                    }
+                    foreach (KeyValuePair<string, int> p in paints) w.Write("<base name=\"" + System.Security.SecurityElement.Escape(p.Key) + "\" displaycolor=\"#" + p.Value.ToString("X6") + "\"/>\n");
                     w.Write("</basematerials>\n");
-                    for (int i = 0; i < meshes.Count; i++) { w.Write("<object id=\"" + (i + 2) + "\" type=\"model\" name=\"" + System.Security.SecurityElement.Escape(names[i]) + "\" pid=\"1\" pindex=\"" + i + "\">\n"); meshes[i].Write3mf(w); w.Write("</object>\n"); }
+                    for (int i = 0; i < meshes.Count; i++) { int main = meshes[i].Shade(colors[i]); w.Write("<object id=\"" + (i + 2) + "\" type=\"model\" name=\"" + System.Security.SecurityElement.Escape(names[i]) + "\" pid=\"1\" pindex=\"" + own[i][main] + "\">\n"); meshes[i].Write3mf(w, own[i], main); w.Write("</object>\n"); }
                     w.Write("</resources>\n<build>\n");
                     for (int i = 0; i < meshes.Count; i++) w.Write("<item objectid=\"" + (i + 2) + "\"/>\n");
                     w.Write("</build>\n</model>\n");
@@ -1965,7 +2373,31 @@ namespace MinGent.Workspace
             }
         }
 
-        void Write3mf(StreamWriter w)
+        int PaintOf(int triangle, int otherwise)
+        {
+            int c = triangle < Colors.Count ? Colors[triangle] : 0;
+            return c == 0 ? otherwise : c & 0xFFFFFF;
+        }
+
+        int Shade(int otherwise)
+        {
+            otherwise &= 0xFFFFFF;
+            Dictionary<int, double> area = new Dictionary<int, double>();
+            int best = otherwise;
+            double most = 0;
+            for (int i = 0; i < Triangles.Count; i++)
+            {
+                int c = PaintOf(i, otherwise);
+                int[] t = Triangles[i];
+                double a, k = (Vertices[t[1]] - Vertices[t[0]]).Cross(Vertices[t[2]] - Vertices[t[0]]).Length;
+                area.TryGetValue(c, out a);
+                area[c] = a + k;
+                if (a + k > most) { most = a + k; best = c; }
+            }
+            return best;
+        }
+
+        void Write3mf(StreamWriter w, Dictionary<int, int> paints, int main)
         {
             w.Write("<mesh>\n<vertices>\n");
             foreach (Vec3 v in Vertices)
@@ -1973,31 +2405,15 @@ namespace MinGent.Workspace
                 w.Write("<vertex x=\""); w.Write(F(v.X)); w.Write("\" y=\""); w.Write(F(v.Y)); w.Write("\" z=\""); w.Write(F(v.Z)); w.Write("\"/>\n");
             }
             w.Write("</vertices>\n<triangles>\n");
-            foreach (int[] t in Triangles)
+            for (int i = 0; i < Triangles.Count; i++)
             {
-                w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]); w.Write("\"/>\n");
+                int[] t = Triangles[i];
+                int c = paints == null ? main : PaintOf(i, main), at;
+                w.Write("<triangle v1=\""); w.Write(t[0]); w.Write("\" v2=\""); w.Write(t[1]); w.Write("\" v3=\""); w.Write(t[2]);
+                if (c != main && paints.TryGetValue(c, out at)) { w.Write("\" pid=\"1\" p1=\""); w.Write(at); }
+                w.Write("\"/>\n");
             }
             w.Write("</triangles>\n</mesh>\n");
-        }
-
-        public void Save3mf(string path, string name)
-        {
-            if (File.Exists(path)) File.Delete(path);
-            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
-            {
-                WriteEntry(zip, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>");
-                WriteEntry(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>");
-                ZipArchiveEntry e = zip.CreateEntry("3D/3dmodel.model", CompressionLevel.Optimal);
-                using (Stream s = e.Open())
-                using (StreamWriter w = new StreamWriter(s, new UTF8Encoding(false)))
-                {
-                    w.Write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<resources>\n<object id=\"1\" type=\"model\" name=\"");
-                    w.Write(System.Security.SecurityElement.Escape(string.IsNullOrEmpty(name) ? "model" : name));
-                    w.Write("\">\n");
-                    Write3mf(w);
-                    w.Write("</object>\n</resources>\n<build>\n<item objectid=\"1\"/>\n</build>\n</model>\n");
-                }
-            }
         }
 
         static string F(double v) { return v.ToString("0.######", CultureInfo.InvariantCulture); }
@@ -2094,15 +2510,74 @@ namespace MinGent.Workspace
                 }
                 else
                 {
+                    Dictionary<string, List<int>> plates = Plates(zip);
+                    List<int[]> spans = new List<int[]>();
                     foreach (XmlElement it in items)
                     {
-                        string file = it.GetAttribute("path", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06");
-                        AddObject(m, models, string.IsNullOrEmpty(file) ? main : file, it.GetAttribute("objectid"), ParseTransform(it.GetAttribute("transform")), 0);
+                        string file = it.GetAttribute("path", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"), id = it.GetAttribute("objectid");
+                        int from = m.Vertices.Count;
+                        AddObject(m, models, string.IsNullOrEmpty(file) ? main : file, id, ParseTransform(it.GetAttribute("transform")), 0);
+                        List<int> on;
+                        int plate = 0;
+                        if (plates.TryGetValue(id, out on) && on.Count > 0) { plate = on[0]; if (on.Count > 1) on.RemoveAt(0); }
+                        spans.Add(new[] { from, m.Vertices.Count, plate });
                     }
+                    Gather(m, spans);
                 }
+                ZipArchiveEntry looks = zip.GetEntry(Looks);
+                if (looks != null && looks.Length < 40000000) using (StreamReader r = new StreamReader(looks.Open(), Encoding.UTF8)) Colour(m, r.ReadToEnd());
+                ZipArchiveEntry lies = zip.GetEntry(Lies);
+                if (lies != null && lies.Length == 1) using (Stream s = lies.Open()) { int d = s.ReadByte() - '0'; if (d >= 1 && d <= 5) m.Side = d; }
             }
             if (m.Triangles.Count == 0) throw new InvalidDataException(Path.GetFileName(path) + " has no triangles in it");
             return m;
+        }
+
+        static Dictionary<string, List<int>> Plates(ZipArchive zip)
+        {
+            Dictionary<string, List<int>> r = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            ZipArchiveEntry e = zip.GetEntry("Metadata/model_settings.config");
+            if (e == null || e.Length > 40000000) return r;
+            XmlDocument doc = new XmlDocument();
+            doc.XmlResolver = null;
+            try { using (Stream s = e.Open()) doc.Load(s); } catch (XmlException) { return r; }
+            int k = 0;
+            foreach (XmlNode plate in doc.SelectNodes("/config/plate"))
+            {
+                k++;
+                foreach (XmlNode n in plate.SelectNodes("model_instance/metadata[@key='object_id']/@value"))
+                {
+                    List<int> l;
+                    if (!r.TryGetValue(n.Value, out l)) r[n.Value] = l = new List<int>();
+                    l.Add(k);
+                }
+            }
+            return r;
+        }
+
+        static void Gather(Mesh m, List<int[]> spans)
+        {
+            SortedDictionary<int, double[]> size = new SortedDictionary<int, double[]>();
+            foreach (int[] s in spans)
+                for (int i = s[0]; i < s[1]; i++)
+                {
+                    double[] b;
+                    Vec3 v = m.Vertices[i];
+                    if (!size.TryGetValue(s[2], out b)) size[s[2]] = b = new[] { v.X, v.Y, v.X, v.Y };
+                    b[0] = Math.Min(b[0], v.X); b[1] = Math.Min(b[1], v.Y); b[2] = Math.Max(b[2], v.X); b[3] = Math.Max(b[3], v.Y);
+                }
+            if (size.Count < 2) return;
+            Dictionary<int, Vec3> move = new Dictionary<int, Vec3>();
+            double next = 0, middle = 0;
+            foreach (KeyValuePair<int, double[]> k in size)
+            {
+                double[] b = k.Value;
+                bool first = move.Count == 0;
+                if (first) { next = b[0]; middle = (b[1] + b[3]) / 2; }
+                move[k.Key] = new Vec3(next - b[0], middle - (b[1] + b[3]) / 2, 0);
+                next += b[2] - b[0] + Math.Max(6, 0.15 * (b[2] - b[0]));
+            }
+            foreach (int[] s in spans) for (int i = s[0]; i < s[1]; i++) m.Vertices[i] = m.Vertices[i] + move[s[2]];
         }
 
         static Mat4 ParseTransform(string s)
@@ -2113,6 +2588,28 @@ namespace MinGent.Workspace
             double[] v = new double[12];
             for (int i = 0; i < 12; i++) v[i] = double.Parse(p[i], CultureInfo.InvariantCulture);
             return new Mat4(new[] { v[0], v[3], v[6], v[9], v[1], v[4], v[7], v[10], v[2], v[5], v[8], v[11] });
+        }
+
+        static int PaintAt(XmlDocument doc, XmlNamespaceManager ns, Dictionary<string, int[]> sets, string id, int at)
+        {
+            int[] set;
+            if (!sets.TryGetValue(id, out set))
+            {
+                List<int> l = new List<int>();
+                XmlElement group = doc.SelectSingleNode("//m:resources/*[@id='" + id.Replace("'", "") + "' and (local-name()='basematerials' or local-name()='colorgroup')]", ns) as XmlElement;
+                if (group != null)
+                    foreach (XmlNode n in group.ChildNodes)
+                    {
+                        XmlElement e = n as XmlElement;
+                        if (e == null) continue;
+                        string c = e.LocalName == "color" ? e.GetAttribute("color") : e.GetAttribute("displaycolor");
+                        int v = 0;
+                        if (c.Length >= 7 && int.TryParse(c.Substring(1, 6), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v)) v |= unchecked((int)0xFF000000);
+                        l.Add(v);
+                    }
+                sets[id] = set = l.ToArray();
+            }
+            return at >= 0 && at < set.Length ? set[at] : 0;
         }
 
         static void AddObject(Mesh m, Dictionary<string, XmlDocument> models, string file, string id, Mat4 tf, int depth)
@@ -2129,13 +2626,8 @@ namespace MinGent.Workspace
             {
                 int baseIndex = m.Vertices.Count, paint = 0, at;
                 m.Named.Add(new KeyValuePair<int, string>(baseIndex, obj.GetAttribute("name")));
-                if (int.TryParse(obj.GetAttribute("pindex"), out at))
-                {
-                    XmlNodeList bases = doc.SelectNodes("//m:resources/m:basematerials[@id='" + obj.GetAttribute("pid") + "']/m:base", ns);
-                    string c = bases != null && at >= 0 && at < bases.Count ? ((XmlElement)bases[at]).GetAttribute("displaycolor") : "";
-                    if (c.Length >= 7) int.TryParse(c.Substring(1, 6), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out paint);
-                    if (paint != 0) paint |= unchecked((int)0xFF000000);
-                }
+                Dictionary<string, int[]> sets = new Dictionary<string, int[]>();
+                if (int.TryParse(obj.GetAttribute("pindex"), out at)) paint = PaintAt(doc, ns, sets, obj.GetAttribute("pid"), at);
                 foreach (XmlElement v in mesh.SelectNodes("m:vertices/m:vertex", ns))
                     m.Vertices.Add(tf.Apply(new Vec3(double.Parse(v.GetAttribute("x"), CultureInfo.InvariantCulture), double.Parse(v.GetAttribute("y"), CultureInfo.InvariantCulture), double.Parse(v.GetAttribute("z"), CultureInfo.InvariantCulture))));
                 bool flip = tf.Determinant < 0;
@@ -2143,7 +2635,9 @@ namespace MinGent.Workspace
                 {
                     int a = baseIndex + int.Parse(t.GetAttribute("v1")), b = baseIndex + int.Parse(t.GetAttribute("v2")), c = baseIndex + int.Parse(t.GetAttribute("v3"));
                     m.Triangles.Add(flip ? new[] { a, c, b } : new[] { a, b, c });
-                    m.Colors.Add(paint);
+                    int own = 0;
+                    if (int.TryParse(t.GetAttribute("p1"), out at)) own = PaintAt(doc, ns, sets, t.HasAttribute("pid") ? t.GetAttribute("pid") : obj.GetAttribute("pid"), at);
+                    m.Colors.Add(own == 0 ? paint : own);
                 }
             }
             foreach (XmlElement c in obj.SelectNodes("m:components/m:component", ns))
@@ -2257,11 +2751,37 @@ namespace MinGent.Workspace
             return Math.Abs(got - area) <= 1e-6 * Math.Max(1, area);
         }
 
+        static int Snip(List<double[]> p, List<int> v)
+        {
+            double big = 0;
+            foreach (int i in v) big = Math.Max(big, Math.Max(Math.Abs(p[i][0] - p[v[0]][0]), Math.Abs(p[i][1] - p[v[0]][1])));
+            double eps = 1e-12 * big * big;
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < v.Count; i++)
+                {
+                    int a = v[(i + v.Count - 1) % v.Count], b = v[i], c = v[(i + 1) % v.Count];
+                    if (Cross(p[a], p[b], p[c]) <= eps) continue;
+                    bool inside = false;
+                    for (int j = 0; j < v.Count && !inside; j++)
+                    {
+                        int q = v[j];
+                        if (q == a || q == b || q == c || Same(p[q], p[a]) || Same(p[q], p[b]) || Same(p[q], p[c])) continue;
+                        inside = Cross(p[a], p[b], p[q]) > eps && Cross(p[b], p[c], p[q]) > eps && Cross(p[c], p[a], p[q]) > (pass == 0 ? -eps : eps);
+                    }
+                    if (!inside) return i;
+                }
+            for (int i = 0; i < v.Count; i++) if (Math.Abs(Cross(p[v[(i + v.Count - 1) % v.Count]], p[v[i]], p[v[(i + 1) % v.Count]])) <= eps) return i;
+            return 0;
+        }
+
         internal static List<int[]> Triangulate2D(List<double[]> p, List<int> ring)
         {
             List<int[]> r = new List<int[]>();
             List<int> v = new List<int>(ring);
             int guard = v.Count * v.Count + 10;
+            double big = 0;
+            foreach (int i in v) big = Math.Max(big, Math.Max(Math.Abs(p[i][0] - p[v[0]][0]), Math.Abs(p[i][1] - p[v[0]][1])));
+            double near = -1e-13 * big * big;
             while (v.Count > 3 && guard-- > 0)
             {
                 bool clipped = false;
@@ -2275,7 +2795,7 @@ namespace MinGent.Workspace
                         int q = v[j];
                         if (q == a || q == b || q == c) continue;
                         if (Same(p[q], p[a]) || Same(p[q], p[b]) || Same(p[q], p[c])) continue;
-                        if (Cross(p[a], p[b], p[q]) >= 0 && Cross(p[b], p[c], p[q]) >= 0 && Cross(p[c], p[a], p[q]) >= 0) inside = true;
+                        if (Cross(p[a], p[b], p[q]) >= near && Cross(p[b], p[c], p[q]) >= near && Cross(p[c], p[a], p[q]) >= near) inside = true;
                     }
                     if (inside) continue;
                     r.Add(new[] { a, b, c });
@@ -2285,9 +2805,9 @@ namespace MinGent.Workspace
                 }
                 if (!clipped)
                 {
-                    int a = v[v.Count - 1], b = v[0], c = v[1];
-                    r.Add(new[] { a, b, c });
-                    v.RemoveAt(0);
+                    int at = Snip(p, v);
+                    r.Add(new[] { v[(at + v.Count - 1) % v.Count], v[at], v[(at + 1) % v.Count] });
+                    v.RemoveAt(at);
                 }
             }
             if (v.Count == 3) r.Add(new[] { v[0], v[1], v[2] });

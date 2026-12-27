@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("1.32.0.0")]
-[assembly: AssemblyFileVersion("1.32.0.0")]
-[assembly: AssemblyInformationalVersion("1.32.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyInformationalVersion("2.0.0")]
 
 namespace MinGent
 {
@@ -602,6 +602,12 @@ namespace MinGent
                 SendMessage(k.Handle, 0x0317, mem, (IntPtr)0x1E);
                 RestoreDC(mem, was);
             }
+        }
+
+        public static void PaintDue(Control c)
+        {
+            try { if (c.IsHandleCreated) RedrawWindow(c.Handle, IntPtr.Zero, IntPtr.Zero, 0x80 | 0x100); }
+            catch { }
         }
 
         public static void PaintNow(Control c)

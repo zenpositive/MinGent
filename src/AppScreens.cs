@@ -466,6 +466,15 @@ namespace MinGent
             "Styles: Button (Style Quiet, Bare or Danger; in the rows of a list it is quiet by itself and loud where the item has Watched true), TextBox (Tag is the hint in an empty one, Search gives it the glass), CheckBox (a switch), RadioButtons in a StackPanel in a Border with Style Pick, ComboBox, Slider, ListBox (ItemContainerStyle Ruled for lines), ProgressBar, ToolTip, TextBlock with Style Title or Small. " +
             "Colours by DynamicResource: Ground, Raised, Field, Ink, Soft, Faint, Line, Fill, FillMore, Press and OnPress for what is pressed, Flat and OnFlat for the strong colour, Good, Warn, Bad. HeadFont is the typeface of the headings. No DatePicker: Look.Ask has its own calendar.";
 
+        public static ToolOutcome OtherLook(ToolContext ctx, PagePlan plan, int layout)
+        {
+            if (layout > plan.Layouts.Count) return ToolOutcome.Fail("There is no look " + layout + ". The sheet has 1 to " + plan.Layouts.Count + ".");
+            string rel = FileJobTool.Rel(ctx, plan.File), now = File.Exists(plan.File) ? File.ReadAllText(plan.File).Replace("\r", "") : null;
+            if (now == null) return ToolOutcome.Fail(rel + " isn\u2019t there any more. Send screen, headline and list again.");
+            if (!plan.Layouts.Exists(delegate(PageLayout x) { return x.Code != null && x.Code.Replace("\r", "") == now; })) return ToolOutcome.Fail(rel + " holds your own work by now, and another look would write over it. Keep a copy under another name first, or change the look in " + Path.GetFileNameWithoutExtension(plan.File) + ".Look.cs.");
+            return Program(ctx, plan, layout - 1, plan.File, null, null, plan.Layouts[layout - 1].Kind ?? plan.Screen, plan.Letters, plan.Links);
+        }
+
         static ToolOutcome Program(ToolContext ctx, PagePlan plan, int pick, string full, ImageData sheet, string said, string kind, byte[] letters, List<object> links)
         {
             PageLayout l = plan.Layouts[pick];
@@ -491,9 +500,14 @@ namespace MinGent
                 if (f.Key != full) ctx.Changes.Part(target, false);
             }
             ctx.Session.Nudged.Add("scratch");
+            plan.File = full;
+            plan.Letters = letters;
+            plan.Links = links;
+            ctx.Session.WindowPlan = plan;
             StringBuilder told = new StringBuilder(rel);
             told.Append(" is written: a Windows program (WPF, C# 5) with the screen ").Append(plan.Headline).Append(", look ").Append(pick + 1).Append(", light and dark by the Windows setting, with its own title bar, icon and typeface.");
             if (!string.IsNullOrEmpty(said)) told.Append(" A second designer chose the look: ").Append(said);
+            if (plan.Layouts.Count > 1 && !string.IsNullOrEmpty(said)) told.Append("\nTo take another look of the sheet, send layout with its number and this path before you change the file.");
             if (l.Used != null && l.Used != kind) told.Append("\nFor windows there is no ready ").Append(kind).Append(", so it has the frame of a ").Append(l.Used).Append(". Build the ").Append(kind).Append(" in its place, like the one on the sheet.");
             told.Append("\nIt compiles as it is, in PowerShell:\n").Append(Compile(full));
             told.Append("\n\nWorks already: ").Append(Runs[l.Used ?? kind]).Append(Knows(l.Code)).Append(". What people enter is kept in %AppData% and is there again after a start. Try it out with the app tool as ").Append(name).Append(".exe --trial: then your entries go into a folder trial beside it and never into the user's own list; delete that folder at the end. After a change, close it, compile and open it again in one turn. Yours to build: what this program does beyond that, and real content instead of the examples.").Append(plan.Invented ? " The invented entries disappear by themselves when the first own one is added." : " An empty array is right if people start with nothing.");

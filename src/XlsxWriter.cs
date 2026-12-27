@@ -69,6 +69,8 @@ namespace MinGent
         static readonly Regex CommaDecimal = new Regex(@"^[-+]?\d+,\d+$", RegexOptions.CultureInvariant);
         static readonly Regex IsoDate = new Regex(@"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$", RegexOptions.CultureInvariant);
 
+        public static bool IsDate(string s) { return s.Length >= 10 && s.Length <= 19 && IsoDate.IsMatch(s); }
+
         public static bool SafeFormula(string f, out string bad)
         {
             bad = null;

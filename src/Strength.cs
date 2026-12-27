@@ -60,7 +60,9 @@ namespace MinGent.Workspace
         Vec3 lo, hi;
         double radius = -1;
 
-        static readonly string[] Ends = { "left", "right", "front", "back", "bottom", "top" };
+        internal bool Whole { get { return axis >= 0; } }
+
+        internal static readonly string[] Ends = { "left", "right", "front", "back", "bottom", "top" };
 
         public string Text { get { return said; } }
 
@@ -70,6 +72,16 @@ namespace MinGent.Workspace
         {
             problem = null;
             StrengthPlace p = new StrengthPlace();
+            Dictionary<string, object> d = o as Dictionary<string, object>;
+            if (d != null)
+            {
+                object inner = null;
+                foreach (string k in new[] { "at", "place", "where", "box", "point", "face", "side" }) if (inner == null) d.TryGetValue(k, out inner);
+                object radius;
+                List<object> c = inner as List<object>;
+                if (c != null && c.Count == 3 && (d.TryGetValue("radius", out radius) || d.TryGetValue("r", out radius))) { c = new List<object>(c); c.Add(radius); inner = c; }
+                if (inner != null) return Read(inner, out problem);
+            }
             List<object> l = o as List<object>;
             string s = o as string;
             if (s != null && s.TrimStart().StartsWith("["))
@@ -127,6 +139,36 @@ namespace MinGent.Workspace
 
         double Part(Vec3 v) { return axis == 0 ? v.X : axis == 1 ? v.Y : v.Z; }
 
+        internal int[] Faces(Mesh mesh, double near)
+        {
+            Box3 b = mesh.Bounds;
+            if (axis >= 0 && end) return new[] { axis, low ? -1 : 1 };
+            double[] way = new double[3];
+            foreach (int[] t in mesh.Triangles)
+            {
+                Vec3 p = mesh.Vertices[t[0]], q = mesh.Vertices[t[1]], r = mesh.Vertices[t[2]], n = (q - p).Cross(r - p);
+                Vec3 best;
+                if (axis >= 0)
+                {
+                    if (Math.Abs(Part(p) - at) > near || Math.Abs(Part(q) - at) > near || Math.Abs(Part(r) - at) > near) continue;
+                }
+                else if (radius >= 0)
+                {
+                    best = TriDist.ClosestOnTriangle(lo, p, q, r);
+                    if ((best - lo).Length > Math.Max(radius, near)) continue;
+                }
+                else
+                {
+                    best = TriDist.ClosestOnTriangle((lo + hi) * 0.5, p, q, r);
+                    if (best.X < lo.X - near || best.Y < lo.Y - near || best.Z < lo.Z - near || best.X > hi.X + near || best.Y > hi.Y + near || best.Z > hi.Z + near) continue;
+                }
+                way[0] += n.X; way[1] += n.Y; way[2] += n.Z;
+            }
+            int k = axis >= 0 ? axis : Math.Abs(way[0]) >= Math.Abs(way[1]) && Math.Abs(way[0]) >= Math.Abs(way[2]) ? 0 : Math.Abs(way[1]) >= Math.Abs(way[2]) ? 1 : 2;
+            if (way[k] == 0) return axis >= 0 ? new[] { axis, at > Part((b.Min + b.Max) * 0.5) ? 1 : -1 } : null;
+            return new[] { k, way[k] > 0 ? 1 : -1 };
+        }
+
         internal bool On(PartBody b, Box3 whole)
         {
             Box3 own = b.Mesh.Bounds;
@@ -151,7 +193,8 @@ namespace MinGent.Workspace
     public sealed class StrengthLoad
     {
         public StrengthPlace Where;
-        public Vec3 Force, Move;
+        public Vec3 Force, Move, Twist;
+        public double Mass;
         public string Said;
     }
 
@@ -160,7 +203,7 @@ namespace MinGent.Workspace
         public const double Line = ModelCheck.WallShell / 2;
         const double Gravity = 9.81;
 
-        public readonly List<StrengthPlace> Held = new List<StrengthPlace>();
+        public readonly List<StrengthPlace> Held = new List<StrengthPlace>(), Rests = new List<StrengthPlace>();
         public readonly List<StrengthLoad> Loads = new List<StrengthLoad>();
         public StrengthMaterial Material = StrengthMaterial.All[0];
         public double Walls = ModelCheck.WallShell, Infill = ModelCheck.Infill;
@@ -202,6 +245,17 @@ namespace MinGent.Workspace
                 if (p == null) return null;
                 r.Held.Add(p);
             }
+            if (a.TryGetValue("rest", out o) && o != null)
+            {
+                places = o as List<object>;
+                if (places == null || (places.Count > 0 && Number(places[0], out n) && !(places[0] is string && StrengthPlace.IsName((string)places[0])))) places = new List<object> { o };
+                foreach (object one in places)
+                {
+                    StrengthPlace p = StrengthPlace.Read(one, out problem);
+                    if (p == null) return null;
+                    r.Rests.Add(p);
+                }
+            }
             if (!a.TryGetValue("loads", out o) || o == null) { problem = "strength needs loads, like [{\"at\": [40, 10, 5, 4], \"kg\": 2}]"; return null; }
             List<object> loads = o as List<object> ?? new List<object> { o };
             foreach (object one in loads)
@@ -212,15 +266,24 @@ namespace MinGent.Workspace
                 StrengthLoad q = new StrengthLoad { Where = StrengthPlace.Read(at, out problem) };
                 if (q.Where == null) return null;
                 Vec3 v;
-                if (d.TryGetValue("kg", out by) && Number(by, out n)) { q.Force = new Vec3(0, 0, -n * Gravity); q.Said = ModelCheck.Mm(n) + " kg"; }
+                object hit;
+                double drop, weight;
+                if (d.TryGetValue("kg", out by) && Number(by, out weight) && weight > 0 && (d.TryGetValue("speed", out hit) && Vector(hit, out v) || d.TryGetValue("drop", out hit) && Number(hit, out drop) && drop > 0 && (v = new Vec3(0, 0, -Math.Sqrt(2 * Gravity * drop / 1000))).Length > 0))
+                {
+                    q.Move = v;
+                    q.Mass = weight;
+                    q.Said = d.ContainsKey("speed") ? "a knock with " + ModelCheck.Mm(weight) + " kg at " + ModelCheck.Mm(v.Length) + " m/s along " + ModelCheck.P(v.Normalized) : ModelCheck.Mm(weight) + " kg falling " + Convert.ToString(hit, CultureInfo.InvariantCulture) + " mm onto it";
+                }
+                else if (d.TryGetValue("kg", out by) && Number(by, out n)) { q.Force = new Vec3(0, 0, -n * Gravity); q.Said = ModelCheck.Mm(n) + " kg"; }
                 else if (d.TryGetValue("force", out by) && Vector(by, out v)) { q.Force = v; q.Said = ModelCheck.Mm(v.Length) + " N along " + ModelCheck.P(v.Normalized); }
                 else if (d.TryGetValue("move", out by) && Vector(by, out v)) { q.Move = v; q.Said = "a push of " + ModelCheck.Mm(v.Length) + " mm along " + ModelCheck.P(v.Normalized); }
-                else { problem = "the load at " + q.Where.Text + " needs kg (a weight), force ([x, y, z] in newtons) or move ([x, y, z] in mm)"; return null; }
-                if (q.Force.Length + q.Move.Length <= 0) { problem = "the load at " + q.Where.Text + " is zero"; return null; }
+                else if (d.TryGetValue("torque", out by) && Vector(by, out v)) { q.Twist = v * 1000; q.Said = ModelCheck.Mm(v.Length) + " Nm around " + ModelCheck.P(v.Normalized); }
+                else { problem = "the load at " + q.Where.Text + " needs kg (a weight, with speed [x, y, z] in m/s or drop in mm for a knock), force ([x, y, z] in newtons), torque ([x, y, z] in Nm) or move ([x, y, z] in mm)"; return null; }
+                if (q.Force.Length + q.Move.Length + q.Twist.Length <= 0) { problem = "the load at " + q.Where.Text + " is zero"; return null; }
                 r.Loads.Add(q);
             }
             if (r.Loads.Count == 0) { problem = "strength needs at least one load"; return null; }
-            if (r.Loads.Count > 1 && r.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) { problem = "a move is tested on its own, with no other load: hold one side and move the other by the whole distance it has to open"; return null; }
+            if (r.Loads.Count > 1 && r.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) { problem = "a move or a knock is tested on its own, with no other load: hold one side and move the other by the whole distance it has to open"; return null; }
             if (a.TryGetValue("material", out o) && o != null)
             {
                 string name = Convert.ToString(o, CultureInfo.InvariantCulture);
@@ -233,11 +296,11 @@ namespace MinGent.Workspace
             return r;
         }
 
-        public string Says()
+        public string Says(int up)
         {
             string s = Material.Name;
-            if (Material.Printed) s += Infill >= 0.995 ? " printed solid, layers stacked along z" : " printed with " + ModelCheck.Mm(Walls / Line) + " walls and " + ModelCheck.Mm(Infill * 100) + "% infill, layers stacked along z";
-            return s + "; held at " + string.Join(" and ", Held.ConvertAll(delegate(StrengthPlace p) { return p.Text; }).ToArray()) + "; " + string.Join(" and ", Loads.ConvertAll(delegate(StrengthLoad q) { return q.Said + " at " + q.Where.Text; }).ToArray());
+            if (Material.Printed) s += (Infill >= 0.995 ? " printed solid" : " printed with " + ModelCheck.Mm(Walls / Line) + " walls and " + ModelCheck.Mm(Infill * 100) + "% infill") + ", layers stacked along " + "xyz"[up] + ", as it lies on the printer";
+            return s + "; held at " + string.Join(" and ", Held.ConvertAll(delegate(StrengthPlace p) { return p.Text; }).ToArray()) + (Rests.Count == 0 ? "" : ", leaning on something at " + string.Join(" and ", Rests.ConvertAll(delegate(StrengthPlace p) { return p.Text; }).ToArray())) + "; " + string.Join(" and ", Loads.ConvertAll(delegate(StrengthLoad q) { return q.Said + " at " + q.Where.Text; }).ToArray());
         }
     }
 
@@ -283,6 +346,87 @@ namespace MinGent.Workspace
             }
             for (int i = 0; i < r.Length; i++) back[i] = -r[i];
             for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) { double s = 0; for (int k = 0; k < 9; k++) s += kau[24 * k + i] * back[24 * k + j]; K[24 * i + j] += s; }
+        }
+
+        double[][] terms;
+        const double Empty = 5e-4;
+
+        void Ready()
+        {
+            double[][] at = new double[27][];
+            double[] b = new double[144], m = new double[54], all = new double[6 * 33], d = new double[6 * 33];
+            for (int p = 0; p < 27; p++)
+            {
+                Strain(p % 3 - 1, p / 3 % 3 - 1, p / 9 - 1, b);
+                Extra(p % 3 - 1, p / 3 % 3 - 1, p / 9 - 1, m);
+                for (int i = 0; i < 6; i++) { for (int j = 0; j < 24; j++) all[33 * i + j] = b[24 * i + j]; for (int j = 0; j < 9; j++) all[33 * i + 24 + j] = m[9 * i + j]; }
+                Times(D, all, 6, 6, 33, d);
+                double[] r = at[p] = new double[33 * 33];
+                for (int k = 0; k < 6; k++) for (int i = 0; i < 33; i++) { double v = all[33 * k + i]; if (v != 0) for (int j = 0; j < 33; j++) r[33 * i + j] += v * d[33 * k + j]; }
+            }
+            foreach (int step in new[] { 1, 3, 9 })
+                for (int p = 0; p < 27; p++)
+                {
+                    if (p / step % 3 != 0) continue;
+                    double[] lo = at[p], mid = at[p + step], hi = at[p + 2 * step], one = new double[lo.Length], two = new double[lo.Length];
+                    for (int i = 0; i < lo.Length; i++) { one[i] = (hi[i] - lo[i]) / 2; two[i] = (hi[i] + lo[i]) / 2 - mid[i]; }
+                    at[p] = mid; at[p + step] = one; at[p + 2 * step] = two;
+                }
+            terms = at;
+        }
+
+        public void Prepare() { if (terms == null) Ready(); }
+
+        public static double Within(float[] box, int d, int side) { return (box[d] + box[d + 3]) / 2 + (box[d + 3] - box[d]) / 2 * (side == 0 ? -0.57735026919 : 0.57735026919); }
+
+        public double[] Filled(double[] part, double scale, out double[] inner)
+        {
+            double[] a = new double[33 * 33];
+            double size = h.X * h.Y * h.Z * scale;
+            for (int t = 0; t < 27; t++)
+            {
+                int i = t % 3, j = t / 3 % 3, k = t / 9;
+                double v = part[t] + (i == 1 || j == 1 || k == 1 ? 0 : Empty / ((i == 2 ? 3 : 1) * (j == 2 ? 3 : 1) * (k == 2 ? 3 : 1)));
+                if (Math.Abs(v) < 1e-12) continue;
+                v *= size;
+                double[] m = terms[t];
+                for (int q = 0; q < a.Length; q++) a[q] += v * m[q];
+            }
+            inner = new double[9 * 24];
+            for (int i = 32; i >= 24; i--)
+            {
+                double d = a[34 * i];
+                for (int k = 0; k < i; k++)
+                {
+                    double q = a[33 * k + i] / d;
+                    if (q == 0) continue;
+                    for (int j = 0; j < i; j++) a[33 * k + j] -= q * a[33 * i + j];
+                }
+            }
+            for (int i = 24; i < 33; i++)
+                for (int j = 0; j < 24; j++)
+                {
+                    double s = a[33 * i + j];
+                    for (int k = 24; k < i; k++) s += a[33 * i + k] * inner[24 * (k - 24) + j];
+                    inner[24 * (i - 24) + j] = -s / a[34 * i];
+                }
+            double[] r = new double[576];
+            for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) r[24 * i + j] = a[33 * i + j];
+            return r;
+        }
+
+        public void StressOf(double[] inner, float[] box, double[] v, float[] into, int from)
+        {
+            double[] a = new double[9], e = new double[6], b = new double[144], g = new double[54];
+            for (int i = 0; i < 9; i++) for (int j = 0; j < 24; j++) a[i] += inner[24 * i + j] * v[j];
+            for (int p = 0; p < 8; p++)
+            {
+                double x = Within(box, 0, p & 1), y = Within(box, 1, p >> 1 & 1), z = Within(box, 2, p >> 2);
+                Strain(x, y, z, b);
+                Extra(x, y, z, g);
+                for (int i = 0; i < 6; i++) { double s = 0; for (int j = 0; j < 24; j++) s += b[24 * i + j] * v[j]; for (int j = 0; j < 9; j++) s += g[9 * i + j] * a[j]; e[i] = s; }
+                for (int i = 0; i < 6; i++) { double s = 0; for (int j = 0; j < 6; j++) s += D[6 * i + j] * e[j]; into[from + 6 * p + i] = (float)s; }
+            }
         }
 
         void Strain(double x, double y, double z, double[] b)
@@ -384,8 +528,9 @@ namespace MinGent.Workspace
         public int Nx, Ny, Nz, N;
         public Vec3 Cell;
         public int[] Elem, Slab, Spot;
+        public bool Torn;
         public double[] Part, Own, Diag, Spring;
-        public double[][] K;
+        public double[][] K, Cut;
         public double Top;
         public double[] R, X, T, P;
         public int[] Up;
@@ -400,7 +545,7 @@ namespace MinGent.Workspace
                 if (Part.Length < 600) for (int s = 0; s < half; s++) Layer(2 * s + from, u, r);
                 else Parallel.For(0, half, delegate(int s) { Layer(2 * s + from, u, r); });
             }
-            if (Spring != null) for (int i = 0; i < N; i++) if (Spring[i] != 0) { r[3 * i] += Spring[i] * u[3 * i]; r[3 * i + 1] += Spring[i] * u[3 * i + 1]; r[3 * i + 2] += Spring[i] * u[3 * i + 2]; }
+            if (Spring != null) for (int i = 0; i < 3 * N; i++) if (Spring[i] != 0) r[i] += Spring[i] * u[i];
         }
 
         void Layer(int k, double[] u, double[] r)
@@ -411,8 +556,8 @@ namespace MinGent.Workspace
             {
                 int b = 8 * e;
                 for (int q = 0; q < 8; q++) { int n = 3 * Elem[b + q]; v[3 * q] = u[n]; v[3 * q + 1] = u[n + 1]; v[3 * q + 2] = u[n + 2]; }
-                double[] m = K != null ? K[e] : Own;
-                double f = K != null ? 1 : Part[e];
+                double[] m = K != null ? K[e] : Cut != null && Cut[e] != null ? Cut[e] : Own;
+                double f = K != null || m != Own ? 1 : Part[e];
                 int at = 0;
                 for (int q = 0; q < 8; q++)
                 {
@@ -433,11 +578,11 @@ namespace MinGent.Workspace
             Diag = new double[3 * N];
             for (int e = 0; e < Part.Length; e++)
             {
-                double[] m = K != null ? K[e] : Own;
-                double f = K != null ? 1 : Part[e];
+                double[] m = K != null ? K[e] : Cut != null && Cut[e] != null ? Cut[e] : Own;
+                double f = K != null || m != Own ? 1 : Part[e];
                 for (int q = 0; q < 24; q++) Diag[3 * Elem[8 * e + q / 3] + q % 3] += f * m[25 * q];
             }
-            if (Spring != null) for (int i = 0; i < N; i++) for (int d = 0; d < 3; d++) Diag[3 * i + d] += Spring[i];
+            if (Spring != null) for (int i = 0; i < 3 * N; i++) Diag[i] += Spring[i];
             for (int i = 0; i < Diag.Length; i++) Diag[i] = Diag[i] > 0 ? 1 / Diag[i] : 0;
             R = new double[3 * N]; X = new double[3 * N]; T = new double[3 * N]; P = new double[3 * N];
             Random rnd = new Random(5);
@@ -500,12 +645,16 @@ namespace MinGent.Workspace
             }
             List<int> cells = new List<int>();
             c.Slab = new int[c.Nz + 1];
-            for (int g = 0; g < at.Length; g++) { if (g % (c.Nx * c.Ny) == 0) c.Slab[g / (c.Nx * c.Ny)] = cells.Count; if (at[g] != 0) { at[g] = cells.Count; cells.Add(g); } }
-            c.Slab[c.Nz] = cells.Count;
+            if (Torn) Groups(c, parent, cells);
+            else
+            {
+                for (int g = 0; g < at.Length; g++) { if (g % (c.Nx * c.Ny) == 0) c.Slab[g / (c.Nx * c.Ny)] = cells.Count; if (at[g] != 0) { at[g] = cells.Count; cells.Add(g); } }
+                c.Slab[c.Nz] = cells.Count;
+                for (int e = 0; e < parent.Length; e++) parent[e] = at[parent[e]];
+            }
             c.K = new double[cells.Count][];
             c.Part = new double[cells.Count];
             for (int i = 0; i < c.K.Length; i++) c.K[i] = new double[576];
-            for (int e = 0; e < parent.Length; e++) parent[e] = at[parent[e]];
             for (int turn = 0; turn < 2; turn++)
             {
                 int from = turn;
@@ -516,28 +665,32 @@ namespace MinGent.Workspace
                     for (int e = Slab[z * fz]; e < Slab[Math.Min(Nz, z * fz + fz)]; e++)
                     {
                         double[] k = c.K[parent[e]];
-                        if (ready == null) { Squeeze(K[e], w[child[e]], k); continue; }
+                        if (ready == null || Cut != null && Cut[e] != null) { Squeeze(ready == null ? K[e] : Cut[e], w[child[e]], k); continue; }
                         double[] r = ready[child[e]];
                         double s = Part[e];
                         for (int i = 0; i < 576; i++) k[i] += s * r[i];
                     }
                 });
             }
-            int[] id = new int[(c.Nx + 1) * (c.Ny + 1) * (c.Nz + 1)];
-            for (int i = 0; i < id.Length; i++) id[i] = -1;
-            c.Elem = new int[8 * cells.Count];
-            List<int> spots = new List<int>();
+            int[] corner = new int[8 * cells.Count];
             for (int e = 0; e < cells.Count; e++)
             {
                 int g = cells[e], i = g % c.Nx, j = g / c.Nx % c.Ny, k = g / (c.Nx * c.Ny);
-                for (int q = 0; q < 8; q++)
-                {
-                    int n = ((k + (q >> 2)) * (c.Ny + 1) + j + ((q >> 1) & 1)) * (c.Nx + 1) + i + (q & 1);
-                    if (id[n] < 0) { id[n] = spots.Count; spots.Add(n); }
-                    c.Elem[8 * e + q] = id[n];
-                }
+                for (int q = 0; q < 8; q++) corner[8 * e + q] = ((k + (q >> 2)) * (c.Ny + 1) + j + ((q >> 1) & 1)) * (c.Nx + 1) + i + (q & 1);
+            }
+            int[] joined = Torn ? Shared(corner, parent, child, w) : corner;
+            int[] id = new int[Torn ? corner.Length : (c.Nx + 1) * (c.Ny + 1) * (c.Nz + 1)];
+            for (int i = 0; i < id.Length; i++) id[i] = -1;
+            c.Elem = new int[8 * cells.Count];
+            List<int> spots = new List<int>();
+            for (int i = 0; i < corner.Length; i++)
+            {
+                int n = joined[i];
+                if (id[n] < 0) { id[n] = spots.Count; spots.Add(corner[i]); }
+                c.Elem[i] = id[n];
             }
             c.Spot = spots.ToArray();
+            if (Torn) { HashSet<int> seen = new HashSet<int>(); foreach (int s in c.Spot) c.Torn |= !seen.Add(s); }
             c.N = c.Spot.Length;
             Up = new int[8 * N];
             By = new float[8 * N];
@@ -550,11 +703,63 @@ namespace MinGent.Workspace
                     done[n] = true;
                     double[] by = w[child[e]];
                     for (int q = 0; q < 8; q++) { Up[8 * n + q] = c.Elem[8 * parent[e] + q]; By[8 * n + q] = (float)by[8 * a + q]; }
-                    if (Spring == null || Spring[n] == 0) continue;
+                    if (Spring == null || Spring[3 * n] == 0 && Spring[3 * n + 1] == 0 && Spring[3 * n + 2] == 0) continue;
                     double[] k = c.K[parent[e]];
-                    for (int q = 0; q < 8; q++) for (int p = 0; p < 8; p++) { double s = Spring[n] * by[8 * a + q] * by[8 * a + p]; for (int d = 0; d < 3; d++) k[24 * (3 * q + d) + 3 * p + d] += s; }
+                    for (int q = 0; q < 8; q++) for (int p = 0; p < 8; p++) { double s = by[8 * a + q] * by[8 * a + p]; for (int d = 0; d < 3; d++) k[24 * (3 * q + d) + 3 * p + d] += s * Spring[3 * n + d]; }
                 }
             return c;
+        }
+
+        void Groups(StrengthLevel c, int[] parent, List<int> cells)
+        {
+            int[] root = new int[parent.Length];
+            for (int e = 0; e < root.Length; e++) root[e] = e;
+            Dictionary<long, int> seen = new Dictionary<long, int>(LongKeys.Mixed);
+            for (int e = 0; e < parent.Length; e++)
+                for (int a = 0; a < 8; a++)
+                {
+                    long key = (long)parent[e] * N + Elem[8 * e + a];
+                    int other;
+                    if (!seen.TryGetValue(key, out other)) { seen[key] = e; continue; }
+                    int p = Surface.Root(root, e), q = Surface.Root(root, other);
+                    if (p != q) root[Math.Max(p, q)] = Math.Min(p, q);
+                }
+            List<int> heads = new List<int>();
+            for (int e = 0; e < root.Length; e++) if (root[e] == e) heads.Add(e);
+            heads.Sort(delegate(int x, int y) { int d = parent[x].CompareTo(parent[y]); return d != 0 ? d : x.CompareTo(y); });
+            int[] rank = new int[root.Length];
+            for (int i = 0; i < heads.Count; i++) { rank[heads[i]] = i; cells.Add(parent[heads[i]]); }
+            int layer = 0;
+            for (int i = 0; i < cells.Count; i++) while (layer <= cells[i] / (c.Nx * c.Ny)) c.Slab[layer++] = i;
+            while (layer <= c.Nz) c.Slab[layer++] = cells.Count;
+            for (int e = 0; e < parent.Length; e++) parent[e] = rank[Surface.Root(root, e)];
+        }
+
+        int[] Shared(int[] corner, int[] parent, int[] child, double[][] w)
+        {
+            int[] root = new int[corner.Length], first = new int[N];
+            for (int i = 0; i < root.Length; i++) root[i] = i;
+            for (int i = 0; i < N; i++) first[i] = -1;
+            for (int e = 0; e < parent.Length; e++)
+                for (int a = 0; a < 8; a++)
+                {
+                    int n = Elem[8 * e + a], o = first[n];
+                    if (o < 0) { first[n] = 8 * e + a; continue; }
+                    int g = parent[e], h = parent[o / 8];
+                    if (g == h) continue;
+                    for (int q = 0; q < 8; q++)
+                    {
+                        if (w[child[e]][8 * a + q] == 0) continue;
+                        for (int p = 0; p < 8; p++)
+                        {
+                            if (corner[8 * h + p] != corner[8 * g + q]) continue;
+                            int x = Surface.Root(root, 8 * g + q), y = Surface.Root(root, 8 * h + p);
+                            if (x != y) root[Math.Max(x, y)] = Math.Min(x, y);
+                        }
+                    }
+                }
+            for (int i = 0; i < root.Length; i++) root[i] = Surface.Root(root, i);
+            return root;
         }
 
         static void Squeeze(double[] k, double[] w, double[] into)
@@ -589,11 +794,11 @@ namespace MinGent.Workspace
             Skyline s = new Skyline(first);
             for (int e = 0; e < Part.Length; e++)
             {
-                double[] k = K != null ? K[e] : Own;
-                double f = K != null ? 1 : Part[e];
+                double[] k = K != null ? K[e] : Cut != null && Cut[e] != null ? Cut[e] : Own;
+                double f = K != null || k != Own ? 1 : Part[e];
                 for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) s.Add(3 * Elem[8 * e + i / 3] + i % 3, 3 * Elem[8 * e + j / 3] + j % 3, f * k[24 * i + j]);
             }
-            if (Spring != null) for (int i = 0; i < 3 * N; i++) s.Add(i, i, Spring[i / 3]);
+            if (Spring != null) for (int i = 0; i < 3 * N; i++) s.Add(i, i, Spring[i]);
             s.Factor();
             return s;
         }
@@ -670,16 +875,18 @@ namespace MinGent.Workspace
                     slot[q] = s;
                 }
                 if (m == 1) continue;
+                double[] own = l.Cut != null && l.Cut[e] != null ? l.Cut[e] : l.Own;
+                double whole = own == l.Own ? l.Part[e] : 1;
                 for (int q = 0; q < 8; q++) Turn(arm[l.Elem[8 * e + q]], t, 18 * q);
                 Array.Clear(kt, 0, kt.Length);
                 for (int i = 0; i < 24; i++)
                     for (int q = 0; q < 8; q++)
-                        for (int d = 0; d < 3; d++) { double v = l.Own[24 * i + 3 * q + d]; int to = 48 * i + 6 * slot[q], from = 18 * q + 6 * d; for (int c = 0; c < 6; c++) kt[to + c] += v * t[from + c]; }
+                        for (int d = 0; d < 3; d++) { double v = own[24 * i + 3 * q + d]; int to = 48 * i + 6 * slot[q], from = 18 * q + 6 * d; for (int c = 0; c < 6; c++) kt[to + c] += v * t[from + c]; }
                 for (int p = 0; p < 8; p++)
                     for (int d = 0; d < 3; d++)
                         for (int c = 0; c < 6; c++)
                         {
-                            double v = l.Part[e] * t[18 * p + 6 * d + c];
+                            double v = whole * t[18 * p + 6 * d + c];
                             if (v == 0) continue;
                             int row = 6 * who[slot[p]] + c, from = 48 * (3 * p + d);
                             for (int s = 0; s < m; s++) for (int j = 0; j < 6; j++) a.Add(row, 6 * who[s] + j, v * kt[from + 6 * s + j]);
@@ -687,9 +894,9 @@ namespace MinGent.Workspace
             }
             for (int i = 0; i < n; i++)
             {
-                if (l.Spring[i] == 0) continue;
+                if (l.Spring[3 * i] == 0 && l.Spring[3 * i + 1] == 0 && l.Spring[3 * i + 2] == 0) continue;
                 Turn(arm[i], t, 0);
-                for (int d = 0; d < 3; d++) for (int c = 0; c < 6; c++) for (int j = 0; j < 6; j++) a.Add(6 * of[i] + c, 6 * of[i] + j, l.Spring[i] * t[6 * d + c] * t[6 * d + j]);
+                for (int d = 0; d < 3; d++) for (int c = 0; c < 6; c++) for (int j = 0; j < 6; j++) a.Add(6 * of[i] + c, 6 * of[i] + j, l.Spring[3 * i + d] * t[6 * d + c] * t[6 * d + j]);
             }
             a.Factor();
         }
@@ -734,12 +941,19 @@ namespace MinGent.Workspace
         public readonly Vec3 Origin, Cell;
         public readonly int Nx, Ny, Nz;
         public readonly double Size;
-        public int[] Elem, Slab, Cells, IdOf, At;
+        public int[] Elem, Slab, Cells, IdOf, At, Twin, Spot;
+        public bool Torn;
+        public double[][] Cut, Inner;
+        float[][] solid;
         public double[] Part, Own, Weight, Move;
         public Vec3[] Place;
         public bool[] Rim, Hot, Near;
         public int Rounds;
         float[] stress;
+        const int Sub = 4;
+        const double Thin = 1e-4;
+        int[] column, mine, tears;
+        float[] low, high;
 
         public StrengthGrid(Mesh mesh, Box3 box, int nx, int ny, int nz)
         {
@@ -747,7 +961,7 @@ namespace MinGent.Workspace
             Origin = box.Min;
             Cell = new Vec3(box.Size.X / nx, box.Size.Y / ny, box.Size.Z / nz);
             Size = Math.Pow(Cell.X * Cell.Y * Cell.Z, 1.0 / 3);
-            const int sub = 4;
+            const int sub = Sub;
             int w = nx * sub, h = ny * sub;
             double hx = Cell.X / sub, hy = Cell.Y / sub, ox = Origin.X + hx * 0.50037, oy = Origin.Y + hy * 0.49971;
             int[] at = new int[w * h + 1];
@@ -776,63 +990,249 @@ namespace MinGent.Workspace
                 }
                 if (turn == 0) { for (int c = 0; c < w * h; c++) at[c + 1] += at[c]; zs = new float[at[w * h]]; ways = new sbyte[zs.Length]; }
             }
-            float[] fill = new float[nx * ny * nz];
+            List<float> bottom = new List<float>(), top = new List<float>();
+            List<int> cell = new List<int>();
+            List<bool> goes = new List<bool>();
+            column = new int[w * h + 1];
             for (int c = 0, from = 0; c < w * h; c++)
             {
                 int to = at[c];
+                column[c] = bottom.Count;
                 if (to - from > 1)
                 {
                     Array.Sort(zs, ways, from, to - from);
-                    int cell = c / w / sub * nx + c % w / sub, deep = 0;
-                    for (int k = from; k < to; k++)
+                    int flat = c / w / sub * nx + c % w / sub, deep = 0;
+                    double start = 0, end = -1;
+                    for (int k = from; k <= to; k++)
                     {
-                        bool open = deep > 0;
-                        deep += ways[k];
-                        if (!open || k == from) continue;
-                        double z0 = Math.Max(0, zs[k - 1]), z1 = Math.Min(nz, zs[k]);
-                        for (int z = (int)Math.Floor(z0); z < nz && z < z1; z++) fill[z * nx * ny + cell] += (float)(Math.Max(0, Math.Min(z1, z + 1) - Math.Max(z0, z)) / (sub * sub));
+                        bool open = deep > 0 && k > from && k < to;
+                        if (k < to) deep += ways[k];
+                        if (!open && k < to) continue;
+                        if (open && zs[k - 1] == end) { end = zs[k]; continue; }
+                        bool same = false;
+                        for (int z = (int)Math.Floor(Math.Max(0, start)); z < nz && z < end; z++)
+                        {
+                            double z0 = Math.Max(start, z), z1 = Math.Min(end, z + 1);
+                            if (z1 - z0 < Thin) continue;
+                            bottom.Add((float)z0); top.Add((float)z1); cell.Add(z * nx * ny + flat); goes.Add(same);
+                            same = true;
+                        }
+                        if (open) { start = zs[k - 1]; end = zs[k]; }
                     }
                 }
                 from = to;
             }
-            List<int> on = new List<int>();
-            Slab = new int[nz + 1];
-            for (int k = 0; k < nz; k++)
-            {
-                Slab[k] = on.Count;
-                for (int i = k * nx * ny; i < (k + 1) * nx * ny; i++) if (fill[i] >= Least) on.Add(i);
-            }
-            Slab[nz] = on.Count;
-            Cells = on.ToArray();
-            Part = new double[Cells.Length];
-            for (int e = 0; e < Part.Length; e++) Part[e] = Math.Min(1, fill[Cells[e]]);
-            Number();
+            column[w * h] = bottom.Count;
+            low = bottom.ToArray();
+            high = top.ToArray();
+            Chunks(cell, goes, w, h);
         }
 
-        void Number()
+        void Meet(int c, int d, Action<int, int> act)
         {
+            int i = column[c], j = column[d], ie = column[c + 1], je = column[d + 1];
+            while (i < ie && j < je)
+            {
+                if (Math.Min(high[i], high[j]) - Math.Max(low[i], low[j]) > Thin) act(i, j);
+                if (high[i] < high[j]) i++; else j++;
+            }
+        }
+
+        static void Join(int[] root, int a, int b)
+        {
+            a = Surface.Root(root, a); b = Surface.Root(root, b);
+            if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
+        }
+
+        void Chunks(List<int> cell, List<bool> goes, int w, int h)
+        {
+            int n = low.Length;
+            int[] root = new int[n], head = new int[n];
+            for (int i = 0; i < n; i++) root[i] = i;
+            Action<int, int> inside = delegate(int i, int j) { Join(root, i, j); };
+            for (int c = 0; c < w * h; c++)
+            {
+                if (column[c] == column[c + 1]) continue;
+                int x = c % w % Sub, y = c / w % Sub;
+                if (x < Sub - 1) Meet(c, c + 1, inside);
+                if (y == Sub - 1) continue;
+                Meet(c, c + w, inside);
+                if (x < Sub - 1) Meet(c, c + w + 1, inside);
+                if (x > 0) Meet(c, c + w - 1, inside);
+            }
+            double[] share = new double[n];
+            List<int> heads = new List<int>();
+            for (int i = 0; i < n; i++) { int r = Surface.Root(root, i); share[r] += (high[i] - low[i]) / (Sub * Sub); if (r == i) heads.Add(i); }
+            heads.Sort(delegate(int i, int j) { int d = cell[i].CompareTo(cell[j]); return d != 0 ? d : i.CompareTo(j); });
+            for (int i = 0; i < heads.Count; i++) head[heads[i]] = i;
+            for (int i = 0; i < n; i++) head[i] = head[Surface.Root(root, i)];
+            int[] corner = new int[8 * heads.Count];
+            for (int i = 0; i < corner.Length; i++) corner[i] = i;
+            for (int i = 1; i < n; i++) if (goes[i]) for (int q = 0; q < 4; q++) Join(corner, 8 * head[i - 1] + 4 + q, 8 * head[i] + q);
+            int way = 0, turn = 0;
+            Action<int, int> across = delegate(int i, int j)
+            {
+                int a = 8 * head[i], b = 8 * head[j];
+                for (int q = 0; q < 8; q++)
+                {
+                    if (way != 0 && ((q & 1) != 0) != (way > 0) || turn != 0 && (q & 2) == 0) continue;
+                    Join(corner, a + q, b + (q ^ (way != 0 ? 1 : 0) ^ (turn != 0 ? 2 : 0)));
+                }
+            };
+            for (int c = 0; c < w * h; c++)
+            {
+                if (column[c] == column[c + 1]) continue;
+                int x = c % w, y = c / w;
+                bool right = x % Sub == Sub - 1, left = x % Sub == 0, back = y % Sub == Sub - 1;
+                if (right && x + 1 < w) { way = 1; turn = 0; Meet(c, c + 1, across); }
+                if (y + 1 == h) continue;
+                turn = back ? 1 : 0;
+                if (back) { way = 0; Meet(c, c + w, across); }
+                if ((back || right) && x + 1 < w) { way = right ? 1 : 0; Meet(c, c + w + 1, across); }
+                if ((back || left) && x > 0) { way = left ? -1 : 0; Meet(c, c + w - 1, across); }
+            }
+            List<int> cells = new List<int>(), corners = new List<int>();
+            List<double> part = new List<double>();
+            int[] rank = new int[heads.Count];
+            for (int i = 0; i < heads.Count; i++)
+            {
+                rank[i] = -1;
+                if (share[heads[i]] < Least) continue;
+                rank[i] = cells.Count;
+                cells.Add(cell[heads[i]]);
+                part.Add(Math.Min(1, share[heads[i]]));
+                for (int q = 0; q < 8; q++) corners.Add(Surface.Root(corner, 8 * i + q));
+            }
+            mine = new int[n];
+            for (int i = 0; i < n; i++) mine[i] = rank[head[i]];
+            Cells = cells.ToArray();
+            Part = part.ToArray();
+            Number(corners.ToArray(), corner.Length);
+        }
+
+        void Number(int[] corner, int labels)
+        {
+            int[] id = new int[labels];
+            for (int i = 0; i < id.Length; i++) id[i] = -1;
             IdOf = new int[(Nx + 1) * (Ny + 1) * (Nz + 1)];
             for (int i = 0; i < IdOf.Length; i++) IdOf[i] = -1;
+            Slab = new int[Nz + 1];
+            for (int e = 0, k = 0; k <= Nz; k++) { while (e < Cells.Length && Cells[e] < k * Nx * Ny) e++; Slab[k] = e; }
             List<Vec3> places = new List<Vec3>();
+            List<int> spots = new List<int>();
+            HashSet<int> twice = new HashSet<int>();
             Elem = new int[8 * Cells.Length];
             for (int e = 0; e < Cells.Length; e++)
             {
                 int c = Cells[e], i = c % Nx, j = c / Nx % Ny, k = c / (Nx * Ny);
                 for (int q = 0; q < 8; q++)
                 {
-                    int x = i + (q & 1), y = j + ((q >> 1) & 1), z = k + (q >> 2), g = (z * (Ny + 1) + y) * (Nx + 1) + x;
-                    if (IdOf[g] < 0) { IdOf[g] = places.Count; places.Add(new Vec3(Origin.X + x * Cell.X, Origin.Y + y * Cell.Y, Origin.Z + z * Cell.Z)); }
-                    Elem[8 * e + q] = IdOf[g];
+                    int label = corner[8 * e + q];
+                    if (id[label] < 0)
+                    {
+                        int x = i + (q & 1), y = j + ((q >> 1) & 1), z = k + (q >> 2), g = (z * (Ny + 1) + y) * (Nx + 1) + x;
+                        id[label] = places.Count;
+                        if (IdOf[g] < 0) IdOf[g] = places.Count; else twice.Add(g);
+                        spots.Add(g);
+                        places.Add(new Vec3(Origin.X + x * Cell.X, Origin.Y + y * Cell.Y, Origin.Z + z * Cell.Z));
+                    }
+                    Elem[8 * e + q] = id[label];
                 }
             }
             Place = places.ToArray();
+            Spot = spots.ToArray();
+            Torn = twice.Count > 0;
             Weight = new double[Place.Length];
             for (int e = 0; e < Part.Length; e++) for (int q = 0; q < 8; q++) Weight[Elem[8 * e + q]] += Part[e];
             Rim = new bool[Place.Length];
             for (int i = 0; i < Rim.Length; i++) Rim[i] = Weight[i] < 7.8;
             At = new int[Nx * Ny * Nz];
             for (int i = 0; i < At.Length; i++) At[i] = -1;
-            for (int e = 0; e < Cells.Length; e++) At[Cells[e]] = e;
+            Twin = new int[Cells.Length];
+            for (int e = Cells.Length - 1; e >= 0; e--) { Twin[e] = At[Cells[e]]; At[Cells[e]] = e; }
+            tears = null;
+            if (!Torn) return;
+            int sx = Nx + 1, sy = Ny + 1;
+            tears = new int[sx * sy * (Nz + 1)];
+            for (int k = 0; k < Nz; k++)
+                for (int j = 0; j < Ny; j++)
+                    for (int i = 0; i < Nx; i++)
+                    {
+                        int e = At[(k * Ny + j) * Nx + i], is1 = 0;
+                        for (; e >= 0 && is1 == 0; e = Twin[e]) for (int q = 0; q < 8; q++) if (twice.Contains(Spot[Elem[8 * e + q]])) { is1 = 1; break; }
+                        int o = ((k + 1) * sy + j + 1) * sx + i + 1, up = sx * sy;
+                        tears[o] = is1 + tears[o - 1] + tears[o - sx] + tears[o - up] - tears[o - 1 - sx] - tears[o - 1 - up] - tears[o - sx - up] + tears[o - 1 - sx - up];
+                    }
+        }
+
+        bool Tears(int i0, int i1, int j0, int j1, int k0, int k1)
+        {
+            if (!Torn) return false;
+            int sx = Nx + 1, up = sx * (Ny + 1), a = i0, b = i1 + 1, c = j0 * sx, d = (j1 + 1) * sx, l = k0 * up, h = (k1 + 1) * up;
+            return tears[h + d + b] - tears[h + d + a] - tears[h + c + b] + tears[h + c + a] - tears[l + d + b] + tears[l + d + a] + tears[l + c + b] - tears[l + c + a] > 0;
+        }
+
+        int Which(Vec3 p)
+        {
+            int e = At[CellAt(p)];
+            if (!Torn) return e;
+            int w = Nx * Sub, h = Ny * Sub;
+            double x = (p.X - Origin.X) / Cell.X * Sub - 0.5, y = (p.Y - Origin.Y) / Cell.Y * Sub - 0.5, z = (p.Z - Origin.Z) / Cell.Z, sx = Cell.X / Sub, sy = Cell.Y / Sub, best = double.MaxValue;
+            for (int j = Math.Max(0, (int)Math.Floor(y) - 3); j <= Math.Min(h - 1, (int)Math.Floor(y) + 4); j++)
+                for (int i = Math.Max(0, (int)Math.Floor(x) - 3); i <= Math.Min(w - 1, (int)Math.Floor(x) + 4); i++)
+                {
+                    double flat = (i - x) * (i - x) * sx * sx + (j - y) * (j - y) * sy * sy;
+                    if (flat >= best) continue;
+                    for (int k = column[j * w + i]; k < column[j * w + i + 1]; k++)
+                    {
+                        if (mine[k] < 0) continue;
+                        double off = (z < low[k] ? low[k] - z : z > high[k] ? z - high[k] : 0) * Cell.Z, d = flat + off * off;
+                        if (d < best) { best = d; e = mine[k]; }
+                    }
+                }
+            return e;
+        }
+
+        [ThreadStatic] static int[] near;
+        [ThreadStatic] static int[] met;
+        [ThreadStatic] static int stamp;
+
+        int Around(Vec3 p, int i0, int i1, int j0, int j1, int k0, int k1)
+        {
+            int n = 0, most = Math.Min(Cells.Length, 4 * (i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1) + 64);
+            if (near == null || near.Length < most) near = new int[Math.Max(4096, 2 * most)];
+            int start = Tears(i0, i1, j0, j1, k0, k1) ? Which(p) : -1;
+            if (start < 0)
+            {
+                for (int k = k0; k <= k1; k++)
+                    for (int j = j0; j <= j1; j++)
+                        for (int i = i0; i <= i1; i++)
+                            for (int e = At[(k * Ny + j) * Nx + i]; e >= 0 && n < near.Length; e = Twin[e]) near[n++] = e;
+                return n;
+            }
+            if (met == null || met.Length < Cells.Length) { met = new int[Cells.Length]; stamp = 0; }
+            stamp++;
+            near[n++] = start;
+            met[start] = stamp;
+            for (int from = 0; from < n; from++)
+            {
+                int e = near[from], c = Cells[e], i = c % Nx, j = c / Nx % Ny, k = c / (Nx * Ny);
+                for (int d = 0; d < 6; d++)
+                {
+                    int bit = 1 << d / 2, on = d % 2, x = i + (d == 0 ? -1 : d == 1 ? 1 : 0), y = j + (d == 2 ? -1 : d == 3 ? 1 : 0), z = k + (d == 4 ? -1 : d == 5 ? 1 : 0);
+                    if (x < i0 || x > i1 || y < j0 || y > j1 || z < k0 || z > k1) continue;
+                    for (int o = At[(z * Ny + y) * Nx + x]; o >= 0; o = Twin[o])
+                    {
+                        if (met[o] == stamp || n == near.Length) continue;
+                        bool one = true;
+                        for (int q = 0; q < 8 && one; q++) if (((q & bit) != 0 ? 1 : 0) == on) one = Elem[8 * e + q] == Elem[8 * o + (q ^ bit)];
+                        if (!one) continue;
+                        met[o] = stamp;
+                        near[n++] = o;
+                    }
+                }
+            }
+            return n;
         }
 
         public bool[] Reached(IEnumerable<int> from)
@@ -854,19 +1254,23 @@ namespace MinGent.Workspace
 
         public void Keep(bool[] nodes)
         {
-            List<int> cells = new List<int>();
+            List<int> cells = new List<int>(), corners = new List<int>();
             List<double> part = new List<double>();
-            int[] slab = new int[Nz + 1];
-            for (int k = 0; k < Nz; k++)
+            int[] rank = new int[Cells.Length];
+            for (int e = 0; e < Cells.Length; e++)
             {
-                slab[k] = cells.Count;
-                for (int e = Slab[k]; e < Slab[k + 1]; e++) if (nodes[Elem[8 * e]]) { cells.Add(Cells[e]); part.Add(Part[e]); }
+                rank[e] = -1;
+                if (!nodes[Elem[8 * e]]) continue;
+                rank[e] = cells.Count;
+                cells.Add(Cells[e]);
+                part.Add(Part[e]);
+                for (int q = 0; q < 8; q++) corners.Add(Elem[8 * e + q]);
             }
-            slab[Nz] = cells.Count;
-            Slab = slab;
+            for (int i = 0; i < mine.Length; i++) if (mine[i] >= 0) mine[i] = rank[mine[i]];
+            int labels = Place.Length;
             Cells = cells.ToArray();
             Part = part.ToArray();
-            Number();
+            Number(corners.ToArray(), labels);
         }
 
         public Vec3 Middle(int e) { int c = Cells[e]; return new Vec3(Origin.X + (c % Nx + 0.5) * Cell.X, Origin.Y + (c / Nx % Ny + 0.5) * Cell.Y, Origin.Z + (c / (Nx * Ny) + 0.5) * Cell.Z); }
@@ -886,12 +1290,69 @@ namespace MinGent.Workspace
             });
         }
 
-        public bool Solve(StrengthBrick brick, double[] spring, double[] f, bool whole, Action check)
+        int Next(int e, int d, int on)
+        {
+            int c = Cells[e], i = c % Nx, j = c / Nx % Ny, k = c / (Nx * Ny), bit = 1 << d, by = on == 0 ? -1 : 1;
+            if (d == 0) i += by; else if (d == 1) j += by; else k += by;
+            if (i < 0 || j < 0 || k < 0 || i == Nx || j == Ny || k == Nz) return -1;
+            for (int o = At[(k * Ny + j) * Nx + i]; o >= 0; o = Twin[o])
+            {
+                bool one = true;
+                for (int q = 0; q < 8 && one; q++) if (((q & bit) != 0 ? 1 : 0) == on) one = Elem[8 * e + q] == Elem[8 * o + (q ^ bit)];
+                if (one) return o;
+            }
+            return -1;
+        }
+
+        public void Exact(StrengthBrick brick)
+        {
+            double[][] part = new double[Cells.Length][];
+            int many = 0;
+            for (int e = 0; e < part.Length; e++)
+            {
+                if (Part[e] > 0.97) continue;
+                for (int d = 0; d < 3 && part[e] == null; d++)
+                {
+                    int run = 1;
+                    for (int on = 0; on < 2; on++) for (int o = Next(e, d, on); o >= 0 && run < 4; o = Next(o, d, on)) run++;
+                    if (run < 4) { part[e] = new double[27]; many++; }
+                }
+            }
+            if (many == 0) return;
+            int w = Nx * Sub;
+            solid = new float[part.Length][];
+            double[] px = { 1, 0, 0 }, py = { 1, 0, 0 }, pz = new double[3];
+            for (int c = 0; c + 1 < column.Length; c++)
+            {
+                if (column[c] == column[c + 1]) continue;
+                double x = (c % w % Sub + 0.5) * 2 / Sub - 1, y = (c / w % Sub + 0.5) * 2 / Sub - 1;
+                px[1] = x; px[2] = x * x + 1.0 / (3 * Sub * Sub);
+                py[1] = y; py[2] = y * y + 1.0 / (3 * Sub * Sub);
+                for (int i = column[c]; i < column[c + 1]; i++)
+                {
+                    int e = mine[i];
+                    if (e < 0 || part[e] == null) continue;
+                    double k = Cells[e] / (Nx * Ny), a = 2 * (low[i] - k) - 1, b = 2 * (high[i] - k) - 1;
+                    pz[0] = (b - a) / 2; pz[1] = (b * b - a * a) / 4; pz[2] = (b * b * b - a * a * a) / 6;
+                    float[] s = solid[e];
+                    if (s == null) solid[e] = s = new[] { 1f, 1f, 1f, -1f, -1f, -1f };
+                    const float half = 1f / Sub;
+                    s[0] = Math.Min(s[0], (float)x - half); s[1] = Math.Min(s[1], (float)y - half); s[2] = Math.Min(s[2], (float)a);
+                    s[3] = Math.Max(s[3], (float)x + half); s[4] = Math.Max(s[4], (float)y + half); s[5] = Math.Max(s[5], (float)b);
+                    double[] m = part[e];
+                    for (int t = 0; t < 27; t++) m[t] += px[t % 3] * py[t / 3 % 3] * pz[t / 9] / (Sub * Sub);
+                }
+            }
+            brick.Prepare();
+            Cut = new double[part.Length][];
+            Inner = new double[part.Length][];
+            Parallel.For(0, part.Length, delegate(int e) { if (part[e] != null) Cut[e] = brick.Filled(part[e], Own[e] / Part[e], out Inner[e]); });
+        }
+
+        public bool Solve(StrengthBrick brick, double[] spring, double[] f, bool whole, Action check, double[] near = null)
         {
             int n = Place.Length;
-            int[] spot = new int[n];
-            for (int g = 0; g < IdOf.Length; g++) if (IdOf[g] >= 0) spot[IdOf[g]] = g;
-            List<StrengthLevel> levels = new List<StrengthLevel> { new StrengthLevel { Nx = Nx, Ny = Ny, Nz = Nz, N = n, Cell = Cell, Elem = Elem, Slab = Slab, Spot = spot, Part = Own, Own = brick.K, Spring = spring } };
+            List<StrengthLevel> levels = new List<StrengthLevel> { new StrengthLevel { Nx = Nx, Ny = Ny, Nz = Nz, N = n, Cell = Cell, Elem = Elem, Slab = Slab, Spot = Spot, Torn = Torn, Cut = Cut, Part = Own, Own = brick.K, Spring = spring } };
             levels[0].Ready();
             while (levels[levels.Count - 1].N > 300 && levels.Count < 12)
             {
@@ -909,7 +1370,8 @@ namespace MinGent.Workspace
             double start = Math.Sqrt(Dot(r, r)), rz = 0;
             Move = x;
             if (start <= 0) return true;
-            if (blocks != null) { blocks.Correct(r, x); levels[0].Apply(x, q); for (int i = 0; i < r.Length; i++) r[i] -= q[i]; }
+            if (near != null) { Array.Copy(near, x, x.Length); levels[0].Apply(x, q); for (int i = 0; i < r.Length; i++) r[i] -= q[i]; if (Math.Sqrt(Dot(r, r)) < 1e-5 * start) return true; }
+            if (blocks != null) { blocks.Correct(r, x); levels[0].Apply(x, q); for (int i = 0; i < r.Length; i++) r[i] = f[i] - q[i]; }
             for (Rounds = 1; Rounds < 400; Rounds++)
             {
                 if (Rounds % 4 == 0) check();
@@ -965,6 +1427,7 @@ namespace MinGent.Workspace
                 for (int e = Slab[k]; e < Slab[k + 1]; e++)
                 {
                     for (int q = 0; q < 24; q++) v[q] = Move[3 * Elem[8 * e + q / 3] + q % 3];
+                    if (Inner != null && Inner[e] != null) { brick.StressOf(Inner[e], solid[e], v, stress, 48 * e); continue; }
                     for (int p = 0; p < 8; p++)
                         for (int i = 0; i < 6; i++) { double s = 0; for (int j = 0; j < 24; j++) s += at[p][24 * i + j] * v[j]; stress[48 * e + 6 * p + i] = (float)s; }
                 }
@@ -1002,14 +1465,19 @@ namespace MinGent.Workspace
             int c = CellAt(p), i = c % Nx, j = c / Nx % Ny, k = c / (Nx * Ny);
             for (int z = Math.Max(0, k - 1); z <= Math.Min(Nz - 1, k + 1); z++)
                 for (int y = Math.Max(0, j - 1); y <= Math.Min(Ny - 1, j + 1); y++)
-                    for (int x = Math.Max(0, i - 1); x <= Math.Min(Nx - 1, i + 1); x++) { int e = At[(z * Ny + y) * Nx + x]; if (e >= 0 && Hot[e]) return true; }
+                    for (int x = Math.Max(0, i - 1); x <= Math.Min(Nx - 1, i + 1); x++) for (int e = At[(z * Ny + y) * Nx + x]; e >= 0; e = Twin[e]) if (Hot[e]) return true;
             return false;
         }
 
         public bool IsNear(Vec3 p)
         {
             int i = Math.Max(0, Math.Min(Nx, (int)Math.Round((p.X - Origin.X) / Cell.X))), j = Math.Max(0, Math.Min(Ny, (int)Math.Round((p.Y - Origin.Y) / Cell.Y))), k = Math.Max(0, Math.Min(Nz, (int)Math.Round((p.Z - Origin.Z) / Cell.Z)));
-            int id = IdOf[(k * (Ny + 1) + j) * (Nx + 1) + i];
+            int id = IdOf[(k * (Ny + 1) + j) * (Nx + 1) + i], e = Torn ? Which(p) : -1;
+            if (e >= 0)
+            {
+                int c = Cells[e];
+                id = Elem[8 * e + (i > c % Nx ? 1 : 0) + (j > c / Nx % Ny ? 2 : 0) + (k > c / (Nx * Ny) ? 4 : 0)];
+            }
             return id >= 0 && Near[id];
         }
 
@@ -1027,26 +1495,28 @@ namespace MinGent.Workspace
             int k0 = Math.Max(0, (int)Math.Floor(fz - reach)), k1 = Math.Min(Nz - 1, (int)Math.Floor(fz + reach));
             double m00 = 0, m01 = 0, m02 = 0, m03 = 0, m11 = 0, m12 = 0, m13 = 0, m22 = 0, m23 = 0, m33 = 0, top = 0;
             double[] b = new double[24];
-            for (int k = k0; k <= k1; k++)
-                for (int j = j0; j <= j1; j++)
-                    for (int i = i0; i <= i1; i++)
-                    {
-                        int e = At[(k * Ny + j) * Nx + i];
-                        if (e < 0 || (clean && Hot[e])) continue;
-                        double share = Own[e] * Own[e];
-                        for (int q = 0; q < 8; q++)
-                        {
-                            double x = i + 0.5 + ((q & 1) == 0 ? -Gauss : Gauss) / 2 - fx, y = j + 0.5 + ((q & 2) == 0 ? -Gauss : Gauss) / 2 - fy, z = k + 0.5 + ((q & 4) == 0 ? -Gauss : Gauss) / 2 - fz;
-                            double d = 1 - (x * x + y * y + z * z) / (reach * reach);
-                            if (d <= 0) continue;
-                            double w = share * d * d;
-                            m00 += w; m01 += w * x; m02 += w * y; m03 += w * z;
-                            m11 += w * x * x; m12 += w * x * y; m13 += w * x * z; m22 += w * y * y; m23 += w * y * z; m33 += w * z * z;
-                            int s = 48 * e + 6 * q;
-                            for (int c = 0; c < 6; c++) { double v = w * stress[s + c]; b[4 * c] += v; b[4 * c + 1] += v * x; b[4 * c + 2] += v * y; b[4 * c + 3] += v * z; }
-                            if (clean) top = Math.Max(top, Strength.Mises(stress[s], stress[s + 1], stress[s + 2], stress[s + 3], stress[s + 4], stress[s + 5]));
-                        }
-                    }
+            int count = Around(p, i0, i1, j0, j1, k0, k1);
+            int[] use = near;
+            for (int at = 0; at < count; at++)
+            {
+                int e = use[at];
+                if (clean && Hot[e]) continue;
+                int i = Cells[e] % Nx, j = Cells[e] / Nx % Ny, k = Cells[e] / (Nx * Ny);
+                double share = Own[e] * Own[e];
+                for (int q = 0; q < 8; q++)
+                {
+                    double x = i + 0.5 + ((q & 1) == 0 ? -Gauss : Gauss) / 2 - fx, y = j + 0.5 + ((q & 2) == 0 ? -Gauss : Gauss) / 2 - fy, z = k + 0.5 + ((q & 4) == 0 ? -Gauss : Gauss) / 2 - fz;
+                    if (solid != null && solid[e] != null) { x = i + 0.5 + StrengthBrick.Within(solid[e], 0, q & 1) / 2 - fx; y = j + 0.5 + StrengthBrick.Within(solid[e], 1, q >> 1 & 1) / 2 - fy; z = k + 0.5 + StrengthBrick.Within(solid[e], 2, q >> 2) / 2 - fz; }
+                    double d = 1 - (x * x + y * y + z * z) / (reach * reach);
+                    if (d <= 0) continue;
+                    double w = share * d * d;
+                    m00 += w; m01 += w * x; m02 += w * y; m03 += w * z;
+                    m11 += w * x * x; m12 += w * x * y; m13 += w * x * z; m22 += w * y * y; m23 += w * y * z; m33 += w * z * z;
+                    int s = 48 * e + 6 * q;
+                    for (int c = 0; c < 6; c++) { double v = w * stress[s + c]; b[4 * c] += v; b[4 * c + 1] += v * x; b[4 * c + 2] += v * y; b[4 * c + 3] += v * z; }
+                    if (clean) top = Math.Max(top, Strength.Mises(stress[s], stress[s + 1], stress[s + 2], stress[s + 3], stress[s + 4], stress[s + 5]));
+                }
+            }
             if (m00 < 1e-9) return false;
             double ridge = 0.01 * m00;
             m11 += ridge; m22 += ridge; m33 += ridge;
@@ -1072,9 +1542,21 @@ namespace MinGent.Workspace
         {
             double fx = (p.X - Origin.X) / Cell.X, fy = (p.Y - Origin.Y) / Cell.Y, fz = (p.Z - Origin.Z) / Cell.Z;
             int i = Math.Max(0, Math.Min(Nx - 1, (int)Math.Floor(fx))), j = Math.Max(0, Math.Min(Ny - 1, (int)Math.Floor(fy))), k = Math.Max(0, Math.Min(Nz - 1, (int)Math.Floor(fz)));
-            fx -= i; fy -= j; fz -= k;
             double all = 0;
             Vec3 d = new Vec3(0, 0, 0);
+            int e = Torn ? Which(p) : -1;
+            if (e >= 0)
+            {
+                int c = Cells[e];
+                fx = Math.Max(-0.5, Math.Min(1.5, fx - c % Nx)); fy = Math.Max(-0.5, Math.Min(1.5, fy - c / Nx % Ny)); fz = Math.Max(-0.5, Math.Min(1.5, fz - c / (Nx * Ny)));
+                for (int q = 0; q < 8; q++)
+                {
+                    int id = Elem[8 * e + q];
+                    d = d + new Vec3(Move[3 * id], Move[3 * id + 1], Move[3 * id + 2]) * (((q & 1) == 0 ? 1 - fx : fx) * ((q & 2) == 0 ? 1 - fy : fy) * ((q & 4) == 0 ? 1 - fz : fz));
+                }
+                return d;
+            }
+            fx -= i; fy -= j; fz -= k;
             for (int q = 0; q < 8; q++)
             {
                 int id = IdOf[((k + (q >> 2)) * (Ny + 1) + j + ((q >> 1) & 1)) * (Nx + 1) + i + (q & 1)];
@@ -1095,6 +1577,7 @@ namespace MinGent.Workspace
         public readonly double[] Standing = new double[3];
         public bool AcrossLayers;
         public string Problem, Stands;
+        public int Up = 2;
         public int Elements, Rounds, Zooms;
         public double Cell;
         public Mesh Shown;
@@ -1102,7 +1585,12 @@ namespace MinGent.Workspace
         public bool Sharp;
         public Vec3 SafetyShown;
         public readonly List<KeyValuePair<Vec3, Vec3>> Arrows = new List<KeyValuePair<Vec3, Vec3>>();
-        public readonly List<Vec3> Pins = new List<Vec3>();
+        public readonly List<Vec3> Pins = new List<Vec3>(), Leans = new List<Vec3>();
+        HashSet<int> on;
+        bool scouting;
+        StrengthGrid rough;
+        readonly List<Vec3> free = new List<Vec3>();
+        readonly Dictionary<Vec3, int> touch = new Dictionary<Vec3, int>();
 
         StrengthAsk ask;
         Func<bool> stop;
@@ -1118,11 +1606,22 @@ namespace MinGent.Workspace
             return s;
         }
 
-        public static Strength Of(Mesh mesh, List<PartBody> bodies, StrengthAsk ask)
+        static int UpOf(Func<PartBody, int> down, PartBody b)
+        {
+            int d = down == null ? 0 : down(b);
+            return d < 2 ? 2 : d < 4 ? 1 : 0;
+        }
+
+        public static Strength Of(Mesh mesh, List<PartBody> bodies, StrengthAsk ask, Func<PartBody, int> down = null)
         {
             List<PartBody> own = new List<PartBody>();
             if (bodies != null) foreach (PartBody b in bodies) if (!b.Ghost && b.Mesh != null && b.Mesh.Triangles.Count > 0) own.Add(b);
-            if (own.Count < 2) return Of(mesh, ask);
+            if (own.Count < 2)
+            {
+                Strength lone = new Strength { Material = ask.Material, ask = ask, Up = UpOf(down, own.Count == 1 ? own[0] : null) };
+                lone.Work(mesh, mesh.Bounds, 25000);
+                return lone;
+            }
             Strength s = new Strength { Material = ask.Material, ask = ask };
             PartBody one = null;
             int fit = 0;
@@ -1137,6 +1636,7 @@ namespace MinGent.Workspace
                 }
                 bool on = true;
                 foreach (StrengthPlace p in ask.Held) on &= p.On(b, mesh.Bounds);
+                foreach (StrengthPlace p in ask.Rests) on &= p.On(b, mesh.Bounds);
                 foreach (StrengthLoad q in ask.Loads) on &= q.Where.On(b, mesh.Bounds);
                 if (on) { one = b; fit++; }
             }
@@ -1149,6 +1649,7 @@ namespace MinGent.Workspace
             }
             s.alone = fit == 1 ? one.Name : null;
             s.glued = fit != 1;
+            if (fit == 1) s.Up = UpOf(down, one);
             Mesh m = fit == 1 ? one.Mesh : mesh;
             s.Work(m, ask.Part == null ? mesh.Bounds : m.Bounds, 25000);
             return s;
@@ -1216,8 +1717,18 @@ namespace MinGent.Workspace
                 foreach (int i in l) { held.Add(i); mid = mid + g.Place[i]; }
                 if (l.Count > 0) Pins.Add(mid / l.Count);
             }
-            double[] spring = new double[g.Place.Length], f = new double[3 * g.Place.Length];
-            foreach (int i in held) spring[i] = Stiff(g) * Math.Max(0.125, g.Weight[i] / 8);
+            double[] spring = new double[3 * g.Place.Length], f = new double[3 * g.Place.Length];
+            foreach (int i in held) for (int d = 0; d < 3; d++) spring[3 * i + d] = Stiff(g) * Math.Max(0.125, g.Weight[i] / 8);
+            Dictionary<int, int> lean = new Dictionary<int, int>();
+            foreach (StrengthPlace p in ask.Rests)
+            {
+                List<int> l = p.Nodes(g.Place, g.Weight, box, g.Cell, g.Rim);
+                int[] way = p.Faces(mesh, 0.05);
+                if (l.Count == 0 || way == null) { Problem = "nothing of the part is at " + p.Text + ", so it can't lean on anything there"; return; }
+                Vec3 mid = new Vec3(0, 0, 0);
+                foreach (int i in l) { mid = mid + g.Place[i]; if (!held.Contains(i)) lean[i] = way[1] * (way[0] + 1); }
+                Leans.Add(mid / l.Count);
+            }
             StrengthLoad moved = null;
             List<KeyValuePair<int, double>> grip = new List<KeyValuePair<int, double>>();
             foreach (StrengthLoad q in ask.Loads)
@@ -1229,6 +1740,21 @@ namespace MinGent.Workspace
                 double all = 0;
                 Vec3 mid = new Vec3(0, 0, 0);
                 foreach (int i in l) { all += g.Weight[i]; mid = mid + g.Place[i] * g.Weight[i]; }
+                if (q.Twist.Length > 0)
+                {
+                    Vec3 axis = q.Twist.Normalized, centre = mid / all, edge = centre, pull = axis;
+                    double arm = 0, most = 0;
+                    foreach (int i in l) { Vec3 r = g.Place[i] - centre; r = r - axis * r.Dot(axis); arm += g.Weight[i] * r.Dot(r); if (r.Length > most) { most = r.Length; edge = g.Place[i]; pull = axis.Cross(r).Normalized; } }
+                    if (arm <= 1e-9) { Problem = "the place " + q.Where.Text + " is too small to be twisted: give a spot or a box as wide as the shaft or knob"; return; }
+                    Arrows.Add(new KeyValuePair<Vec3, Vec3>(edge, pull));
+                    foreach (int i in l)
+                    {
+                        Vec3 r = g.Place[i] - centre, push = axis.Cross(r - axis * r.Dot(axis)) * (g.Weight[i] * q.Twist.Length / arm);
+                        f[3 * i] += push.X; f[3 * i + 1] += push.Y; f[3 * i + 2] += push.Z;
+                        pushed.Add(i);
+                    }
+                    continue;
+                }
                 Arrows.Add(new KeyValuePair<Vec3, Vec3>(mid / all, force.Normalized));
                 foreach (int i in l)
                 {
@@ -1243,24 +1769,88 @@ namespace MinGent.Workspace
             index = new MeshIndex(mesh);
             g.Print(index, ask);
             StrengthBrick brick = new StrengthBrick(g.Cell, Material.E, Material.Nu);
-            if (!g.Solve(brick, spring, f, true, Check)) { Problem = "the strength check found no steady answer; the part may hang by a very thin bridge"; return; }
+            g.Exact(brick);
+            on = new HashSet<int>(lean.Keys);
+            double[] so = null;
+            if (lean.Count > 0 && budget > 1500)
+            {
+                Strength first = new Strength { Material = Material, ask = ask, stop = stop, Up = Up, scouting = true };
+                first.Work(mesh, box, budget / 8);
+                if (first.Problem == null && first.rough != null && first.touch.Count + first.free.Count > 0)
+                {
+                    on.Clear();
+                    foreach (int i in lean.Keys)
+                    {
+                        double close = double.MaxValue;
+                        bool presses = false;
+                        foreach (Vec3 p in first.touch.Keys) { double d = (p - g.Place[i]).Length; if (d < close) { close = d; presses = true; } }
+                        foreach (Vec3 p in first.free) { double d = (p - g.Place[i]).Length; if (d < close) { close = d; presses = false; } }
+                        if (presses) on.Add(i);
+                    }
+                    so = new double[3 * g.Place.Length];
+                    for (int i = 0; i < g.Place.Length; i++) { Vec3 u = first.rough.Shift(g.Place[i]); so[3 * i] = u.X; so[3 * i + 1] = u.Y; so[3 * i + 2] = u.Z; }
+                }
+            }
+            for (int round = 0; ; round++)
+            {
+                double[] all = (double[])spring.Clone();
+                foreach (int i in on) all[3 * i + Math.Abs(lean[i]) - 1] = Stiff(g) * Math.Max(0.125, g.Weight[i] / 8);
+                if (!g.Solve(brick, all, f, true, Check, so)) { Problem = "the strength check found no steady answer; the part may hang by a very thin bridge"; return; }
+                if (lean.Count == 0 || round >= (budget <= 1500 ? 40 : scouting ? 12 : 3)) break;
+                so = g.Move;
+                int changed = 0;
+                foreach (KeyValuePair<int, int> k in lean)
+                {
+                    double into = Math.Sign(k.Value) * so[3 * k.Key + Math.Abs(k.Value) - 1];
+                    if (into < 0 ? on.Remove(k.Key) : into > 0 && on.Add(k.Key)) changed++;
+                }
+                if (changed <= (scouting ? 0 : lean.Count / 100)) break;
+            }
+            foreach (int i in on) touch[g.Place[i]] = lean[i];
+            if (scouting)
+            {
+                foreach (int i in lean.Keys) if (!on.Contains(i)) free.Add(g.Place[i]);
+                rough = g;
+                return;
+            }
             if (moved != null)
             {
                 Vec3 dir = moved.Move.Normalized;
                 double gives = 0;
                 foreach (KeyValuePair<int, double> k in grip) gives += k.Value * new Vec3(g.Move[3 * k.Key], g.Move[3 * k.Key + 1], g.Move[3 * k.Key + 2]).Dot(dir);
                 if (!(gives > 0)) { Problem = "the place to move doesn't give at all; is it inside the held part?"; return; }
-                Push = moved.Move.Length / gives;
+                Push = moved.Mass > 0 ? moved.Move.Length * Math.Sqrt(moved.Mass * 1000 / gives) : moved.Move.Length / gives;
                 for (int i = 0; i < g.Move.Length; i++) g.Move[i] *= Push;
             }
             g.Stresses(brick);
             held.UnionWith(pushed);
+            held.UnionWith(on);
             g.Warm(held);
             Elements = g.Part.Length;
             Rounds = g.Rounds;
             Cell = g.Size;
             Judge(mesh, g);
+            if (ask.Rests.Count > 0 || moved != null || ask.Held.Exists(delegate(StrengthPlace p) { return p.Whole; })) return;
+            Box3 b = mesh.Bounds;
+            double widest = 0;
+            for (int k = 0; k < 6; k++)
+            {
+                int d = k / 2;
+                double at = Along(k % 2 == 0 ? b.Min : b.Max, d), face = 0;
+                if (Pins.Exists(delegate(Vec3 p) { return Math.Abs(Along(p, d) - at) > 10; })) continue;
+                foreach (int[] t in mesh.Triangles)
+                {
+                    Vec3 u = mesh.Vertices[t[0]], v = mesh.Vertices[t[1]], w = mesh.Vertices[t[2]];
+                    if (Math.Abs(Along(u, d) - at) < 0.01 && Math.Abs(Along(v, d) - at) < 0.01 && Math.Abs(Along(w, d) - at) < 0.01) face += (v - u).Cross(w - u).Length / 2;
+                }
+                double span = Along(b.Size, (d + 1) % 3) * Along(b.Size, (d + 2) % 3);
+                if (face > 0.2 * span && face > widest) { widest = face; Behind = StrengthPlace.Ends[k]; }
+            }
         }
+
+        static double Along(Vec3 v, int d) { return d == 0 ? v.X : d == 1 ? v.Y : v.Z; }
+
+        public string Behind;
 
         double Stiff(StrengthGrid g) { return 40 * Material.E * g.Size; }
 
@@ -1329,7 +1919,7 @@ namespace MinGent.Workspace
                     r.Mises = Mises(s[0], s[1], s[2], s[3], s[4], s[5]);
                     r.Counts = !g.IsNear(r.At);
                     r.Apart = new[] { Across(s, 0), Across(s, 1), Across(s, 2) };
-                    r.Use = Math.Max(r.Mises / Material.Holds, Material.Printed ? r.Apart[2] / Material.Across : 0);
+                    r.Use = Math.Max(r.Mises / Material.Holds, Material.Printed ? r.Apart[Up] / Material.Across : 0);
                 }
             });
             return all;
@@ -1373,8 +1963,8 @@ namespace MinGent.Workspace
                 if (r.Use <= Safety) continue;
                 Safety = r.Use;
                 SafetyAt = r.At;
-                AcrossLayers = Material.Printed && r.Apart[2] / Material.Across > r.Mises / Material.Holds;
-                Pull = AcrossLayers ? r.Apart[2] : r.Mises;
+                AcrossLayers = Material.Printed && r.Apart[Up] / Material.Across > r.Mises / Material.Holds;
+                Pull = AcrossLayers ? r.Apart[Up] : r.Mises;
             }
             Safety = 1 / Math.Max(1e-9, Safety);
             for (int k = 0; k < 3; k++) Standing[k] = 1 / Math.Max(1e-9, worst[k]);
@@ -1394,7 +1984,7 @@ namespace MinGent.Workspace
 
         static bool Notched(Mesh mesh, Vec3 at, double reach)
         {
-            Dictionary<long, int> other = new Dictionary<long, int>();
+            Dictionary<long, int> other = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
             for (int i = 0; i < mesh.Triangles.Count; i++)
             {
                 int[] t = mesh.Triangles[i];
@@ -1450,16 +2040,18 @@ namespace MinGent.Workspace
 
         public string Report()
         {
-            string says = "strength" + (alone == null ? "" : " of " + alone + " alone") + " (" + ask.Says() + (glued ? "; parts that touch count as glued together, name one with part to test it alone" : "") + "): ";
+            string says = "strength" + (alone == null ? "" : " of " + alone + " alone") + " (" + ask.Says(Up) + (glued ? "; parts that touch count as glued together, name one with part to test it alone" : "") + "): ";
             if (Problem != null) return says + Problem;
             StringBuilder s = new StringBuilder(says);
             string times = Safety >= 10 ? Safety.ToString("0", CultureInfo.InvariantCulture) : Safety.ToString("0.0#", CultureInfo.InvariantCulture);
-            bool move = ask.Loads[0].Move.Length > 0;
+            bool move = ask.Loads[0].Move.Length > 0, knock = ask.Loads[0].Mass > 0;
             double brief = Material.Kind == "metal" ? 1.5 : 2, long1 = Material.Kind == "metal" ? 1.5 : 4;
-            if (move) s.Append("it takes ").Append(ModelCheck.Mm(Push)).Append(" N, and the part holds ").Append(times).Append(" times that bend");
+            if (knock) s.Append("stopping it presses with about ").Append(ModelCheck.Mm(Push)).Append(" N, and the part holds ").Append(times).Append(" times that");
+            else if (move) s.Append("it takes ").Append(ModelCheck.Mm(Push)).Append(" N, and the part holds ").Append(times).Append(" times that bend");
             else s.Append("it holds ").Append(times).Append(" times this load");
             if (Safety < 1) s.Append(", so it breaks");
             else if (Safety < brief) s.Append(", which is too little: prints vary, aim for ").Append(ModelCheck.Mm(brief)).Append(" or more");
+            else if (knock) s.Append(Safety < 4 ? ": fine now and then; every knock tires plastic, so aim for 4 or more where it happens daily" : ": fine for daily knocks");
             else if (move) s.Append(Safety < 3 ? ": fine for a few times, aim for 3 or more if it is used often" : ": fine for frequent use");
             else if (Safety < long1) s.Append(": fine for a short load; a weight that stays for months needs 4 or more, because plastic slowly gives way");
             else if (Safety < 12) s.Append(": strong enough, also for a weight that stays");
@@ -1468,11 +2060,13 @@ namespace MinGent.Workspace
             s.Append(AcrossLayers ? "pulling the layers apart (" + Material.Name + " holds about " + ModelCheck.Mm(Material.Across) + " MPa between layers, " + ModelCheck.Mm(Material.Holds) + " along them)" : "and " + Material.Name + " holds about " + ModelCheck.Mm(Material.Holds) + " MPa" + (Material.Printed ? " along the layers" : ""));
             if (Sharp) s.Append("; it sits at a sharp inside corner: round that corner");
             s.Append(". It bends ").Append(ModelCheck.Mm(Bend)).Append(" mm, most at ").Append(ModelCheck.P(BendAt)).Append('.');
+            if (Behind != null && Safety < 8) s.Append(" Only the held places carried it here: if its ").Append(Behind).Append(" lies against a wall or a table, add rest: [\"").Append(Behind).Append("\"], which often changes the result a lot.");
             if (Material.Printed)
             {
-                int best = Standing[0] > Standing[1] ? 0 : 1;
+                int best = Up == 0 ? 1 : 0;
+                for (int k = 0; k < 3; k++) if (k != Up && Standing[k] > Standing[best]) best = k;
                 if (Stands != null) s.Append(' ').Append(Stands).Append('.');
-                if (Standing[best] > 1.25 * Standing[2]) s.Append(" Printed turned, with its ").Append(best == 0 ? "x" : "y").Append(" axis upright, it would hold ").Append(Standing[best].ToString("0.0", CultureInfo.InvariantCulture)).Append(" times the load.");
+                if (Standing[best] > 1.25 * Standing[Up]) s.Append(" Printed turned, with its ").Append("xyz"[best]).Append(" axis upright, it would hold ").Append(Standing[best].ToString("0.0", CultureInfo.InvariantCulture)).Append(" times the load.");
             }
             return s.ToString();
         }
@@ -1499,15 +2093,35 @@ namespace MinGent.Workspace
             if (rim.Count == 0) return null;
             bool[] safe = z.Reached(rim);
             if (Array.IndexOf(safe, false) >= 0) return null;
-            double[] spring = new double[z.Place.Length], f = new double[3 * z.Place.Length];
+            double[] spring = new double[3 * z.Place.Length], f = new double[3 * z.Place.Length];
             foreach (int i in rim)
             {
                 Vec3 u = g.Shift(z.Place[i]);
-                spring[i] = Stiff(z) * Math.Max(0.125, z.Weight[i] / 8);
-                f[3 * i] = spring[i] * u.X; f[3 * i + 1] = spring[i] * u.Y; f[3 * i + 2] = spring[i] * u.Z;
+                double k = Stiff(z) * Math.Max(0.125, z.Weight[i] / 8);
+                for (int d = 0; d < 3; d++) spring[3 * i + d] = k;
+                f[3 * i] = k * u.X; f[3 * i + 1] = k * u.Y; f[3 * i + 2] = k * u.Z;
+            }
+            if (touch.Count > 0)
+            {
+                Vec3 half = g.Cell * 0.51;
+                List<KeyValuePair<Vec3, int>> close = new List<KeyValuePair<Vec3, int>>();
+                foreach (KeyValuePair<Vec3, int> k in touch) if (k.Key.X > box.Min.X - half.X && k.Key.Y > box.Min.Y - half.Y && k.Key.Z > box.Min.Z - half.Z && k.Key.X < box.Max.X + half.X && k.Key.Y < box.Max.Y + half.Y && k.Key.Z < box.Max.Z + half.Z) close.Add(k);
+                for (int i = 0; i < z.Place.Length && close.Count > 0; i++)
+                {
+                    if (!z.Rim[i]) continue;
+                    foreach (KeyValuePair<Vec3, int> k in close)
+                    {
+                        Vec3 off = z.Place[i] - k.Key;
+                        int d = Math.Abs(k.Value) - 1;
+                        if (Math.Abs(off.X) > half.X || Math.Abs(off.Y) > half.Y || Math.Abs(off.Z) > half.Z || Math.Abs(d == 0 ? off.X : d == 1 ? off.Y : off.Z) > 0.02 + 0.3 * (d == 0 ? z.Cell.X : d == 1 ? z.Cell.Y : z.Cell.Z)) continue;
+                        if (spring[3 * i + d] == 0) spring[3 * i + d] = Stiff(z) * Math.Max(0.125, z.Weight[i] / 8);
+                        break;
+                    }
+                }
             }
             z.Print(index, ask);
             StrengthBrick brick = new StrengthBrick(z.Cell, Material.E, Material.Nu);
+            z.Exact(brick);
             if (!z.Solve(brick, spring, f, false, Check)) return null;
             z.Stresses(brick);
             z.Warm(warm);

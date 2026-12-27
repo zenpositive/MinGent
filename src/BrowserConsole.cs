@@ -676,6 +676,8 @@ namespace MinGent
             return null;
         }
 
+        static readonly string[] PlainCalls = { "slice", "map", "forEach", "filter", "reduce", "some", "every", "join", "concat", "indexOf", "find", "includes", "push", "hasOwnProperty", "toString", "trim", "sort" };
+
         static string At(List<Tok> t, int i, bool web, Facts f)
         {
             Tok k = t[i];
@@ -706,7 +708,7 @@ namespace MinGent
                 string listed = ListedNames(t, i);
                 if (listed != null) return listed;
             }
-            if (member && (n == "call" || n == "apply" || n == "bind")) return Message(Hidden, "." + n);
+            if (member && (n == "call" || n == "apply" || n == "bind") && !(n != "bind" && i > 1 && Array.IndexOf(PlainCalls, t[i - 2].Text) >= 0)) return Message(Hidden, "." + n);
             if (n == "__proto__" && (Assigned(t, i) || IsKey(t, i))) return Message(Hidden, "__proto__");
             if (member && n == "submit") return Message(Submits, ".submit");
             if (n == "setTimeout" || n == "setInterval" || n == "setImmediate")

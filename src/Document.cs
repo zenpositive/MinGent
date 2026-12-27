@@ -233,6 +233,7 @@ namespace MinGent
             EncKind = enc;
             Lossy = lossy;
             if (eol != null) Eol = eol;
+            Remember(text);
             MarkSaved();
             RefreshDiskInfo();
             DiskMissing = false;
@@ -395,7 +396,7 @@ namespace MinGent
         {
             string eol;
             List<string> lines = SplitLines(text, out eol);
-            if (detectEol) Eol = eol ?? "\r\n";
+            if (detectEol) { Eol = eol ?? "\r\n"; Remember(text); }
             Lines = lines;
             Marks = new List<byte>(new byte[lines.Count]);
             States = new List<int>(new int[lines.Count]);
@@ -435,6 +436,51 @@ namespace MinGent
             }
             if (spaces > tabs && spaces >= 3) IndentUnit = new string(' ', odd * 4 > spaces ? 2 : 4);
             else IndentUnit = "\t";
+        }
+
+        List<string> mixedLines;
+        List<byte> mixedEnds;
+        public bool Probing;
+
+        static readonly string[] Ends = { "\r\n", "\n", "\r" };
+
+        public void OneEnding() { mixedLines = null; mixedEnds = null; }
+
+        public void Remember(string text)
+        {
+            OneEnding();
+            List<byte> ends = new List<byte>();
+            bool mixed = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c != '\r' && c != '\n') continue;
+                byte kind = (byte)(c == '\n' ? 1 : i + 1 < text.Length && text[i + 1] == '\n' ? 0 : 2);
+                if (kind == 0) i++;
+                if (ends.Count > 0 && ends[0] != kind) mixed = true;
+                ends.Add(kind);
+            }
+            if (!mixed) return;
+            string eol;
+            mixedLines = SplitLines(text, out eol);
+            mixedEnds = ends;
+        }
+
+        public string FileText()
+        {
+            if (mixedEnds == null) return AllText(Eol);
+            int n = Lines.Count, m = mixedLines.Count, head = 0, tail = 0;
+            while (head < n && head < m && Lines[head] == mixedLines[head]) head++;
+            while (tail < n - head && tail < m - head && Lines[n - 1 - tail] == mixedLines[m - 1 - tail]) tail++;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < n; i++)
+            {
+                sb.Append(Lines[i]);
+                if (i == n - 1) break;
+                int was = i < head ? i : i >= n - tail ? m - (n - i) : n == m ? i : -1;
+                sb.Append(was >= 0 && was < mixedEnds.Count ? Ends[mixedEnds[was]] : Eol);
+            }
+            return sb.ToString();
         }
 
         public string AllText(string eol)

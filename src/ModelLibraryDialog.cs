@@ -1827,7 +1827,11 @@ namespace MinGent
             if (b != "Download") return;
             string fit = Hub.Fit(Hub.Mem(v), shownRepo == repo ? shownShape : null, KvPerElem);
             if (fit == "toobig" && !Alert.Ask(this, Th, "Download it anyway?\n\nWith " + ModelCatalog.Size(v.TotalBytes) + " it is larger than this PC\u2019s graphics and system memory together, so it will most likely not run.", Text, "Download anyway")) return;
-            if (!CanStore(v, 0)) return;
+            long had = 0;
+            foreach (string t in Downloader.Targets(repo.Id, v))
+                foreach (string p in new[] { t, t + ".part" })
+                    try { if (File.Exists(p)) had += new FileInfo(p).Length; } catch { }
+            if (!CanStore(v, had)) return;
             DownloadJob job = ModelDownloads.Start(repo, v);
             string because;
             if (!Engine.Instance.Installed && !installing) Install(Hardware.RecommendedBackend(out because));

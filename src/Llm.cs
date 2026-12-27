@@ -19,6 +19,7 @@ namespace MinGent
     {
         public string Id = "", Name = "", Arguments = "";
         public string Signature, Under;
+        public int Item;
         public Dictionary<string, object> Implied;
         public bool Truncated, AutoRefused;
         Dictionary<string, object> parsed;
@@ -108,7 +109,7 @@ namespace MinGent
         public bool Hidden, SentBack;
         public bool Snapshot, Cut;
         public bool NoThinking;
-        public bool PlanApproved;
+        public bool PlanApproved, Settled;
         public int Turn;
         public long Id;
         static long nextId;
@@ -140,6 +141,7 @@ namespace MinGent
 
     class LlmRequest
     {
+        public bool Main;
         public string System = "";
         public List<Msg> Messages = new List<Msg>();
         public List<ToolSpec> Tools = new List<ToolSpec>();
@@ -206,6 +208,7 @@ namespace MinGent
         public string Model = "";
         public string Provider = "";
         public abstract LlmResult Stream(LlmRequest req, IStreamSink sink, CancelToken ct);
+        public virtual void KeepWarm() { }
 
         static long tightUntil;
 
@@ -284,6 +287,7 @@ namespace MinGent
                 h["Accept"] = "text/event-stream";
                 req = Http.Create(url, "POST", timeoutMs, h);
                 req.AllowReadStreamBuffering = false;
+                req.AutomaticDecompression = DecompressionMethods.None;
                 HttpWebRequest captured = req;
                 abort = delegate { try { captured.Abort(); } catch { } };
                 ct.Register(abort);
@@ -1139,6 +1143,33 @@ namespace MinGent
         }
     }
 
+    static class CachePlan
+    {
+        sealed class Used { public DateTime Last; public bool Long; }
+        static readonly Dictionary<string, Used> seen = new Dictionary<string, Used>();
+        public static Func<DateTime> Now = delegate { return DateTime.UtcNow; };
+
+        public static bool ForAnHour(string key)
+        {
+            lock (seen)
+            {
+                DateTime now = Now();
+                Used u;
+                if (!seen.TryGetValue(key, out u))
+                {
+                    if (seen.Count > 200) seen.Clear();
+                    seen[key] = new Used { Last = now };
+                    return false;
+                }
+                double gap = (now - u.Last).TotalMinutes;
+                if (gap >= 180) u.Long = false;
+                else if (gap > 4.8 && gap < 60) u.Long = true;
+                u.Last = now;
+                return u.Long;
+            }
+        }
+    }
+
     class AnthropicBackend : LlmBackend
     {
         public string ApiKey = "";
@@ -1149,6 +1180,40 @@ namespace MinGent
         string Q(string name) { return "anthropic|" + name + "|" + BaseUrl + "|" + Model; }
         bool noBinding { get { return Quirks.Has(Q("nobinding")); } set { Quirks.Flag(Q("nobinding"), value); } }
         bool noInterleaved { get { return Quirks.Has(Q("nointerleaved")); } set { Quirks.Flag(Q("nointerleaved"), value); } }
+        bool noTitles { get { return Quirks.Has(Q("notitles")); } set { Quirks.Flag(Q("notitles"), value); } }
+        const string TitlesBeta = "thinking-display-titles-2026-12-01";
+        bool noHour { get { return Quirks.Has(Q("nohour")); } set { Quirks.Flag(Q("nohour"), value); } }
+
+        static readonly HashSet<string> LongInput = new HashSet<string>(StringComparer.Ordinal) { "write_file", "edit_file", "model_3d", "design", "chart", "office", "pdf", "edit_media", "run_code", "query_data", "run_command", "delegate", "remember", "notes_write", "notes_edit" };
+        bool noEager { get { return Quirks.Has(Q("noeager")); } set { Quirks.Flag(Q("noeager"), value); } }
+
+        static Dictionary<string, object> Keep(bool hour) { return hour ? Json.O("type", "ephemeral", "ttl", "1h") : Json.O("type", "ephemeral"); }
+
+        readonly object warmGate = new object();
+        string warmBody, warmBeta;
+        DateTime warmAt;
+        int warmed, warmSize;
+        static readonly Regex Asked = new Regex("^(\\{\"model\":\"[^\"]*\",\"max_tokens\":)\\d+(,\"stream\":)true", RegexOptions.CultureInvariant);
+
+        public override void KeepWarm()
+        {
+            string body, beta;
+            lock (warmGate)
+            {
+                if (warmBody == null || warmSize < 12000 || warmed >= 10 || (DateTime.UtcNow - warmAt).TotalSeconds < 255) return;
+                body = Asked.Replace(warmBody, "${1}0${2}false", 1);
+                if (body == warmBody) { warmBody = null; return; }
+                beta = warmBeta;
+                warmAt = DateTime.UtcNow;
+                warmed++;
+            }
+            Dictionary<string, string> h = new Dictionary<string, string>();
+            h["x-api-key"] = ApiKey;
+            h["anthropic-version"] = "2023-06-01";
+            if (!string.IsNullOrEmpty(beta)) h["anthropic-beta"] = beta;
+            HttpResult r = Http.PostJson(BaseUrl.TrimEnd('/') + "/v1/messages", h, body, 60000, null);
+            if (!r.Ok && r.Status >= 400 && r.Status < 500 && r.Status != 429) lock (warmGate) warmed = 10;
+        }
 
         public override LlmResult Stream(LlmRequest req, IStreamSink sink, CancelToken ct)
         {
@@ -1158,10 +1223,17 @@ namespace MinGent
             {
                 string beta;
                 string body = BuildBody(req, sendThinking, sendEffort, sendCache, strip, out beta);
-                r = StreamOnce(body, beta, sink, ct);
+                if (req.Main) lock (warmGate) { warmBody = sendCache && BaseUrl.IndexOf("anthropic.com", StringComparison.OrdinalIgnoreCase) >= 0 ? body : null; warmBeta = beta; warmAt = DateTime.UtcNow; warmed = 0; }
+                r = StreamOnce(body, beta, sink, ct, beta != null && beta.Contains(TitlesBeta), req.ShowThinking);
+                if (req.Main && r.InputTokens > 0) warmSize = r.InputTokens;
                 if (r.Error == null || r.Cancelled || r.Text.Length > 0 || r.ToolCalls.Count > 0) break;
                 if (r.Status != 400) break;
                 string low = r.Error.ToLowerInvariant();
+                if (beta != null && beta.Contains(TitlesBeta) && (low.Contains("titles") || low.Contains("thinking.display") || low.Contains("anthropic-beta") || low.Contains("beta header")))
+                {
+                    noTitles = true;
+                    continue;
+                }
                 if (beta != null && (low.Contains("anthropic-beta") || low.Contains("block_binding") || low.Contains("prefix_mismatch") || low.Contains("beta header")))
                 {
                     if (low.Contains("interleaved")) noInterleaved = true;
@@ -1175,6 +1247,8 @@ namespace MinGent
                 }
                 if (sendThinking && low.Contains("thinking")) { sendThinking = false; continue; }
                 if (sendEffort && (low.Contains("effort") || low.Contains("output_config"))) { sendEffort = false; continue; }
+                if (!noEager && low.Contains("eager_input_streaming")) { noEager = true; continue; }
+                if (sendCache && !noHour && low.Contains("ttl")) { noHour = true; continue; }
                 if (sendCache && low.Contains("cache")) { sendCache = false; continue; }
                 break;
             }
@@ -1205,9 +1279,17 @@ namespace MinGent
             body["max_tokens"] = maxTokens;
             body["stream"] = true;
             Dictionary<string, object> sys = Json.O("type", "text", "text", req.System ?? "");
-            if (cache) sys["cache_control"] = Json.O("type", "ephemeral");
             body["system"] = Json.A(sys);
-            List<object> msgs = BuildMessages(req.Messages, strip || !sendThinking);
+            Dictionary<string, object> settled;
+            List<object> msgs = BuildMessages(req.Messages, strip || !sendThinking, out settled);
+            bool hour = false;
+            if (cache && !noHour && req.Tools.Count > 0)
+            {
+                string start = Model + "|" + (req.System ?? "").GetHashCode() + "|" + req.Tools.Count, chat = start + "|" + (req.Messages.Count > 0 ? (req.Messages[0].Text ?? "").GetHashCode() + "|" + (req.Messages[0].Text ?? "").Length : "");
+                hour = CachePlan.ForAnHour(start);
+                if (CachePlan.ForAnHour(chat)) { hour = true; if (settled != null && msgs.Count > 1) settled["cache_control"] = Keep(true); }
+            }
+            if (cache) sys["cache_control"] = Keep(hour);
             if (cache && msgs.Count > 0)
             {
                 List<object> lastContent = Json.List(msgs[msgs.Count - 1], "content");
@@ -1215,15 +1297,21 @@ namespace MinGent
                 {
                     Dictionary<string, object> lb = lastContent[lastContent.Count - 1] as Dictionary<string, object>;
                     string lt = lb != null ? Json.Str(lb, "type") : null;
-                    if (lb != null && lt != "thinking" && lt != "redacted_thinking") lb["cache_control"] = Json.O("type", "ephemeral");
+                    if (lb != null && lt != "thinking" && lt != "redacted_thinking" && !lb.ContainsKey("cache_control")) lb["cache_control"] = Keep(false);
                 }
             }
             body["messages"] = msgs;
             if (req.Tools.Count > 0)
             {
                 List<object> tools = new List<object>();
-                foreach (ToolSpec t in req.Tools) tools.Add(Json.O("name", t.Name, "description", t.Description, "input_schema", t.Schema));
-                if (cache) ((Dictionary<string, object>)tools[tools.Count - 1])["cache_control"] = Json.O("type", "ephemeral");
+                bool eager = !noEager;
+                foreach (ToolSpec t in req.Tools)
+                {
+                    Dictionary<string, object> spec = Json.O("name", t.Name, "description", t.Description, "input_schema", t.Schema);
+                    if (eager && LongInput.Contains(t.Name)) spec["eager_input_streaming"] = true;
+                    tools.Add(spec);
+                }
+                if (cache) ((Dictionary<string, object>)tools[tools.Count - 1])["cache_control"] = Keep(hour);
                 body["tools"] = tools;
             }
             if (sendThinking)
@@ -1233,7 +1321,9 @@ namespace MinGent
                 else if (off && SupportsDisable) body["thinking"] = Json.O("type", "disabled");
                 else if (SupportsAdaptive && (!off || !(SupportsDisable || SupportsBetweenTools)))
                 {
-                    Dictionary<string, object> th = Json.O("type", "adaptive", "display", req.ShowThinking ? "summarized" : "omitted");
+                    bool titles = !noTitles;
+                    if (titles) betas.Add(TitlesBeta);
+                    Dictionary<string, object> th = Json.O("type", "adaptive", "display", req.ShowThinking ? "summarized" : titles ? "titles" : "omitted");
                     if (Binding && !noBinding)
                     {
                         th["block_binding"] = Json.O("prefix_mismatch_behavior", "drop_block");
@@ -1255,8 +1345,9 @@ namespace MinGent
             return Json.Write(body);
         }
 
-        static List<object> BuildMessages(List<Msg> list, bool stripThinking)
+        static List<object> BuildMessages(List<Msg> list, bool stripThinking, out Dictionary<string, object> settled)
         {
+            settled = null;
             List<object> outList = new List<object>();
             List<object> pendingTool = null;
             foreach (Msg m in list)
@@ -1289,6 +1380,12 @@ namespace MinGent
                     }
                     if (blocks.Count == 0) blocks.Add(Json.O("type", "text", "text", "(no text)"));
                     Append(outList, "assistant", blocks);
+                    if (m.Settled)
+                    {
+                        Dictionary<string, object> end = blocks[blocks.Count - 1] as Dictionary<string, object>;
+                        string kind = end == null ? null : Json.Str(end, "type");
+                        if (kind == "text" || kind == "tool_use") settled = end;
+                    }
                     continue;
                 }
                 List<object> uc = new List<object>();
@@ -1347,7 +1444,17 @@ namespace MinGent
             public Dictionary<string, object> Raw;
         }
 
-        LlmResult StreamOnce(string body, string beta, IStreamSink sink, CancelToken ct)
+        static string Title(StringBuilder all)
+        {
+            string t = all.ToString();
+            int end = t.LastIndexOf('\n');
+            if (end <= 0) return null;
+            int from = t.LastIndexOf('\n', end - 1) + 1;
+            t = t.Substring(from, end - from).Trim().TrimEnd('.', '\u2026', ' ');
+            return t.Length < 3 || t.Length > 110 ? null : t;
+        }
+
+        LlmResult StreamOnce(string body, string beta, IStreamSink sink, CancelToken ct, bool titles, bool listed)
         {
             Dictionary<string, string> h = new Dictionary<string, string>();
             h["x-api-key"] = ApiKey;
@@ -1396,7 +1503,17 @@ namespace MinGent
                                 Dictionary<string, object> d = Json.Obj(o, "delta");
                                 string dt = Json.Str(d, "type");
                                 if (dt == "text_delta") { string s = Json.Str(d, "text") ?? ""; b.Text.Append(s); if (sink != null && s.Length > 0) sink.OnText(s); }
-                                else if (dt == "thinking_delta") { string s = Json.Str(d, "thinking") ?? ""; b.Text.Append(s); if (sink != null && s.Length > 0) sink.OnReasoning(s); }
+                                else if (dt == "thinking_delta")
+                                {
+                                    string s = Json.Str(d, "thinking") ?? "";
+                                    b.Text.Append(s);
+                                    if (sink == null || s.Length == 0) break;
+                                    if (!titles) { sink.OnReasoning(s); break; }
+                                    string now = s.IndexOf('\n') >= 0 ? Title(b.Text) : null;
+                                    if (now == null) break;
+                                    if (listed) sink.OnReasoning((b.Text.Length > s.Length ? "\n" : "") + now);
+                                    sink.OnStatus(now);
+                                }
                                 else if (dt == "signature_delta") b.Signature = (b.Signature ?? "") + (Json.Str(d, "signature") ?? "");
                                 else if (dt == "input_json_delta") { b.Json2.Append(Json.Str(d, "partial_json") ?? ""); if (sink != null) sink.OnToolProgress(b.Name ?? "", b.Json2.Length, Quirks.Head(b.Json2)); }
                                 break;
@@ -1438,7 +1555,7 @@ namespace MinGent
                         raw.Add(Json.O("type", "text", "text", b.Text.ToString()));
                         break;
                     case "thinking":
-                        thinking.Append(b.Text);
+                        if (!titles || listed) thinking.Append(b.Text);
                         raw.Add(Json.O("type", "thinking", "thinking", b.Text.ToString(), "signature", b.Signature ?? ""));
                         break;
                     case "redacted_thinking":
@@ -1452,7 +1569,7 @@ namespace MinGent
                             c.Arguments = b.Json2.Length > 0 ? b.Json2.ToString() : "{}";
                             if (cut && kv.Key == lastTool && Json.TryParse(c.Arguments) == null) c.Truncated = true;
                             r.ToolCalls.Add(c);
-                            raw.Add(Json.O("type", "tool_use", "id", c.Id, "name", c.Name, "input", (object)c.Args ?? new Dictionary<string, object>()));
+                            raw.Add(Json.O("type", "tool_use", "id", c.Id, "name", c.Name, "input", Json.TryParse(c.Arguments) as Dictionary<string, object> ?? (c.Args == null ? new Dictionary<string, object>() : new Dictionary<string, object>(c.Args))));
                             break;
                         }
                     default:

@@ -56,7 +56,7 @@ namespace MinGent
             get
             {
                 return "Use web pages in Mingent's built-in browser, which the user can watch: sites that need clicking, typing or a sign-in, and local .html files to try out. " +
-                       "Does several steps in one call, in order, and stops at the first that fails; send every step you already know together, such as a whole form with its button. " +
+                       "Does several steps in one call, in order, and stops at the first that fails; send every step you already know together, such as a whole form with its button. Each step waits by itself until the page is ready, so leave out fixed waits. " +
                        "You get the page as text, with refs like e12 for its links, buttons and fields, then only what changed on it. Without steps it reads the open page.";
             }
         }
@@ -71,6 +71,7 @@ namespace MinGent
                     "open", P("string", "Address or local file; back, forward or reload"),
                     "click", P("string", "A ref, the words it shows" + (vision ? ", or x,y in the last picture" : "")),
                     "button", button,
+                    "if_there", P("boolean", "Skip this step when it isn't there, such as a cookie notice"),
                     "double", P("boolean", ""),
                     "dialog", P("string", "Answer to a dialog the click opens: cancel, or the text for a prompt (default OK)"),
                     "type", P("string", "Text; also picks from a list or sets a date, slider or colour"),
@@ -85,7 +86,8 @@ namespace MinGent
                     "drag", P("string", "Like click"),
                     "to", P("string", "With drag: where"),
                     "upload", P("string", "Path of a file to give to the page"),
-                    "wait", P("string", "Seconds, or words to wait for"),
+                    "size", P("string", "See and use the page as on a phone (touch, 390 x 844), a tablet, or WxH; normal goes back"),
+                    "wait", P("string", "Words to wait for, or seconds for something slow"),
                     "gone", P("string", "Words to wait for until they disappear"),
                     "close", P("boolean", "Close the browser pane"));
                 Dictionary<string, object> steps = P("array", "One action each, with its options, like {\"type\": \"Oslo\", \"field\": \"From\"}");
@@ -131,7 +133,7 @@ namespace MinGent
         public static bool OnlyLooks(Dictionary<string, object> args)
         {
             string wrong;
-            foreach (UseStep s in StepReader.Read(args, out wrong)) if (s.Do != "open" && s.Do != "scroll" && s.Do != "wait" && s.Do != "gone" && s.Do != "close") return false;
+            foreach (UseStep s in StepReader.Read(args, out wrong)) if (s.Do != "open" && s.Do != "scroll" && s.Do != "size" && s.Do != "wait" && s.Do != "gone" && s.Do != "close") return false;
             return true;
         }
 
@@ -215,12 +217,17 @@ namespace MinGent
 
         static bool Gone(string err) { return err != null && err.IndexOf(" is no longer on the page", StringComparison.Ordinal) > 0; }
 
+        [ThreadStatic] static bool missing;
+
         string Place(ToolContext ctx, string words, bool field, int patience, out string r, out string note)
         {
+            missing = false;
             note = null;
             r = StepReader.IsRef(words) ?? "";
             if (r.Length > 0) return null;
-            DateTime until = DateTime.UtcNow.AddMilliseconds(patience);
+            DateTime until = DateTime.UtcNow.AddMilliseconds(patience), still = DateTime.UtcNow;
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            string pulse = null;
             while (true)
             {
                 int places;
@@ -232,15 +239,18 @@ namespace MinGent
                 }
                 int one;
                 if (!field && ctx.Browser.FieldRef(words, ctx.Ct, out r, out one) == null) return null;
-                if (DateTime.UtcNow >= until || !ctx.Ct.Sleep(300)) return first;
+                string beat = pane == null ? null : pane.Pulse(ctx.Ct);
+                if (beat != pulse) { pulse = beat; still = DateTime.UtcNow; }
+                if (beat != null && beat.StartsWith("complete", StringComparison.Ordinal) && (DateTime.UtcNow - still).TotalMilliseconds > 1800) { missing = true; return first; }
+                if (DateTime.UtcNow >= until || !ctx.Ct.Sleep(90)) { missing = true; return first; }
             }
         }
 
         ToolOutcome Try(ToolContext ctx, UseStep s, bool later, out string note)
         {
             note = null;
-            int patience = later ? 6000 : 0;
-            ToolOutcome stale = s.Do == "open" || s.Do == "wait" || s.Do == "gone" || s.Do == "close" ? null : Stale(ctx);
+            int patience = s.Maybe ? later ? 1500 : 700 : later ? 6000 : 0;
+            ToolOutcome stale = s.Do == "open" || s.Do == "size" || s.Do == "wait" || s.Do == "gone" || s.Do == "close" ? null : Stale(ctx);
             if (stale != null) return stale;
             if (s.Do != "open" && s.Do != "close")
             {
@@ -283,6 +293,11 @@ namespace MinGent
                 case "key":
                     a["key"] = s.Value;
                     return key.Run(ctx, a);
+                case "size":
+                    BrowserPane sized = ctx.Browser as BrowserPane;
+                    string says = null;
+                    err = sized == null ? "the size can't be changed here" : sized.ViewAs(s.Value, ctx.Ct, out says);
+                    return err != null ? ToolOutcome.Fail(err) : ToolOutcome.Ok(says, "Changed the view");
                 case "scroll":
                     if (s.Words.Length > 0 && (err = Place(ctx, s.Words, false, patience, out r, out note)) != null) return ToolOutcome.Fail(err);
                     if (s.Value.Length == 0)
@@ -308,6 +323,8 @@ namespace MinGent
         {
             if (s.Words.Length == 0)
             {
+                BrowserPane there = ctx.Browser as BrowserPane;
+                if (there != null && !there.OwnPage && s.Seconds >= 0.6) return ToolOutcome.Ok(there.WaitFor(s.Seconds, ctx.Ct), "Waited");
                 ctx.Ct.Sleep((int)(s.Seconds * 1000));
                 return ToolOutcome.Ok("Waited " + s.Seconds.ToString("0.#", CultureInfo.InvariantCulture) + " s.", "Waited");
             }
@@ -329,7 +346,7 @@ namespace MinGent
                     string beat = pane == null || s.Seconds > 0 ? null : pane.Pulse(ctx.Ct);
                     if (beat != pulse) { pulse = beat; still = DateTime.UtcNow; }
                     if (beat != null && beat.StartsWith("complete", StringComparison.Ordinal) && (DateTime.UtcNow - still).TotalSeconds > 7) return ToolOutcome.Fail(says + (there ? " is still there" : " did not come") + ", and nothing on the page has moved for 7 s. Give seconds with the step to wait longer");
-                    if (!ctx.Ct.Sleep(400)) return ToolOutcome.Fail("Stopped.");
+                    if (!ctx.Ct.Sleep(120)) return ToolOutcome.Fail("Stopped.");
                 }
             }
             finally { ctx.Ui.Phase(""); }
@@ -342,6 +359,8 @@ namespace MinGent
             List<UseStep> steps = StepReader.Read(a, out wrong);
             if (wrong != null) return ToolOutcome.Fail(wrong);
             Work w = new Work { Ctx = ctx, Look = vision ? Look(a) : Look(a) == "none" ? "none" : "page", Find = (S(a, "find") ?? "").Trim(), Part = Math.Max(1, I(a, "part", 1)), Links = B(a, "links", false) };
+            BrowserPane asked = ctx.Browser as BrowserPane;
+            if (asked != null) asked.Asked(steps.TrueForAll(delegate(UseStep x) { return x.Do == "wait"; }));
             ToolOutcome last = null;
             int done = 0;
             for (int i = 0; i < steps.Count; i++)
@@ -351,22 +370,31 @@ namespace MinGent
                 if (steps.Count > 1 && i > 0) ctx.Ui.Phase(s.Name("web"));
                 BrowserPane pane = ctx.Browser as BrowserPane;
                 SeenText half = ctx.Session.PageSeen;
-                if (i + 1 == steps.Count && pane != null && half != null && half.Partly && half.Stands(ctx.Session) && Array.IndexOf(new[] { "open", "close", "wait", "gone" }, s.Do) < 0)
+                if (i + 1 == steps.Count && pane != null && half != null && half.Partly && half.Stands(ctx.Session) && Array.IndexOf(new[] { "open", "close", "size", "wait", "gone" }, s.Do) < 0)
                 {
                     string all;
                     if (pane.Read(ctx.Ct, out all) == null && pane.PageBody != null) { half.Lines = Since.Cut(PageTrim.Lists(pane.PageBody.Trim())); half.Where = pane.CurrentUrl ?? ""; }
                 }
                 Fresh(ctx);
                 string note;
+                if (pane != null && i > 0 && s.At && !steps[i - 1].At && s.Do != "scroll" && (steps[i - 1].Do == "click" || steps[i - 1].Do == "key" || steps[i - 1].Do == "type")) { bool soon; pane.WaitCalm(1.5, 200, ctx.Ct, out soon); }
                 if (pane != null) pane.Brisk = i + 1 < steps.Count && s.Do != "open";
+                missing = false;
                 try { last = Try(ctx, s, i > 0, out note); }
                 finally { if (pane != null) pane.Brisk = false; }
+                if (last.Error && !last.Denied && s.Maybe && (missing || Gone(last.Text)))
+                {
+                    last = ToolOutcome.Ok("Skipped: it isn\u2019t there.", "Skipped, not there");
+                    w.Said.Append(steps.Count > 1 ? (i + 1) + ". " : "").Append("Skipped: ").Append(s.Name("web")).Append(". It isn\u2019t there.\n");
+                    done++;
+                    continue;
+                }
                 if (last.Error && !last.Denied && Gone(last.Text) && s.Do != "open")
                 {
                     string ignore;
                     if (ctx.Browser.Read(ctx.Ct, out ignore) == null) { ToolOutcome again = Try(ctx, s, i > 0, out note); if (!again.Error) last = again; }
                 }
-                for (int k = 0; k < 10 && i > 0 && last.Error && BrowserPane.WasDisabled(Bare(last.Text)) && ctx.Ct.Sleep(400); k++) last = Try(ctx, s, true, out note);
+                for (int k = 0; k < 26 && i > 0 && last.Error && BrowserPane.WasDisabled(Bare(last.Text)) && ctx.Ct.Sleep(150); k++) last = Try(ctx, s, true, out note);
                 w.Take(last, note);
                 string number = steps.Count > 1 ? (i + 1) + ". " : "";
                 if (last.Error)

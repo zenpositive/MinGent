@@ -31,7 +31,7 @@ With track: true text changes are tracked changes that somebody accepts or refus
 ";
 
         const string Cells = @"Edits for this Excel file (each is an object with op, and sheet unless it is the first one):
-- set {cells: {""B4"": 12.5, ""C4"": ""=B4*2"", ""D4"": ""2026-03-14""}} or {range: ""B4"", values: [[...]]}
+- set {cells: {""B4"": 12.5, ""C4"": ""=B4*2"", ""D4"": ""2026-03-14"", ""E2:E306"": ""=C2*D2""}} (a range takes one value or formula for all its cells; write the formula for the first cell, it moves along as in Excel) or {range: ""B4"", values: [[...]]}
 - append_rows {rows} (goes above a total row), insert_rows {before: row, rows, col}: formulas, sums, charts and tables below move along, a null value keeps the formula of the row next to it. delete_rows {rows: ""5-8""}
 - replace {find, with, all}, add_sheet {name, rows, and everything a sheet can have}
 - format, size, merge, view, condition, choices, name, inputs, print, chart: the options stand in guide ""excel"".

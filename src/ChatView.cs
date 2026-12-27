@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace MinGent
@@ -37,7 +38,8 @@ namespace MinGent
         public RunChangeLog Changes;
         public bool Undone;
         public string UndoneText, UndoKey;
-        public string ActionLabel;
+        public string ActionLabel, SecondLabel;
+        public Action Second;
         public Action Action;
         public List<Attachment> Attachments;
         public List<Rectangle> Tiles;
@@ -49,7 +51,8 @@ namespace MinGent
         public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front, Pinned;
         public double Speed, FirstToken;
         public int Cached = -1;
-        public string Phase = "", CurrentTask = "", Note, LastDoing, Say, Said;
+        public string Phase = "", CurrentTask = "", Note, LastDoing, Say, Said, After;
+        public DateTime AfterAt;
         public int SaidAt, JoyTill, Picked = -1, MarkCount, Rest = -1;
         public string Raw;
         public int DoingSeq, TaskSeq;
@@ -151,7 +154,7 @@ namespace MinGent
         public event EventHandler EmptyChanged;
         bool wasEmpty = true;
 
-        const int BtnAllow = 1, BtnAlways = 2, BtnDeny = 3, BtnExpand = 10, BtnAction = 11, BtnCopyMsg = 12, BtnUndo = 13, BtnOption = 100;
+        const int BtnAllow = 1, BtnAlways = 2, BtnDeny = 3, BtnExpand = 10, BtnAction = 11, BtnCopyMsg = 12, BtnUndo = 13, BtnSecond = 14, BtnOption = 100;
         const int BtnUserCopy = 20, BtnUserEdit = 21, BtnUserDelete = 22, BtnRetry = 23, BtnEditCancel = 24, BtnEditSend = 25, BtnQueueEdit = 26, BtnQueueRemove = 27, BtnQueueSendNow = 28, BtnAnswer = 30, BtnAnswerSend = 31, BtnAttach = 600, BtnFile = 700, BtnFileFolder = 740, BtnFileSave = 780, BtnFileOpen = 860, BtnFilesMore = 820, BtnFileWas = 900;
 
         ChatItem editing;
@@ -712,10 +715,10 @@ namespace MinGent
                 ChatItem it = Items[i];
                 if (it.Under != null) { it.Group = act; it.Hidden = !act.Expanded; continue; }
                 if (Replaced(i, e)) { it.Hidden = true; continue; }
-                bool said = it.Kind == ChatKind.Assistant && !it.Draft && it.Text.Trim().Length > 0;
-                if (said && !it.Surfaced && (Substantial(it.Text) || Asks(i, e))) it.Surfaced = true;
+                bool said = it.Kind == ChatKind.Assistant && !it.Draft && it.Text.Trim().Length > 0, asks = it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e) && !StatusWords.StatusOnly(it.Text);
+                if (said && !it.Surfaced && (Substantial(it.Text) || asks)) it.Surfaced = true;
                 if (said && Answer(i, e) && (it.Surfaced || !act.Running)) continue;
-                bool pinned = it.Pinned || (it.Kind == ChatKind.Question && it.Decision >= 0 && (it.Question == null || !it.Question.Wait)) || (it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e));
+                bool pinned = it.Pinned || (it.Kind == ChatKind.Question && it.Decision >= 0 && (it.Question == null || !it.Question.Wait)) || asks;
                 bool member = it.Kind == ChatKind.Tool || it.Kind == ChatKind.Thinking || it.Kind == ChatKind.Assistant || (it.Kind == ChatKind.Permission && it.Decision >= 0) ||
                               (it.Kind == ChatKind.Question && it.Decision >= 0) || pinned || (it.Kind == ChatKind.Notice && it.Draft);
                 if (!member) continue;
@@ -1432,6 +1435,12 @@ namespace MinGent
                             CardButton(g, it, idx, new Rectangle(bx, by, bw, ButtonH), it.ActionLabel, BtnAction, false, false, y);
                             bx += bw + UI.S(8);
                         }
+                        if (it.Second != null)
+                        {
+                            int bw = TextRenderer.MeasureText(g, it.SecondLabel, f.Body).Width + UI.S(30);
+                            CardButton(g, it, idx, new Rectangle(bx, by, bw, ButtonH), it.SecondLabel, BtnSecond, false, false, y);
+                            bx += bw + UI.S(8);
+                        }
                         if (it.Plain) break;
                         int cw = Math.Max(TextRenderer.MeasureText(g, "Copy error", f.Body).Width, TextRenderer.MeasureText(g, "Copied", f.Body).Width) + UI.S(30);
                         CardButton(g, it, idx, new Rectangle(bx, by, cw, ButtonH), copiedMsg == idx ? "Copied" : "Copy error", BtnCopyMsg, false, false, y);
@@ -1508,6 +1517,9 @@ namespace MinGent
                 step = phase;
                 return phase.StartsWith("Waiting for you", StringComparison.Ordinal) ? Waits : mood;
             }
+            if (running == null && phase != null) { step = phase; return mood; }
+            double since = running == null && a.After != null ? (DateTime.UtcNow - a.AfterAt).TotalSeconds : 0;
+            if (since > 4) { step = since > 25 ? "Thinking it through" : a.After; return Thinks; }
             string task = (a.CurrentTask ?? "").Trim().Length > 0 ? StatusWords.One(StatusWords.Doing(a.CurrentTask)) : null;
             string recent = a.LastDoing, older = task;
             if (recent == null || task != null && a.TaskSeq > a.DoingSeq) { older = recent; recent = task; }
@@ -1782,6 +1794,8 @@ namespace MinGent
             return null;
         }
 
+        static readonly Regex Praise = new Regex(@"(?<=\S)\s*[(\uFF08][^()\uFF08\uFF09]{2,24}[)\uFF09]$", RegexOptions.CultureInvariant);
+
         public void AnswerQuestion(ChatItem it, UserAnswer a)
         {
             if (it == null || it.Kind != ChatKind.Question || it.Decision >= 0 || a == null) return;
@@ -1800,6 +1814,8 @@ namespace MinGent
                 it.Picked = a.Choice;
                 string t = q != null && a.Choice >= 0 && a.Choice < q.Options.Count ? q.Options[a.Choice] : a.Text ?? "";
                 t = t.Replace("\r", "").Replace('\n', ' ').Trim();
+                Match tip = Praise.Match(t);
+                if (tip.Success && a.Choice >= 0 && q != null && q.Options.FindAll(delegate(string o) { return Praise.IsMatch(o.Trim()); }).Count == 1) t = t.Substring(0, tip.Index);
                 it.Text = t.Length > 300 ? t.Substring(0, 300) + "..." : t;
             }
             Changed(it);
@@ -2665,6 +2681,7 @@ namespace MinGent
                 case BtnDeny: return "Deny";
                 case BtnExpand: return Phrases.Get(Lang, it.Expanded ? Phrases.ShowLess : Phrases.ShowAll);
                 case BtnAction: return it.ActionLabel;
+                case BtnSecond: return it.SecondLabel;
                 case BtnUndo: return it.ActionLabel ?? Phrases.Get(Lang, Phrases.Undo);
                 case BtnCopyMsg: return it.Kind == ChatKind.Error ? "Copy error" : Phrases.Get(Lang, Phrases.Copy);
                 case BtnRetry: return Phrases.Get(Lang, Phrases.Retry);
@@ -2750,6 +2767,7 @@ namespace MinGent
                 case BtnAlways: Resolve(it, PermissionDecision.AllowAlways); break;
                 case BtnDeny: Resolve(it, PermissionDecision.Deny); break;
                 case BtnAction: if (it.Action != null) it.Action(); break;
+                case BtnSecond: if (it.Second != null) it.Second(); break;
                 case BtnUndo: if (it.Action != null && !it.Undone) it.Action(); break;
                 case BtnCopyMsg:
                 case BtnUserCopy:

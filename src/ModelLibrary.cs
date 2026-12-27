@@ -926,8 +926,18 @@ namespace MinGent
         static LocalModel Describe(string path, string root, string source)
         {
             FileInfo fi;
-            try { fi = new FileInfo(path); if (!fi.Exists || fi.Length < 1024) return null; } catch { return null; }
-            long stamp = fi.Length ^ fi.LastWriteTimeUtc.Ticks;
+            long length;
+            try
+            {
+                fi = new FileInfo(path);
+                if (!fi.Exists) return null;
+                length = fi.Length;
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                    using (FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) length = s.Length;
+                if (length < 1024) return null;
+            }
+            catch { return null; }
+            long stamp = length ^ fi.LastWriteTimeUtc.Ticks;
             lock (gate)
             {
                 KeyValuePair<long, LocalModel> hit;
@@ -937,7 +947,7 @@ namespace MinGent
             m.Path = path;
             m.FileName = fi.Name;
             m.Folder = fi.DirectoryName ?? "";
-            m.Bytes = m.TotalBytes = fi.Length;
+            m.Bytes = m.TotalBytes = length;
             m.Modified = fi.LastWriteTimeUtc;
             m.SourceLabel = source;
             m.OwnDownload = source == "Mingent";
@@ -967,7 +977,7 @@ namespace MinGent
             if (m.PartIndex <= 1 && g == null) m.Error = "unreadable";
             bool proj = ModelTraits.IsProjectorName(fi.Name) || (g != null && (g.Type == "mmproj" || g.Architecture == "clip"));
             m.IsProjector = proj;
-            m.Helper = !proj && (Gguf.Helper(rel, fi.Length) || (g != null && !string.IsNullOrEmpty(g.Type) && g.Type != "model"));
+            m.Helper = !proj && (Gguf.Helper(rel, length) || (g != null && !string.IsNullOrEmpty(g.Type) && g.Type != "model"));
             if (g != null)
             {
                 m.Architecture = g.Architecture;
@@ -2474,6 +2484,7 @@ namespace MinGent
             Total = 0;
             foreach (HubFile f in files) Total += f.Size;
             string dir = FolderFor(repo);
+            lock (Homes) Homes[repo ?? ""] = dir;
             Directory.CreateDirectory(dir);
             long before = 0;
             foreach (HubFile f in files)
@@ -2497,8 +2508,14 @@ namespace MinGent
             return null;
         }
 
+        static readonly Dictionary<string, string> Homes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public static void Leave(string repo) { lock (Homes) Homes.Remove(repo ?? ""); }
+
         static string FolderFor(string repo)
         {
+            string at;
+            lock (Homes) if (Homes.TryGetValue(repo ?? "", out at)) return at;
             string[] rp = (repo ?? "").Split('/');
             return System.IO.Path.Combine(System.IO.Path.Combine(ModelLibrary.OwnRoot, Safe(rp[0])), Safe(rp.Length > 1 ? rp[1] : "model"));
         }
@@ -2554,6 +2571,7 @@ namespace MinGent
                 try { if (!whole && f != v.Projector && File.Exists(target)) File.Delete(target); } catch { }
             }
             try { if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0) Directory.Delete(dir); } catch { }
+            Leave(repo);
         }
 
         static string Safe(string s)
@@ -2568,10 +2586,13 @@ namespace MinGent
         {
             string part = target + ".part";
             string name = System.IO.Path.GetFileName(target);
+            long most = 0;
+            int unreachable = 0;
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 if (Cancel) return "Cancelled.";
                 long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+                if (have > most + 1048576) { most = have; attempt = 0; unreachable = 0; }
                 if (f.Size > 0 && have > f.Size) { File.Delete(part); have = 0; }
                 try
                 {
@@ -2652,6 +2673,15 @@ namespace MinGent
                         long total = RangeTotal(hr.Headers["Content-Range"]);
                         try { File.Delete(part); } catch { }
                         if (f.Size > 0 && total > 0 && total != f.Size) return Changed(name);
+                        continue;
+                    }
+                    if (hr == null && unreachable < 120)
+                    {
+                        unreachable++;
+                        attempt--;
+                        Status = "Waiting for the connection";
+                        if (progress != null) progress(this);
+                        for (int i = 0; i < 60 && !Cancel; i++) System.Threading.Thread.Sleep(250);
                         continue;
                     }
                     if (attempt == 5) return "Download failed: " + wex.Message;
@@ -3029,6 +3059,7 @@ namespace MinGent
             {
                 List<LocalModel> have;
                 try { have = ModelLibrary.Scan(true); } catch { have = new List<LocalModel>(); }
+                Downloader.Leave(job.RepoId);
                 job.LocalPath = ModelLibrary.LocalPathFor(job.RepoId, job.Variant, have);
                 bool all = true;
                 foreach (HubFile f in job.Variant.Files) if (f.Sha256.Length == 0) all = false;

@@ -293,6 +293,7 @@ namespace MinGent
             System.Drawing.Color[] accents = new System.Drawing.Color[6];
             for (int i = 0; i < 6; i++) accents[i] = System.Drawing.ColorTranslator.FromHtml("#" + (Hex(Scheme("accent" + (i + 1))) ? Scheme("accent" + (i + 1)) : "4472C4"));
             string problem, svg;
+            double zoom = 1;
             try
             {
                 Graph g = SheetGraph.Read(x.OwnerDocument, accents, null, out problem);
@@ -301,11 +302,18 @@ namespace MinGent
                 System.Drawing.Color tone = Workspace.ChartColors.Parse(ink == null ? "" : Hashed(ink));
                 if (!tone.IsEmpty && GraphColors.Lab(tone)[0] > .62) g.Dark = true;
                 if (Fonted(Minor)) g.Font = Minor;
-                svg = GraphPaint.Svg(g, (int)Math.Round(w), (int)Math.Round(h), "en", null);
+                List<double> sizes = new List<double>();
+                double pt;
+                foreach (XmlNode q in x.OwnerDocument.GetElementsByTagName("*"))
+                    if ((q.LocalName == "defRPr" || q.LocalName == "rPr") && double.TryParse(((XmlElement)q).GetAttribute("sz"), NumberStyles.Float, CultureInfo.InvariantCulture, out pt) && pt >= 500) sizes.Add(pt / 100 * 96 / 72);
+                sizes.Sort();
+                if (sizes.Count > 0)
+                    for (int i = 0; i < 4; i++) zoom = Math.Max(.6, Math.Min(4, sizes[sizes.Count / 2] / PicturePen.Base((int)Math.Round(w / zoom), (int)Math.Round(h / zoom))));
+                svg = GraphPaint.Svg(g, (int)Math.Round(w / zoom), (int)Math.Round(h / zoom), "en", null);
             }
             catch (Exception) { return ""; }
             Charts++;
-            return "<span style=\"display:block;overflow:hidden;width:" + N(w) + "px;height:" + N(h) + "px\">" + Regex.Replace(svg, "<rect width=\"100%\" height=\"100%\"[^>]*/>", "") + "</span>";
+            return "<span style=\"display:block;overflow:hidden;width:" + N(w) + "px;height:" + N(h) + "px\">" + (zoom == 1 ? "" : "<span style=\"display:block;transform-origin:0 0;transform:scale(" + zoom.ToString("0.###", CultureInfo.InvariantCulture) + ")\">") + Regex.Replace(svg, "<rect width=\"100%\" height=\"100%\"[^>]*/>", "") + (zoom == 1 ? "" : "</span>") + "</span>";
         }
 
         static bool Fonted(string name) { foreach (System.Drawing.FontFamily f in System.Drawing.FontFamily.Families) if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return true; return false; }

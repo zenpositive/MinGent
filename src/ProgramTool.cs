@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -48,7 +51,7 @@ namespace MinGent
             get
             {
                 return "Use a desktop program like a person: open it, read its window, click, type and press keys. For programs you built (start them with run_command background=true) and the ones on this PC, which it opens by name" +
-                       (Others ? "; for one the user already has open it asks them first" : "") + ". Does several steps in one call, in order, and stops at the first that fails; send every step you already know together. " +
+                       (Others ? "; for one the user already has open it asks them first" : "") + ". Does several steps in one call, in order, and stops at the first that fails; send every step you already know together. Each step waits by itself until the window is ready, so leave out fixed waits. " +
                        "You get the window's controls with refs like a5, then only what changed.";
             }
         }
@@ -67,6 +70,7 @@ namespace MinGent
                     "modifiers", P("string", "Held while clicking, such as ctrl or shift"),
                     "type", P("string", "Text"),
                     "field", P("string", "With type: which field, by ref or name; else where the cursor is"),
+                    "if_there", P("boolean", "Skip this step when it isn't there, such as a question that only comes sometimes"),
                     "enter", P("boolean", "With type: press Enter after it"),
                     "add", P("boolean", "With type: keep what the field holds"),
                     "key", P("string", "Such as Escape, ctrl+s, alt+F4 or W+D"),
@@ -78,7 +82,7 @@ namespace MinGent
                     "by", P("string", "With hover, for games: move the mouse by dx,dy"),
                     "drag", P("string", "Like click"),
                     "to", P("string", "With drag: where"),
-                    "wait", P("string", "Seconds, or words to wait for in the window"),
+                    "wait", P("string", "Words to wait for in the window, or seconds for something slow"),
                     "gone", P("string", "Words to wait for until they disappear"));
                 Dictionary<string, object> steps = P("array", "One action each, with its options, like {\"type\": \"Oslo\", \"field\": \"City\", \"enter\": true}");
                 steps["items"] = Json.O("type", "object", "properties", one);
@@ -289,8 +293,11 @@ namespace MinGent
             return o.Error && window.Length > 0 && !All(ctx).Exists(delegate(AppWindow x) { return x.Ref(All(ctx)) == window; }) ? read.Run(ctx, new Dictionary<string, object>()) : o;
         }
 
+        [ThreadStatic] static bool missing;
+
         string Place(ToolContext ctx, string words, bool field, string window, int patience, out string r, out string note)
         {
+            missing = false;
             AppSession st = State(ctx);
             note = null;
             r = StepReader.IsRef(words) ?? "";
@@ -307,11 +314,12 @@ namespace MinGent
             while (true)
             {
                 if (st.Refs.Count > 0 && (want == IntPtr.Zero || st.RefsWindow == want || looked) && ByName(st, words, field, out r, out note) != null) return null;
-                if (looked && (DateTime.UtcNow >= until || !ctx.Ct.Sleep(400))) break;
+                if (looked && (DateTime.UtcNow >= until || !ctx.Ct.Sleep(130))) break;
                 ToolOutcome o = Again(ctx, window);
                 looked = true;
                 if (o.Error) return Bare(o.Text);
             }
+            missing = true;
             List<string> names = new List<string>();
             foreach (AppElement e in st.Refs.Values) if (e.Name.Length > 0 && e.Name.Length < 40 && names.Count < 24 && !names.Contains(e.Name) && (!field || AppControl.IsEdit(e) || AppControl.IsTextField(e))) names.Add(e.Name);
             return "the window has no " + (field ? "field" : "control") + " called \"" + StepReader.Cut(words, 60) + "\" right now." + (names.Count > 0 ? " It has: " + string.Join(", ", names.ToArray()) + "." : "");
@@ -327,7 +335,7 @@ namespace MinGent
             object v;
             foreach (string k in new[] { "button", "double", "clicks", "modifiers", "hold_ms", "right", "repeat", "notches" }) if (from.TryGetValue(k, out v) && v != null) a[k] = v;
             string r = s.Ref, err;
-            int patience = later ? 6000 : 0;
+            int patience = s.Maybe ? later ? 1500 : 500 : later ? 6000 : 0;
             switch (s.Do)
             {
                 case "open": return ToolOutcome.Fail("name the program in app, not in a step");
@@ -379,8 +387,19 @@ namespace MinGent
         {
             if (s.Words.Length == 0)
             {
-                ctx.Ct.Sleep((int)(s.Seconds * 1000));
-                return ToolOutcome.Ok("Waited " + s.Seconds.ToString("0.#", CultureInfo.InvariantCulture) + " s.", "Waited");
+                bool early = false;
+                double took = s.Seconds;
+                AppWindow at = Current(ctx, window);
+                if (at == null || s.Seconds < 0.6 || OwnWork(ctx, at)) ctx.Ct.Sleep((int)(s.Seconds * 1000));
+                else
+                {
+                    AppSession was = State(ctx);
+                    bool turn = was.Turns.Contains(at.Pid);
+                    took = turn ? Changed(ctx, at, s.Seconds, out early) : Settled(ctx, at, s.Seconds, 300 + (int)(Math.Min(10, s.Seconds) * 70), out early);
+                    if (early && !turn) was.CutShort = at.Pid;
+                    if (early && turn) return ToolOutcome.Ok("Waited " + took.ToString("0.#", CultureInfo.InvariantCulture) + " s, then something changed.", "Waited");
+                }
+                return ToolOutcome.Ok("Waited " + took.ToString("0.#", CultureInfo.InvariantCulture) + " s" + (early ? ", then the window was ready." : "."), "Waited");
             }
             AppSession st = State(ctx);
             double most = s.Seconds > 0 ? s.Seconds : 30;
@@ -396,10 +415,93 @@ namespace MinGent
                     bool there = (st.Body ?? "").IndexOf(s.Words, StringComparison.OrdinalIgnoreCase) >= 0;
                     if (there == (s.Do == "wait")) { o.Text = says + (there ? " came" : " is gone") + " after " + (DateTime.UtcNow - from).TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s.\n" + st.Body; o.Summary = "Waited"; st.Head = o.Text.Split('\n')[0]; return o; }
                     if ((DateTime.UtcNow - from).TotalSeconds >= most) return ToolOutcome.Fail(says + (there ? " is still there" : " did not come") + " after " + most.ToString("0", CultureInfo.InvariantCulture) + " s");
-                    if (!ctx.Ct.Sleep(500)) return ToolOutcome.Fail("Stopped.");
+                    if (!ctx.Ct.Sleep(150)) return ToolOutcome.Fail("Stopped.");
                 }
             }
             finally { ctx.Ui.Phase(""); }
+        }
+
+        AppWindow Current(ToolContext ctx, string window)
+        {
+            List<AppWindow> all = All(ctx);
+            IntPtr shown = State(ctx).Shown;
+            foreach (AppWindow x in all) if (window.Length > 0 ? x.Ref(all) == window : x.Hwnd == shown) return x;
+            return all.Count > 0 ? all[0] : null;
+        }
+
+        static double Changed(ToolContext ctx, AppWindow w, double seconds, out bool early)
+        {
+            bool still;
+            DateTime from = DateTime.UtcNow;
+            Settled(ctx, w, seconds, 250, out still);
+            early = false;
+            int[] last = null;
+            while (!ctx.Ct.IsCancelled && (DateTime.UtcNow - from).TotalSeconds < seconds && !early)
+            {
+                int[] now = null;
+                using (Bitmap b = AppControl.Exists(w.Hwnd) ? AppControl.Capture(w, false) : null) if (b != null) now = Sampled(b);
+                if (now == null) break;
+                if (last != null && Apart(now, last)) early = true;
+                if (last == null) last = now;
+                if (!early) ctx.Ct.Sleep(90);
+            }
+            if (early) Settled(ctx, w, Math.Max(0.4, Math.Min(2, seconds - (DateTime.UtcNow - from).TotalSeconds)), 300, out still);
+            return (DateTime.UtcNow - from).TotalSeconds;
+        }
+
+        static double Settled(ToolContext ctx, AppWindow w, double seconds, int calm, out bool early)
+        {
+            early = false;
+            DateTime from = DateTime.UtcNow, still = from;
+            int[] last = null;
+            int count = -1;
+            while (!ctx.Ct.IsCancelled)
+            {
+                double gone = (DateTime.UtcNow - from).TotalMilliseconds;
+                if (gone >= seconds * 1000) break;
+                List<AppWindow> all = All(ctx);
+                AppWindow at = null;
+                foreach (AppWindow x in all) if (x.Hwnd == w.Hwnd) at = x;
+                foreach (AppWindow x in all) if (x.Pid == w.Pid && !x.Veiled && (at == null || x.Hwnd == AppControl.Foreground())) at = x;
+                if (at == null) { early = true; break; }
+                int[] now = null;
+                using (Bitmap b = AppControl.Capture(at, false)) if (b != null) now = Sampled(b);
+                DateTime t = DateTime.UtcNow;
+                if (now == null || last == null || all.Count != count || Apart(now, last)) still = t;
+                else if ((t - still).TotalMilliseconds >= calm) { early = (t - from).TotalSeconds < seconds - 0.15; break; }
+                last = now;
+                count = all.Count;
+                ctx.Ct.Sleep(60);
+            }
+            return (DateTime.UtcNow - from).TotalSeconds;
+        }
+
+        static int[] Sampled(Bitmap b)
+        {
+            const int step = 5;
+            int w = b.Width / step, h = b.Height / step;
+            int[] s = new int[w * h + 1], line = new int[b.Width];
+            s[w * h] = b.Width * 10007 + b.Height;
+            BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y = 0; y < h; y++)
+                {
+                    Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * step * d.Stride), line, 0, b.Width);
+                    for (int x = 0; x < w; x++) s[y * w + x] = line[x * step];
+                }
+            }
+            finally { b.UnlockBits(d); }
+            return s;
+        }
+
+        static bool Apart(int[] a, int[] b)
+        {
+            if (a.Length != b.Length || a[a.Length - 1] != b[b.Length - 1]) return true;
+            int off = 0;
+            for (int i = 0; i < a.Length - 1; i++)
+                if (a[i] != b[i] && Math.Abs((a[i] >> 16 & 255) - (b[i] >> 16 & 255)) + Math.Abs((a[i] >> 8 & 255) - (b[i] >> 8 & 255)) + Math.Abs((a[i] & 255) - (b[i] & 255)) > 24) off++;
+            return off > Math.Max(12, a.Length / 1500);
         }
 
         static bool Needs(UseStep s) { return s.Words.Length > 0 || s.ToWords.Length > 0 || s.HasInto && StepReader.IsRef(s.Into) == null || s.Do == "wait" || s.Do == "gone"; }
@@ -417,6 +519,8 @@ namespace MinGent
             Work w = new Work { Look = vision ? look : look == "none" ? "none" : "controls", Find = (S(a, "find") ?? "").Trim(), Zoom = (S(a, "zoom") ?? "").Trim(), Part = Math.Max(1, I(a, "part", 1)) };
             if (w.Zoom.Length > 0 && w.Look != "both") w.Look = "picture";
             AppSession st = State(ctx);
+            if (st.CutShort != 0 && steps.TrueForAll(delegate(UseStep x) { return x.Do == "wait"; })) st.Turns.Add(st.CutShort);
+            st.CutShort = 0;
             ToolOutcome stop;
             string window = Which(ctx, app, reason, B(a, "second", false), steps.Count > 0, w, out stop);
             if (stop != null)
@@ -435,10 +539,26 @@ namespace MinGent
                 bool final = i + 1 == steps.Count;
                 string note;
                 ctx.AppOwn = false;
-                st.Quick = !final && !Needs(steps[i + 1]) && !Needs(s) && s.Do != "scroll" && s.Do != "drag";
+                if (i > 0 && s.At && !steps[i - 1].At && s.Do != "scroll" && (steps[i - 1].Do == "click" || steps[i - 1].Do == "key"))
+                {
+                    bool soon;
+                    AppWindow at = Current(ctx, window);
+                    if (at != null) Settled(ctx, at, 1, 150, out soon);
+                }
+                st.Quick = !final && !Needs(steps[i + 1]) && !Needs(s) && s.Do != "scroll";
+                st.Soon = !final && s.Do != "scroll";
+                AppControl.Hurry = st.Soon;
+                missing = false;
                 try { last = Try(ctx, s, window, i > 0, reason, out note); }
-                finally { st.Quick = false; }
-                for (int k = 0; k < 8 && i > 0 && last.Error && last.Text.IndexOf(" is disabled, so ", StringComparison.Ordinal) > 0 && ctx.Ct.Sleep(400); k++) last = Try(ctx, s, window, true, reason, out note);
+                finally { st.Quick = st.Soon = AppControl.Hurry = false; }
+                if (last.Error && !last.Denied && s.Maybe && missing)
+                {
+                    last = ToolOutcome.Ok("Skipped: it isn\u2019t there.", "Skipped, not there");
+                    w.Said.Append(steps.Count > 1 ? (i + 1) + ". " : "").Append("Skipped: ").Append(s.Name("app")).Append(". It isn\u2019t there.\n");
+                    done++;
+                    continue;
+                }
+                for (int k = 0; k < 20 && i > 0 && last.Error && last.Text.IndexOf(" is disabled, so ", StringComparison.Ordinal) > 0 && ctx.Ct.Sleep(150); k++) last = Try(ctx, s, window, true, reason, out note);
                 w.Take(ctx, last);
                 if (note != null && !w.Notes.Contains(note)) w.Notes.Add(note);
                 string number = steps.Count > 1 ? (i + 1) + ". " : "";

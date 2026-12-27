@@ -174,9 +174,57 @@ namespace MinGent
         }
     }
 
+    interface ITipPlace { Point TipAt { get; } }
+
     class ThemedTip : ToolTip
     {
         public Theme Th;
+        readonly Dictionary<Control, string> under = new Dictionary<Control, string>();
+        readonly System.Windows.Forms.Timer wait = new System.Windows.Forms.Timer();
+        Control over, shown;
+        DateTime hidden = DateTime.MinValue;
+
+        public void Under(Control c, string text)
+        {
+            bool known = under.ContainsKey(c);
+            under[c] = text ?? "";
+            if (known) { if (shown == c) { Drop(); over = c; Now(); } return; }
+            c.MouseEnter += delegate { Drop(); over = c; wait.Stop(); wait.Interval = (DateTime.UtcNow - hidden).TotalMilliseconds < 400 ? ReshowDelay : InitialDelay; wait.Start(); };
+            c.MouseLeave += delegate { Drop(); };
+            c.MouseDown += delegate { Drop(); };
+            c.VisibleChanged += delegate { if (!c.Visible && over == c) Drop(); };
+            c.LocationChanged += delegate { if (over == c) Drop(); };
+            c.Disposed += delegate { if (over == c) { wait.Stop(); over = shown = null; } under.Remove(c); };
+        }
+
+        void Drop()
+        {
+            wait.Stop();
+            over = null;
+            if (shown == null) return;
+            Control c = shown;
+            shown = null;
+            hidden = DateTime.UtcNow;
+            if (!c.IsDisposed && c.IsHandleCreated) Hide(c);
+        }
+
+        void Now()
+        {
+            wait.Stop();
+            Control c = over;
+            string text;
+            if (c == null || c.IsDisposed || !c.Visible || !under.TryGetValue(c, out text) || text.Length == 0 || !c.RectangleToScreen(c.ClientRectangle).Contains(Control.MousePosition)) return;
+            ITipPlace p = c as ITipPlace;
+            Point at = p != null ? p.TipAt : new Point(UI.S(14), c.Height);
+            shown = c;
+            Show(text, c, at.X - UI.S(12), at.Y + UI.S(4));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) wait.Dispose();
+            base.Dispose(disposing);
+        }
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromDC(IntPtr dc);
 
         public ThemedTip()
@@ -184,9 +232,12 @@ namespace MinGent
             OwnerDraw = true;
             InitialDelay = 600;
             ReshowDelay = 100;
+            wait.Tick += delegate { Now(); };
             Popup += delegate(object s, PopupEventArgs e)
             {
-                Size sz = Fonts.Measure(GetToolTip(e.AssociatedControl), UI.Font, UI.S(420));
+                string says = GetToolTip(e.AssociatedControl);
+                if (string.IsNullOrEmpty(says) && e.AssociatedControl != null) under.TryGetValue(e.AssociatedControl, out says);
+                Size sz = Fonts.Measure(says ?? "", UI.Font, UI.S(420));
                 e.ToolTipSize = new Size(sz.Width + UI.S(26), sz.Height + UI.S(14));
             };
             Draw += delegate(object s, DrawToolTipEventArgs e)
@@ -197,7 +248,7 @@ namespace MinGent
                 e.Graphics.ReleaseHdc(dc);
                 Rectangle r = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
                 if (own != IntPtr.Zero) Halo.Cut(own, r, UI.S(9));
-                Relief.Fill(e.Graphics, r, UI.S(9), t.MenuBack, t.MenuBack, t.HighContrast ? t.Border : t.EdgeTop, Color.Empty);
+                Relief.Fill(e.Graphics, new Rectangle(1, 1, r.Width - 2, r.Height - 2), UI.S(9), t.MenuBack, t.MenuBack, t.HighContrast ? t.Border : t.EdgeTop, Color.Empty);
                 TextRenderer.DrawText(e.Graphics, Fonts.Fold(e.ToolTipText, UI.Font, UI.S(420)), UI.Font, new Rectangle(UI.S(12), UI.S(7), Math.Max(1, r.Width - UI.S(24)), Math.Max(1, r.Height - UI.S(14))), t.MenuFore, Fonts.Set);
             };
         }

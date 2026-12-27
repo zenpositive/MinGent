@@ -281,6 +281,7 @@ namespace MinGent
                             fs.Write(buf, 0, n);
                             if (progress != null && (DateTime.UtcNow - last).TotalMilliseconds > 150) { last = DateTime.UtcNow; progress(got, expected); }
                         }
+                        if (got < expected) return "The connection broke off before the download was complete.";
                     }
                 }
                 finally { if (ct != null) ct.Unregister(abort); }
@@ -597,6 +598,8 @@ namespace MinGent
             {
                 WriteResult(work, "failed", to, ExeName + " was still in use, perhaps by another Mingent window, so nothing was changed. Close every Mingent window, then check for updates again");
                 Let(mutex);
+                string busy;
+                start(exe, out busy);
                 return null;
             }
             ApplyPlan plan = null;

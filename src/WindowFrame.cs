@@ -59,6 +59,8 @@ namespace MinGent
             f.Deactivate += delegate { Buttons.Awake = false; Buttons.Hot = -1; if (open && f.IsHandleCreated) f.BeginInvoke(new Action(Floor)); };
         }
 
+        public static Rectangle Real(IntPtr w) { return Possible ? FloorLine.Place(w) : Rectangle.Empty; }
+
         public static bool Possible { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
 
         void Refresh() { if (Possible) SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37); }
@@ -241,7 +243,7 @@ namespace MinGent
 
         protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80800A0; return p; } }
 
-        static Rectangle Place(IntPtr w) { Box r; return w != IntPtr.Zero && IsWindowVisible(w) && GetWindowRect(w, out r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : Rectangle.Empty; }
+        public static Rectangle Place(IntPtr w) { Box r; return w != IntPtr.Zero && IsWindowVisible(w) && GetWindowRect(w, out r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : Rectangle.Empty; }
 
         static IntPtr On(Rectangle screen)
         {

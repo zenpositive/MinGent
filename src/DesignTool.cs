@@ -162,6 +162,8 @@ namespace MinGent
             {
                 string bad, mine = AgentPaths.Resolve(path, ctx.Workspace, out bad), held = mine != null && File.Exists(mine) && ctx.CheckRead(mine) == null ? File.ReadAllText(mine) : "";
                 if (PageComposer.Ours(held)) return PageComposer.More(ctx, mine, held, parts);
+                ToolOutcome put = held.Length > 0 && Regex.IsMatch(mine, @"\.html?$", RegexOptions.IgnoreCase) ? PageComposer.Into(ctx, mine, held, parts) : null;
+                if (put != null) return put;
             }
             else if (path.Length > 0 && (window.Length == 0 || !Regex.IsMatch(path, @"\.(cs|xaml|exe)$", RegexOptions.IgnoreCase))) return Check(ctx, a, path);
             if (window.Length > 0) return new WindowLook().Look(ctx, window, wanted.Length > 0);
@@ -176,6 +178,7 @@ namespace MinGent
             string given = (S(a, "kind") ?? "").Trim(), kind = DesignGuide.Kind(brief, given), turned = given.Length > 0 || kind != "page" && kind != "app" ? "" : kind == "page"
                 ? "No kind was given, so this is taken as a page people visit. If people work in it (a panel, a dashboard, a tool), send brief again with kind: app.\n\n"
                 : "No kind was given, so this is taken as something people work in. If people only visit and read it, send brief again with kind: page.\n\n";
+            if ((kind == "picture" || kind == "sheet") && Modelled.IsMatch(brief) && !DesignGuide.Said(ctx, ModelPhotoLead)) return ToolOutcome.Ok(ModelPhotoLead + " from the real model: call it with path = the .scad or .3mf and photo = \"wall\" or \"table\" (a colour behind it paints that surface, like \"wall #7c8f87\"), look_from for the side. Give the parts their real colours in the code with color(); what only belongs into the picture (what a screen shows, a cable, a coat) goes into the code as part(\"...\", print=false). One call, no page needed. For words, sizes or several views around it make the photos first, then send this brief again.", "Read how to photograph the model");
             if (brief.Length > 0) ctx.Session.DesignBrief = brief;
             ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : null;
             string guide = DesignGuide.For(ctx, kind), starts = DesignGuide.Starts(kind);
@@ -186,6 +189,9 @@ namespace MinGent
             if (idea.Length == 0) idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
             return ToolOutcome.Ok(turned + guide + idea, "Read the design guide");
         }
+
+        const string ModelPhotoLead = "model_3d makes a picture like that itself,";
+        static readonly Regex Modelled = new Regex(@"\.(?:3mf|stl|scad|step|stp)\b|\b3d[ -]?(?:model|print|printed|printable|part)s?\b|\bmodel_3d\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         static List<Msg> Recordings(ToolContext ctx)
         {
@@ -273,6 +279,9 @@ namespace MinGent
                 shown = "Found again and left out here: " + string.Join(", ", old.ToArray()) + ".\n";
                 found = news;
             }
+            string model = Array.Find(what.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries), delegate(string x) { return x.Length > 2 && Regex.IsMatch(x, @"\d") && !Regex.IsMatch(x, @"^(1[0-9]|20)\d\ds?$"); });
+            if (model != null && named.Count > 0 && !found.Exists(delegate(FreePicture p) { return Flat(p.Title).IndexOf(Flat(model), StringComparison.OrdinalIgnoreCase) >= 0; }))
+                return ToolOutcome.Fail("None of the free pictures shows " + what + ": no title names " + model + ". These libraries hold few products. To see what it looks like, open the maker's page or a review of it with browser (look: picture). A photo from there is only for you to look at, not to put into what you make.");
             int first = all.Count + 1;
             all.AddRange(found);
             StringBuilder sb = new StringBuilder("Free pictures for \"" + what + "\"" + (ctx.Cfg.Vision ? ", numbered as on the sheet below" : "") + ":\n");
@@ -409,6 +418,7 @@ namespace MinGent
                 if (ext == ".pdf" || ToolKit.IsImagePath(full)) return Finished(ctx, full, ext);
                 if (ext != ".html" && ext != ".htm") return ToolOutcome.Fail("path must be an .html file, the address where the page runs, a .pdf, .docx, .pptx, a picture or a video. For a program give window.");
                 if (ctx.Browser == null || !ctx.Browser.Available) return ToolOutcome.Fail("The built-in browser is not available on this PC, so this can't be checked here.");
+                PageComposer.Complete(ctx, full);
                 try
                 {
                     string head = File.ReadAllText(full), filled = PageIcons.Fill(head, null, drawn, blank);
@@ -955,7 +965,8 @@ namespace MinGent
                     {
                         Color ground = Most(shot, r, out far);
                         double q = Ratio(ground, far);
-                        if (q > 1.05 && q < 4.2 && weak.Count < 5) weak.Add(Named(e) + " " + q.ToString("0.#", CultureInfo.InvariantCulture) + ":1");
+                        bool drawn = e.Role == 43 && r.Width < 48 * s && r.Height < 48 * s && n.Length * 5 * s > r.Width;
+                        if (q > 1.05 && q < (drawn ? 1.9 : 4.2) && weak.Count < 5) weak.Add(Named(e) + " " + q.ToString("0.#", CultureInfo.InvariantCulture) + ":1");
                     }
                 }
                 List<string> glued = new List<string>();

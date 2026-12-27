@@ -311,6 +311,7 @@ namespace MinGent
             double price = PictureModels.Price(m, size, high, from.Count, ctx.Ct);
             PermissionAsk ask = new PermissionAsk();
             ask.Kind = "web";
+            ask.Prose = true;
             ask.Title = (from.Count > 0 ? "Change a picture with " : count == 1 ? "Make a picture with " : "Make " + count + " pictures with ") + m.Name;
             ask.Detail = prompt.Length > 900 ? prompt.Substring(0, 900) + " ..." : prompt;
             ask.Key = "picture:" + m.Id;

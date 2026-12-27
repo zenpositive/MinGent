@@ -65,16 +65,18 @@ namespace MinGent
             string dir = deep >= 0 ? f.Substring(0, deep) : cut >= 0 ? f.Substring(0, cut + 1) : "", last = cut >= 0 ? f.Substring(cut + 1) : f;
             if (Wild(dir)) { problem = "a pattern is allowed in the last part of from only, or ** before it"; return l; }
             if (last == "**") last = "*";
+            string[] below = deep >= 0 ? f.Substring(deep + 2).Trim('\\').Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
             string err, root = dir.Trim('\\').Length == 0 && !dir.StartsWith("\\") ? start : AgentPaths.Resolve(dir, start, out err);
             if (root == null || !Directory.Exists(root)) { problem = "there is no folder " + dir; return l; }
             Regex rx = ToolKit.Glob(last == "*.*" ? "*" : last, true);
             Action<string> look = null;
             look = delegate(string d)
             {
+                bool fits = below.Length < 2 || Under(below, below.Length - 1, d.Substring(Math.Min(d.Length, root.TrimEnd('\\', '/').Length)).Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries));
                 foreach (string p in Directory.GetFiles(d))
                 {
                     string n = System.IO.Path.GetFileName(p);
-                    if (!rx.IsMatch(n)) continue;
+                    if (!fits || !rx.IsMatch(n)) continue;
                     string own = Own(p, true);
                     if (own == null) l.Add(p);
                     else if (!left.Exists(delegate(Step s) { return s.From == p; })) left.Add(new Step { From = p, Why = own });
@@ -85,6 +87,30 @@ namespace MinGent
             catch (Exception e) { problem = e.Message; }
             l.Sort(StringComparer.OrdinalIgnoreCase);
             return l;
+        }
+
+        static bool Under(string[] want, int count, string[] have) { return Under(want, count, have, have.Length); }
+
+        static bool Under(string[] want, int count, string[] have, int end)
+        {
+            if (count == 0) return true;
+            if (want[count - 1] == "**")
+            {
+                for (int e = end; e >= 0; e--) if (Under(want, count - 1, have, e)) return true;
+                return false;
+            }
+            return end > 0 && ToolKit.Glob(want[count - 1], true).IsMatch(have[end - 1]) && Under(want, count - 1, have, end - 1);
+        }
+
+        static bool Typed(string at, string from)
+        {
+            string e = System.IO.Path.GetExtension(at);
+            if (e.Length < 2) return false;
+            if (string.Equals(e, System.IO.Path.GetExtension(from), StringComparison.OrdinalIgnoreCase)) return true;
+            if (!Regex.IsMatch(e, @"^\.[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$") || Regex.IsMatch(e, @"^\.v\d+$", RegexOptions.IgnoreCase)) return false;
+            if (e.Length <= 5) return true;
+            try { using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(e)) return k != null; }
+            catch (Exception) { return true; }
         }
 
         static string Fill(string to, string from, int n)
@@ -125,6 +151,7 @@ namespace MinGent
             string err, start = string.IsNullOrEmpty(S(a, "folder")) ? ctx.Workspace : AgentPaths.Resolve(S(a, "folder"), ctx.Workspace, out err);
             if (start == null || !Directory.Exists(start)) return ToolOutcome.Fail("folder not found: " + (start ?? S(a, "folder")) + ".");
             List<Step> steps = new List<Step>(), left = new List<Step>();
+            HashSet<string> stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> from = new HashSet<string>(StringComparer.OrdinalIgnoreCase), to = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (object one in asked)
             {
@@ -143,6 +170,8 @@ namespace MinGent
                 else
                 {
                     string full = AgentPaths.Resolve(f, start, out err);
+                    if (f.Length != f.Trim().Length)
+                        try { string kept = System.IO.Path.IsPathRooted(f) ? f : System.IO.Path.Combine(start, f); if (File.Exists(kept) || Directory.Exists(kept)) full = kept; } catch (Exception) { }
                     if (full == null || !There(full)) { left.Add(new Step { From = f, Why = "not found" }); continue; }
                     string own = File.Exists(full) ? Own(full, false) : null;
                     if (own != null) { left.RemoveAll(delegate(Step s) { return Same(s.From, full); }); left.Add(new Step { From = full, Why = own + ", so it stays" }); continue; }
@@ -158,8 +187,8 @@ namespace MinGent
                     bool dir = Directory.Exists(s), folder = named.EndsWith("\\") || Directory.Exists(at) && !Same(at, s) || wild && System.IO.Path.GetFileName(t.Replace('/', '\\')).IndexOf('{') < 0;
                     at = at.TrimEnd('\\');
                     if (folder) at = System.IO.Path.Combine(at, System.IO.Path.GetFileName(s));
-                    else if (!dir && System.IO.Path.GetExtension(at).Length == 0) at += System.IO.Path.GetExtension(s);
-                    if (!copy && string.Equals(at, s, StringComparison.Ordinal)) { from.Add(s); continue; }
+                    else if (!dir && !Typed(at, s)) at += System.IO.Path.GetExtension(s);
+                    if (!copy && string.Equals(at, s, StringComparison.Ordinal)) { from.Add(s); stay.Add(s); continue; }
                     string no = dir && !copy ? DeleteFileTool.Protected(s) : null;
                     if (no == null && dir && !copy && (Same(s, ctx.Workspace) || AgentPaths.IsInside(ctx.Workspace, s))) no = "that folder holds the workspace";
                     if (no == null && dir && AgentPaths.IsInside(at, s)) no = "a folder can't go into itself";
@@ -169,7 +198,8 @@ namespace MinGent
                     steps.Add(new Step { From = s, To = at, Dir = dir });
                 }
             }
-            HashSet<string> leaving = copy ? new HashSet<string>() : from;
+            HashSet<string> leaving = copy ? new HashSet<string>() : new HashSet<string>(from, StringComparer.OrdinalIgnoreCase);
+            leaving.ExceptWith(stay);
             foreach (Step s in steps) { s.To = Free(s.To, to, leaving, s.Dir, out s.Numbered); to.Add(s.To); }
             if (steps.Count == 0) return ToolOutcome.Fail(left.Count == 0 ? "Every file is already where it should go." : "Nothing was " + (copy ? "copied" : "moved") + ". " + Reasons(left, start));
             string deny = Allowed(ctx, steps, copy, start);

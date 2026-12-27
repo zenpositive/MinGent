@@ -129,6 +129,21 @@ namespace MinGent
 
         public static string Idea(ToolContext ctx, string who, string ask, string brief, string more) { return Idea(ctx, who, ask, brief, more, null); }
 
+        public static List<ImageData> Given(ToolContext ctx, int most)
+        {
+            List<ImageData> l = new List<ImageData>();
+            if (!ctx.Cfg.Vision || ctx.Session == null) return l;
+            Msg[] h = ctx.Session.History.ToArray();
+            for (int i = h.Length - 1; i >= 0; i--)
+            {
+                bool theirs = h[i].Role == "user" && !h[i].Hidden;
+                if (h[i].Images != null && (theirs || h[i].Role == "tool" && h[i].ToolName == "read_file"))
+                    foreach (ImageData d in h[i].Images) if (l.Count < most) l.Add(d);
+                if (theirs) break;
+            }
+            return l;
+        }
+
         public static string Idea(ToolContext ctx, string who, string ask, string brief, string more, List<ImageData> pictures)
         {
             if (!Able(ctx)) return "";

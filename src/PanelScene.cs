@@ -25,6 +25,7 @@ namespace MinGent
             title.Offset(0, chat.Top);
             Stage cover = Stage.Open(f);
             if (cover == null) { InOneGo(change); return; }
+            Native.PaintNow(this);
             Bitmap old = Stage.Grab(f, all), now = null;
             cover.Top.Add(old, all.X, all.Y);
             if (!cover.Show()) { old.Dispose(); InOneGo(change); return; }

@@ -10,13 +10,13 @@ namespace MinGent.Workspace
 {
     public sealed class PdfField
     {
-        public string Name = "", Type = "", Value = "";
+        public string Name = "", Type = "", Value = "", Tip = "";
         public string[] Options = new string[0];
         public int Page;
         public bool ReadOnly, Required;
         public override string ToString()
         {
-            return Name + " (" + Type + (Page > 0 ? ", page " + Page : "") + (ReadOnly ? ", read-only" : "") + ")" + (Value.Length > 0 ? " = " + Value : "") + (Options.Length > 0 ? " options: " + string.Join(" | ", Options) : "");
+            return Name + (Tip.Length > 0 && Tip != Name ? " \u201C" + Tip + "\u201D" : "") + " (" + Type + (Page > 0 ? ", page " + Page : "") + (ReadOnly ? ", read-only" : "") + ")" + (Value.Length > 0 ? " = " + Value : "") + (Options.Length > 0 ? " options: " + string.Join(" | ", Options) : "");
         }
     }
 
@@ -87,10 +87,10 @@ namespace MinGent.Workspace
     sealed class PdfBuild
     {
         readonly List<object> objs = new List<object>();
-        readonly Dictionary<long, int> map = new Dictionary<long, int>();
+        readonly Dictionary<long, int> map = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
         readonly Queue<long> todo = new Queue<long>();
-        readonly Dictionary<long, PdfSource> sources = new Dictionary<long, PdfSource>();
-        readonly HashSet<long> pages = new HashSet<long>();
+        readonly Dictionary<long, PdfSource> sources = new Dictionary<long, PdfSource>(MinGent.Workspace.LongKeys.Mixed);
+        readonly HashSet<long> pages = new HashSet<long>(MinGent.Workspace.LongKeys.Mixed);
         readonly Dictionary<object, int> news = new Dictionary<object, int>();
         public int PagesRef;
         readonly List<int> kids = new List<int>();
@@ -703,6 +703,8 @@ namespace MinGent.Workspace
             f.Field = d; f.Widgets = widgets; f.Owner = owner; f.Ft = myFt; f.Ff = myFf; f.Da = myDa; f.Q = myQ;
             PdfField info = new PdfField();
             info.Name = name;
+            info.Tip = System.Text.RegularExpressions.Regex.Replace(s.F.Text(d, "TU", r) ?? "", @"\s+", " ").Trim();
+            if (info.Tip.Length > 110) info.Tip = info.Tip.Substring(0, 108).TrimEnd() + "\u2026";
             info.Page = page;
             info.ReadOnly = (myFf & 1) != 0;
             info.Required = (myFf & 2) != 0;

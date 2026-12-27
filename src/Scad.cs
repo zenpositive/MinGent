@@ -14,7 +14,11 @@ namespace MinGent.Workspace
         public List<string> Warnings = new List<string>();
         public List<string> Parts = new List<string>();
         public readonly List<string> Ghosts = new List<string>();
-        public readonly Dictionary<string, string> Of = new Dictionary<string, string>(), Bought = new Dictionary<string, string>();
+        public readonly Dictionary<string, string> Of = new Dictionary<string, string>(), Bought = new Dictionary<string, string>(), Filaments = new Dictionary<string, string>();
+        public List<int> Dyes;
+        public Dictionary<int, int> Matched;
+        public HashSet<int> Asked;
+        public readonly Dictionary<string, int> Beds = new Dictionary<string, int>();
     }
 
     public sealed class ScadException : Exception
@@ -32,10 +36,26 @@ namespace MinGent.Workspace
             return Run(code, folder, null);
         }
 
-        public static ScadResult Run(string code, string folder, Func<string, string> resolve)
+        public static ScadResult Run(string code, string folder, Func<string, string> resolve, bool inked = false, string plastic = null, bool exact = false)
         {
             ScadInterp it = new ScadInterp(folder ?? Environment.CurrentDirectory, resolve);
-            return Geo.Deep(delegate() { return it.Run(code); });
+            return Geo.Deep(delegate()
+            {
+                List<int> before = Solid.Dyes;
+                Solid.Dyes = inked ? new List<int> { -1 } : null;
+                Solid.Shades = inked && !exact ? Plastic.Of(plastic) : null;
+                Solid.Asked = new HashSet<int>();
+                Solid.Matched = inked ? new Dictionary<int, int>() : null;
+                try
+                {
+                    ScadResult r = it.Run(code);
+                    r.Dyes = Solid.Dyes;
+                    r.Matched = Solid.Matched;
+                    r.Asked = Solid.Asked;
+                    return r;
+                }
+                finally { Solid.Dyes = before; Solid.Shades = null; Solid.Matched = null; Solid.Asked = null; }
+            });
         }
 
         public static Solid Model(string code, string folder = null)
@@ -1161,7 +1181,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             Warn(what + " leaves nothing of this shape: it is only " + ModelCheck.Mm(Math.Round(2 * lo, 1)) + " mm wide, so stay below " + ModelCheck.Mm(Math.Floor(lo * 10) / 10), line);
         }
 
-        static readonly string[] PartWords = { "name", "print", "of", "material", "bought", "buy" };
+        static readonly string[] PartWords = { "name", "print", "of", "material", "bought", "buy", "bed", "filament" };
 
         static readonly string[] Placing = { "anchor", "spin", "orient", "rounding", "rounding1", "rounding2", "chamfer", "chamfer1", "chamfer2", "edges", "except" };
 
@@ -1208,7 +1228,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             return r;
         }
 
-        internal static readonly string[] BuiltinModules = { "assert", "chamfer_corner_mask", "chamfer_edge_mask", "children", "circle", "color", "cube", "cuboid", "cyl", "cylinder", "difference", "echo", "fillet", "group", "hull", "import", "intersection", "linear_extrude", "minkowski", "mirror", "multmatrix", "offset", "offset_sweep", "part", "polygon", "polyhedron", "prismoid", "projection", "rect", "render", "resize", "rotate", "rotate_extrude", "round2d", "rounded_extrude", "rounding_corner_mask", "rounding_cylinder_mask", "rounding_edge_mask", "rounding_hole_mask", "scale", "smooth", "sphere", "square", "surface", "text", "translate", "tube", "union", "xcyl", "ycyl", "zcyl" };
+        internal static readonly string[] BuiltinModules = { "assert", "chamfer_corner_mask", "chamfer_edge_mask", "children", "circle", "color", "cube", "cuboid", "cyl", "cylinder", "difference", "echo", "fillet", "group", "hull", "import", "intersection", "linear_extrude", "minkowski", "mirror", "multmatrix", "offset", "offset_sweep", "part", "polygon", "polyhedron", "prismoid", "projection", "rect", "render", "resize", "rotate", "rotate_extrude", "round2d", "rounded_extrude", "rounding_corner_mask", "rounding_cylinder_mask", "rounding_edge_mask", "rounding_hole_mask", "scale", "smooth", "sphere", "square", "stretch", "surface", "text", "translate", "tube", "union", "xcyl", "ycyl", "zcyl" };
 
         static string Suggest(string n, ScadEnv env)
         {
@@ -1718,15 +1738,23 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                         {
                             Dictionary<string, object> a = Bind(c.Args, new[] { "name", "print" }, env, local);
                             object nv = Get(a, "name"), pv = Get(a, "print"), of = Get(a, "of") ?? Get(a, "material"), buy = Get(a, "bought") ?? Get(a, "buy");
-                            foreach (string k in a.Keys) if (Array.IndexOf(PartWords, k) < 0) Warn("part() takes name, print, of and bought, so " + k + " was left out", c.Line);
+                            foreach (string k in a.Keys) if (Array.IndexOf(PartWords, k) < 0) Warn("part() takes name, print, bed, filament, of and bought, so " + k + " was left out", c.Line);
                             string name = nv == null ? "part " + (result.Parts.Count + 1) : nv as string ?? Str(nv);
                             int id = result.Parts.IndexOf(name);
                             if (id < 0) { result.Parts.Add(name); id = result.Parts.Count - 1; }
                             bool ghost = pv != null && !Truthy(pv);
                             if (ghost && !result.Ghosts.Contains(name)) result.Ghosts.Add(name);
                             if (of != null) result.Of[name] = of as string ?? Str(of);
+                            object fil = Get(a, "filament");
+                            if (fil != null) result.Filaments[name] = fil as string ?? Str(fil);
+                            object down = Get(a, "bed");
+                            if (down != null) result.Beds[name] = SideOf(down, c.Line);
                             if (buy is string || buy != null && Truthy(buy)) result.Bought[name] = buy as string ?? "";
-                            List<Geom> ch = Children(c, env, local);
+                            Plastic usual = Solid.Shades;
+                            if (fil != null && Solid.Dyes != null) Solid.Shades = Plastic.Of(result.Filaments[name]);
+                            List<Geom> ch;
+                            try { ch = Children(c, env, local); }
+                            finally { Solid.Shades = usual; }
                             List<Geom> res = new List<Geom>();
                             foreach (Geom g in ch) res.Add(g.S != null ? new Geom { S = g.S.Tagged(id + 1, ghost), Tag = g.Tag } : g);
                             return res;
@@ -1770,6 +1798,28 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1), rounding = Num(a, "rounding", 1);
                             Solid m = Masks.CylinderEnd(r, rounding, Num(a, "excess", 0.1), c.Name == "rounding_hole_mask", Frags(local, r + rounding));
                             return new List<Geom> { Wrap(Place(m, new Vec3(2 * (r + rounding), 2 * (r + rounding), 0), a, new Vec3(0, 0, 0), c.Line)) };
+                        }
+                    case "stretch":
+                        {
+                            Dictionary<string, object> a = Bind(c.Args, new[] { "by", "at", "center" }, env, local);
+                            List<Geom> ch = Children(c, env, local);
+                            List<object> by = Get(a, "by") as List<object>, at = Get(a, "at") as List<object>;
+                            if (by == null || by.Count != 3 || !by.TrueForAll(delegate(object o) { return o is double; })) throw new ScadException("stretch needs how much longer in x, y and z, like stretch([20, 0, 0], at=0)", c.Line);
+                            if (at != null && (at.Count != 3 || !at.TrueForAll(delegate(object o) { return o is double; }))) throw new ScadException("stretch: at is the place of the cut, a number or [x, y, z]", c.Line);
+                            Solid s; Shape2D p;
+                            Combine(ch, out s, out p);
+                            if (s == null) { if (p != null) Warn("stretch works on 3D shapes; for a 2D shape use scale or draw it longer", c.Line); return ch; }
+                            for (int d = 0; d < 3; d++)
+                            {
+                                double longer = (double)by[d];
+                                if (longer == 0) continue;
+                                Box3 b = s.Bounds;
+                                double lo = d == 0 ? b.Min.X : d == 1 ? b.Min.Y : b.Min.Z, hi = d == 0 ? b.Max.X : d == 1 ? b.Max.Y : b.Max.Z, cut = at != null ? (double)at[d] : Get(a, "at") is double ? (double)Get(a, "at") : (lo + hi) / 2;
+                                if (cut <= lo || cut >= hi) { Warn("stretch: the cut at " + "xyz"[d] + "=" + ModelCheck.Mm(cut) + " misses the shape, which goes from " + ModelCheck.Mm(lo) + " to " + ModelCheck.Mm(hi) + "; nothing was stretched that way", c.Line); continue; }
+                                if (-longer >= hi - lo) { Warn("stretch: " + ModelCheck.Mm(-longer) + " mm is more than the shape is long", c.Line); continue; }
+                                s = s.Stretch(d, cut, longer, Truthy(Get(a, "center")));
+                            }
+                            return new List<Geom> { Wrap(s) };
                         }
                     case "smooth":
                         {

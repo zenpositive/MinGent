@@ -424,6 +424,10 @@ namespace MinGent
         DateTime dialogsMutedUntil = DateTime.MinValue;
         double shotScale, shotX0, shotY0;
         int shotNav = -1, shotW, shotH, viewW, viewH;
+        string shotPage = "";
+
+        static string Hashless(string url) { int cut = (url ?? "").IndexOf('#'); return cut < 0 ? url ?? "" : url.Substring(0, cut); }
+
 
         double PageX(double x) { return shotX0 + x * shotScale; }
         double PageY(double y) { return shotY0 + y * shotScale; }
@@ -1346,6 +1350,12 @@ namespace MinGent
             }
             catch { }
             if (a.ResultFilePath(out p) >= 0) dn.Name = Path.GetFileName(WebView2Runtime.Str(p));
+            if (runOver && !Acting)
+            {
+                try { a.SetHandled(1); a.SetCancel(1); } catch { }
+                LateDownload(dn.Name);
+                return;
+            }
             if (string.IsNullOrEmpty(dn.Name)) dn.Name = "download";
             ICoreWebView2Deferral d = null;
             try { if (a.GetDeferral(out d) < 0) d = null; } catch { d = null; }
@@ -1362,12 +1372,18 @@ namespace MinGent
             if (old != null) CancelDownload(old);
             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
             timer.Interval = 180000;
+            DateTime began = DateTime.UtcNow;
             timer.Tick += delegate
             {
+                bool stale;
+                lock (events)
+                {
+                    stale = download == dn;
+                    if (stale && dn.Seen && (DateTime.UtcNow - began).TotalMinutes < 60) return;
+                    if (stale) download = null;
+                }
                 timer.Stop();
                 timer.Dispose();
-                bool stale;
-                lock (events) { stale = download == dn; if (stale) download = null; }
                 if (stale) CancelDownload(dn);
             };
             timer.Start();
@@ -1516,6 +1532,8 @@ namespace MinGent
                 try { if (ctl != null) ctl.Close(); } catch { }
                 ctl = null;
                 wv = null;
+                if (currentUrl.Length > 0) pendingUrl = currentUrl;
+                loading = false;
                 Fail("the browser process stopped");
                 UpdateButtons();
             }
@@ -1640,8 +1658,67 @@ namespace MinGent
             catch { }
         }
 
+        bool sized;
+
+        public string ViewAs(string what, CancelToken ct, out string says)
+        {
+            says = null;
+            string s = (what ?? "").Trim().ToLowerInvariant();
+            Match m = Regex.Match(s, @"^(\d{3,4})\s*(?:x|\u00D7|by|,)\s*(\d{3,4})$");
+            int w = s == "phone" || s == "mobile" || s == "iphone" || s == "smartphone" ? 390 : s == "tablet" ? 820 : m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0, h = s == "phone" || s == "mobile" ? 844 : s == "tablet" ? 1180 : m.Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+            if (w == 0 && s != "normal" && s != "desktop" && s != "reset" && s != "window" && s != "full") return "size is phone, tablet, normal, or width x height such as 360x740";
+            string err = Ensure(ct);
+            if (err != null) return err;
+            lock (opLock)
+            {
+                object res;
+                bool touch = w > 0 && w < 1000;
+                err = w > 0 ? CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", h, "deviceScaleFactor", 1, "mobile", touch), ct, out res) : CdpCall("Emulation.clearDeviceMetricsOverride", Json.O(), ct, out res);
+                if (err != null) return err;
+                CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", touch), ct, out res);
+                touching = touch;
+                sized = w > 0;
+                shotResized = true;
+            }
+            says = w > 0 ? "The page is " + w + " x " + h + " now" + (w < 1000 ? ", with touch: clicks and drags arrive as a finger's" : "") + ". It stays like that until size normal." : "The page fills the browser again.";
+            return null;
+        }
+
+        void Unsize()
+        {
+            if (!sized) return;
+            sized = false;
+            touching = false;
+            shotResized = true;
+            Thread t = new Thread(delegate ()
+            {
+                object res;
+                CancelToken ct = new CancelToken();
+                try
+                {
+                    CdpCall("Emulation.clearDeviceMetricsOverride", Json.O(), ct, out res);
+                    CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", false), ct, out res);
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        volatile bool runOver;
+
+        void LateDownload(string name)
+        {
+            ShowNotice("\u201C" + name + "\u201D started to download after Mingent had finished, so it was not saved. Click the download yourself, or ask Mingent for the file.");
+        }
+
         public void AgentRunEnded()
         {
+            Unsize();
+            runOver = true;
+            Download late;
+            lock (events) { late = download; if (late != null && late.Seen) late = null; if (late != null) download = null; }
+            if (late != null) { CancelDownload(late); LateDownload(late.Name); }
             if (drawerOpen && !drawerUser) ShowConsole(false, false);
         }
 
@@ -2270,6 +2347,7 @@ namespace MinGent
 
         void Busy(bool on)
         {
+            if (on) runOver = false;
             if (on) { if (Interlocked.Increment(ref agentBusy) == 1) FocusEmulation(true); }
             else if (Interlocked.Decrement(ref agentBusy) <= 0) { Interlocked.Exchange(ref agentBusy, 0); FocusEmulation(false); }
             if (!on) actedUntil = DateTime.UtcNow.AddSeconds(3);
@@ -2394,7 +2472,7 @@ namespace MinGent
                 if ((DateTime.UtcNow - begin).TotalMilliseconds > startWaitMs) break;
                 if (ct.IsCancelled) return "stopped by the user";
                 if (userDialogOpen) return null;
-                Thread.Sleep(40);
+                Thread.Sleep(15);
             }
             DateTime until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (loading)
@@ -2402,12 +2480,12 @@ namespace MinGent
                 if (ct.IsCancelled) return "stopped by the user";
                 if (userDialogOpen) return null;
                 if (DateTime.UtcNow > until) { note = " (the page is still loading)"; break; }
-                Thread.Sleep(50);
+                Thread.Sleep(25);
             }
             if (navStarts != startCount && !lastNavOk && !loading && !HasDownload && lastNavError == 9)
             {
                 DateTime grace = DateTime.UtcNow.AddMilliseconds(1500);
-                while (!HasDownload && !lastNavOk && !loading && DateTime.UtcNow < grace && !ct.IsCancelled && !userDialogOpen) Thread.Sleep(40);
+                while (!HasDownload && !lastNavOk && !loading && DateTime.UtcNow < grace && !ct.IsCancelled && !userDialogOpen) Thread.Sleep(15);
             }
             if (navStarts != startCount && !lastNavOk && !loading && !HasDownload)
             {
@@ -2423,9 +2501,9 @@ namespace MinGent
                 object state;
                 if (Js("document.readyState", ct, out state) != null) break;
                 if (state as string == "complete") break;
-                Thread.Sleep(150);
+                Thread.Sleep(60);
             }
-            if (navStarts == startCount) ct.Sleep(40); else Still(ct);
+            if (navStarts == startCount) ct.Sleep(15); else Still(ct);
             if (Web.IsGoogleLink(currentUrl) && !userDialogOpen && !ct.IsCancelled && (DateTime.UtcNow - begin).TotalMilliseconds < timeoutMs)
             {
                 int now = navStarts;
@@ -2647,8 +2725,9 @@ namespace MinGent
         {
             string err = PrepNow(refId, scroll, ct, out info);
             if (err != null || !scroll) return err;
+            if (Brisk && Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && (Json.Str(info, "covered") ?? "").Length == 0) return null;
             int still = 0, back = 0;
-            for (DateTime until = DateTime.UtcNow.AddMilliseconds(1500); still < 2 && DateTime.UtcNow < until && ct.Sleep(50); )
+            for (DateTime until = DateTime.UtcNow.AddMilliseconds(1500); still < 1 && DateTime.UtcNow < until && ct.Sleep(25); )
             {
                 Dictionary<string, object> now;
                 bool gone = !Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && back < 3;
@@ -2692,6 +2771,19 @@ namespace MinGent
             catch { }
         }
 
+        volatile bool touching;
+
+        string MouseCall(Dictionary<string, object> a, CancelToken ct, out object res)
+        {
+            res = null;
+            string type = Json.Str(a, "type"), button = Json.Str(a, "button");
+            if (!touching || type == "mouseWheel" || button == "right" || button == "middle") return CdpCall("Input.dispatchMouseEvent", a, ct, out res);
+            if (type == "mouseMoved" && Json.Num(a, "buttons") < 1) return null;
+            List<object> at = new List<object>();
+            if (type != "mouseReleased") at.Add(Json.O("x", a["x"], "y", a["y"]));
+            return CdpCall("Input.dispatchTouchEvent", Json.O("type", type == "mousePressed" ? "touchStart" : type == "mouseMoved" ? "touchMove" : "touchEnd", "touchPoints", at), ct, out res);
+        }
+
         string Mouse(double x, double y, CancelToken ct) { return Mouse(x, y, new MouseSpec(), ct); }
 
         string Mouse(double x, double y, MouseSpec m, CancelToken ct)
@@ -2709,18 +2801,18 @@ namespace MinGent
             try
             {
                 object res;
-                string err = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mouseMoved", "x", x, "y", y, "modifiers", mods), ct, out res);
+                string err = MouseCall(Json.O("type", "mouseMoved", "x", x, "y", y, "modifiers", mods), ct, out res);
                 if (err != null) return err;
-                ct.Sleep(30);
+                ct.Sleep(Brisk ? 2 : 8);
                 for (int i = 1; i <= Math.Max(1, m.Clicks); i++)
                 {
-                    err = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mousePressed", "x", x, "y", y, "button", m.Button, "buttons", mask, "clickCount", i, "modifiers", mods), ct, out res);
+                    err = MouseCall(Json.O("type", "mousePressed", "x", x, "y", y, "button", m.Button, "buttons", mask, "clickCount", i, "modifiers", mods), ct, out res);
                     if (err != null) return err;
                     if (m.HoldMs > 0 && i == m.Clicks) { if (!ct.Sleep(m.HoldMs)) return "stopped by the user"; }
-                    else ct.Sleep(40);
-                    err = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mouseReleased", "x", x, "y", y, "button", m.Button, "buttons", 0, "clickCount", i, "modifiers", mods), ct, out res);
+                    else ct.Sleep(Brisk ? 5 : 15);
+                    err = MouseCall(Json.O("type", "mouseReleased", "x", x, "y", y, "button", m.Button, "buttons", 0, "clickCount", i, "modifiers", mods), ct, out res);
                     if (err != null) return err;
-                    if (i < m.Clicks) ct.Sleep(30);
+                    if (i < m.Clicks) ct.Sleep(15);
                 }
                 return null;
             }
@@ -2770,7 +2862,7 @@ namespace MinGent
             System.Drawing.Point sp;
             if (!ScreenOf(cssX, cssY, ct, out sp)) return;
             int ms = AgentCursor.PointAt(sp, click);
-            if (wait && ms > 0) ct.Sleep(ms);
+            if (wait && ms > 0 && !Brisk) ct.Sleep(Math.Min(ms, 80));
         }
 
         string MoveMouse(double x, double y, int buttons, CancelToken ct)
@@ -2778,7 +2870,7 @@ namespace MinGent
             object res;
             Dictionary<string, object> a = Json.O("type", "mouseMoved", "x", x, "y", y);
             if (buttons != 0) { a["button"] = "left"; a["buttons"] = buttons; }
-            return CdpCall("Input.dispatchMouseEvent", a, ct, out res);
+            return MouseCall(a, ct, out res);
         }
 
         static string Blocked(KeyPress k)
@@ -2996,6 +3088,56 @@ namespace MinGent
             return false;
         }
 
+        public double WaitCalm(double seconds, int calm, CancelToken ct, out bool early)
+        {
+            early = false;
+            DateTime from = DateTime.UtcNow, still = from;
+            string last = Pulse(ct);
+            while (!ct.IsCancelled)
+            {
+                double gone = (DateTime.UtcNow - from).TotalMilliseconds;
+                if (gone >= seconds * 1000) break;
+                ct.Sleep((int)Math.Min(60, seconds * 1000 - gone) + 1);
+                string p = Pulse(ct);
+                DateTime now = DateTime.UtcNow;
+                if (p == null || p != last || loading || Waits(from.AddSeconds(-6))) { last = p; still = now; continue; }
+                if (p.StartsWith("complete", StringComparison.Ordinal) && (now - still).TotalMilliseconds >= calm) { early = (now - from).TotalSeconds < seconds - 0.15; break; }
+            }
+            return (DateTime.UtcNow - from).TotalSeconds;
+        }
+
+        string PageKey { get { string u = currentUrl ?? ""; int q = u.IndexOfAny(new[] { '?', '#' }); return q > 0 ? u.Substring(0, q) : u; } }
+        string cutShort;
+        readonly HashSet<string> turns = new HashSet<string>();
+
+        public void Asked(bool onlyWaiting)
+        {
+            if (cutShort != null && onlyWaiting && cutShort == PageKey) turns.Add(cutShort);
+            cutShort = null;
+        }
+
+        public string WaitFor(double seconds, CancelToken ct)
+        {
+            bool early, still;
+            double took;
+            if (!turns.Contains(PageKey))
+            {
+                took = WaitCalm(seconds, 450 + (int)(Math.Min(10, seconds) * 110), ct, out early);
+                if (early) cutShort = PageKey;
+                return "Waited " + took.ToString("0.#", CultureInfo.InvariantCulture) + " s" + (early ? ", then the page was ready." : ".");
+            }
+            DateTime from = DateTime.UtcNow;
+            WaitCalm(seconds, 250, ct, out still);
+            string last = Pulse(ct);
+            early = false;
+            while (!early && !ct.IsCancelled && (DateTime.UtcNow - from).TotalSeconds < seconds) { ct.Sleep(80); early = Pulse(ct) != last; }
+            if (early) WaitCalm(Math.Max(0.4, Math.Min(2, seconds - (DateTime.UtcNow - from).TotalSeconds)), 300, ct, out still);
+            took = (DateTime.UtcNow - from).TotalSeconds;
+            return "Waited " + took.ToString("0.#", CultureInfo.InvariantCulture) + " s" + (early ? ", then something changed." : ".");
+        }
+
+        public bool OwnPage { get { string u = currentUrl ?? ""; return u.Length == 0 || u.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || Net.IsLocal(u); } }
+
         void Calm(int startCount, string before, CancelToken ct)
         {
             DateTime from = DateTime.UtcNow, still = from;
@@ -3003,14 +3145,23 @@ namespace MinGent
             bool changed = false;
             while (navStarts == startCount && !loading && !ct.IsCancelled && !userDialogOpen && !HasDownload)
             {
-                Thread.Sleep(80);
+                Thread.Sleep(30);
                 string p = Pulse(ct);
                 DateTime now = DateTime.UtcNow;
                 if (p != last) { last = p; still = now; changed = true; }
                 bool moved = currentUrl != before;
                 bool waits = Waits(from);
-                if ((now - still).TotalMilliseconds > (changed ? 350 : moved ? 2200 : 800) && !waits || (now - from).TotalMilliseconds > (waits ? 9000 : moved ? 4500 : 3000)) return;
+                if ((now - still).TotalMilliseconds > (changed ? 180 : moved ? 1500 : 420) && !waits || (now - from).TotalMilliseconds > (waits ? 9000 : moved ? 4500 : 3000)) return;
             }
+        }
+
+        bool onlyTyped;
+
+        string AfterTyping(int startCount, string before, CancelToken ct, string done, bool submit, out string summary)
+        {
+            onlyTyped = Brisk && !submit;
+            try { return AfterAction(startCount, before, ct, done, out summary); }
+            finally { onlyTyped = false; }
         }
 
         string AfterAction(int startCount, string before, CancelToken ct, string done, out string summary)
@@ -3018,7 +3169,7 @@ namespace MinGent
             summary = null;
             string note;
             if (!Brisk) Calm(startCount, before, ct);
-            string err = WaitNavigation(startCount, Brisk ? 150 : 60, 20000, ct, out note);
+            string err = WaitNavigation(startCount, onlyTyped ? 0 : Brisk ? 45 : 40, 20000, ct, out note);
             if (err != null) return err;
             if (Brisk && navStarts == startCount && !userDialogOpen && currentUrl == before && !HasDownload)
             {
@@ -3753,7 +3904,7 @@ namespace MinGent
         string ShotCheck(double x, double y)
         {
             if (shotScale <= 0) return "look at a picture of the page first (look=picture): positions are pixels in it";
-            if (shotNav != navStarts) return "the page changed since the last picture. Get a new one (look=picture), then use positions from it";
+            if (shotNav != navStarts && !(shotPage.Length > 0 && shotPage == Hashless(currentUrl))) return "the page changed since the last picture. Get a new one (look=picture), then use positions from it";
             if (shotResized) return "the browser view changed size since the last screenshot (the console under the page opened or closed, or the window was resized). Get a new picture (look=picture), then use positions from it";
             if (x < 0 || y < 0 || x > shotW || y > shotH) return "that position is outside the screenshot, which is " + shotW + " x " + shotH + " pixels";
             return null;
@@ -4178,19 +4329,19 @@ namespace MinGent
                     bool showEnd = ScreenOf(bx, by, ct, out endAt);
                     err = MoveMouse(ax, ay, 0, ct);
                     if (err != null) return err;
-                    ct.Sleep(40);
-                    err = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mousePressed", "x", ax, "y", ay, "button", "left", "buttons", 1, "clickCount", 1), ct, out res);
+                    ct.Sleep(15);
+                    err = MouseCall(Json.O("type", "mousePressed", "x", ax, "y", ay, "button", "left", "buttons", 1, "clickCount", 1), ct, out res);
                     if (err != null) return err;
                     if (showEnd) AgentCursor.PointAt(endAt, false);
-                    ct.Sleep(120);
+                    ct.Sleep(40);
                     const int steps = 12;
                     for (int i = 1; i <= steps && err == null; i++)
                     {
                         err = MoveMouse(ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps, 1, ct);
-                        ct.Sleep(25);
+                        ct.Sleep(8);
                     }
-                    ct.Sleep(120);
-                    string up = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mouseReleased", "x", bx, "y", by, "button", "left", "buttons", 0, "clickCount", 1), ct, out res);
+                    ct.Sleep(40);
+                    string up = MouseCall(Json.O("type", "mouseReleased", "x", bx, "y", by, "button", "left", "buttons", 0, "clickCount", 1), ct, out res);
                     if (err != null) return err;
                     if (up != null) return up;
                     if (captcha) return CaptchaAfter(start, before, true, string.IsNullOrEmpty(fromRef), "Dragged from " + from + " to " + to + ".", ct, out summary);
@@ -4253,7 +4404,7 @@ namespace MinGent
                         }
                         if (submit)
                         {
-                            ct.Sleep(60);
+                            ct.Sleep(20);
                             err = Key("Enter", ct);
                             if (err != null) return err;
                         }
@@ -4293,7 +4444,7 @@ namespace MinGent
                         {
                             if (submit)
                             {
-                                ct.Sleep(60);
+                                ct.Sleep(20);
                                 err = Key("Enter", ct);
                                 if (err != null) return err;
                             }
@@ -4305,11 +4456,13 @@ namespace MinGent
                         string tag = Json.Str(info, "tag") ?? "";
                         if (tag != "DIV" && tag != "SPAN" && tag != "CANVAS") return r + " is not a text field (it is a " + Clip(tag.ToLowerInvariant(), 30) + "). Click it instead, or pick a field.";
                     }
-                    if (Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && (Json.Str(info, "covered") ?? "").Length == 0)
+                    string into = Json.Str(info, "tag") ?? "";
+                    bool plainField = Brisk && !submit && (into == "TEXTAREA" || into == "INPUT" && (ftype.Length == 0 || ftype == "text" || ftype == "email" || ftype == "tel" || ftype == "number" || ftype == "url" || ftype == "search"));
+                    if (!plainField && Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && (Json.Str(info, "covered") ?? "").Length == 0)
                     {
                         err = Mouse(Json.Num(info, "x"), Json.Num(info, "y"), ct);
                         if (err != null) return err;
-                        ct.Sleep(80);
+                        ct.Sleep(25);
                     }
                     err = JsIn(FrameOfRef(r), "(" + BrowserScripts.Focus + ")(" + Json.Quote(r) + "," + (clear ? "true" : "false") + ")", ct, out v);
                     if (err != null) return err;
@@ -4338,12 +4491,12 @@ namespace MinGent
                     }
                     if (submit)
                     {
-                        ct.Sleep(60);
+                        ct.Sleep(20);
                         err = Key("Enter", ct);
                         if (err != null) return err;
                     }
                     string what = string.IsNullOrEmpty(text) ? "Cleared " + r : "Typed " + text.Length + " characters into " + r;
-                    return AfterAction(start, before, ct, what + (submit ? " and pressed Enter." : "."), out summary);
+                    return AfterTyping(start, before, ct, what + (submit ? " and pressed Enter." : "."), submit, out summary);
                 }
                 finally { Busy(false); }
             }
@@ -4410,7 +4563,7 @@ namespace MinGent
                         err = MoveMouse(px, py, 0, ct);
                         if (err != null) return err;
                         object res;
-                        err = CdpCall("Input.dispatchMouseEvent", Json.O("type", "mouseWheel", "x", px, "y", py, "deltaX", dx, "deltaY", dy), ct, out res);
+                        err = MouseCall(Json.O("type", "mouseWheel", "x", px, "y", py, "deltaX", dx, "deltaY", dy), ct, out res);
                         if (err != null) return err;
                         ct.Sleep(400);
                         summary = "Scrolled " + dir + " by " + amount + " pixels at " + label + ". " + SeeAfterScroll;
@@ -4479,6 +4632,7 @@ namespace MinGent
                     shotScale = cssW > 0 ? cssW / width : 0;
                     shotX0 = shotY0 = 0;
                     shotNav = navStarts;
+                    shotPage = Hashless(currentUrl);
                     shotResized = false;
                     shotW = width;
                     shotH = height;
@@ -4682,6 +4836,7 @@ namespace MinGent
                     shotX0 = cx;
                     shotY0 = cy;
                     shotNav = navStarts;
+                    shotPage = Hashless(currentUrl);
                     shotResized = false;
                     shotW = width;
                     shotH = height;

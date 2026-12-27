@@ -254,7 +254,7 @@ namespace MinGent
         {
             List<Want> all = Parse(wanted);
             if (all.Count == 0) return ToolOutcome.Fail("fonts needs names, like \"Archivo 500 900 wide, Newsreader 400 italic\"");
-            if (all.Count > 4) return ToolOutcome.Fail("One or two typefaces make a design, four at most.");
+            if (all.Count > 24) return ToolOutcome.Fail("at most 24 typefaces at a time");
             if (all.Count <= 2)
             {
                 Want plain = all[all.Count - 1];

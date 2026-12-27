@@ -797,7 +797,7 @@ namespace MinGent.Workspace
             return done;
         }
 
-        public static Solid Thread(double length, double pitch, int starts, bool left, List<double[]> profile, double r, double bevel1, double bevel2, bool mask, int seg)
+        public static Solid Thread(double length, double pitch, int starts, bool left, List<double[]> profile, double r, double bevel1, double bevel2, bool mask, int seg, double phase = 0)
         {
             starts = Math.Max(1, starts);
             if (!mask) { bevel1 = Math.Min(bevel1, r * 0.95); bevel2 = Math.Min(bevel2, r * 0.95); }
@@ -805,7 +805,7 @@ namespace MinGent.Workspace
             for (int i = 0; i < seg; i++)
             {
                 double a = 2 * Math.PI * i / seg, c = Math.Cos(a), s = Math.Sin(a);
-                List<double[]> q = Column(profile, pitch, pitch * starts * i / seg, length, r, bevel1, bevel2, mask);
+                List<double[]> q = Column(profile, pitch, phase + pitch * starts * i / seg, length, r, bevel1, bevel2, mask);
                 Vec3[] v = new Vec3[q.Count];
                 for (int k = 0; k < v.Length; k++) v[k] = new Vec3(q[k][1] * c, q[k][1] * s, q[k][0] - length / 2);
                 cols.Add(v);
@@ -999,6 +999,101 @@ namespace MinGent.Workspace
             Solid body = Closed(faces);
             if (bore > 0) body = body.Difference(Solid.Cylinder(high.Z - low.Z + 2 * mod + 2, bore / 2, bore / 2, false, 48).Translate(0, 0, low.Z - 1));
             return body.Translate(0, 0, -low.Z);
+        }
+
+        public static double WormFace(double mod, double d) { return 2 * mod * (0.5 + Math.Sqrt(d / mod + 1)); }
+
+        public static Solid WormGear(double mod, int teeth, double d, double thick, int starts, bool left, double pa, double clearance, double backlash, double bore)
+        {
+            double p = Math.PI * mod, turn = mod * Math.Max(1, starts) / 2 * (left ? -1 : 1), rp = mod * teeth / 2, c = rp + d / 2, hob = d / 2 + mod + clearance, tan = Math.Tan(pa * Rad), tip = rp + mod;
+            double edge = d / 2 - mod / 2, half = Math.Min(thick / 2, Math.Sqrt(hob * hob - edge * edge));
+            const int flank = 9, floor = 2, crown = 3;
+            int slices = Math.Max(8, Math.Min(28, (int)Math.Ceiling(half * 2 / Math.Max(0.35, mod * 0.4)))), side = flank + 1;
+            List<List<Vec3>> rings = new List<List<Vec3>>();
+            for (int k = 0; k <= slices; k++)
+            {
+                double z = -half + 2 * half * k / slices, reach = Math.Sqrt(hob * hob - z * z), root = c - reach, top = tip;
+                double[] g = new double[2];
+                for (int cut = 0; cut < 60; cut++)
+                {
+                    Gap(root, top, c, z, turn, p, d, tan, backlash, rp, g);
+                    if ((2 * Math.PI / teeth - g[1] + g[0]) * top >= 0.2 * mod || top - root < mod * 0.3) break;
+                    top -= mod * 0.04;
+                }
+                double[][] walls = new double[side][];
+                for (int j = 0; j < side; j++)
+                {
+                    double u = (double)j / flank, r = root + (top - root) * (0.35 * u + 0.65 * u * u);
+                    Gap(root, r, c, z, turn, p, d, tan, backlash, rp, g);
+                    walls[j] = new[] { r, g[0], g[1] };
+                }
+                List<Vec3> ring = new List<Vec3>();
+                for (int i = 0; i < teeth; i++)
+                {
+                    double at = 2 * Math.PI * i / teeth - Math.PI / 2, next = at + 2 * Math.PI / teeth;
+                    for (int j = side - 1; j >= 0; j--) ring.Add(Round(walls[j][0], at + walls[j][1], z));
+                    for (int j = 1; j <= floor; j++) ring.Add(Round(root, at + walls[0][1] + (walls[0][2] - walls[0][1]) * j / (floor + 1), z));
+                    for (int j = 0; j < side; j++) ring.Add(Round(walls[j][0], at + walls[j][2], z));
+                    for (int j = 1; j <= crown; j++) ring.Add(Round(top, at + walls[flank][2] + (next + walls[flank][1] - at - walls[flank][2]) * j / (crown + 1), z));
+                }
+                rings.Add(ring);
+            }
+            List<List<Vec3>> faces = new List<List<Vec3>>();
+            int all = rings[0].Count, each = all / teeth;
+            for (int k = 0; k < slices; k++)
+                for (int i = 0; i < all; i++)
+                {
+                    Vec3 a = rings[k][i], b = rings[k][(i + 1) % all], e = rings[k + 1][(i + 1) % all], f = rings[k + 1][i];
+                    if ((a - e).Length <= (b - f).Length) { faces.Add(new List<Vec3> { a, b, e }); faces.Add(new List<Vec3> { a, e, f }); }
+                    else { faces.Add(new List<Vec3> { a, b, f }); faces.Add(new List<Vec3> { b, e, f }); }
+                }
+            for (int over = 0; over < 2; over++)
+            {
+                List<Vec3> ring = rings[over == 0 ? 0 : slices];
+                Vec3 mid = new Vec3(0, 0, ring[0].Z);
+                Action<Vec3, Vec3, Vec3> put = delegate(Vec3 a, Vec3 b, Vec3 e) { faces.Add(over == 1 ? new List<Vec3> { a, b, e } : new List<Vec3> { e, b, a }); };
+                for (int i = 0; i < teeth; i++)
+                {
+                    int s = i * each, low = s + side - 1, right = low + floor + 1, n = s + each;
+                    for (int j = 0; j <= floor; j++) put(mid, ring[low + j], ring[low + j + 1]);
+                    put(mid, ring[right], ring[(n + side - 1) % all]);
+                    for (int j = 0; j < flank; j++)
+                    {
+                        Vec3 a = ring[right + j], b = ring[right + j + 1], e = ring[(n + side - 2 - j) % all], f = ring[(n + side - 1 - j) % all];
+                        put(a, b, e);
+                        put(a, e, f);
+                    }
+                    Vec3 from = ring[right + flank];
+                    for (int j = 1; j <= crown; j++) put(from, ring[right + flank + j], ring[(right + flank + j + 1) % all]);
+                }
+            }
+            Solid body = Closed(faces);
+            if (thick / 2 > half + 0.01)
+            {
+                double rim = c - Math.Sqrt(hob * hob - half * half) - 0.02;
+                List<Solid> whole = new List<Solid> { body };
+                foreach (int up in new[] { -1, 1 }) whole.Add(Solid.Cylinder(thick / 2 - half + 0.2, rim, rim, false, Math.Max(64, teeth * 3)).Translate(0, 0, up > 0 ? half - 0.2 : -thick / 2));
+                body = Solid.UnionAll(whole);
+            }
+            if (bore > 0) body = body.Difference(Solid.Cylinder(thick + 2, bore / 2, bore / 2, true, 64));
+            return body;
+        }
+
+        static Vec3 Round(double r, double at, double z) { return new Vec3(r * Math.Cos(at), r * Math.Sin(at), z); }
+
+        static void Gap(double root, double r, double c, double z, double turn, double p, double d, double tan, double backlash, double rp, double[] g)
+        {
+            double most = r <= root ? 0 : Math.Acos(root / r), lo = double.MaxValue, hi = double.MinValue;
+            int steps = most == 0 ? 0 : 40;
+            for (int i = 0; i <= steps; i++)
+            {
+                double t = steps == 0 ? 0 : most * (2.0 * i / steps - 1), y = c - r * Math.Cos(t), far = Math.Sqrt(z * z + y * y);
+                double wide = p / 4 + (d / 2 - far) * tan + backlash / 2, at = t - (r * Math.Sin(t) - turn * Math.Atan2(y, -z)) / rp;
+                lo = Math.Min(lo, at - wide / rp);
+                hi = Math.Max(hi, at + wide / rp);
+            }
+            g[0] = lo;
+            g[1] = hi;
         }
 
         static double Tent(double u) { return 1 - Math.Abs(2 * u - 1); }

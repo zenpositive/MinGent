@@ -72,6 +72,18 @@ namespace MinGent
             return first;
         }
 
+        public static bool Connected()
+        {
+            object list = null;
+            try
+            {
+                list = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B")));
+                return (bool)list.GetType().InvokeMember("IsConnectedToInternet", System.Reflection.BindingFlags.GetProperty, null, list, null);
+            }
+            catch { return true; }
+            finally { if (list != null) try { System.Runtime.InteropServices.Marshal.ReleaseComObject(list); } catch { } }
+        }
+
         public static void Ran(ScheduledTask t, DateTime now)
         {
             t.LastRun = now;

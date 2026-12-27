@@ -597,7 +597,7 @@ namespace MinGent
             bool windows = kind == "review" && ctx.Cfg.AppsAllowed && TriedWindows(ctx.Session);
             hs.IsHelper = true;
             hs.HelperKind = kind;
-            hs.StepLimit = kind == "general" ? 80 : kind == "review" ? 30 : 50;
+            hs.StepLimit = kind == "general" ? 300 : kind == "review" ? 40 : 150;
             hs.CharsPerToken = ctx.Session.CharsPerToken;
             List<AgentTool> tools = AgentToolbox.ForHelper(kind, hc.WebAllowed, browser, hc.Vision, windows);
             AgentToolbox.UseSandbox(tools, hc.Sandbox);

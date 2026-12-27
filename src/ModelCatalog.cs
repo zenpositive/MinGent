@@ -19,6 +19,8 @@ namespace MinGent
         public List<string> EffortLevels;
 
         public string Ref { get { return Provider + ":" + Id; } }
+        static readonly Regex Leading = new Regex(@"claude-(?:opus|sonnet|fable|mythos)|\bgpt-(?:[5-9]|\d\d)(?!.*(?:mini|nano))|\bo[3-9](?!.*mini)|gemini-(?:[3-9]|\d\d)[\d.]*-(?:pro|ultra|deep)|grok-(?:[4-9]|\d\d)(?!.*(?:mini|fast))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public bool Able { get { return Cloud && Leading.IsMatch(Id ?? ""); } }
         public bool Cloud { get { return IsCloud(Provider) || (Provider == "custom" && !Http.IsLoopback(ModelCatalog.CustomUrl)); } }
 
         public static bool IsCloud(string p) { return p == "anthropic" || p == "openai" || p == "gemini" || p == "openrouter" || p == GeminiWeb.Provider; }
@@ -502,8 +504,8 @@ namespace MinGent
         }
 
         static readonly string[][] AnthropicFallback = {
-            new string[] { "claude-opus-5-5", "Claude Opus 5.5" },
-            new string[] { "claude-sonnet-5-5", "Claude Sonnet 5.5" },
+            new string[] { "claude-opus-5-6", "Claude Opus 5.6" },
+            new string[] { "claude-sonnet-5-6", "Claude Sonnet 5.6" },
             new string[] { "claude-haiku-5-5", "Claude Haiku 5.5" },
             new string[] { "claude-fable-5-2", "Claude Fable 5.2" } };
 

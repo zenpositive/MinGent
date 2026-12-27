@@ -775,7 +775,7 @@ namespace MinGent.Workspace
             foreach (List<Vec2> ring in source)
                 foreach (Vec2 p in ring) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
             double cell = Math.Max(r, Math.Max(maxX - minX, maxY - minY) / 200);
-            Dictionary<long, List<Vec2[]>> grid = new Dictionary<long, List<Vec2[]>>();
+            Dictionary<long, List<Vec2[]>> grid = new Dictionary<long, List<Vec2[]>>(MinGent.Workspace.LongKeys.Mixed);
             foreach (List<Vec2> ring in source)
                 for (int i = 0; i < ring.Count; i++)
                 {
@@ -900,9 +900,59 @@ namespace MinGent.Workspace
             return new Vec2(d.Y / l, -d.X / l);
         }
 
+        const double Speck = 0.03;
+
+        Shape2D Pointed()
+        {
+            List<List<Vec2>> rings = null;
+            for (int r = 0; r < Rings.Count; r++)
+            {
+                List<Vec2> p = Rings[r], made = null;
+                int n = p.Count;
+                if (n < 4) continue;
+                int first = -1;
+                for (int i = 0; i < n && first < 0; i++) if ((p[(i + 1) % n] - p[i]).Length > 10 * Speck) first = (i + 1) % n;
+                if (first < 0) continue;
+                for (int k = 0; k < n; )
+                {
+                    int i = (first + k) % n, many = 1;
+                    double walk = 0;
+                    while (many < n - 2)
+                    {
+                        double d = (p[(i + many) % n] - p[(i + many - 1) % n]).Length;
+                        if (walk + d > 2 * Speck || (p[(i + many) % n] - p[i]).Length > Speck) break;
+                        walk += d;
+                        many++;
+                    }
+                    Vec2 before = p[(i + n - 1) % n], after = p[(i + many) % n], a = p[i], b = p[(i + many - 1) % n];
+                    if (many > 1 && (a - before).Length > 10 * Speck && (after - b).Length > 10 * Speck)
+                    {
+                        if (made == null) { made = new List<Vec2>(); for (int q = 0; q < k; q++) made.Add(p[(first + q) % n]); }
+                        Vec2 u = a - before, v = b - after, w = after - before, spot = (a + b) * 0.5;
+                        double cross = u.X * v.Y - u.Y * v.X;
+                        if (Math.Abs(cross) > 0.05 * u.Length * v.Length)
+                        {
+                            double t = (w.X * v.Y - w.Y * v.X) / cross;
+                            Vec2 meet = before + u * t;
+                            if ((meet - spot).Length < 4 * Speck) spot = meet;
+                        }
+                        made.Add(spot);
+                    }
+                    else for (int q = 0; q < many; q++) if (made != null) made.Add(p[(i + q) % n]);
+                    k += many;
+                }
+                if (made == null || made.Count < 3) continue;
+                if (rings == null) rings = new List<List<Vec2>>(Rings);
+                rings[r] = made;
+            }
+            return rings == null ? this : new Shape2D(rings);
+        }
+
         public Solid Extrude(double height, bool center = false, double twist = 0, int slices = 0, double scaleX = 1, double scaleY = 1)
         {
             if (IsEmpty || height <= 0) return Solid.Empty;
+            Shape2D neat = Pointed();
+            if (neat != this) return neat.Extrude(height, center, twist, slices, scaleX, scaleY);
             double z0 = center ? -height / 2 : 0, z1 = z0 + height;
             if (twist == 0 && scaleX == 1 && scaleY == 1) return Slab(z0, z1);
             if (slices <= 0)

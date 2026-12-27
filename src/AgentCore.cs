@@ -201,7 +201,7 @@ namespace MinGent
     {
         public string Kind = "", Title = "", Detail = "", Reason = "", Key = "", Where = "", Summary = "", About = "", Reading = "", Category = "", GuardedFrom = "";
         public string AllowKey;
-        public bool High, Never, EvenInFull;
+        public bool High, Never, EvenInFull, Prose;
         public bool AllowRemember = true;
 
         public static string PlainSummary(string s, int max)
@@ -626,6 +626,27 @@ namespace MinGent
         }
     }
 
+    class ReadSet
+    {
+        readonly Dictionary<string, string> set = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public bool Add(string v)
+        {
+            if (v == null) return false;
+            string now = RunChangeLog.Stamp(v);
+            lock (set) { bool fresh = !set.ContainsKey(v); set[v] = now; return fresh; }
+        }
+        public bool Contains(string v) { if (v == null) return false; lock (set) return set.ContainsKey(v); }
+        public bool Remove(string v) { if (v == null) return false; lock (set) return set.Remove(v); }
+        public void Clear() { lock (set) set.Clear(); }
+        public bool Stale(string v)
+        {
+            string was;
+            if (v == null) return false;
+            lock (set) if (!set.TryGetValue(v, out was)) return false;
+            return was != "?" && was != RunChangeLog.Stamp(v);
+        }
+    }
+
     class SyncSet
     {
         readonly HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -880,16 +901,33 @@ namespace MinGent
         {
             lock (gate)
             {
-                foreach (string f in Originals.Keys) After[f] = Stamp(f);
-                foreach (string f in Created) After[f] = Stamp(f);
+                foreach (string f in Originals.Keys) { After[f] = Stamp(f); Sums[f] = Sum(f); }
+                foreach (string f in Created) { After[f] = Stamp(f); Sums[f] = Sum(f); }
             }
+        }
+
+        readonly Dictionary<string, string> Sums = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        static string Sum(string f)
+        {
+            try
+            {
+                if (!File.Exists(f) || new FileInfo(f).Length > 64L * 1024 * 1024) return "";
+                using (System.Security.Cryptography.SHA256 h = new System.Security.Cryptography.SHA256CryptoServiceProvider())
+                using (FileStream s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) return Convert.ToBase64String(h.ComputeHash(s));
+            }
+            catch { return ""; }
         }
 
         public bool ChangedSince(string f)
         {
-            string st;
-            lock (gate) if (!After.TryGetValue(f, out st)) return false;
-            return st != Stamp(f);
+            string st, sum;
+            lock (gate)
+            {
+                if (!After.TryGetValue(f, out st)) return false;
+                if (!Sums.TryGetValue(f, out sum)) sum = "";
+            }
+            return st != Stamp(f) && (sum.Length == 0 || sum != Sum(f));
         }
 
         readonly HashSet<string> born = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -926,10 +964,15 @@ namespace MinGent
             }
         }
 
+        readonly Dictionary<string, DateTime> announced = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public bool AnnouncedSince(string full, DateTime since) { DateTime at; lock (gate) return announced.TryGetValue(full, out at) && at >= since; }
+
         public void Before(string full)
         {
             lock (gate)
             {
+                announced[full] = DateTime.UtcNow;
                 if (Originals.ContainsKey(full) || Created.Contains(full)) return;
                 try
                 {
@@ -959,8 +1002,20 @@ namespace MinGent
             {
                 byte[] was;
                 if (Originals.TryGetValue(from, out was)) { Originals.Remove(from); Originals[to] = was; }
+                string inside = from.TrimEnd('\\') + "\\", there = to.TrimEnd('\\') + "\\";
+                foreach (string f in new List<string>(Originals.Keys))
+                    if (f.StartsWith(inside, StringComparison.OrdinalIgnoreCase)) { was = Originals[f]; Originals.Remove(f); Originals[there + f.Substring(inside.Length)] = was; }
+                for (int i = 0; i < Created.Count; i++)
+                    if (Created[i].StartsWith(inside, StringComparison.OrdinalIgnoreCase)) Created[i] = there + Created[i].Substring(inside.Length);
                 int made = Created.FindIndex(delegate(string f) { return string.Equals(f, from, StringComparison.OrdinalIgnoreCase); });
-                if (made >= 0) { Created[made] = to; return; }
+                if (made >= 0)
+                {
+                    Created[made] = to;
+                    parts.Remove(from);
+                    string home = Path.GetDirectoryName(from), now = Path.GetDirectoryName(to);
+                    if (!string.IsNullOrEmpty(home) && !string.IsNullOrEmpty(now) && now.StartsWith(home.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) parts[to] = false;
+                    return;
+                }
                 moves.Add(new KeyValuePair<string, string>(from, to));
             }
         }
@@ -1558,7 +1613,7 @@ namespace MinGent
         string servedBy, servedFor;
         public string HelperKind = "", BrowserMovedTo;
         public int StepLimit;
-        public readonly SyncSet ReadFiles = new SyncSet();
+        public readonly ReadSet ReadFiles = new ReadSet();
         public string Summary, UndoNote;
         public bool SummaryInTask;
         public List<string> EarlierWords = new List<string>();
@@ -1580,7 +1635,7 @@ namespace MinGent
         public readonly List<SavedPicture> Taken = new List<SavedPicture>();
         public string Lead;
         public readonly List<SavedFace> Faces = new List<SavedFace>();
-        public PagePlan Plan;
+        public PagePlan Plan, WindowPlan;
         public readonly HashSet<string> Films = new HashSet<string>(), FilmBoards = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> FilmPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, int> FilmWeak = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1594,7 +1649,8 @@ namespace MinGent
         public readonly HashSet<string> Nudged = new HashSet<string>();
         public readonly HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool Wished;
-        public string ModelTold, ModelToldOut, ModelToldStamp;
+        public string ModelTold, ModelToldOut, ModelToldStamp, ModelToldHow;
+        public object ModelKept;
         public readonly Dictionary<string, string> ModelDrafts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, List<string>> ModelFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -1786,12 +1842,14 @@ namespace MinGent
                 Mark();
                 string step = Step(name, head);
                 if (step == lastStep && name == LastTool && (DateTime.UtcNow - LastToolNote).TotalMilliseconds < 400) return;
-                string text = chars > 400 ? (step ?? Unnamed(name)) + " (" + (chars / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + "k chars)" : step;
+                string text = chars > 400 ? (step ?? Unnamed(name)) + " (" + (chars / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + "k chars)" : step ?? (Written.Contains(name ?? "") ? Unnamed(name) : null);
                 LastTool = name;
                 LastToolNote = DateTime.UtcNow;
                 lastStep = step;
                 if (text != null) Ui.Phase(text);
             }
+
+            public static readonly HashSet<string> Written = new HashSet<string>(StringComparer.Ordinal) { "write_file", "edit_file", "model_3d", "design", "chart", "office", "pdf", "edit_media", "run_code", "query_data" };
 
             static string Unnamed(string name)
             {
@@ -1799,7 +1857,21 @@ namespace MinGent
                 {
                     case "write_file": return "Writing a file";
                     case "edit_file": return "Editing a file";
-                    default: return "Writing the next step";
+                    case "model_3d": return "Drawing the 3D model";
+                    case "design": return "Writing the design";
+                    case "chart": return "Drawing the chart";
+                    case "office": return "Writing the document";
+                    case "pdf": return "Putting the PDF together";
+                    case "edit_media": return "Planning the film";
+                    case "image": return "Working on the picture";
+                    case "run_code": return "Writing a small program";
+                    case "run_command": return "Writing a command";
+                    case "query_data": return "Writing a query for the table";
+                    case "delegate": return "Briefing a helper";
+                    case "web_search": return "Choosing the search words";
+                    case "ask_user": return "Writing a question for you";
+                    case "present_plan": return "Writing down the plan";
+                    default: return (name ?? "").StartsWith("browser", StringComparison.Ordinal) ? "Planning the steps in the browser" : (name ?? "").StartsWith("app", StringComparison.Ordinal) ? "Planning the steps in the program" : "Writing the next step";
                 }
             }
 
@@ -2331,9 +2403,12 @@ namespace MinGent
 
         public void Run(Msg userMsg, AgentConfig cfg, List<AgentTool> tools, IAgentUi ui, IEditorBridge ed, IBrowserBridge br, CancelToken ct, RunChangeLog changes, string systemPrompt)
         {
+            System.Threading.Timer warm = IsHelper || cfg.Backend == null ? null : new System.Threading.Timer(delegate { try { cfg.Backend.KeepWarm(); } catch (Exception) { } }, null, 15000, 15000);
             try { Steps(userMsg, cfg, tools, ui, ed, br, ct, changes, systemPrompt); }
             finally
             {
+                if (warm != null) warm.Dispose();
+                ModelKept = null;
                 EndSteps();
                 if (!IsHelper)
                 {
@@ -2349,6 +2424,8 @@ namespace MinGent
             if (!IsHelper) RepairHistory(History);
             if (!IsHelper && !FinalTurn) RetireSentBack();
             if (!IsHelper && !FinalTurn) { PlanApproved = userMsg.PlanApproved; CaptchaTries = 0; CaptchaActed = false; CaptchaSubmitted = false; GoogleHanded = false; StopAsked = StopWords.Says(userMsg.Compact ?? userMsg.Text); ReviewDeclined = StopWords.SkipsReview(userMsg.Compact ?? userMsg.Text); }
+            foreach (Msg h in History) h.Settled = false;
+            if (History.Count > 0 && History[History.Count - 1].Role == "assistant") History[History.Count - 1].Settled = true;
             History.Add(userMsg);
             if (!IsHelper) RunMessage = userMsg;
             foreach (Msg m in History) if (m.Role == "user" && !m.Hidden) AgentPaths.Learn(cfg.Workspace, m.Compact ?? m.Text);
@@ -2359,7 +2436,7 @@ namespace MinGent
             {
                 byName[t.Name] = t;
                 if (t.Quiet) continue;
-                ToolSpec spec = new ToolSpec(t.Name, t.Description, t.Schema);
+                ToolSpec spec = new ToolSpec(t.Name, t.Description, IsHelper ? t.Schema : StepList.With(t.Name, t.Schema));
                 if (t.Name != PlanMode.Tool || !IsHelper) { fullSpecs.Add(spec); fullVisible.Add(t.Name); }
                 if (PlanMode.Visible(t.Name)) { planSpecs.Add(spec); planVisible.Add(t.Name); }
             }
@@ -2380,6 +2457,7 @@ namespace MinGent
             coach.Filmed = FilmPages;
             int besideInbox = inboxDelivered;
             coach.Helper = IsHelper;
+            coach.Able = cfg.Model != null && cfg.Model.Able;
             coach.Going = this;
             foreach (string n in fullVisible) coach.Tools.Add(n);
             foreach (string n in byName.Keys) coach.Known.Add(n);
@@ -2413,7 +2491,7 @@ namespace MinGent
                     PlanningSeen = planning;
                 }
                 visible = planning ? planVisible : fullVisible;
-                LlmRequest req = new LlmRequest();
+                LlmRequest req = new LlmRequest { Main = !IsHelper };
                 req.System = planning ? systemPrompt + PlanMode.Note : systemPrompt;
                 req.Tools = finalTurn && !keepToolsOnFinal && dropToolsOnFinal ? new List<ToolSpec>() : planning ? planSpecs : fullSpecs;
                 if (NumbersAsText && req.Tools.Count > 0) req.Tools = AgentTool.NumbersAsText(req.Tools);
@@ -2466,6 +2544,8 @@ namespace MinGent
                     ui.Todos(planned);
                     coach.Planned();
                 }
+                if (!IsHelper && r.Error == null) StepList.Read(r.ToolCalls);
+                if (r.ToolCalls.Count > 0) Follow(r.ToolCalls[0], ui, coach);
                 if (r.Error == null && !r.Cancelled) pace.Add(r, sink.First, asked, DateTime.UtcNow, CharsPerToken);
                 if (r.InputTokens > 0)
                 {
@@ -2683,16 +2763,23 @@ namespace MinGent
                     }
                     if (r.Truncated && r.Text.Trim().Length == 0 && r.Reasoning.Length > 0 && !IsHelper)
                         ui.Notice("The model used up its output limit while thinking and gave no answer. Choose a lower thinking level, then send your message again.", 2);
-                    if (Todos.Count > 0 && !RunCoach.IsQuestion(r.Text)) { Todos = PlanBlock.Settled(Todos); ui.Todos(Todos); }
+                    if (Todos.Exists(delegate(TodoItem t) { return t.Status != "completed"; }) && !RunCoach.IsQuestion(r.Text)) { Todos = PlanBlock.Settled(Todos); ui.Todos(Todos); }
                     return;
                 }
                 Dictionary<ToolCall, ToolOutcome> early = null;
                 bool together = r.ToolCalls.Count > 1 && Helpers.Parallel(cfg);
                 if (together && !IsHelper) early = RunHelpersTogether(r.ToolCalls, byName, tc, ui);
                 bool busy = false;
+                string snag = null;
                 for (int at = 0; at < r.ToolCalls.Count; at++)
                 {
                     ToolCall call = r.ToolCalls[at];
+                    Follow(call, ui, coach);
+                    if (snag != null && call.Name == snag && Builds(call))
+                    {
+                        History.Add(Msg.ToolResult(call, "Not run: an earlier " + snag + " call in this message failed, and these steps were planned on top of it. Look at where things stand now, then send what is still needed.", true, null));
+                        continue;
+                    }
                     if (together && !ct.IsCancelled && SideBySide.Contains(call.Name ?? "") && (early == null || !early.ContainsKey(call)))
                     {
                         List<ToolCall> rest = new List<ToolCall>();
@@ -2748,16 +2835,6 @@ namespace MinGent
                         {
                             string fixErr = ArgFixer.Fix(tool, call);
                             sig = call.Name + "|" + Canon(call);
-                            string refuse = null, refuseSummary = "Not run: same call, same result as the last two times";
-                            if (call.ArgsValid && fixErr == null)
-                            {
-                                refuse = guard.Check(sig, call.Name);
-                                if (refuse == null)
-                                {
-                                    refuse = coach.BeforeTool(call.Name, call.Args);
-                                    refuseSummary = call.Name == "web_search" ? "Not run: the search engines keep refusing" : "Not run: the site keeps blocking requests";
-                                }
-                            }
                             if (!call.ArgsValid)
                                 outcome = ToolOutcome.Fail(call.Truncated || r.Truncated
                                     ? "Your tool call was cut off by the output limit, so its arguments are incomplete and it was not run. Send smaller pieces: for a long file, write the first part with write_file, then add the rest with write_file and append=true, one part per call."
@@ -2770,15 +2847,6 @@ namespace MinGent
                                 planRefusals++;
                                 if (planRefusals >= 4) planWrap = true;
                                 else if (planRefusals >= 2) outcome.AddNote("That is " + planRefusals + " calls refused because plan mode is on. Changes stay off until the user approves a plan: call present_plan now with what you have found.");
-                            }
-                            else if (refuse != null)
-                            {
-                                outcome = new ToolOutcome();
-                                outcome.Text = refuse;
-                                outcome.Error = true;
-                                outcome.Refused = true;
-                                outcome.Summary = refuseSummary;
-                                coach.CountRefusal();
                             }
                             else if (!IsHelper && (call.Name.StartsWith("browser", StringComparison.Ordinal) || call.Name == "watch_video") && BrowserStillHeld(ui, ct))
                             {
@@ -2837,10 +2905,13 @@ namespace MinGent
                         if (byName.TryGetValue(call.Name, out ranTool) && outcome.Summary != null) { Moved(ranTool, outcome); outcome.Summary = Named(ranTool, outcome.Summary); }
                         ui.ToolEnd(call, outcome);
                         ended = true;
+                        if (ToolKit.Converted != null) { if (!outcome.Error) outcome.Text = (outcome.Text ?? "").TrimEnd() + "\n" + ToolKit.Converted; ToolKit.Converted = null; }
                         string text = (outcome.Text ?? "").Replace(InboxIntro, "\n\n(Mingent)" + InboxIntro.Substring(11));
                         if (outcome.Untrusted) text = WrapUntrusted(call.Name, text);
                         else text = Defang(text);
                         text = WithNotes(text, outcome.Note);
+                        if (outcome.Error && (call.Name == "app" || call.Name == "browser")) snag = call.Name;
+                        else if (snag != null && call.Name == snag && Opens(call)) snag = null;
                         Msg result = Msg.ToolResult(call, text, outcome.Error, cfg.Vision ? outcome.Images : null);
                         if (outcome.Snapshot) result.Snapshot = true;
                         if (outcome.Seen != null) outcome.Seen.Put(result);
@@ -2931,6 +3002,21 @@ namespace MinGent
             return s;
         }
 
+        static bool Opens(ToolCall call)
+        {
+            string wrong;
+            List<UseStep> steps = StepReader.Read(call.Args, out wrong);
+            return steps != null && steps.Exists(delegate(UseStep s) { return s.Do == "open"; });
+        }
+
+        static bool Builds(ToolCall call)
+        {
+            string wrong;
+            List<UseStep> steps = StepReader.Read(call.Args, out wrong);
+            if (steps == null || steps.Count == 0 || steps[0].Do == "open") return false;
+            return steps.Exists(delegate(UseStep s) { return s.Do == "click" || s.Do == "type" || s.Do == "key" || s.Do == "drag" || s.Do == "upload"; });
+        }
+
         static readonly HashSet<string> SideBySide = new HashSet<string>(StringComparer.Ordinal) { "read_file", "list_directory", "find_files", "search_text", "web_fetch", "web_search", "system_info" };
 
         Dictionary<ToolCall, ToolOutcome> RunReadsTogether(List<ToolCall> calls, Dictionary<string, AgentTool> byName, ToolContext tc, IAgentUi ui, IBrowserBridge br, bool canPlan, RepeatGuard guard, RunCoach coach)
@@ -2952,7 +3038,7 @@ namespace MinGent
                     if (blocks > 0 && blocks + before >= 3) continue;
                 }
                 string sig = c.Name + "|" + Canon(c);
-                if (!sigs.Add(sig) || guard.Check(sig, c.Name) != null || coach.BeforeTool(c.Name, c.Args) != null) break;
+                if (!sigs.Add(sig)) break;
                 if (canPlan && Perms.Planning && !PlanMode.Allows(c.Name, c.Args)) break;
                 if (site.Length > 0) perSite[site] = before + 1;
                 group.Add(c);
@@ -3157,6 +3243,7 @@ namespace MinGent
             c.RawProvider = m.RawProvider;
             c.RawBlocks = m.RawBlocks;
             c.Hidden = m.Hidden;
+            c.Settled = m.Settled;
             c.Id = m.Id;
             return c;
         }
@@ -3356,7 +3443,22 @@ namespace MinGent
 
         static readonly HashSet<string> Learns = new HashSet<string> { "read_file", "search_text", "run_command", "command_status" };
 
-        static ToolOutcome RunTool(AgentTool tool, ToolContext tc, Dictionary<string, object> args, IAgentUi ui, CancelToken ct)
+        static class FineTimer
+        {
+            [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+            [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+            public static bool On() { try { return timeBeginPeriod(1) == 0; } catch (Exception) { return false; } }
+            public static void Off() { try { timeEndPeriod(1); } catch (Exception) { } }
+        }
+
+        internal static ToolOutcome RunTool(AgentTool tool, ToolContext tc, Dictionary<string, object> args, IAgentUi ui, CancelToken ct)
+        {
+            bool fine = (tool.Name.StartsWith("app", StringComparison.Ordinal) || tool.Name.StartsWith("browser", StringComparison.Ordinal)) && FineTimer.On();
+            try { return RunHeld(tool, tc, args, ui, ct); }
+            finally { if (fine) FineTimer.Off(); }
+        }
+
+        static ToolOutcome RunHeld(AgentTool tool, ToolContext tc, Dictionary<string, object> args, IAgentUi ui, CancelToken ct)
         {
             if (!InputTools.Contains(tool.Name) && !(tool is ProgramTool && ProgramTool.Touches(args))) return tool.Run(tc, args);
             bool said = false;
@@ -4009,6 +4111,16 @@ namespace MinGent
             planVisible.Add(t.Name);
         }
 
+        void Follow(ToolCall call, IAgentUi ui, RunCoach coach)
+        {
+            if (!IsHelper && call.Item > 0) coach.Numbered();
+            List<TodoItem> now = IsHelper ? null : StepList.Moved(Todos, call.Item);
+            if (now == null) return;
+            Todos = now;
+            ui.Todos(now);
+            coach.Planned();
+        }
+
         string Checklist()
         {
             List<TodoItem> todos = Todos;
@@ -4068,7 +4180,7 @@ namespace MinGent
             sb.Append("- Above the tool calls of each step write one short line that says what you are doing, under ten words, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". Mingent shows it as your status. Keep conclusions for your final answer, the message without tool calls.\n");
             if (and != null) sb.Append("- Every message you send is a step the user waits for, so put all the calls you already know into one: every edit of a round of fixes and the check after them, all the files you need next. read_file, list_directory, find_files, search_text, web_fetch and system_info calls next to each other run at the same time.\n");
             else sb.Append("- Call several independent tools in one message when you can, for example to read three files at once.\n");
-            sb.Append("- For work with several steps keep a checklist, which the user sees beside the chat. It is a block in your text, not a tool call:\n```plan\n[>] Read the sales file\n[ ] Work out the figures\n[ ] Check them against the file\n```\nWrite it below the line of your first tool calls and end it with an item for checking the work. Send it again, whole, only when something in it has changed, and always together with your next tool calls or your final answer. [>] is the one item you are on, [x] is done.\n");
+            sb.Append("- For work with several steps keep a checklist, which the user sees beside the chat. It is a block in your text, not a tool call:\n```plan\n[>] Read the sales file\n[ ] Work out the figures\n[ ] Check them against the file\n```\nWrite it below the line of your first tool calls and end it with an item for checking the work. From then on give every tool call the number of the item it is for in todo, the first item being 1: the list moves on by itself, and that is the progress the user sees. Send the block again only when the list itself changes. [>] is the item you are on, [x] is done.\n");
             sb.Append("- Decide whether to ask by what a wrong guess would cost. When the request is clear, or the work is quick to redo, start and mention any choice you made. When it is costly to redo (many files, a long document, research across many sources) and the request is unclear or contradicts itself, ask first with ask_user: up to 4 questions in one call, each with options, your recommended one first. Also call ask_user in the middle of a task when only the user can decide or has to do something first (sign in, solve a check), and carry on with the answer. In a plain conversation answer what you can and ask at most one question.\n");
             sb.Append("- Look before you act. Find things with list_directory, find_files and search_text, and read a file before you change it. Never guess file contents, paths, names or APIs. What you are about to open, start, install or create may be there already (a running program, a server, a file): carry on with that instead of starting it a second time.\n");
             sb.Append("- For a report, document, presentation or spreadsheet gather the material first (read the files, ").Append(web ? "search and read the sources, " : "").Append("run the numbers), then outline it, then write it section by section.\n");
@@ -4446,6 +4558,29 @@ namespace MinGent
                 else if (!Vague.Contains(w) && !Gerunds.Contains(w)) n++;
             }
             return n;
+        }
+
+        public static string After(string tool, bool first = false)
+        {
+            switch (tool ?? "")
+            {
+                case "web_search": return "Going through the search results";
+                case "web_fetch": case "browser_read": return "Going through what the page says";
+                case "read_file": case "list_directory": case "find_files": case "search_text": return "Going through what the files say";
+                case "edit_file": case "write_file": case "apply_patch": case "move_files": case "delete_file": return "Planning the next change to the files";
+                case "run_command": case "command_status": case "run_code": return "Going through the program\u2019s output";
+                case "model_3d": return first ? "Working out the shape" : "Looking over the 3D model";
+                case "design": return "Looking over the pages of the design";
+                case "chart": case "query_data": return "Going through the figures";
+                case "office": case "pdf": return "Looking over the pages of the document";
+                case "image": return "Looking closely at the picture";
+                case "edit_media": case "watch_video": return "Looking through the pictures of the film";
+                case "analyze_audio": return "Going through the sound measurements";
+                case "delegate": return "Going through the helper\u2019s report";
+                case "screen_look": return "Looking closely at the screen";
+            }
+            if (tool.StartsWith("app", StringComparison.Ordinal)) return "Reading the program\u2019s window";
+            return tool.StartsWith("browser", StringComparison.Ordinal) ? "Reading what the page shows" : null;
         }
 
         public static string Best(params string[] said)

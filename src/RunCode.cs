@@ -298,7 +298,7 @@ static class MinGentRun
                 return Obj("code", P("string", ""), false,
                            "topic", topic, false,
                            "description", P("string", "A few plain words saying what it does, shown to the user when Mingent asks"), false,
-                           "about", P("string", "Only when it downloads, installs, deletes, publishes, starts other programs or changes settings: two to four plain sentences for the user: what this is and who makes it, what will be different on their PC, how it can be undone, what you aren't sure of. No ratings" + ToolContext.AboutHow), false,
+                           "about", P("string", "Only when it downloads, installs, deletes, publishes, starts other programs or changes settings: " + ToolContext.AboutHow), false,
                            "timeout_seconds", P("integer", "Default 300, max 1800"), false);
             }
         }
@@ -348,6 +348,8 @@ static class MinGentRun
             RunCommandTool runner = new RunCommandTool();
             runner.Sandboxed = Sandboxed;
             DateTime start = DateTime.UtcNow.AddSeconds(-1);
+            Dictionary<string, DateTime> before = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            foreach (string p in CodeBuild.Pictures(ctx.Workspace, start, 200)) before[p] = File.GetLastWriteTimeUtc(p);
             ToolOutcome o = runner.Run(ctx, args, run);
             if (o.Denied || (o.Error && o.Text.StartsWith("Error: Not run")) || o.Text.StartsWith("Not run yet")) return o;
             List<string> shown = new List<string>();
@@ -355,7 +357,7 @@ static class MinGentRun
             if (o.Detail != null) o.Detail = ShowMark.Replace(o.Detail, "");
             o.Text = o.Text.Replace("(exit code 0)\n", "").Replace("\"" + exe + "\"", "the program");
             if (o.Summary != null && o.Summary.StartsWith("exit code")) o.Summary = o.Summary == "exit code 0" ? "Ran the program" : "Program " + o.Summary;
-            foreach (string p in CodeBuild.Pictures(ctx.Workspace, start, 6)) if (!shown.Contains(p)) shown.Add(p);
+            foreach (string p in CodeBuild.Pictures(ctx.Workspace, start, 12)) if (shown.Count < 6 && !shown.Contains(p) && !ctx.Changes.AnnouncedSince(p, start) && !(before.ContainsKey(p) && before[p] == File.GetLastWriteTimeUtc(p))) shown.Add(p);
             if (shown.Count > 0)
             {
                 List<string> names = new List<string>();

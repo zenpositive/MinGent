@@ -324,6 +324,7 @@ namespace MinGent
                 foreach (KeyValuePair<string, object> kv in map)
                 {
                     int col, row;
+                    if (kv.Key.IndexOf(':') > 0) { n += Fill(data, kv.Key, Arg(kv.Value), sh.Name); continue; }
                     if (!ParseRef(kv.Key.Trim(), out col, out row)) throw new OfficeException("\"" + kv.Key + "\" is not a cell like B4");
                     Put(data, col, row, Arg(kv.Value), sh.Name);
                     n++;
@@ -340,9 +341,29 @@ namespace MinGent
                     for (int j = 0; j < row.Count; j++) { Put(data, c0 + j, r0 + i, Arg(row[j]), sh.Name); n++; }
                 }
             }
+            foreach (string one in new[] { "formula", "value" })
+                if (block == null && n == 0 && e.ContainsKey(one) && OfficeArgs.Str(e, "range") != null) n += Fill(data, OfficeArgs.Str(e, "range"), Arg(e[one]), sh.Name);
             if (n == 0) throw new OfficeException("set needs cells ({\"B4\": 12.5, \"C4\": \"=B4*2\"}) or values with range");
             Done(sh, sd);
             return "Sheet " + sh.Name + ": set " + n + (n == 1 ? " cell" : " cells");
+        }
+
+        int Fill(XmlElement data, string area, object v, string sheet)
+        {
+            string[] ends = area.Replace("$", "").Split(':');
+            int c0, r0, c1, r1;
+            if (!ParseRef(ends[0].Trim(), out c0, out r0)) throw new OfficeException("\"" + area + "\" is not a range like E2:E300");
+            if (ends.Length < 2) { c1 = c0; r1 = r0; }
+            else if (!ParseRef(ends[1].Trim(), out c1, out r1)) throw new OfficeException("\"" + area + "\" is not a range like E2:E300");
+            if (c1 < c0) { int t = c0; c0 = c1; c1 = t; }
+            if (r1 < r0) { int t = r0; r0 = r1; r1 = t; }
+            if ((long)(c1 - c0 + 1) * (r1 - r0 + 1) > 400000) throw new OfficeException(area + " is too large to fill in one go");
+            string f = v as string;
+            bool formula = f != null && f.Length > 1 && f[0] == '=';
+            for (int r = r0; r <= r1; r++)
+                for (int c = c0; c <= c1; c++)
+                    Put(data, c, r, formula && (r > r0 || c > c0) ? "=" + MoveFormula(f.Substring(1), r - r0, c - c0) : v, sheet);
+            return (c1 - c0 + 1) * (r1 - r0 + 1);
         }
 
         void Put(XmlElement data, int col, int row, object v, string sheet)

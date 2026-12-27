@@ -118,7 +118,7 @@ namespace MinGent
         static readonly string[] ModelExts = { ".stl", ".3mf", ".step", ".stp", ".obj", ".glb", ".gltf" };
         static readonly Regex Picture = new Regex(@"!\[(?:[^\[\]]|\[[^\]]*\])*\]\((" + Markdown.Address + @")\)", RegexOptions.CultureInvariant);
         static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\((" + Markdown.Address + @")\)", RegexOptions.CultureInvariant);
-        static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|plate|strength|move\d*|section-.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|plate|strength\d*|moves?\d*|section-.*|cuts|apart|steps|step\d+|finished)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static bool IsModel(string path) { return Array.IndexOf(ModelExts, (System.IO.Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()) >= 0; }
 
@@ -179,11 +179,27 @@ namespace MinGent
             if (log == null) return;
             List<string> fetched = log.Fetched();
             if (fetched.Count == 0) return;
-            string all = TextOf(log.NetPaths(), false);
-            if (all.Length == 0) return;
+            string all = TextOf(log.NetPaths(), false), pages = TextOf(log.NetPaths(), true);
+            if (!fetched.Exists(delegate(string f) { return pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0; })) return;
             all += "\n" + answer;
             foreach (string f in fetched)
-                if (all.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) < 0) try { File.Delete(f); } catch (Exception) { }
+                if (all.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) < 0 && !UsedNear(f)) RecycleBin.Send(f);
+        }
+
+        static bool UsedNear(string f)
+        {
+            string name = System.IO.Path.GetFileName(f), dir = System.IO.Path.GetDirectoryName(f);
+            try
+            {
+                List<string> near = new List<string>();
+                foreach (string d in new[] { dir, System.IO.Path.GetDirectoryName(dir) })
+                {
+                    if (string.IsNullOrEmpty(d)) continue;
+                    foreach (string p in Directory.GetFiles(d)) if (near.Count < 200 && Array.IndexOf(new[] { ".html", ".htm", ".css", ".js", ".md", ".json" }, Ext(p)) >= 0) near.Add(p);
+                }
+                return TextOf(near, false).IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch (Exception) { return true; }
         }
 
         static readonly HashSet<string> Results = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".apk", ".zip" };
@@ -232,7 +248,7 @@ namespace MinGent
                 string e = Ext(f);
                 if (program && e == ".ico") l.Add(f);
                 bool part = ToolKit.IsImagePath(f) || e == ".svg" || e == ".css" || e == ".js" || e == ".woff2" || e == ".ttf" || IsModel(f) && pages.IndexOf("data-model", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (log != null && log.IsPart(f) || part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
+                if (log != null && log.IsPart(f) || Aside.IsMatch(f) || part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
             }
             return l;
         }
@@ -318,16 +334,21 @@ namespace MinGent
 
         public static string HelperPicture(string model)
         {
-            string stem = Stem(model);
+            string stem = Stem(model), side = Beside(stem);
+            foreach (string end in LookEnds) if (File.Exists(side + end)) return side + end;
             foreach (string end in LookEnds) if (File.Exists(stem + end)) return stem + end;
             return null;
         }
+
+        public static string Beside(string stem) { return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(stem) ?? "", "checks", System.IO.Path.GetFileName(stem)); }
+
+        static readonly System.Text.RegularExpressions.Regex Aside = new System.Text.RegularExpressions.Regex(@"[\\/](?:checks?|looks?|tests?|scrap|drafts?|te?mp|unused|old)[\\/][^\\/]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         static readonly string[] LookEnds = { "-3d.png", "-look.png", "-views.png" };
 
         public static bool Look(string picture) { return Array.Exists(LookEnds, delegate(string e) { return picture.EndsWith(e, StringComparison.OrdinalIgnoreCase); }); }
 
-        public static bool Shows(string file, string model) { return Same(Stem(file), Stem(model)) || Array.Exists(LookEnds, delegate(string e) { return Same(file, Stem(model) + e); }); }
+        public static bool Shows(string file, string model) { return Same(Stem(file), Stem(model)) || Array.Exists(LookEnds, delegate(string e) { return Same(file, Stem(model) + e) || Same(file, Beside(Stem(model)) + e); }); }
 
         public static string Without(string text, string url)
         {

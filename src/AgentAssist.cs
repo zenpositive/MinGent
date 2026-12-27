@@ -2025,10 +2025,10 @@ namespace MinGent
         readonly List<string> unverified = new List<string>();
         public HashSet<string> Tools = new HashSet<string>(StringComparer.Ordinal);
         public HashSet<string> Known = new HashSet<string>(StringComparer.Ordinal);
-        public bool Helper, WaitingOnUser;
+        public bool Helper, WaitingOnUser, Able;
         public object Going;
         public string WrapReason;
-        int refusals, unknown, edits;
+        int unknown, edits;
         readonly Dictionary<string, Trail> trails = new Dictionary<string, Trail>(StringComparer.Ordinal);
         readonly HashSet<string> browserBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -2167,23 +2167,6 @@ namespace MinGent
             return JoinRoutes(r);
         }
 
-        public string BeforeTool(string name, Dictionary<string, object> args)
-        {
-            Trail t;
-            if (name == "web_fetch")
-            {
-                string key = KeyFor(name, args);
-                if (key.StartsWith("site:", StringComparison.Ordinal) && trails.TryGetValue(key, out t) && t.Blocks >= 3)
-                {
-                    string host = key.Substring(5);
-                    return "Not run: " + host + " answered the last " + t.Blocks + " requests from this chat with a bot check or a refusal, so Mingent did not send another one. Next: " + Routes(host) + ".";
-                }
-            }
-            if (name == "web_search" && trails.TryGetValue("search", out t) && t.Engines >= 3)
-                return "Not run: the search engines answered the last " + t.Engines + " searches with a bot check, an error or unrelated pages instead of results. Next: " + SearchRoutes() + ".";
-            return null;
-        }
-
         public string UnknownTool(string name)
         {
             unknown++;
@@ -2193,12 +2176,6 @@ namespace MinGent
         }
 
         public void ReviewDone() { unverified.Clear(); }
-
-        public void CountRefusal()
-        {
-            refusals++;
-            if (refusals >= 3 && WrapReason == null) WrapReason = "several calls were not run because they would only have repeated earlier results or requests";
-        }
 
         int sinceTodo, roundsSince, bare, lone;
 
@@ -2218,14 +2195,25 @@ namespace MinGent
             foreach (TodoItem t in todos) if (t.Status != "completed") open++;
             sinceTodo++;
             if (roundEnds) roundsSince++;
-            if (open == 0 || !roundEnds || sinceTodo < 10 || roundsSince < 4) return null;
+            bool long1 = roundsSince >= 2 && (DateTime.UtcNow - plannedAt).TotalSeconds > 75;
+            if (open == 0 || !roundEnds || !long1 && (sinceTodo < 10 || roundsSince < 4)) return null;
             sinceTodo = roundsSince = 0;
-            return "Your checklist hasn't changed for a while and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. If some are done, send the ```plan block again, with [x] in front of them, together with your next tool calls.";
+            plannedAt = DateTime.UtcNow;
+            return "Your checklist hasn't changed for a while and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. Give your next tool calls the number of their item in todo, or send the ```plan block again above them, with [x] in front of what is done.";
+        }
+
+        DateTime plannedAt = DateTime.UtcNow;
+
+        public void Numbered()
+        {
+            sinceTodo = roundsSince = 0;
+            plannedAt = DateTime.UtcNow;
         }
 
         public void Planned()
         {
             sinceTodo = roundsSince = 0;
+            plannedAt = DateTime.UtcNow;
             Listed = true;
         }
 
@@ -2367,7 +2355,7 @@ namespace MinGent
             t.EditsAt = edits;
             string first = FirstNote(block, host, o.Status);
             if (t.Fails == 1) { o.AddNote(first); return; }
-            if (t.Plain >= 5 && WrapReason == null) WrapReason = "the same kind of call failed " + t.Plain + " times in a row with nothing changed in between";
+            if (t.Plain >= 8 && WrapReason == null) WrapReason = "the same kind of call failed " + t.Plain + " times in a row with nothing changed in between";
             if (t.Fails > 2 && first == null) return;
             if (site)
                 o.AddNote("That's " + t.Fails + " requests to " + host + " in a row that got " + Reason(block, o.Status) + ". Next: " + Routes(host) + ".");
@@ -2441,7 +2429,7 @@ namespace MinGent
             string t = (text ?? "").Trim();
             Told = null;
             Promote = false;
-            if (limit < 3 && t.Length > 0 && t.Length < 2500)
+            if (!Able && limit < 3 && t.Length > 0 && t.Length < 2500)
                 foreach (string sentence in Regex.Split(t, @"(?<=[.!?\n])\s+"))
                     if (Claims(sentence))
                     {
@@ -2451,7 +2439,7 @@ namespace MinGent
                     }
             if (Nudges >= 4) return null;
             bool question = EndsWithQuestion(t);
-            if (!question && !WaitingOnUser && !Denied && !Helper && AnyTool && LastFamily.Length > 0 && handed < 2 && !handedNow && t.Length < 2500 && HandStep.IsMatch(t) && HandLeft.IsMatch(t) && !HandFair.IsMatch(t))
+            if (!Able && !question && !WaitingOnUser && !Denied && !Helper && AnyTool && LastFamily.Length > 0 && handed < 2 && !handedNow && t.Length < 2500 && HandStep.IsMatch(t) && HandLeft.IsMatch(t) && !HandFair.IsMatch(t))
             {
                 handed++;
                 handedNow = true;
@@ -2459,7 +2447,7 @@ namespace MinGent
                 Told = "The agent stopped and left the last steps to you, so Mingent asked it to do them itself.";
                 return "[MinGent] You stopped and left steps for the user to do by hand. Your tools work right now and nothing limits them, so do those steps yourself: use the next tool now. Leave a step to the user only when no tool can do it or the user asked to do it themselves, and then say which step and why. " + Standalone;
             }
-            if (!AnyTool && refusal == 0 && t.Length > 0 && t.Length < 2500)
+            if (!Able && !AnyTool && refusal == 0 && t.Length > 0 && t.Length < 2500)
             {
                 int at = 0;
                 foreach (string sentence in Regex.Split(t, @"(?<=[.!?\n])\s+"))
@@ -2637,14 +2625,6 @@ namespace MinGent
             }
             catch { }
             return s;
-        }
-
-        public string Check(string sig, string name)
-        {
-            if (!Reads.Contains(name)) return null;
-            Entry e;
-            if (!seen.TryGetValue(sig, out e) || e.World != World || e.Same < 1 || e.Stamp != Stamp()) return null;
-            return "Not run: you already made this exact " + name + " call twice since anything last changed, and it returned the same result both times. Next: work with that result, or try different arguments or another tool.";
         }
 
         public string After(string sig, string name, Dictionary<string, object> args, ToolOutcome o, int worldBefore)

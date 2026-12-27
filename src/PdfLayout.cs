@@ -76,7 +76,7 @@ namespace MinGent
         readonly Dictionary<TtfFont, LayFace> faces = new Dictionary<TtfFont, LayFace>();
         public readonly List<LayFace> All = new List<LayFace>();
         readonly List<string> fallback = new List<string>();
-        readonly Dictionary<long, KeyValuePair<TtfFont, int>> memo = new Dictionary<long, KeyValuePair<TtfFont, int>>();
+        readonly Dictionary<long, KeyValuePair<TtfFont, int>> memo = new Dictionary<long, KeyValuePair<TtfFont, int>>(MinGent.Workspace.LongKeys.Mixed);
         public readonly List<string> Missing = new List<string>();
         public bool Ok;
 

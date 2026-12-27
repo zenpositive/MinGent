@@ -87,7 +87,7 @@ namespace MinGent
             Vec3 size = new Vec3(Math.Max(1e-9, hi.X - lo.X), Math.Max(1e-9, hi.Y - lo.Y), Math.Max(1e-9, hi.Z - lo.Z));
             MemoryStream verts = new MemoryStream();
             List<int> index = new List<int>(faces.Count * 3);
-            Dictionary<long, int> known = new Dictionary<long, int>();
+            Dictionary<long, int> known = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
             int count = 0;
             for (int i = 0; i < faces.Count; i++)
             {

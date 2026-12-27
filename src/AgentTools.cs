@@ -20,6 +20,53 @@ namespace MinGent
         public string Name { get { return Tab != null ? Tab.Display : Full; } }
     }
 
+    static class StrayBytes
+    {
+        public static string Read(byte[] b, int at)
+        {
+            StringBuilder sb = new StringBuilder(b.Length);
+            UTF8Encoding strict = new UTF8Encoding(false, true);
+            for (int i = at; i < b.Length; )
+            {
+                int c = b[i], len = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+                bool ok = len > 0 && i + len <= b.Length;
+                for (int k = 1; ok && k < len; k++) if ((b[i + k] & 0xC0) != 0x80) ok = false;
+                if (ok && len > 1)
+                {
+                    try
+                    {
+                        string s = strict.GetString(b, i, len);
+                        if (s.Length == 1 && s[0] >= '\uF780' && s[0] <= '\uF7FF') return null;
+                        sb.Append(s);
+                    }
+                    catch (DecoderFallbackException) { ok = false; }
+                }
+                else if (ok) sb.Append((char)c);
+                if (ok) i += len;
+                else { sb.Append((char)(0xF700 + c)); i++; }
+            }
+            return sb.ToString();
+        }
+
+        public static byte[] Write(string s, bool mark)
+        {
+            using (MemoryStream m = new MemoryStream())
+            {
+                if (mark) m.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
+                int from = 0;
+                for (int i = 0; i <= s.Length; i++)
+                {
+                    bool raw = i < s.Length && s[i] >= '\uF780' && s[i] <= '\uF7FF';
+                    if (!raw && i < s.Length) continue;
+                    if (i > from) { byte[] part = new UTF8Encoding(false).GetBytes(s.Substring(from, i - from)); m.Write(part, 0, part.Length); }
+                    if (raw) m.WriteByte((byte)(s[i] - 0xF700));
+                    from = i + 1;
+                }
+                return m.ToArray();
+            }
+        }
+    }
+
     static class ToolKit
     {
         public const string StillEmpty = "The workspace is empty: this chat hasn't made any files yet.";
@@ -104,7 +151,9 @@ namespace MinGent
                 if (fi.Length > 8L * 1024 * 1024) { error = "the file is too large to read as text (" + ModelCatalog.Size(fi.Length) + ")"; return null; }
                 byte[] b = ReadShared(full);
                 if (LooksBinary(b)) { error = "this is a binary file (" + ModelCatalog.Size(fi.Length) + "), not text"; return null; }
-                string text = Document.Decode(b, out enc);
+                bool stray;
+                string text = Document.Decode(b, out enc, out stray);
+                if (stray && enc <= 1) text = StrayBytes.Read(b, enc == 1 ? 3 : 0) ?? text;
                 string e;
                 Document.SplitLines(text, out e);
                 eol = e ?? "\n";
@@ -141,6 +190,8 @@ namespace MinGent
             catch (Exception ex) { return ex.Message; }
         }
 
+        [ThreadStatic] public static string Converted;
+
         public static string WriteDisk(ToolContext ctx, string full, string text, int enc, string eol)
         {
             try
@@ -157,9 +208,16 @@ namespace MinGent
                 string body = Document.NormalizeNewlines(text);
                 if (eol != "\n") body = body.Replace("\n", eol);
                 byte[] bytes;
-                try { bytes = Document.Encode(body, enc); }
-                catch (EncoderFallbackException) { bytes = Document.Encode(body, 0); }
+                bool stray = false;
+                if (enc <= 1 && File.Exists(full)) { int before; Document.Decode(ReadShared(full), out before, out stray); }
+                try { bytes = stray ? StrayBytes.Write(body, enc == 1) : Document.Encode(body, enc); }
+                catch (EncoderFallbackException)
+                {
+                    bytes = Document.Encode(body, 1);
+                    Converted = System.IO.Path.GetFileName(full) + " was an ANSI file, which can't hold some of these characters, so it is UTF-8 (with a byte order mark) now.";
+                }
                 MainForm.WriteFile(full, bytes);
+                if (ctx.Session != null && ctx.Session.ReadFiles.Contains(full)) ctx.Session.ReadFiles.Add(full);
                 ctx.Editor.FileChangedOnDisk(full);
                 return null;
             }
@@ -1013,6 +1071,11 @@ namespace MinGent
             {
                 if (!append && !ctx.Session.ReadFiles.Contains(full))
                     return ToolOutcome.Fail(full + " already exists. Read it first with read_file, then use edit_file for changes, write_file to replace it, or write_file with append=true to add to the end.");
+                if (!append && ctx.Session.ReadFiles.Stale(full))
+                {
+                    ctx.Session.ReadFiles.Remove(full);
+                    return ToolOutcome.Fail(full + " was changed by the user or another program since you last read it, and writing the whole file would undo that. Read it again, then write it with those changes kept.");
+                }
                 old = ToolKit.ReadDisk(full, out enc, out eol, out err);
                 if (old == null && append) return ToolOutcome.Fail("could not read " + full + " to add to it: " + err);
                 if (!append && old != null && old == content) return ToolOutcome.Ok(full + " already has exactly this content.", "No change to " + ReadFileTool.Short(full));
@@ -1542,7 +1605,30 @@ namespace MinGent
         public override string Name { get { return "find_files"; } }
         public override string Description { get { return "Find files by name pattern, for example \"*.py\", \"**/*.test.js\" or \"src/**/config.{json,yaml}\". Searches below a folder (default: the workspace), skipping .git, node_modules, bin, obj and similar."; } }
         public override Dictionary<string, object> Schema { get { return Obj("pattern", P("string", "Glob pattern"), true, "path", P("string", "Folder to search (default: the workspace)"), false); } }
-        public override string Label(Dictionary<string, object> a) { return "Find files named " + S(a, "pattern"); }
+        public override string Label(Dictionary<string, object> a) { return Wanted(S(a, "pattern")); }
+
+        internal static string Wanted(string pattern)
+        {
+            string p = (pattern ?? "").Trim().Replace('\\', '/');
+            p = p.Substring(p.LastIndexOf('/') + 1);
+            Match end = Regex.Match(p, @"\.(\{[^{}]*\}|\w+)$");
+            List<string> kinds = Pieces(end.Success ? end.Groups[1].Value : ""), names = Pieces(end.Success ? p.Substring(0, end.Index) : p);
+            string kind = kinds.Count == 0 ? "" : Listed(kinds.ConvertAll(delegate(string k) { return k.ToUpperInvariant(); }), "other") + " ";
+            return "Find " + kind + "files" + (names.Count > 0 ? " named " + Listed(names, (names.Count - 3).ToString(CultureInfo.InvariantCulture) + " more") : "");
+        }
+
+        static List<string> Pieces(string s)
+        {
+            List<string> l = new List<string>();
+            foreach (string w in Regex.Split(s, @"[*?{},\[\]!|]+")) { string t = w.Trim(' ', '-', '_', '.'); if (t.Length > 0 && !l.Contains(t)) l.Add(t); }
+            return l;
+        }
+
+        static string Listed(List<string> l, string rest)
+        {
+            if (l.Count > 4) { l = l.GetRange(0, 3); l.Add(rest); }
+            return l.Count < 2 ? string.Join("", l.ToArray()) : string.Join(", ", l.GetRange(0, l.Count - 1).ToArray()) + " and " + l[l.Count - 1];
+        }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
@@ -1857,7 +1943,7 @@ namespace MinGent
                 shell["enum"] = Json.A("powershell", "cmd");
                 Dictionary<string, object> o = Obj("command", P("string", ""), true,
                            "description", P("string", "A few plain words saying what it does, shown to the user when Mingent asks, like \"Install the project's packages\""), false,
-                           "about", P("string", "Only when it downloads, installs, deletes, publishes, starts other programs or changes settings: two to four plain sentences for the user: what this is and who makes it, what will be different on their PC, how it can be undone, what you aren't sure of. No ratings" + ToolContext.AboutHow), false,
+                           "about", P("string", "Only when it downloads, installs, deletes, publishes, starts other programs or changes settings: " + ToolContext.AboutHow), false,
                            "cwd", P("string", "Default: the workspace"), false,
                            "shell", shell, false,
                            "timeout_seconds", P("integer", "Default 120, max 1800"), false,
@@ -2643,7 +2729,9 @@ namespace MinGent
         {
             List<string> l = Urls(a);
             string what = (S(a, "find") ?? "").Trim();
-            return "Read " + (l.Count == 0 ? "a page" : l.Count == 1 ? Host(l[0]) : l.Count + " pages (" + ShortHost(l[0]) + ", " + ShortHost(l[1]) + (l.Count > 2 ? "..." : "") + ")") + (what.Length > 0 ? " for \u201C" + (what.Length > 50 ? what.Substring(0, 50) + "\u2026" : what) + "\u201D" : "");
+            List<string> from = new List<string>();
+            foreach (string u in l) if (!from.Contains(ShortHost(u))) from.Add(ShortHost(u));
+            return "Read " + (l.Count == 0 ? "a page" : l.Count == 1 ? Host(l[0]) : from.Count == 1 ? l.Count + " pages of " + from[0] : l.Count + " pages (" + from[0] + ", " + from[1] + (from.Count > 2 ? "..." : "") + ")") + (what.Length > 0 ? " for \u201C" + (what.Length > 50 ? what.Substring(0, 50) + "\u2026" : what) + "\u201D" : "");
         }
         public override bool Untrusted { get { return true; } }
 
@@ -4769,7 +4857,7 @@ namespace MinGent
         public override string Label(Dictionary<string, object> a)
         {
             string r = S(a, "ref"), t = S(a, "to_ref");
-            return "Drag " + (string.IsNullOrEmpty(r) ? S(a, "x") + "," + S(a, "y") : r) + " to " + (string.IsNullOrEmpty(t) ? S(a, "to_x") + "," + S(a, "to_y") : t);
+            return "Drag with the mouse";
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)

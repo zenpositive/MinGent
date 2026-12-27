@@ -12,6 +12,7 @@ namespace MinGent
         public bool At, ToAt, HasInto;
         public double X, Y, ToX, ToY, Seconds = -1;
         public Dictionary<string, object> A = new Dictionary<string, object>();
+        public bool Maybe { get { return StepReader.Yes(A, "if_there") || StepReader.Yes(A, "optional") || StepReader.Yes(A, "if_present") || StepReader.Yes(A, "if_shown"); } }
 
         public string Name(string way)
         {
@@ -26,7 +27,8 @@ namespace MinGent
                 case "key": return (Json.Num(A, "hold_ms") > 0 ? "Hold " : "Press ") + StepReader.Cut(Value, 40);
                 case "scroll": return "Scroll " + (r.Length > 0 && Value.Length == 0 ? "to " + r : Value);
                 case "hover": return "Hover over " + r;
-                case "drag": return "Drag " + r + " to " + (ToRef.Length > 0 ? ToRef : ToAt ? Num(ToX) + "," + Num(ToY) : "\u201C" + StepReader.Cut(ToWords, 30) + "\u201D");
+                case "size": return Value == "normal" || Value == "reset" || Value == "desktop" ? "Back to the normal size" : "Show it at " + (Value == "mobile" ? "phone" : Value) + " size";
+                case "drag": return At && ToAt || Ref.Length > 0 && (ToRef.Length > 0 || ToAt) ? way == "app" ? "Draw or drag with the mouse" : "Drag with the mouse" : "Drag " + r + " to " + (ToRef.Length > 0 ? ToRef : ToAt ? Num(ToX) + "," + Num(ToY) : "\u201C" + StepReader.Cut(ToWords, 30) + "\u201D");
                 case "upload": return "Upload " + StepReader.Cut(Value.Substring(Math.Max(Value.LastIndexOf('/'), Value.LastIndexOf('\\')) + 1), 48);
                 case "wait": return Seconds >= 0 && Words.Length == 0 ? "Wait " + Seconds.ToString("0.#", CultureInfo.InvariantCulture) + " s" : "Wait for \u201C" + StepReader.Cut(Words, 40) + "\u201D";
                 case "gone": return "Wait until \u201C" + StepReader.Cut(Words, 40) + "\u201D is gone";
@@ -41,7 +43,7 @@ namespace MinGent
     static class StepReader
     {
         public const int Most = 40;
-        static readonly string[] Order = { "open", "hover", "click", "drag", "type", "upload", "key", "scroll", "wait", "gone", "close" };
+        static readonly string[] Order = { "open", "hover", "click", "drag", "type", "upload", "key", "scroll", "size", "wait", "gone", "close" };
         static readonly Dictionary<string, string> Kinds = new Dictionary<string, string>(StringComparer.Ordinal);
 
         static StepReader()
@@ -57,6 +59,7 @@ namespace MinGent
             Put("wait", "wait", "sleep", "pause", "wait_for", "delay", "wait_until", "wait_seconds");
             Put("gone", "gone", "wait_gone", "until_gone", "wait_until_gone");
             Put("close", "close", "quit");
+            Put("size", "size", "viewport", "resize", "device", "emulate", "view_as");
             Put("open", "back", "forward", "reload", "refresh", "go_back", "go_forward");
         }
 
@@ -334,6 +337,14 @@ namespace MinGent
                     s.Ref = IsRef(t) ?? "";
                     if (s.Ref.Length == 0) s.Words = Bare(t);
                     return null;
+                case "size":
+                    Dictionary<string, object> wh = v as Dictionary<string, object> ?? d;
+                    List<object> pair = v as List<object>;
+                    if (pair != null && pair.Count >= 2) t = Text(pair[0]) + "x" + Text(pair[1]);
+                    else if (First(wh, "width", "w") != null) t = Text(First(wh, "width", "w")) + "x" + Text(First(wh, "height", "h") ?? 844.0);
+                    else if (Regex.IsMatch(t, @"^\d{3,4}$")) t += "x" + (int.Parse(t, CultureInfo.InvariantCulture) < 600 ? "844" : "1024");
+                    s.Value = Regex.Replace(t, @"\s*px\b", "", RegexOptions.IgnoreCase);
+                    return s.Value.Length == 0 ? "sizes nothing: give phone, tablet, normal or 360x740" : null;
                 case "upload":
                     s.Value = v is List<object> ? string.Join("|", ((List<object>)v).ConvertAll(Text).ToArray()) : t;
                     s.Into = Text(First(d, Fields)).Trim();

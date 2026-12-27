@@ -571,7 +571,7 @@ namespace MinGent
         }
     }
 
-    class SwitchRow : Control, IRow, IThemed
+    class SwitchRow : Control, IRow, IThemed, ITipPlace
     {
         Theme th;
         readonly Tween knob, press;
@@ -629,6 +629,8 @@ namespace MinGent
             if (note.Length > 0) h += UI.S(2) + Fonts.Height(note, Fonts.Note, tw);
             return h;
         }
+
+        public Point TipAt { get { int tb = TextBlock(TextWidth(Width)); return new Point(PadX, (Height - tb) / 2 + tb); } }
 
         public int MeasureHeight(int width) { return Math.Max(Card.RowH, TextBlock(TextWidth(width)) + UI.S(24)); }
 
@@ -728,7 +730,7 @@ namespace MinGent
         }
     }
 
-    class FieldRow : Control, IRow, IThemed
+    class FieldRow : Control, IRow, IThemed, ITipPlace
     {
         Theme th;
         string note;
@@ -810,6 +812,8 @@ namespace MinGent
         int TitleH(int tw) { return Text.Length > 0 ? Fonts.Height(Text, Font, tw) : 0; }
 
         int TextBlock(int tw) { return Block(note, tw); }
+
+        public Point TipAt { get { int tb = TextBlock(TextWidth(Width)); return new Point(PadX, (stacked ? PadY : (Height - tb) / 2) + tb); } }
 
         int Block(string t, int tw)
         {
@@ -1172,7 +1176,7 @@ namespace MinGent
             BackColor = t.Chrome;
             bar = new Tween(this, 0f, Invalidate);
             glow = Glows.Hover(this);
-            AccessibleRole = AccessibleRole.PageTabList;
+            AccessibleRole = AccessibleRole.List;
             AccessibleName = "Settings pages";
         }
 
@@ -1292,7 +1296,7 @@ namespace MinGent
         {
             readonly NavList o;
             public Acc(NavList n) : base(n) { o = n; }
-            public override AccessibleRole Role { get { return AccessibleRole.PageTabList; } }
+            public override AccessibleRole Role { get { return AccessibleRole.List; } }
             public override int GetChildCount() { return o.titles.Count; }
             public override AccessibleObject GetChild(int index) { return index >= 0 && index < o.titles.Count ? new Tab(o, this, index) : null; }
             public override AccessibleObject GetFocused() { return o.Focused && o.sel >= 0 ? GetChild(o.sel) : null; }
@@ -1305,7 +1309,7 @@ namespace MinGent
             readonly int i;
             public Tab(NavList n, AccessibleObject p, int index) { o = n; parent = p; i = index; }
             public override string Name { get { return o.titles[i]; } set { } }
-            public override AccessibleRole Role { get { return AccessibleRole.PageTab; } }
+            public override AccessibleRole Role { get { return AccessibleRole.ListItem; } }
             public override AccessibleObject Parent { get { return parent; } }
             public override Rectangle Bounds { get { return o.RectangleToScreen(o.Item(i)); } }
             public override AccessibleStates State

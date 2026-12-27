@@ -34,7 +34,7 @@ namespace MinGent
         public string Name = "";
         public int Index, Rows, Cols;
         public bool Hidden;
-        public readonly Dictionary<long, SheetCell> Cells = new Dictionary<long, SheetCell>();
+        public readonly Dictionary<long, SheetCell> Cells = new Dictionary<long, SheetCell>(MinGent.Workspace.LongKeys.Mixed);
 
         public static long Key(int col, int row) { return (long)row << 20 | (uint)col; }
 

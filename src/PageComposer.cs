@@ -37,6 +37,8 @@ namespace MinGent
         public readonly List<PageLayout> Layouts = new List<PageLayout>();
         public string File, Picture, Model, Paint, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look, Sign, About, Tone = "loud", Typed = "";
         public bool Echo;
+        public byte[] Letters;
+        public List<object> Links;
         public List<object> Facts;
         public bool Calm { get { return Tone != "loud"; } }
         public byte[] Front;
@@ -164,6 +166,7 @@ namespace MinGent
             int.TryParse(S(want, "layout"), NumberStyles.Integer, CultureInfo.InvariantCulture, out layout);
             if (layout > 0 && S(want, "headline").Length == 0)
             {
+                if (ctx.Session.WindowPlan != null && (plan == null || (path ?? "").Trim().EndsWith(".cs", StringComparison.OrdinalIgnoreCase))) return PageComposer.OtherLook(ctx, ctx.Session.WindowPlan, layout);
                 if (plan == null) return ToolOutcome.Fail("There are no layouts yet. Send headline, name, line, button and fonts first.");
                 if (layout > plan.Layouts.Count) return ToolOutcome.Fail("There is no layout " + layout + ". The sheet has 1 to " + plan.Layouts.Count + ".");
                 if (plan.Screen == null) return Write(ctx, plan, layout - 1, path, parts, null, null);
@@ -812,6 +815,67 @@ namespace MinGent
             if (Code.IsMatch(page)) return Code.Replace(page, delegate(Match m) { return "<script id=\"parts\">\n" + script + "</script>"; }, 1);
             int end = page.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
             return page.Insert(end < 0 ? page.Length : end, "<script id=\"parts\">\n" + script + "</script>\n");
+        }
+
+        static readonly Regex Blocks = new Regex(@"<style id=""blocks"">\n?(.*?)</style>\n?", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+        public static ToolOutcome Into(ToolContext ctx, string full, string html, string parts)
+        {
+            List<string> unknown, wanted = DesignParts.Names(parts, out unknown);
+            wanted.RemoveAll(delegate(string n) { return n != "base" && DesignParts.Stands(n); });
+            if (wanted.Count == 0) return null;
+            ToolOutcome fail;
+            string target = FileJobTool.Output(ctx, full, null, out fail);
+            if (target == null) return fail;
+            File.WriteAllText(target, Filled(html, wanted), new UTF8Encoding(false));
+            wanted.Remove("base");
+            ToolOutcome o = ToolOutcome.Ok("The styles and scripts of " + (wanted.Count == 0 ? "base" : string.Join(", ", wanted.ToArray())) + " are in " + FileJobTool.Rel(ctx, full) + " now, before the page's own styles, so the page's own rules still win. Write only their markup into the page, with real content in place of everything in [brackets]." + Shapes(wanted) + (unknown.Count > 0 ? "\n\nThere is no part called " + string.Join(" or ", unknown.ToArray()) + "." : ""), "Added " + string.Join(", ", wanted.ToArray()));
+            o.Paths = new List<string> { full };
+            return o;
+        }
+
+        static string Filled(string html, List<string> wanted)
+        {
+            string css = Blocks.Match(html).Groups[1].Value, script = Code.Match(html).Groups[1].Value;
+            bool based = Regex.IsMatch(html, @"--ground\s*:") && Regex.IsMatch(html, @"--accent\s*:");
+            if (!based && css.Length == 0) { string h, c, j; DesignParts.Piece("base", out h, out c, out j); css = c; }
+            List<string> own = new List<string>(wanted);
+            own.Remove("base");
+            Add(own, ref css, ref script);
+            foreach (string known in own) { string h, c, j; if (DesignParts.Piece(known, out h, out c, out j) && j.Length > 0 && html.Contains(j.Substring(0, Math.Min(60, j.Length)))) script = script.Replace(j, ""); }
+            if (css.Length > 0)
+            {
+                string style = "<style id=\"blocks\">\n" + css + "</style>\n";
+                if (Blocks.IsMatch(html)) html = Blocks.Replace(html, delegate(Match m) { return style; }, 1);
+                else
+                {
+                    Match first = Regex.Match(html, @"<style\b|<link\b[^>]*stylesheet|</head>|<body\b", RegexOptions.IgnoreCase);
+                    html = html.Insert(first.Success ? first.Index : 0, style);
+                }
+            }
+            if (script.Trim().Length == 0) return html;
+            string code = "<script id=\"parts\">\n" + script + "</script>";
+            if (Code.IsMatch(html)) return Code.Replace(html, delegate(Match m) { return code; }, 1);
+            Match own1 = Regex.Match(html, @"<script\b(?![^>]*\bsrc=)", RegexOptions.IgnoreCase);
+            int end = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase), body = html.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
+            int at = own1.Success && own1.Index > body ? own1.Index : end < 0 ? html.Length : end;
+            return html.Insert(at, code + "\n");
+        }
+
+        public static bool Complete(ToolContext ctx, string full)
+        {
+            try
+            {
+                if (!Regex.IsMatch(full, @"\.html?$", RegexOptions.IgnoreCase) || !File.Exists(full) || new FileInfo(full).Length > 3000000 || ctx.CheckRead(full) != null) return false;
+                string html = File.ReadAllText(full);
+                if (!Regex.IsMatch(html, @"<[^>]*\sdata-chart\s*=\s*['""]") || html.Contains("data-chart]") || html.Contains("dataset.chart") || Regex.IsMatch(html, @"<script\b[^>]*\bsrc=['""](?!https?:)", RegexOptions.IgnoreCase)) return false;
+                ToolOutcome fail;
+                string target = FileJobTool.Output(ctx, full, null, out fail);
+                if (target == null) return false;
+                File.WriteAllText(target, Filled(html, new List<string> { "chart" }), new UTF8Encoding(false));
+                return true;
+            }
+            catch { return false; }
         }
 
         public static ToolOutcome More(ToolContext ctx, string full, string html, string parts)

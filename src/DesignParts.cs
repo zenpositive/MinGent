@@ -1941,7 +1941,7 @@ addEventListener('keydown', e => {
     <Style TargetType=""TextBox"">
       <Setter Property=""Background"" Value=""{DynamicResource Raised}""/><Setter Property=""Foreground"" Value=""{DynamicResource Ink}""/><Setter Property=""CaretBrush"" Value=""{DynamicResource Ink}""/><Setter Property=""SelectionBrush"" Value=""{DynamicResource Accent}""/>
       <Setter Property=""Padding"" Value=""8,0""/><Setter Property=""MinHeight"" Value=""36""/><Setter Property=""VerticalContentAlignment"" Value=""Center""/>
-      <Setter Property=""Template""><Setter.Value><ControlTemplate TargetType=""TextBox""><Border x:Name=""Edge"" Background=""{TemplateBinding Background}"" BorderBrush=""{DynamicResource Line}"" BorderThickness=""1"" CornerRadius=""6""><ScrollViewer x:Name=""PART_ContentHost"" Margin=""{TemplateBinding Padding}""/></Border>
+      <Setter Property=""Template""><Setter.Value><ControlTemplate TargetType=""TextBox""><Border x:Name=""Edge"" Background=""{TemplateBinding Background}"" BorderBrush=""{DynamicResource Line}"" BorderThickness=""1"" CornerRadius=""6""><ScrollViewer x:Name=""PART_ContentHost""/></Border>
         <ControlTemplate.Triggers><Trigger Property=""IsKeyboardFocused"" Value=""True""><Setter TargetName=""Edge"" Property=""BorderBrush"" Value=""{DynamicResource Accent}""/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType=""ListBox""><Setter Property=""Background"" Value=""Transparent""/><Setter Property=""BorderThickness"" Value=""0""/><Setter Property=""ScrollViewer.HorizontalScrollBarVisibility"" Value=""Disabled""/></Style>
@@ -2105,6 +2105,10 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
             return true;
         }
 
+        public static bool Stands(string name) { return Array.IndexOf(Alone, name) >= 0; }
+
+        const int Long = 1500;
+
         public static List<string> Names(string wanted, out List<string> unknown)
         {
             List<string> got = new List<string>();
@@ -2135,7 +2139,9 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
                 else if (p[2].StartsWith("<", StringComparison.Ordinal)) page = true;
                 if (Array.IndexOf(Alone, name) < 0) needs = true;
                 if (Array.IndexOf(Sections, name) >= 0) lines = true;
-                sb.Append("\n\n=== ").Append(name).Append(" ===\n").Append(p[2]);
+                string html, css, js;
+                bool much = Piece(name, out html, out css, out js) && js.Length > Long && Array.IndexOf(Alone, name) < 0;
+                sb.Append("\n\n=== ").Append(name).Append(" ===\n").Append(much ? html + "\nIts styles and script (" + (css.Length + js.Length) + " characters) don't need typing: write the page with this markup, then send design with parts \"" + name + "\" and path, and they are put into the file" + (name == "chart" ? " (a page with data-chart gets them by itself when it is checked or exported)" : "") + "." : p[2]);
             }
             if (lines && !got.Contains("page")) sb.Append("\n\n=== page (the sections stand on it) ===\n").Append(Array.Find(All, delegate(string[] x) { return x[0] == "page"; })[2]);
             if (needs && !based && !got.Contains("base")) sb.Append("\n\n=== base (the other blocks stand on it) ===\n").Append(All[0][2]);

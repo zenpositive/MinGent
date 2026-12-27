@@ -209,7 +209,7 @@ namespace MinGent.Workspace
             foreach (CsgPolygon p in from.Polys) if (p.Part != 0) { any = true; break; }
             if (!any) return to;
             double cell = Math.Max(reach, 1e-3);
-            Dictionary<long, List<int>> grid = new Dictionary<long, List<int>>();
+            Dictionary<long, List<int>> grid = new Dictionary<long, List<int>>(MinGent.Workspace.LongKeys.Mixed);
             List<Vec3[]> tris = new List<Vec3[]>();
             List<int> parts = new List<int>();
             foreach (CsgPolygon p in from.Polys)
@@ -284,7 +284,7 @@ namespace MinGent.Workspace
                 m.Triangles.Add(t);
             }
             if (!any) return null;
-            Dictionary<long, int> owner = new Dictionary<long, int>();
+            Dictionary<long, int> owner = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
             foreach (int[] t in mesh.Triangles)
             {
                 Vec3 a = mesh.Vertices[t[0]], b = mesh.Vertices[t[1]], c = mesh.Vertices[t[2]];

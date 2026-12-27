@@ -157,17 +157,33 @@ namespace MinGent
             if (!Place(r, out at)) return double.NaN;
             int x0 = Math.Max(0, (int)at.Left - 2), y0 = Math.Max(0, (int)at.Top - 2), x1 = Math.Min(Sheet.Width - 1, (int)at.Right + 2), y1 = Math.Min(Sheet.Height - 1, (int)at.Bottom + 2);
             double fg = Light(color[0], color[1], color[2]);
+            List<double> all = Against(x0, y0, x1, y1, fg), rim = new List<double>();
+            if (all.Count < 12) return double.NaN;
+            all.Sort();
+            const int Rim = 5;
+            int l0 = Math.Max(0, x0 - Rim), t0 = Math.Max(0, y0 - Rim), l1 = Math.Min(Sheet.Width - 1, x1 + Rim), t1 = Math.Min(Sheet.Height - 1, y1 + Rim);
+            if (y0 > t0) rim.AddRange(Against(l0, t0, l1, y0 - 1, fg));
+            if (t1 > y1) rim.AddRange(Against(l0, y1 + 1, l1, t1, fg));
+            if (x0 > l0) rim.AddRange(Against(l0, y0, x0 - 1, y1, fg));
+            if (l1 > x1) rim.AddRange(Against(x1 + 1, y0, l1, y1, fg));
+            const double Same = 1.15;
+            int letters = all.FindIndex(delegate(double d) { return d >= Same; });
+            bool apart = rim.Count > 12 && rim.FindAll(delegate(double d) { return d < Same; }).Count < rim.Count / 10;
+            if (apart && letters > 0 && all.Count - letters > 12) return all[letters + (int)((all.Count - letters) * 0.52)];
+            return all[(int)(all.Count * 0.62)];
+        }
+
+        List<double> Against(int x0, int y0, int x1, int y1, double fg)
+        {
             List<double> all = new List<double>();
-            int step = Math.Max(1, (x1 - x0) * (y1 - y0) / 6000);
-            for (int i = 0, n = (x1 - x0 + 1) * (y1 - y0 + 1); i < n; i += step)
+            int w = x1 - x0 + 1, n = w * (y1 - y0 + 1), step = Math.Max(1, n / 6000);
+            for (int i = 0; i < n; i += step)
             {
-                Color c = Sheet.GetPixel(x0 + i % (x1 - x0 + 1), y0 + i / (x1 - x0 + 1));
+                Color c = Sheet.GetPixel(x0 + i % w, y0 + i / w);
                 double l = Light(c.R, c.G, c.B);
                 all.Add((Math.Max(l, fg) + 0.05) / (Math.Min(l, fg) + 0.05));
             }
-            if (all.Count < 12) return double.NaN;
-            all.Sort();
-            return all[(int)(all.Count * 0.62)];
+            return all;
         }
 
         public void Mark(double[] r, string number)
@@ -554,6 +570,9 @@ namespace MinGent
             }
         }
 
+        const string WholePage = "(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=Math.max(d.scrollWidth,b.scrollWidth),H=Math.max(d.scrollHeight,b.scrollHeight),box=q=>({x:q.x+scrollX,y:q.y+scrollY,w:q.width,h:q.height});"
+            + "if(r.width>=120&&r.height>=120&&r.width<W-4)return box(r);const big=[...b.children].map(e=>e.getBoundingClientRect()).filter(q=>q.width>=200&&q.height>=150);if(big.length==1&&big[0].width<W-4)return box(big[0]);return{x:0,y:0,w:W,h:Math.min(H,12000)}})()";
+
         string Arrive(string url, CancelToken ct)
         {
             int start = navStarts;
@@ -716,12 +735,22 @@ namespace MinGent
                     if (err != null) return err;
                     paper = Json.Get(res, "result", "value");
                     if (!(paper is Dictionary<string, object>)) return "the page could not be checked: " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
+                    int across = 1500;
+                    foreach (object one in Json.List(paper, "sheets") ?? new List<object>()) across = Math.Max(across, (int)Math.Min(8000, Math.Ceiling(Json.Num(one, "w") - 0.01)));
+                    if (across > 1500 && CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", across, "height", 1000, "deviceScaleFactor", 1, "mobile", false), ct, out res) == null
+                        && CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Paper + ")()", "awaitPromise", true, "returnByValue", true), 60000, ct, out res) == null && Json.Get(res, "result", "value") is Dictionary<string, object>) paper = Json.Get(res, "result", "value");
                     if (Json.Bool(paper, "flow")) OnSheet(ct);
                     err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Check + ")(false," + Json.Write(close ?? "") + ")", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
                     if (err != null) return err;
-                    PageLook look = new PageLook(1500, false, Json.Get(res, "result", "value") ?? Json.O());
+                    PageLook look = new PageLook(across, false, Json.Get(res, "result", "value") ?? Json.O());
                     looks.Add(look);
                     List<object> sheets = Json.List(paper, "sheets") ?? new List<object>();
+                    bool whole = sheets.Count == 0;
+                    if (whole && save == ".png" && CdpCall("Runtime.evaluate", Json.O("expression", WholePage, "returnByValue", true), 20000, ct, out res) == null)
+                    {
+                        object one = Json.Get(res, "result", "value");
+                        if (Json.Num(one, "w") >= 8 && Json.Num(one, "h") >= 8) sheets.Add(one);
+                    }
                     string failed = null;
                     Func<double, double, double, double, double, string, byte[]> grab = delegate(double x, double y, double wide, double high, double scale, string format)
                     {
@@ -746,9 +775,9 @@ namespace MinGent
                     }
                     if (save == ".png")
                     {
-                        if (sheets.Count == 0) return "only a page with .sheet or .slide sections can be saved as .png; save this one as .pdf";
+                        if (sheets.Count == 0) return "the page is empty, so there is no picture to save";
                         double scale = Json.Bool(paper, "mm") ? 300 / 96.0 : 1;
-                        bool clear = CdpCall("Runtime.evaluate", Json.O("expression", "[...document.querySelectorAll('.sheet,.slide')].every(e=>{const c=getComputedStyle(e);return c.backgroundImage!=='none'||!/^rgba\\(.*, 0\\)$|^transparent$/.test(c.backgroundColor)})", "returnByValue", true), 10000, ct, out res) == null && true.Equals(Json.Get(res, "result", "value"));
+                        bool clear = !whole && CdpCall("Runtime.evaluate", Json.O("expression", "[...document.querySelectorAll('.sheet,.slide')].every(e=>{const c=getComputedStyle(e);return c.backgroundImage!=='none'||!/^rgba\\(.*, 0\\)$|^transparent$/.test(c.backgroundColor)})", "returnByValue", true), 10000, ct, out res) == null && true.Equals(Json.Get(res, "result", "value"));
                         if (clear) CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O("color", Json.O("r", 0, "g", 0, "b", 0, "a", 0)), 10000, ct, out res);
                         try
                         {

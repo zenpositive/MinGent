@@ -29,14 +29,19 @@ namespace MinGent.Workspace
         public sealed class Stage
         {
             public readonly List<Piece> Pieces = new List<Piece>();
+            public List<Piece> Base;
+            public readonly List<List<Piece>> Units = new List<List<Piece>>();
+            internal readonly Dictionary<Piece, int> Ways = new Dictionary<Piece, int>();
+            public int WayOf(Piece p) { int w; return Ways.TryGetValue(p, out w) ? w : p.Way; }
         }
 
+        public bool Told, Joins;
         public readonly List<Piece> Pieces = new List<Piece>();
         public readonly List<Stage> Stages = new List<Stage>();
         public readonly List<string> Faults = new List<string>();
 
         const int Most = 80;
-        static readonly Regex Holds = new Regex(@"screw|bolt|nail\b|nails\b|rivet|washer|\bnuts?\b|staple|ruuvi|naula|pultti|mutteri|schraube|nagel|skruv|spik", RegexOptions.IgnoreCase);
+        static readonly Regex Holds = new Regex(@"screw|bolt|nail\b|nails\b|rivet|washer|\b(?:lock|wing|cap|hex|jam)?nuts?\b|staple|ruuvi|naula|pultti|mutteri|schraube|nagel|skruv|spik", RegexOptions.IgnoreCase);
         static readonly string[] From = { "from the right", "from the left", "from the back", "from the front", "from above", "from below" };
         static readonly int[] Liking = { 4, 3, 1, 0, 2, 5 };
 
@@ -50,10 +55,36 @@ namespace MinGent.Workspace
 
         public static Together Of(List<PartBody> bodies)
         {
+            Together t = Taken(bodies);
+            if (t.Pieces.Count <= Most) t.Solve();
+            return t;
+        }
+
+        public static Together Of(List<PartBody> bodies, List<object> steps, out string problem)
+        {
+            HashSet<string> named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Words(steps, named);
+            Together t = Taken(bodies, named);
+            t.Told = true;
+            problem = t.Pieces.Count > Most ? "there are more than " + Most + " parts, too many for step pictures" : t.Order(steps);
+            return problem == null ? t : null;
+        }
+
+        static void Words(object o, HashSet<string> to)
+        {
+            List<object> l = o as List<object>;
+            Dictionary<string, object> d = o as Dictionary<string, object>;
+            if (l != null) foreach (object x in l) Words(x, to);
+            else if (d != null) foreach (object x in d.Values) Words(x, to);
+            else if (o is string) { string s = ((string)o).Trim(); to.Add(s); to.Add(Regex.Replace(s, @"s$", "")); }
+        }
+
+        static Together Taken(List<PartBody> bodies, HashSet<string> named = null)
+        {
             Together t = new Together();
             foreach (PartBody b in bodies)
             {
-                if (b.Ghost) continue;
+                if (b.Ghost && (named == null || !named.Contains(b.Name) && !named.Contains(b.Kin ?? b.Name) && !named.Contains(Stem(b.Name)))) continue;
                 bool fix = Fixes(b);
                 List<Mesh> l = Stock.Split(b.Mesh);
                 if (l.Count > 60) l = new List<Mesh> { b.Mesh };
@@ -65,8 +96,106 @@ namespace MinGent.Workspace
                     p.Kin = l.Count > 1 ? b.Name : b.Kin;
                 }
             }
-            if (t.Pieces.Count <= Most) t.Solve();
             return t;
+        }
+
+        List<Piece> Called(string n, HashSet<Piece> gone)
+        {
+            List<Piece> l = Pieces.FindAll(delegate(Piece p) { return string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase); });
+            if (l.Count == 0) l = Pieces.FindAll(delegate(Piece p) { return string.Equals(p.Kin, n, StringComparison.OrdinalIgnoreCase); });
+            if (l.Count == 0) l = Pieces.FindAll(delegate(Piece p) { return string.Equals(Stem(p.Name), n, StringComparison.OrdinalIgnoreCase) || string.Equals(Stem(p.Name), Regex.Replace(n, @"s$", ""), StringComparison.OrdinalIgnoreCase); });
+            List<Piece> free = l.FindAll(delegate(Piece p) { return !gone.Contains(p); });
+            return free.Count > 0 ? free : l;
+        }
+
+        public List<Piece> There(int k)
+        {
+            if (Stages[k].Base != null) return Stages[k].Base;
+            List<Piece> l = new List<Piece>();
+            for (int i = 0; i < k; i++) l.AddRange(Stages[i].Pieces);
+            return l;
+        }
+
+        string Order(List<object> steps)
+        {
+            List<List<object>> all = new List<List<object>>();
+            foreach (object s in steps)
+            {
+                List<object> l = s as List<object>;
+                Dictionary<string, object> d = s as Dictionary<string, object>;
+                if (d != null) foreach (object v in d.Values) if (v is List<object>) l = (List<object>)v;
+                all.Add(l ?? new List<object> { s });
+            }
+            if (all.Count == 0) return "assembly_steps needs at least one step, each a list of part names";
+            HashSet<Piece> gone = new HashSet<Piece>();
+            List<List<List<Piece>>> asked = new List<List<List<Piece>>>();
+            List<List<Piece>> made = new List<List<Piece>>();
+            for (int k = 0; k < all.Count; k++)
+            {
+                List<List<Piece>> units = new List<List<Piece>>();
+                foreach (object e in all[k])
+                {
+                    double n;
+                    if (StrengthAsk.Number(e, out n))
+                    {
+                        if (n < 1 || n > k || n != Math.Floor(n)) return "step " + (k + 1) + " names step " + ModelCheck.Mm(n) + ", but only earlier steps can be joined";
+                        Joins = true;
+                        units.Add(new List<Piece>(made[(int)n - 1]));
+                        continue;
+                    }
+                    string name = Convert.ToString(e, CultureInfo.InvariantCulture).Trim();
+                    List<Piece> found = Called(name, gone);
+                    if (found.Count == 0) return "step " + (k + 1) + " names \"" + name + "\", which isn't there; the parts are " + string.Join(", ", new List<string>(new HashSet<string>(Pieces.ConvertAll(delegate(Piece p) { return p.Kin ?? Stem(p.Name); }))).ToArray());
+                    foreach (Piece p in found) gone.Add(p);
+                    units.Add(found);
+                }
+                asked.Add(units);
+                List<Piece> whole = new List<Piece>();
+                foreach (List<Piece> u in units) foreach (Piece p in u) if (!whole.Contains(p)) whole.Add(p);
+                made.Add(whole);
+            }
+            List<Piece> lost = Pieces.FindAll(delegate(Piece p) { return !gone.Contains(p); });
+            if (lost.Count > 0) Faults.Add("no building step names " + Named(lost));
+            Look();
+            for (int k = 0; k < asked.Count; k++)
+            {
+                Stage s = new Stage();
+                List<Piece> there = Joins ? new List<Piece>(asked[k][0]) : null;
+                if (Joins) s.Base = there; else { there = new List<Piece>(); foreach (Stage o in Stages) there.AddRange(o.Pieces); }
+                for (int u = Joins ? 1 : 0; u < asked[k].Count; u++)
+                {
+                    bool unit = all[k][u] is double || !(all[k][u] is string);
+                    List<List<Piece>> groups = new List<List<Piece>>();
+                    if (unit) groups.Add(asked[k][u]); else foreach (Piece p in asked[k][u]) groups.Add(new List<Piece> { p });
+                    foreach (List<Piece> g in groups) { s.Units.Add(g); s.Pieces.AddRange(g); }
+                }
+                List<Piece> placed = new List<Piece>(there);
+                foreach (List<Piece> g in s.Units)
+                {
+                    int way = placed.Count == 0 ? -1 : Entry(g, placed);
+                    foreach (Piece p in g) { s.Ways[p] = way; if (p.Way < 0) p.Way = way; }
+                    if (Stages.Count > 0 || Joins) placed.AddRange(g);
+                }
+                Stages.Add(s);
+            }
+            if (!Joins) Spread();
+            return null;
+        }
+
+        int Entry(List<Piece> unit, List<Piece> there)
+        {
+            HashSet<int> left = new HashSet<int>();
+            foreach (Piece p in there) left.Add(Pieces.IndexOf(p));
+            int best = 4;
+            double least = double.MaxValue, easy = double.MaxValue;
+            foreach (int d in Liking)
+            {
+                double sum = 0, slide = 0;
+                foreach (Piece p in unit) { int w, i = Pieces.IndexOf(p); left.Remove(i); sum += Share(i, d, left, out w); slide += Held(i, d, left); }
+                sum = Math.Round(sum / unit.Count, 2);
+                if (sum < least || sum == least && slide < easy - 1e-9) { least = sum; easy = slide; best = d; }
+            }
+            return best;
         }
 
         public static Together Of(List<Mesh> meshes, List<string> names)
@@ -344,6 +473,17 @@ namespace MinGent.Workspace
             Spread();
         }
 
+        bool Open(Piece p)
+        {
+            for (int d = 0; d < 6; d++)
+            {
+                bool hit = false;
+                foreach (KeyValuePair<int, int> o in p.Blocks[d]) hit |= o.Value > 0 && p.Next.Contains(o.Key) && !Pieces[o.Key].Fix;
+                if (!hit) return true;
+            }
+            return false;
+        }
+
         void Fasten()
         {
             double whole = 0;
@@ -364,6 +504,7 @@ namespace MinGent.Workspace
                     int worst, way = Best(Pieces.IndexOf(p), all, out share, out worst);
                     if (share > 1e-9)
                     {
+                        if (Open(p)) continue;
                         int most = 0;
                         worst = -1;
                         foreach (KeyValuePair<int, int> o in p.Blocks[p.Way]) if (p.Next.Contains(o.Key) && o.Value > most) { most = o.Value; worst = o.Key; }
@@ -452,6 +593,19 @@ namespace MinGent.Workspace
         public static string Named(List<Piece> l)
         {
             if (l.Count == 1) return l[0].Name;
+            List<List<Piece>> sets = new List<List<Piece>>();
+            foreach (Piece p in l)
+            {
+                string stem0 = p.Kin ?? Stem(p.Name);
+                List<Piece> had = sets.Find(delegate(List<Piece> x) { return (x[0].Kin ?? Stem(x[0].Name)) == stem0; });
+                if (had == null) sets.Add(had = new List<Piece>());
+                had.Add(p);
+            }
+            if (sets.Count > 1 && sets.Count < l.Count)
+            {
+                List<string> say = sets.ConvertAll(delegate(List<Piece> x) { return x.Count == 1 ? x[0].Name : x.Count + " x " + (x[0].Kin ?? Stem(x[0].Name)); });
+                return say.Count > 5 ? string.Join(", ", say.GetRange(0, 4).ToArray()) + " and " + (say.Count - 4) + " more" : string.Join(", ", say.GetRange(0, say.Count - 1).ToArray()) + " and " + say[say.Count - 1];
+            }
             string stem = l[0].Kin ?? Stem(l[0].Name);
             if (stem.Length > 1 && l[0].Kin != null && l.TrueForAll(delegate(Piece p) { return p.Kin == stem; })) return l.Count + " x " + stem;
             if (stem.Length > 1 && l.TrueForAll(delegate(Piece p) { return Stem(p.Name) == stem; })) return l.Count + " x " + stem;
@@ -459,27 +613,29 @@ namespace MinGent.Workspace
             return names.Count > 5 ? string.Join(", ", names.GetRange(0, 4).ToArray()) + " and " + (names.Count - 4) + " more" : string.Join(", ", names.GetRange(0, names.Count - 1).ToArray()) + " and " + names[names.Count - 1];
         }
 
-        public static string Coming(List<Piece> l)
+        public static string Coming(Stage s)
         {
             List<string> ways = new List<string>();
-            foreach (Piece p in l) if (p.Way >= 0 && !ways.Contains(From[p.Way])) ways.Add(From[p.Way]);
+            foreach (Piece p in s.Pieces) { int w = s.WayOf(p); if (w >= 0 && !ways.Contains(From[w])) ways.Add(From[w]); }
             return ways.Count == 0 ? "" : ways.Count == 1 ? ways[0] : string.Join(", ", ways.GetRange(0, ways.Count - 1).ToArray()) + " and " + ways[ways.Count - 1];
         }
+
+        public readonly HashSet<string> Passed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public string Report()
         {
             if (Stages.Count < 2) return null;
-            StringBuilder sb = new StringBuilder("How it goes together, worked out from the shapes: ");
+            StringBuilder sb = new StringBuilder(Told ? "The building steps as you ordered them, with the way each part goes in: " : "How it goes together, worked out from the shapes: ");
             for (int i = 0; i < Stages.Count; i++)
             {
                 if (i > 0) sb.Append("; ");
                 sb.Append(i + 1).Append(". ").Append(Named(Stages[i].Pieces));
-                string c = Coming(Stages[i].Pieces);
+                string c = Coming(Stages[i]);
                 if (c.Length > 0) sb.Append(", ").Append(c);
             }
             sb.Append('.');
             List<string> caught = new List<string>();
-            foreach (Piece p in Pieces) if (p.Caught != null) caught.Add(p.Name + " (" + p.Caught + " is in the way)");
+            foreach (Piece p in Pieces) if (p.Caught != null && !Passed.Contains(p.Name + "|" + p.Caught)) caught.Add(p.Name + " (" + p.Caught + " is in the way)");
             if (caught.Count > 0) sb.Append("\nNo straight way in: ").Append(string.Join(", ", caught.ToArray())).Append(". That is right for what snaps, screws, bends or is printed in place; anything else can't be put together like this.");
             return sb.ToString();
         }

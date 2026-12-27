@@ -181,6 +181,7 @@ namespace MinGent.Workspace
         public void SaveXlsx(string path)
         {
             XlsxSheet sh = Sheet(this);
+            sh.Name = XlsxWriter.SheetName(sh.Name, new List<XlsxSheet>());
             File.WriteAllBytes(Files.Full(path), XlsxWriter.Build(new List<XlsxSheet> { sh }, Path.GetFileNameWithoutExtension(path)));
         }
 
@@ -191,6 +192,23 @@ namespace MinGent.Workspace
             File.WriteAllBytes(Files.Full(path), XlsxWriter.Build(all, Path.GetFileNameWithoutExtension(path)));
         }
 
+        static bool Typed(Table t, int c)
+        {
+            bool dates = true, formulas = true, any = false;
+            foreach (object[] r in t.Rows)
+            {
+                if (c >= r.Length || r[c] == null) continue;
+                string s = r[c] as string, bad;
+                if (s == null) return false;
+                if (s.Length == 0) continue;
+                any = true;
+                if (dates && !XlsxWriter.IsDate(s)) dates = false;
+                if (formulas && !(s.Length > 1 && s[0] == '=' && XlsxWriter.SafeFormula(s.Substring(1), out bad))) formulas = false;
+                if (!dates && !formulas) return false;
+            }
+            return any;
+        }
+
         static XlsxSheet Sheet(Table t)
         {
             XlsxSheet sh = new XlsxSheet();
@@ -199,13 +217,17 @@ namespace MinGent.Workspace
             List<XlsxCell> head = new List<XlsxCell>();
             foreach (string c in t.Columns) { XlsxCell x = new XlsxCell(); x.Kind = XlsxCell.Text; x.Value = c; x.Bold = true; head.Add(x); }
             sh.Rows.Add(head);
+            bool[] typed = new bool[t.Columns.Length];
+            for (int c = 0; c < typed.Length; c++) typed[c] = Typed(t, c);
             foreach (object[] r in t.Rows)
             {
                 List<XlsxCell> row = new List<XlsxCell>();
-                foreach (object o in r)
+                for (int c = 0; c < r.Length; c++)
                 {
+                    object o = r[c];
                     XlsxCell x = new XlsxCell();
                     if (o == null) x.Kind = XlsxCell.Empty;
+                    else if (c < typed.Length && typed[c] && (o as string ?? "").Length > 0) x = XlsxWriter.Typed((string)o, false, null, null);
                     else if (o is double || o is long || o is int) { double d = Num(o); if (double.IsNaN(d) || double.IsInfinity(d)) x.Kind = XlsxCell.Empty; else { x.Kind = XlsxCell.Number; x.Num = d; x.Value = Show(o); } }
                     else if (o is bool) { x.Kind = XlsxCell.Bool; x.Value = (bool)o ? "TRUE" : "FALSE"; }
                     else { x.Kind = XlsxCell.Text; x.Value = Show(o); }

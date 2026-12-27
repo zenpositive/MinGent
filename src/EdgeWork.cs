@@ -774,7 +774,7 @@ namespace MinGent.Workspace
             }
             double usual = 0;
             foreach (int q in run.Segs) usual += segs[q].Length / n;
-            Dictionary<long, Vec3[]> known = new Dictionary<long, Vec3[]>();
+            Dictionary<long, Vec3[]> known = new Dictionary<long, Vec3[]>(MinGent.Workspace.LongKeys.Mixed);
             List<Vec3[]> rings = new List<Vec3[]>();
             List<Trim> trims = new List<Trim>();
             while (true)
@@ -1216,7 +1216,7 @@ namespace MinGent.Workspace
             for (int round = 0; round < 4 * steps && moved; round++)
             {
                 moved = false;
-                Dictionary<long, int> by = new Dictionary<long, int>();
+                Dictionary<long, int> by = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
                 for (int i = 0; i < tris.Count; i++) for (int k = 0; k < 3; k++) by[Surface.Key(tris[i][k], tris[i][(k + 1) % 3])] = i;
                 bool[] busy = new bool[tris.Count];
                 for (int i = 0; i < tris.Count; i++)
@@ -1706,7 +1706,7 @@ namespace MinGent.Workspace
                 bool same = true;
                 foreach (Stop p in l) if (p.C.Convex != l[0].C.Convex) same = false;
                 if (!same) continue;
-                if (l.Count == 2 && l[0].C != l[1].C && Shared(EndSeg(l[0]), EndSeg(l[1]), k.Key))
+                if (l.Count == 2 && (l[0].C != l[1].C || l[0].AtEnd != l[1].AtEnd && l[0].C.Segs.Count > 2) && Shared(EndSeg(l[0]), EndSeg(l[1]), k.Key))
                 {
                     double near = Math.Min(At(EndSeg(l[0]), r), At(EndSeg(l[1]), r));
                     if (Math.Max(At(EndSeg(l[0]), r), At(EndSeg(l[1]), r)) > 1.04 * near) continue;
@@ -2006,6 +2006,34 @@ namespace MinGent.Workspace
             for (int i = 0; i < n; i++) marks.Add(a + d * ((i + 0.5) / n));
         }
 
+        string Reaching(Box3 box)
+        {
+            List<KeyValuePair<double, Vec3>> l = new List<KeyValuePair<double, Vec3>>();
+            foreach (Chain c in chains)
+            {
+                if (!new Box3(c.Lo, c.Hi).Overlaps(box, 1e-6)) continue;
+                double length = 0, least = double.MaxValue;
+                Vec3 mid = new Vec3((box.Min.X + box.Max.X) / 2, (box.Min.Y + box.Max.Y) / 2, (box.Min.Z + box.Max.Z) / 2), on = mid;
+                foreach (int q in c.Segs)
+                {
+                    length += segs[q].Length;
+                    for (int i = 0; i <= 8; i++)
+                    {
+                        Vec3 p = V[segs[q].U] + (V[segs[q].V] - V[segs[q].U]) * (i / 8.0);
+                        if (!new Box3(p, p).Overlaps(box, 1e-6) || (p - mid).Length >= least) continue;
+                        least = (p - mid).Length;
+                        on = p;
+                    }
+                }
+                if (least < double.MaxValue) l.Add(new KeyValuePair<double, Vec3>(length, on));
+            }
+            if (l.Count == 0) return "; no edge comes near it either";
+            l.Sort(delegate(KeyValuePair<double, Vec3> a, KeyValuePair<double, Vec3> b) { return b.Key.CompareTo(a.Key); });
+            List<string> say = new List<string>();
+            for (int i = 0; i < l.Count && i < 5; i++) say.Add(ModelCheck.P(l[i].Value) + " (" + ModelCheck.Mm(l[i].Key) + " mm long)");
+            return ". " + (l.Count == 1 ? "One runs" : l.Count + " run") + " through it, at " + string.Join(", ", say.ToArray()) + (l.Count > 5 ? " and more" : "") + ": pick with points on them, like at=[" + ModelCheck.P(l[0].Value) + "]";
+        }
+
         HashSet<int> Choose(EdgeStep step, List<string> notes)
         {
             HashSet<int> set = Pick(string.IsNullOrEmpty(step.Edges) ? "all" : step.Edges);
@@ -2040,7 +2068,12 @@ namespace MinGent.Workspace
             EdgeWork w = new EdgeWork(shell, r);
             HashSet<int> set = marks == null ? w.Choose(step, notes) : new HashSet<int>();
             if (marks != null) for (int k = 0; k < w.chains.Count; k++) if (marks.Exists(delegate(Vec3 m) { return new Box3(w.chains[k].Lo, w.chains[k].Hi).Overlaps(new Box3(m, m), 1e-3) && w.Distance(w.chains[k], m) < 1e-3; })) set.Add(k);
-            if (set.Count == 0) { notes.Add(verb + ": no edge matches edges=\"" + step.Edges + "\"; the shape has " + w.chains.Count + " edges"); return solid; }
+            if (set.Count == 0)
+            {
+                string named = string.IsNullOrEmpty(step.Edges) || step.Edges == "all" ? "" : " that matches edges=\"" + step.Edges + "\"";
+                notes.Add(verb + ": " + (step.Inside == null ? "there is no edge" + named + "; the shape has " + w.chains.Count + " edges" : "no whole edge" + named + " lies inside that box, and inside= takes whole edges only" + w.Reaching(step.Inside)));
+                return solid;
+            }
             List<Chain> list = new List<Chain>();
             foreach (int k in set) list.Add(w.chains[k]);
             double turn = 1;
@@ -2214,7 +2247,7 @@ namespace MinGent.Workspace
                 double[] zone = new double[2];
                 foreach (int e in EndsOf(c))
                     foreach (KeyValuePair<Chain, int> o in meet[c.Points[e]])
-                        if ((o.Key != c || o.Value != e) && o.Key.Convex == c.Convex)
+                        if ((o.Key != c || o.Value != e) && o.Key.Convex == c.Convex && !Tip(c, e, o.Key, o.Value))
                             zone[e == 0 ? 0 : 1] = Math.Max(zone[e == 0 ? 0 : 1], Math.Min(6 * r, 1.1 * Eaten(SegAt(c, e), SegAt(o.Key, o.Value), c.Points[e], c.Points[e], r, chamfer) + 0.02 * r));
                 double walked = 0;
                 int hop = plan ? Math.Max(1, c.Segs.Count / 400) : 1;
@@ -2321,6 +2354,20 @@ namespace MinGent.Workspace
             return cuts;
         }
 
+        Vec3 Leaving(Chain c, int end)
+        {
+            int q = SegAt(c, end);
+            return segs[q].U == c.Points[end] ? segs[q].Way : segs[q].Way * -1;
+        }
+
+        bool Tip(Chain a, int ea, Chain b, int eb)
+        {
+            if (Leaving(a, ea).Dot(Leaving(b, eb)) < 0.77) return false;
+            Seg p = segs[SegAt(a, ea)], q = segs[SegAt(b, eb)];
+            foreach (Vec3 n in new[] { Normal(p.Left), Normal(p.Right) }) foreach (Vec3 m in new[] { Normal(q.Left), Normal(q.Right) }) if (n.Dot(m) > 0.9) return true;
+            return false;
+        }
+
         EdgeWork Fine(Dictionary<Chain, double> sized, double r, bool chamfer, out Dictionary<Chain, double> now)
         {
             now = sized;
@@ -2421,7 +2468,8 @@ namespace MinGent.Workspace
                     foreach (int q in c.Segs) { if (left > segs[q].Length) { left -= segs[q].Length; continue; } where = along[q] ? V[segs[q].U] + segs[q].Way * left : V[segs[q].V] - segs[q].Way * left; break; }
                 }
             }
-            if (n > 0) notes.Add((chamfer ? "a chamfer of " : "a radius of ") + ModelCheck.Mm(r) + " mm doesn't fit everywhere on " + (n == 1 ? "one edge, " : n + " edges, the first ") + "near " + ModelCheck.P(where) + ", where the face runs out; there it narrows to " + ModelCheck.Mm(Math.Max(0.01, least * r)) + " mm");
+            if (n > 0 && least * r < 0.15) notes.Add((chamfer ? "a chamfer of " : "a radius of ") + ModelCheck.Mm(r) + " mm tapers off on " + (n == 1 ? "one edge " : n + " edges ") + "where the face beside it runs out to a point, near " + ModelCheck.P(where) + "; everywhere else it has its full size");
+            else if (n > 0) notes.Add((chamfer ? "a chamfer of " : "a radius of ") + ModelCheck.Mm(r) + " mm doesn't fit everywhere on " + (n == 1 ? "one edge, " : n + " edges, the first ") + "near " + ModelCheck.P(where) + ", where the face runs out; there it narrows to " + ModelCheck.Mm(Math.Max(0.01, least * r)) + " mm");
         }
 
         void Bridge(EdgeWork before, Dictionary<Chain, double> size)

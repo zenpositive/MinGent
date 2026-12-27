@@ -99,6 +99,7 @@ namespace MinGent
         readonly ScrollHost list, form;
         readonly Button add, save, back, remove;
         readonly List<ScheduledTask> tasks = Schedule.Load();
+        readonly HashSet<string> known = new HashSet<string>();
         readonly List<string> folders = new List<string>();
         readonly ThemedTip hints = new ThemedTip();
         ScheduledTask item;
@@ -118,6 +119,7 @@ namespace MinGent
         public ScheduleWindow(Settings settings, Theme t) : base(t, "Scheduled tasks", 640, 640)
         {
             s = settings;
+            foreach (ScheduledTask t0 in tasks) known.Add(t0.Id);
             hints.Th = Th;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             int most = Screen.FromPoint(Cursor.Position).WorkingArea.Height - UI.S(60);
@@ -232,9 +234,16 @@ namespace MinGent
 
         void Store()
         {
-            foreach (ScheduledTask saved in Schedule.Load())
-                foreach (ScheduledTask t in tasks)
-                    if (t.Id == saved.Id && saved.LastRun > t.LastRun) t.LastRun = saved.LastRun;
+            List<ScheduledTask> now = Schedule.Load();
+            foreach (ScheduledTask saved in now)
+            {
+                ScheduledTask mine = tasks.Find(delegate(ScheduledTask t) { return t.Id == saved.Id; });
+                if (mine != null) { if (saved.LastRun > mine.LastRun) mine.LastRun = saved.LastRun; }
+                else if (!known.Contains(saved.Id)) tasks.Add(saved);
+            }
+            tasks.RemoveAll(delegate(ScheduledTask t) { return known.Contains(t.Id) && !now.Exists(delegate(ScheduledTask x) { return x.Id == t.Id; }); });
+            known.Clear();
+            foreach (ScheduledTask t in tasks) known.Add(t.Id);
             if (!Schedule.Save(tasks)) Alert.Show(this, Th, "The tasks could not be saved\n\nWindows did not let Mingent write its data folder. Try again.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
@@ -259,7 +268,7 @@ namespace MinGent
             FieldRow r = card.Add(new FieldRow(Th, title, null, field, width, height, stacked, null));
             if (hint == null) return r;
             r.Describe(hint);
-            hints.SetToolTip(r, hint);
+            hints.Under(r, hint);
             return r;
         }
 

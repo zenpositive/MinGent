@@ -769,6 +769,18 @@ namespace MinGent
             findTimer.Tick += delegate { findTimer.Stop(); UpdateFindCount(); };
         }
 
+        Rectangle Reachable(Rectangle b)
+        {
+            int edge = SystemInformation.FrameBorderSize.Height + 4;
+            Screen on = Screen.FromRectangle(new Rectangle(b.X, b.Y, b.Width, Math.Min(b.Height, 60)));
+            Rectangle wa = on.WorkingArea;
+            if (b.Bottom <= wa.Bottom + edge) return b;
+            foreach (Screen s in Screen.AllScreens) if (!s.Equals(on) && s.WorkingArea.Contains(b.X + b.Width / 2, b.Bottom - edge)) return b;
+            b.Y = Math.Max(Math.Min(b.Y, wa.Top), wa.Bottom - b.Height);
+            b.Height = Math.Min(b.Height, wa.Bottom - b.Y);
+            return b;
+        }
+
         void PlaceWindow()
         {
             Rectangle b = settings.Bounds;
@@ -776,7 +788,7 @@ namespace MinGent
             if (b.Width >= MinimumSize.Width && b.Height >= MinimumSize.Height)
                 foreach (Screen sc in Screen.AllScreens)
                     if (sc.WorkingArea.IntersectsWith(new Rectangle(b.X + 40, b.Y + 10, Math.Max(1, b.Width - 80), 30))) { ok = true; break; }
-            if (ok) Bounds = b;
+            if (ok) Bounds = Reachable(b);
             else
             {
                 Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -1082,6 +1094,7 @@ namespace MinGent
         {
             Document d = CurDoc;
             if (d == null || d.Eol == eol) return;
+            d.OneEnding();
             d.Eol = eol;
             d.SavePoint = -1;
             d.BackupDirty = true;
@@ -1556,7 +1569,6 @@ namespace MinGent
 
         readonly List<AiPanel> panels = new List<AiPanel>();
         readonly Dictionary<AiPanel, PanelHost> hosts = new Dictionary<AiPanel, PanelHost>();
-        public const int MaxWorking = 5;
         Form parking;
         readonly HashSet<AiPanel> asked = new HashSet<AiPanel>();
 
@@ -1672,7 +1684,7 @@ namespace MinGent
             p.ContextToggled += delegate { if (p == aiPanel) UpdateAiChip(); };
             p.CloseClicked += delegate { if (p == aiPanel) ShowAgent(false, true); };
             p.NotesChatChanged += delegate { if (p == aiPanel) SyncNotesChat(); };
-            p.HandOff = delegate { return HandOff(p); };
+            p.HandOff = delegate(Action<AiPanel> act) { return HandOff(p, act); };
             p.ChatLeft += delegate { if (!AnyRunning()) AppHighlight.Release(); };
             return p;
         }
@@ -1710,13 +1722,10 @@ namespace MinGent
             foreach (AiPanel p in busy) p.StopThen(delegate { if (--left == 0) go(); });
         }
 
-        AiPanel HandOff(AiPanel from)
+        AiPanel HandOff(AiPanel from, Action<AiPanel> act)
         {
             if (from != aiPanel || IsDisposed) return null;
             if (from.IsTemporary || from.ActiveChatPath == null) { from.HandOffNote = "A temporary chat can\u2019t keep working in the background, since it isn\u2019t in your chat list."; return null; }
-            int working = 0;
-            foreach (AiPanel p in panels) if (p.Running) working++;
-            if (working >= MaxWorking) { from.HandOffNote = MaxWorking + " chats are working already, the most at once."; return null; }
             from.SaveChat();
             AiPanel.Fresh = true;
             AiPanel fresh;
@@ -1728,6 +1737,7 @@ namespace MinGent
             if (theme != null) fresh.SetTheme(theme);
             fresh.SetEditorFont(editor.EditorFont);
             shell.Controls.Add(fresh);
+            act(fresh);
             BringFront(fresh);
             return fresh;
         }
@@ -2749,10 +2759,12 @@ namespace MinGent
                 catch { }
             }
             byte[] bytes;
-            try { bytes = Document.Encode(d.AllText(d.Eol), d.EncKind); }
+            string whole = d.FileText();
+            try { bytes = Document.Encode(whole, d.EncKind); }
             catch (EncoderFallbackException) { return "it now has characters its ANSI encoding can\u2019t store"; }
             try { WriteFile(d.Path, bytes); }
             catch (Exception ex) { return ex.Message; }
+            d.Remember(whole);
             d.RefreshDiskInfo();
             d.MarkSaved();
             return null;
@@ -2806,8 +2818,33 @@ namespace MinGent
             sessionDirty = true;
             UpdateNavButtons();
             Document d = docs[i];
-            if (d.Path != null && IsHandleCreated && !closing)
-                BeginInvoke(new Action(delegate { CheckDisk(d); }));
+            if (d.Path != null && IsHandleCreated && !closing) CheckLater(d);
+        }
+
+        static bool Remote(string p)
+        {
+            try
+            {
+                if (p.StartsWith("\\\\", StringComparison.Ordinal)) return true;
+                string root = Path.GetPathRoot(p);
+                return root.Length > 1 && new DriveInfo(root).DriveType == DriveType.Network;
+            }
+            catch { return false; }
+        }
+
+        void CheckLater(Document d)
+        {
+            if (!Remote(d.Path)) { BeginInvoke(new Action(delegate { CheckDisk(d); })); return; }
+            if (d.Probing) return;
+            d.Probing = true;
+            string path = d.Path;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool there = false;
+                try { there = Directory.Exists(Path.GetDirectoryName(path)); } catch { }
+                try { BeginInvoke(new Action(delegate { d.Probing = false; if (there) CheckDisk(d); })); }
+                catch { d.Probing = false; }
+            });
         }
 
         void CycleTab(int dir)
@@ -3038,7 +3075,7 @@ namespace MinGent
             {
                 if (!Alert.Confirm(this, theme, "Save this file anyway?\n\nSome of its bytes were not valid text and are shown as \uFFFD. Saving replaces them for good.", Program.AppName, "Save anyway", true)) return false;
             }
-            string text = d.AllText(d.Eol);
+            string text = d.FileText();
             byte[] bytes;
             try { bytes = Document.Encode(text, d.EncKind); }
             catch (EncoderFallbackException)
@@ -3059,6 +3096,7 @@ namespace MinGent
             d.Lossy = false;
             d.Path = path;
             d.Title = null;
+            d.Remember(text);
             d.RefreshDiskInfo();
             d.MarkSaved();
             if (pathChanged && !d.LangManual) d.SetLang(Syntax.Detect(path, d.Lines[0]), false);
@@ -3532,7 +3570,16 @@ namespace MinGent
                     if (d == null)
                     {
                         d = RestoreTab(f);
-                        if (d == null) continue;
+                        if (d == null)
+                        {
+                            if (f[1].Length > 0 && Gone(FullOrNull(Program.FromStored(f[1])) ?? f[1]))
+                            {
+                                List<string> l;
+                                if (!awayTabs.TryGetValue(group, out l)) awayTabs[group] = l = new List<string>();
+                                l.Add(string.Join("\t", f));
+                            }
+                            continue;
+                        }
                         if (pathKey != null) byPath[pathKey] = d;
                         if (f[2].Length > 0) byBackup[f[2]] = d;
                     }
@@ -3846,6 +3893,14 @@ namespace MinGent
             keep.Add(d.BackupFile);
         }
 
+        readonly Dictionary<NotesGroup, List<string>> awayTabs = new Dictionary<NotesGroup, List<string>>();
+
+        static bool Gone(string path)
+        {
+            try { return !Directory.Exists(path.StartsWith("\\\\", StringComparison.Ordinal) ? Path.GetDirectoryName(path) : Path.GetPathRoot(path)); }
+            catch { return false; }
+        }
+
         public bool SaveSession(bool force)
         {
             if (!primary || Program.Erased) return true;
@@ -3862,7 +3917,9 @@ namespace MinGent
                 HashSet<Document> stored = new HashSet<Document>();
                 foreach (KeyValuePair<string, NotesGroup> group in NotesGroups())
                 {
-                    if (group.Value.Docs.Count == 0) continue;
+                    List<string> away;
+                    if (!awayTabs.TryGetValue(group.Value, out away)) away = null;
+                    if (group.Value.Docs.Count == 0 && away == null) continue;
                     sb.Append("group\t").Append(group.Key.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '))
                       .Append('\t').Append(group.Value.Active != null ? group.Value.Docs.IndexOf(group.Value.Active) : -1).Append("\r\n");
                     foreach (Document d in group.Value.Docs.ToArray())
@@ -3884,6 +3941,7 @@ namespace MinGent
                           .Append('\t').Append(d.Lossy ? "1" : "0")
                           .Append("\r\n");
                     }
+                    if (away != null) foreach (string line in away) sb.Append(line).Append("\r\n");
                 }
                 foreach (string file in Directory.GetFiles(BackupDir))
                 {
@@ -3976,6 +4034,7 @@ namespace MinGent
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            if (sizing && WindowState != FormWindowState.Minimized) Native.PaintDue(this);
             if (browser != null) browser.Rest(WindowState == FormWindowState.Minimized && !AnyRunning());
         }
 
@@ -4048,12 +4107,17 @@ namespace MinGent
             if (theme != null && !theme.HighContrast && settings.ThemeName == "system" && Theme.SystemUsesDark() != theme.Dark) ApplyTheme();
             if (aiPanel != null) aiPanel.RefreshConnection(false);
             Document d = CurDoc;
-            if (d != null && d.Path != null) BeginInvoke(new Action(delegate { CheckDisk(d); }));
+            if (d != null && d.Path != null) CheckLater(d);
         }
+
+        bool sizing;
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0231) sizing = true;
+            else if (m.Msg == 0x0232) sizing = false;
             if (frame != null && frame.Before(ref m)) return;
+            if (m.Msg == 0x0047) { Placed(ref m); return; }
             base.WndProc(ref m);
             if (QuickEntry.Hit(m.Msg, m.WParam)) { Summon(); return; }
             if (m.Msg == 0x0016 && m.WParam == IntPtr.Zero && closing && !IsDisposed)
@@ -4073,6 +4137,30 @@ namespace MinGent
             {
                 ScheduleThemeRefresh();
             }
+        }
+
+        bool away, large;
+        Rectangle back;
+
+        void Placed(ref Message m)
+        {
+            FormWindowState was = WindowState;
+            if (away) back = WindowFrame.Real(Handle);
+            try { base.WndProc(ref m); }
+            finally { back = Rectangle.Empty; }
+            FormWindowState now = WindowState;
+            if (now == FormWindowState.Normal) away = large = false;
+            else
+            {
+                if (was == FormWindowState.Normal) away = true;
+                if (now == FormWindowState.Maximized) large = true;
+            }
+        }
+
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (back.Width > 0 && specified == BoundsSpecified.All && WindowState == FormWindowState.Normal) { x = back.X; y = back.Y; width = back.Width; height = back.Height; }
+            base.SetBoundsCore(x, y, width, height, specified);
         }
 
         bool BrowserShortcut(Keys k)
@@ -4269,7 +4357,7 @@ namespace MinGent
             settings.Wrap = editor.WordWrap;
             settings.MatchCase = findBar.MatchCase;
             settings.WholeWord = findBar.WholeWord;
-            settings.Maximized = WindowState == FormWindowState.Maximized;
+            settings.Maximized = WindowState == FormWindowState.Maximized || WindowState == FormWindowState.Minimized && large;
             Rectangle rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             Rectangle unsplit;
             bool wasMaximized;

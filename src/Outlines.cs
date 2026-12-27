@@ -10,7 +10,7 @@ namespace MinGent.Workspace
         sealed class Points
         {
             public readonly List<Vec2> At = new List<Vec2>();
-            readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+            readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>(MinGent.Workspace.LongKeys.Mixed);
             const double Cell = 1e-6;
 
             public int Id(Vec2 p)
@@ -126,7 +126,7 @@ namespace MinGent.Workspace
             }
             for (int turn = 0; turn < 12 && Split(pts, seg); turn++) seg.RemoveAll(delegate(int[] s) { return s[0] == s[1]; });
 
-            Dictionary<long, int> net = new Dictionary<long, int>();
+            Dictionary<long, int> net = new Dictionary<long, int>(MinGent.Workspace.LongKeys.Mixed);
             foreach (int[] s in seg)
             {
                 long key = s[0] < s[1] ? ((long)s[0] << 32) | (uint)s[1] : ((long)s[1] << 32) | (uint)s[0];
