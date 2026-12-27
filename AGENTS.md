@@ -50,8 +50,12 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
 | `AgentCore.cs` | Agent loop, system prompt, permission levels, protected paths |
 | `AgentTools.cs` | The tools: files, commands, web search and fetch, browser tools |
+| `WebTools.cs`, `WebReader.cs` | Web search and pages: opening the best results side by side, the main text, tables and code of a page, and the passages that answer a question |
+| `BrowseTool.cs`, `ProgramTool.cs`, `Steps.cs`, `PageTrim.cs`, `NetUse.cs` | The `browser` and `app` tools that take several steps in one call: finding what a step means, waiting until things rest, and telling only what changed; whether a program can go online |
+| `MoveFiles.cs`, `ChatLookup.cs`, `PlanBlock.cs` | Moving, renaming and sorting files with undo; looking things up in earlier chats; the checklist that travels inside an answer |
 | `AgentAssist.cs` | Repairs tool calls that local models get wrong |
 | `AgentHelpers.cs` | Helper agents (explorer, reviewer) |
+| `ReviewPlace.cs` | The throw-away copy of the work folder a reviewer works in |
 | `AgentExtras.cs` | Memory, desktop program control, secure file erase |
 | `Shell.cs` | Running commands, `CommandSafety`, `TerminalRules` (ssh and read-only server commands) |
 | `Terminal.cs` | The agent's own terminal windows: the command line it typed, the check before Enter, ssh detection, reading the terminal's text |
@@ -68,7 +72,11 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Skills.cs` | Skills: the how-tos in the Skills folder, their line in the system prompt, the template for a new one |
 | `Schedule.cs` | Scheduled tasks: when a task is due and how they are saved. The runner is in `AiPanel.cs` |
 | `Projects.cs` | WorkFolders: each chat's own folder in Files, and which folders can be work folders |
-| `Charts.cs` | Charts in answers: reading a chart block and laying it out |
+| `Charts.cs`, `Graph.cs`, `GraphPlan.cs`, `GraphPaint.cs`, `GraphCheck.cs`, `GraphFile.cs`, `GraphGuide.cs` | Charts: reading a chart, choosing scales and labels, drawing it in the chat and into files, the check of what it says, its numbers inside the picture, and the guide |
+| `Numbers.cs`, `TableLook.cs`, `Chance.cs`, `Forecast.cs` | The `query_data` and `chart` tools, the first look at a table that finds what is wrong with it, tests for real or chance, and forecasts that are tried on the past |
+| `Sheet*.cs`, `CellFormat.cs`, `OfficeGuide.cs` | Spreadsheets: working out formulas, number formats, the check for mistakes, the look of new workbooks, drawing sheets, and the viewer |
+| `TableOrder.cs` | Sorting tables in answers |
+| `OldSharp.cs` | Newer C# in `run_code`, turned into what the compiler of Windows understands |
 | `QuickEntry.cs` | The shortcut that brings Mingent up from any program |
 | `YouTube.cs` | Video details and transcripts |
 | `Video.cs` | Watching videos: moments, time labels and the sheet of pictures. The `watch_video` tool is in `AgentTools.cs` |
@@ -89,6 +97,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Scad.cs`, `ScadShapes.cs`, `ScadMore.cs`, `ScadForms.cs` | The OpenSCAD-style language, the built-in shapes (BOSL2 names), and threads, screws, gears, sweeps, textures and reliefs |
 | `EdgeWork.cs`, `RollingBall.cs`, `Smooth3D.cs` | Rounding and chamfering chosen edges of a finished part, the exact rolling-ball patch for difficult corners, and soft blends from a distance field |
 | `Strength.cs`, `Assembly.cs` | The strength check (finite elements on a grid, with finer zooms at the weakest spots), how parts fit, and whether a moving part hits anything |
+| `ScadAttach.cs`, `Stock.cs`, `Together.cs` | Parts placed on each other the way BOSL2 does it; boards, sheets and bought parts with their cut lists, plans and outlines; the order of building and its pictures |
 | `Render3D.cs`, `ModelShot.cs` | 3D pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
 | `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
 | `DesignTool.cs`, `DesignGuide.cs`, `DesignParts.cs` | The `design` tool: plan, pictures, typefaces, ready blocks and the check of pages, sheets, slides, documents and program windows; the guide for each kind; the blocks |
@@ -117,7 +126,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `FilmSounds.cs`, `SoundSearch.cs`, `sounds.bin` | Recorded sounds that come with Mingent (Kenney, CC0), the index of free recordings on Freesound and free music on archive.org, and the search in it |
 | `NumberWords.cs` | Figures written out in 19 languages, for voices that can't read them |
 | `LocalVoice.cs` | The voice that runs on the user's PC (LFM3-Audio): asking it, and hearing when it falls into a loop |
-| `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
+| `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs`, `SpokenWords.cs`, `Pace.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone; the user's own names and words, fillers and spoken orders; the speed of a voice without changing its pitch |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
 | `SettingsDialog.cs`, `ScheduleWindow.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |

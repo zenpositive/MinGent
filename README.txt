@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.31.0. Report problems at
+This is version 1.32.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -111,7 +111,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.31.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.32.0.zip
 
 
 THE WINDOW
@@ -169,11 +169,14 @@ CHATS
   exact lines it changed, the commands it ran and their output. When it is
   done the line sums it up ("Read 2 files, edited parser.py, ran 1 command
   - 1m 14s").
-- Charts: when numbers are easier to see than to read, the agent can draw
-  a bar or line chart right in its answer ("chart the monthly totals from
-  sales.csv"). "Copy image" puts the chart on the clipboard as a picture,
-  and "Copy data" as a table that pastes into Excel, Word or Google Sheets.
-  Mingent draws the chart itself; nothing is downloaded for it.
+- Charts: when numbers are easier to see than to read, the agent puts a chart
+  into its answer ("chart the monthly totals from sales.csv"). Point at it to
+  read the values. The buttons on it switch between the chart and its table,
+  and copy it as a picture or its numbers as a table that pastes into Excel,
+  Word or Google Sheets. A picture of a chart that is saved carries its numbers
+  inside, so the agent can change it later. Mingent draws charts itself;
+  nothing is downloaded for them.
+- Tables in an answer can be sorted: click the heading of a column.
 - You can keep typing while it works. Messages you send then wait at the
   bottom of the chat and the agent reads them at its next step, so you can add
   details or change direction without stopping it. When it reads one, the
@@ -206,7 +209,13 @@ CHATS
   agent only reads and researches first, then shows you its plan as a card.
   "Start" goes ahead, "Start in Auto" goes ahead without asking about
   ordinary steps, and "Keep planning" lets you change the plan. Nothing is
-  changed before you approve it.
+  changed before you approve it. In Full auto it shows you the plan and starts
+  by itself; the plan stays in view while it works.
+- Earlier chats: ask about something from before ("where did you put the
+  birdhouse files?", "what did we decide about the prices?") and the agent
+  looks it up in your other chats, also in archived ones. This is part of
+  Memory in the settings. What was said with a model on this PC is not shown
+  to a cloud model.
 - Attach files, folders and pictures with +, by dropping them anywhere on the
   chat, or with Ctrl+V (a screenshot, a picture copied from a browser, files
   copied in Explorer). They show as cards above the message box, pictures as
@@ -351,7 +360,9 @@ models..." for the full list.
   two or more graphics cards, the engine spreads a model over all of them by
   itself (the CUDA builds use the NVIDIA cards, Vulkan every card except
   graphics built into the processor), and the model library adds up their
-  memory when it says what fits.
+  memory when it says what fits. Text that is already in the chat, such as a
+  file the model writes again with a few changes, comes out faster, because the
+  engine tries longer pieces of it at once.
 - Newer llama.cpp releases: when it starts and twice a day, Mingent asks
   GitHub for llama.cpp's latest stable release and offers it like its own
   updates: in the list on the left, with the CUDA runtime that comes with it.
@@ -371,7 +382,9 @@ models..." for the full list.
   (artificialanalysis.ai, through OpenRouter's public model list). Below them
   come the ones that are popular right now and sized for this PC (for a 32 GB
   graphics card, roughly 13B to 38B parameters), one copy of each from a
-  trusted publisher. Models without a score don't get a rank. Type in the
+  trusted publisher, the maker's own where it comes in sizes that suit a PC.
+  Models that only come too big for this PC are left out. Models without a
+  score don't get a rank. Type in the
   search box to search Hugging Face as you type; models that suit this PC come
   first and say "Suits this PC". Pick one and Mingent shows a single Download
   button for the size that fits best: it reads the start of the model file to
@@ -473,7 +486,17 @@ Dictation
   microphone starts right away, and it uses the processor only while you
   dictate. What you say stays on this PC.
 - Mingent writes down speech, not noise: typing, a door or a fan is left out
-  before the model hears it.
+  before the model hears it. "Um", "uh" and their relatives in other languages
+  are left out too.
+- Names and words (Settings > Voice): a list of names and terms you say often.
+  Dictation writes them the way they stand there. Models that take hints,
+  Qwen3-ASR and most of those at OpenRouter, get the list and listen for them;
+  with the others Mingent puts the spelling right afterwards. When you correct a
+  name before you send a dictated message, it goes on the list by itself and
+  the chat says so.
+- Said on their own, between two pauses, "new line", "new paragraph" and
+  "scratch that" do what they say. That works in English, Finnish, Swedish,
+  German, Dutch, French, Spanish, Portuguese, Italian and Polish.
 - OpenRouter: your voice goes to the speech model you pick there, with your
   OpenRouter key. MAI-Transcribe 2.5 is recommended: in Artificial Analysis'
   independent tests it makes the fewest mistakes of the speech models on
@@ -503,6 +526,9 @@ Read replies aloud
   reads. Without a key or a connection the Windows voice reads, in the language
   of the answer when Windows has a voice for it. LFM3-Audio gets numbers,
   dates, prices and signs as words, because it can't read figures reliably.
+- Reading starts while the answer is still being written, after its first
+  sentences. Settings > Voice > Speed makes it slower or up to twice as fast
+  without changing the pitch of the voice.
 - Clicking the speaker while it reads, dictating or sending a message stops
   the reading.
 
@@ -513,8 +539,10 @@ Voice mode
   in the language of the chat (high-risk ones need a click). The wave moves
   with your voice only; it is grey while the agent speaks and the microphone
   can't hear you. The speaker icon under the box moves with the agent's voice.
-  Talk over the agent and it stops; a cough, a door or the keyboard only makes
-  it speak more quietly for a moment. Say "stop" to stop the agent or the
+  Talk over the agent and it stops; a cough, a door, the keyboard or a short
+  "mm-hm" or "okay" only makes it speak more quietly for a moment. It waits
+  longer when your sentence isn't finished. In a long job it says now and then
+  what it is doing. Say "stop" to stop the agent or the
   reading and "stop listening" to end voice mode. The x next to the wave or
   Esc ends it too, and so do five quiet minutes. It needs dictation switched
   on in Settings > Voice.
@@ -559,16 +587,17 @@ Made for local models
   one search for a simple fact, many for research, reading the pages that
   matter rather than the snippets. It checks its answer against what it
   read, and ends with links to its sources.
-- Web search happens in the built-in browser, so you see it: Google first,
-  then Bing, then DuckDuckGo when Google has nothing. When Google answers with
-  a CAPTCHA, Mingent asks you to solve it in the browser pane and carries on
-  with Google once you're through; "Skip Google" searches with Bing instead
-  and doesn't ask again for 30 minutes. Google hides each result's address
-  behind its own link, so Mingent looks up the real address and the agent gets
-  normal links it can read and cite. Reading a page from its address stays a
-  direct download, without the browser; it also reads PDF, Word, Excel and
-  PowerPoint files, and shows a picture to models that can see pictures. A
-  long page in the browser is read in parts. Searches use the built-in browser's
+- Web search runs in hidden pages of the built-in browser, several searches
+  side by side: Google first, then Bing, then DuckDuckGo when Google has
+  nothing. Mingent opens the best results itself and gives the agent the
+  passages that answer the question, with the address of each page, which
+  usually takes three to five seconds. When Google answers with a CAPTCHA,
+  Mingent asks you to solve it in the browser pane and carries on with Google
+  once you're through; "Skip Google" searches with Bing instead and doesn't ask
+  again for 30 minutes. From a page the agent gets the main text, the tables
+  and the code, or only the passages about what it looks for, and several pages
+  at once. It also reads PDF, Word, Excel and PowerPoint files, and shows a
+  picture to models that can see pictures. Searches use the built-in browser's
   own sign-ins: if you signed in to Google there, they show up in that
   account's search history like your own. When the browser is off, searches go
   to DuckDuckGo, DuckDuckGo Lite and Bing directly. Results that have nothing
@@ -596,10 +625,28 @@ Made for local models
 Data, PDFs, pictures and programs
 - Nothing gets installed for any of this: it uses parts of Windows and
   Mingent's own code.
+- Files: the agent moves, renames, copies and sorts files in one step, for
+  example a full Downloads folder, and Undo puts everything back. Files that
+  belong to Windows and downloads that are still running stay where they are.
+  The same change in many files is one step too, such as a new phone number on
+  every page of a website.
+- Slow commands, such as a long build, go on in the background when they take
+  too long. The agent does other things meanwhile and is told when they end.
 - Tables: the agent loads CSV, TSV, Excel and JSON files into a database and
-  answers with SQL. Statistics are built in (median, percentiles, standard
-  deviation, correlation, trend lines), and it reads numbers and dates
-  written the European or US way. Charts are saved as PNG pictures.
+  looks at them first: doubled rows, one name written in several ways, slipped
+  decimals, gaps, a total in the middle of the data. Then it answers with SQL.
+  Statistics are built in (median, percentiles, correlation, trends), it reads
+  numbers and dates written the European or US way, and it tests whether a
+  difference is real or chance. Forecasts come with a range, and with how well
+  the same method would have done on the past.
+- Spreadsheets: Mingent works out the formulas of a workbook itself, so the
+  agent sees results without Excel and finds what is wrong: errors, numbers
+  saved as text, sums that leave a row out. New workbooks get number formats,
+  column widths, frozen headings and charts. You can open Excel files in
+  Mingent and look at every sheet.
+- Charts: bars, lines, areas, points, shares, distributions, ranges and more.
+  The agent has the chart checked before you see it. Documents, slides, web
+  pages and spreadsheets use the same charts. They are saved as PNG or SVG.
 - PDFs: it looks at pages as pictures when the model can see pictures, so it
   can read drawings, charts and scans, and it reads scanned pages with
   Windows text recognition. It replaces words and amounts where they stand, in
@@ -701,6 +748,12 @@ Data, PDFs, pictures and programs
   many times the load it takes, for the material, walls and infill you print
   with. The strength is an estimate; test a part before people or valuables
   depend on it.
+  Things are also built from boards, from sheets for a laser cutter and from
+  parts you buy. You get a cut list, a plan of how the pieces fit on the boards
+  or sheets, the outlines for the laser, a shopping list and the order of
+  building with a picture of every step. The viewer takes a model apart and
+  puts it together again. A change to a saved model changes only the lines it
+  needs.
   A second designer proposes an idea before the agent starts and looks at the
   pictures afterwards the way a customer would (separate requests to the same
   model).
@@ -771,13 +824,16 @@ Helpers
   runs it, or a general helper. Each helper starts with a fresh, empty context
   and only its short report comes back, so the agent's own context stays small
   - which matters a lot for local models.
+- A reviewer works in a copy of the work folder that is thrown away
+  afterwards, so its tests leave nothing behind and touch none of your data. A
+  program with a window, made in the chat, it tries out by clicking and typing
+  in it.
 - Reviewers and general helpers check web pages in the built-in browser. A
   reviewer only opens pages on this PC or the local network there, so it
-  can't change anything on websites you are signed in to. A helper can't see
-  other programs' windows, so Mingent doesn't let it open Chrome, Edge, File
-  Explorer or other programs' windows, and dev servers it starts don't open a
-  browser either. When a helper has used the browser, the agent reads the page
-  again before it clicks or types there.
+  can't change anything on websites you are signed in to. Mingent doesn't let
+  helpers open Chrome, Edge, File Explorer or other programs of yours, and dev
+  servers they start don't open a browser either. When a helper has used the
+  browser, the agent reads the page again before it clicks or types there.
 - After the agent changes a lot of code, a reviewer checks the work before you
   get the answer (Settings > Agent > Tools to switch this off). The agent's
   answer waits inside the line of steps while the review runs. When the review
@@ -814,18 +870,20 @@ Tools
   once. A read that comes after a change in the same step waits for that
   change. With a local model they run one after another.
 - Each tool's description takes room in the model's context, which matters
-  with a small local model. Settings > Agent > Tools switches whole groups on
-  or off and shows what each one costs: web search (about 150 tokens), the
-  browser (about 2,500), desktop programs (about 2,400) and helpers (about
-  350). Files, commands, sound files, planning and scheduling are always on
-  (about 3,500). The browser and desktop-program tools also switch off by
-  themselves when the model's context is under 16K and 24K tokens.
+  with a small local model. All of them together take about 12,500 tokens. With
+  a context under about 45,000 tokens Mingent sends only as many as fit into a
+  quarter of it, the ones for files, commands and the web first, and tells the
+  agent what is missing, so it doesn't promise a 3D part it can't make there.
+  Settings > Agent > Tools switches whole groups on or off and shows what each
+  one costs. The longer guides, for example for design or 3D, are read only
+  when a task needs them.
 - With web search and pages off, the agent still opens addresses on this PC
   and your local network, such as a development server.
 
 Memory
 - The agent remembers lasting facts about you and this PC between chats (your
-  hardware, installed tools, where projects live, how you like things done).
+  hardware, installed tools, where projects live, how you like things done),
+  and it can look things up in your earlier chats.
   Settings > Memory shows everything it saved; edit or delete any line, or
   switch memory off. It refuses to save facts that look like passwords or
   keys. Temporary chats don't use memory at all.
@@ -910,7 +968,8 @@ Programs on your PC
   desktop are never in it, also where one of your windows is in front. To
   click or type, it still reads the one window it works in.
 - It can start a desktop program it wrote, read its window (buttons, fields,
-  menus), click and type in it like a person, and take screenshots (with
+  menus, tables row by row), click and type in it like a person, several steps
+  in one go, and take screenshots (with
   models that can see images), also a close-up of one part of the window, or
   of one control it found in the window, when something is too small to read.
   It presses any key or shortcut (matched to your keyboard layout), holds keys
@@ -1524,8 +1583,8 @@ SECURITY / ATTACK SURFACE
   LM Studio on 127.0.0.1, or api.anthropic.com / api.openai.com /
   generativelanguage.googleapis.com / openrouter.ai / your custom server), the
   providers you saved an API key for (to check the key and list their models),
-  Google, Bing or DuckDuckGo when the agent searches (and Google once per
-  result, to look up its real address), the pages and YouTube videos it reads,
+  Google, Bing or DuckDuckGo when the agent searches, the pages it reads from
+  the results, and other pages and YouTube videos it reads,
   Google Fonts and the free collections of pictures, music and sounds named
   above when it looks for some, the sites you or it open in the browser,
   huggingface.co and its download servers when you search or download models

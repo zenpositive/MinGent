@@ -1,6 +1,60 @@
 Mingent - what changed
 ======================
 
+Version 1.32.0
+- Charts live in the chat. Point at them to read the values, switch to the table
+  behind them, and copy them as a picture or as numbers. Documents, slides, web
+  pages and spreadsheets use the same charts.
+- Tables are looked at before anything is worked out: doubled rows, one name
+  spelled three ways, a slipped decimal point, a total in the middle.
+  Mingent tests whether a difference is real or chance, and a forecast says how
+  well it would have done on the past.
+- Spreadsheets: Mingent works out the formulas itself, finds mistakes in them
+  and shows Excel files in a window of its own. New workbooks look finished.
+- Tables in an answer can be sorted by clicking a heading.
+- Web search reads the best pages itself, several at once and out of sight, and
+  answers in a few seconds with the passages that matter. The page you have open
+  in the browser stays where it is.
+- In the browser and in programs Mingent takes several steps at a time, waits
+  for what a page still loads and reads only what changed. Tables in programs
+  are read row by row.
+- 3D: furniture and boxes from boards, sheets for a laser cutter and parts you
+  buy. You get a cut list, a plan of the boards, a shopping list and pictures of
+  every step of building. The viewer takes a model apart. Parts are placed on
+  each other, and each one is tested for strength by itself.
+- Files are moved, renamed and sorted in one step, and Undo puts them back. The
+  same change in many files is one step as well.
+- Documents Mingent made are changed by a few words instead of being written
+  again.
+- Slow commands go on in the background, and Mingent is told when they end.
+- Ask about something from an earlier chat, for example where the files are or
+  what you decided. Mingent looks it up.
+- The reviewer works in a copy that is thrown away, and clicks through a program
+  with a window like somebody who uses it for the first time.
+- In Full auto a plan is shown and carried out. It stays in view.
+- Dictation has a list of your names and words in Settings > Voice. A name you
+  correct before sending goes on it by itself. "Um" and "uh" are left out, and
+  "new line", "new paragraph" and "scratch that" do what they say.
+- Reading aloud starts while the answer is still being written, and it has a
+  speed from 0.8 to 2.
+- In voice mode an "okay" or "mm-hm" no longer interrupts, unfinished sentences
+  are waited for in ten languages, and in long jobs Mingent says now and then
+  what it is doing.
+- Fewer tokens. The instructions and tools that every step carries along are a
+  third smaller, and less than half for small local models: in a context of
+  32,000 tokens they take about 36 % of the room instead of 80 %.
+- The model browser leaves out models that only come too big for the PC or are
+  made for one special job, and picks better formats among sizes of the same
+  kind.
+- The built-in engine is faster when a model writes text again that is already
+  in the chat, such as a file with a few changes. On a laptop without a fast
+  graphics card, a web page with a new phone number took two minutes instead of
+  three.
+- The tabs in Notes move when they open, close and change places.
+- Model names no longer flicker when you go through them fast, view buttons in
+  the 3D viewer let go when you turn the model by hand, and links to files work
+  when a folder has brackets in its name.
+
 Version 1.31.0
 - Documents are designed now. Letters, invoices, offers, contracts, forms, CVs
   and reports get the taste of the design tool and rules of their own for paper:

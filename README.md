@@ -2,7 +2,11 @@
 
 An AI agent for Windows that can run on models on your own PC. You build it yourself from the source in this repository, with the C# compiler that comes with Windows.
 
-It works in your files, runs commands, searches the web and has its own browser, and you can follow every step. It also designs parts for your 3D printer: it calculates how much a part holds, tries out whether lids and hinges move, and tells you when something won't print.
+It works in your files, runs commands, searches the web and has its own browser, and you can follow every step. Everything it changes in your files can be undone.
+
+It designs parts for your 3D printer: it calculates how much a part holds, tries out whether lids and hinges move, and tells you when something won't print. Shelves, boxes and birdhouses it builds from boards, from sheets for a laser cutter and from parts you buy, with a cut list, a shopping list and a picture of every step.
+
+It works with numbers. It finds what is wrong with a table before it uses it, checks the formulas of a workbook, tests whether a difference is real or chance, and puts charts into its answer that show their values when you point at them.
 
 Websites, app screens, posters, slides and documents go through a design tool of their own. It finds real photographs and typefaces, looks at the result on a phone and a desktop, and has a second designer and a copy editor go over it.
 
@@ -11,6 +15,8 @@ Letters, invoices, contracts, CVs, reports and forms are laid out for paper and 
 It repairs photos: light and colours, a crooked horizon, a stranger in the background. It cuts people and things out with their hair, makes small pictures bigger, turns the photo of a receipt into a clean PDF, and covers names on a screenshot. You hold a button to compare with the original. All of that is worked out on your PC, with three trained networks that are fetched once.
 
 It edits video too. It watches your recordings, cuts them by what is said, films the scenes it designs itself, and adds captions, music and recorded sounds. Small jobs take one sentence: cut an hour of video in seconds, make it small enough for Discord, or turn a moment into a GIF. Nothing has to be installed for that.
+
+You can talk to it. It writes down what you say, also names it has learned from you, reads its answers aloud and has a voice mode for whole conversations. All of that can run on your own PC.
 
 ## Models
 
