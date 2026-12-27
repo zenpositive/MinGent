@@ -7,7 +7,7 @@ using System.Xml;
 
 namespace MinGent
 {
-    sealed class DeckEdit
+    sealed partial class DeckEdit
     {
         const string P = OfficePackage.P, A = OfficePackage.A, R = OfficePackage.R, C = OfficePackage.C;
         const string P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main";
@@ -55,6 +55,14 @@ namespace MinGent
                 if (r == null || r.External || !pkg.Has(r.Part)) continue;
                 l.Add(new Slide { Id = s, Rid = rid, Part = r.Part });
             }
+            return l;
+        }
+
+        public List<int> Places(HashSet<string> parts)
+        {
+            List<int> l = new List<int>();
+            List<Slide> ss = Slides();
+            for (int i = 0; i < ss.Count; i++) if (parts.Contains(ss[i].Part)) l.Add(i);
             return l;
         }
 

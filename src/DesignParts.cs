@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace MinGent
 {
-    static class DesignParts
+    static partial class DesignParts
     {
         static readonly string[][] All =
         {
@@ -1672,72 +1672,106 @@ document.querySelectorAll('.data').forEach(table => {
   });
 });
 </script>" },
-            new[] { "chart", "a line chart with a readout, from real numbers", @"<figure class=""chart"" id=""sales""></figure>
+            new[] { "chart", "a chart from real figures: line, bar, hbar, stacked. show writes the values on the bars, mark stresses some of them. It stays a real chart in PowerPoint and Word", @"<figure class=""chart"" id=""loss""></figure>
 <style>
 .chart { position: relative; font-variant-numeric: tabular-nums; }
-.chart svg { width: 100%; height: auto; overflow: visible; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--soft); }
 .chart .grid { stroke: var(--line); }
-.chart text { fill: var(--soft); font-size: var(--s); }
-.chart .line { fill: none; stroke: var(--c); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.chart .foot { stroke: var(--soft); }
+.chart .line { fill: none; stroke: var(--c); stroke-width: .16em; stroke-linejoin: round; stroke-linecap: round; }
 .chart .last { fill: var(--c); font-weight: 600; }
+.chart .value { fill: var(--ink); font-weight: 600; }
+.chart .name { fill: var(--ink); }
 .chart .bar { fill: var(--c); }
-.chart .spot { fill: var(--c); stroke: var(--ground); stroke-width: 2; }
+.chart .spot { fill: var(--c); stroke: var(--ground, #fff); stroke-width: 2; }
 .chart .read { stroke: var(--soft); stroke-dasharray: 2 3; }
-.chart output { position: absolute; top: 0; left: 0; padding: .4rem .65rem; border-radius: var(--radius); background: var(--ink); color: var(--ground); font-size: var(--s); line-height: 1.4; white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s; }
+.chart output { position: absolute; top: 0; left: 0; padding: .4em .65em; border-radius: .4em; background: var(--ink); color: var(--ground, #fff); font-size: .85em; line-height: 1.4; white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s; }
+@media print { .chart output { display: none; } }
 </style>
 <script>
-function chart(box, { labels, series, unit = '', bars = false, colours = ['var(--accent)', 'var(--soft)'] }) {
+function chart(box, { type = 'line', labels, series, unit = '', show = false, mark = [], colours = ['var(--accent)', 'var(--soft)', 'color-mix(in oklch, var(--accent) 45%, var(--ground, #fff))', 'var(--ink)'] }) {
+  box.dataset.chart = JSON.stringify({ type, labels, series, unit, show, mark });
   const make = (name, attributes, text) => {
     const e = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const k in attributes) e.setAttribute(k, attributes[k]);
     if (text != null) e.textContent = text;
     return e;
   };
-  const show = v => v.toLocaleString(undefined, { maximumFractionDigits: 2 }) + unit;
-  const out = document.createElement('output');
+  const say = v => v.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 2 }) + unit;
+  const out = document.createElement('output'), pen = document.createElement('canvas').getContext('2d'), n = labels.length;
+  const flat = type === 'hbar', stacked = type === 'stacked', bars = flat || stacked || type === 'bar', bare = show && bars && !stacked;
+  const chosen = i => !mark.length || mark.includes(i) || mark.includes(labels[i]);
   const draw = () => {
-    const W = Math.max(280, box.clientWidth), H = Math.round(Math.min(380, Math.max(200, W * .5)));
-    const all = series.flatMap(s => s.values), low = bars ? 0 : Math.min(...all), high = Math.max(...all);
-    const rough = (high - low || 1) / 4, power = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough) * power;
-    const from = Math.floor(low / step) * step, to = Math.ceil(high / step) * step, n = labels.length;
-    const left = 12 + 8 * Math.max(show(from).length, show(to).length), right = bars ? 4 : 14 + 8 * Math.max(...series.map(s => (s.name || show(s.values.at(-1))).length)), foot = 28;
-    const slot = (W - left - right) / (bars ? n : Math.max(1, n - 1));
-    const x = i => left + slot * (bars ? i + .5 : i), y = v => 10 + (H - 10 - foot) * (1 - (v - from) / (to - from));
-    const svg = make('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': series.map(s => `${s.name || ''}: ${labels.map((l, i) => l + ' ' + show(s.values[i])).join(', ')}`).join('. ') });
-    for (let v = from; v <= to + step / 2; v += step) {
-      svg.append(make('line', { class: 'grid', x1: left, x2: W - right, y1: y(v), y2: y(v) }), make('text', { x: left - 10, y: y(v) + 4, 'text-anchor': 'end' }, show(v)));
-    }
-    const every = Math.ceil(n / Math.max(2, Math.floor((W - left - right) / (18 + 8 * Math.max(...labels.map(l => l.length))))));
-    labels.forEach((l, i) => { if (i % every === 0) svg.append(make('text', { x: x(i), y: H - 6, 'text-anchor': bars || i ? 'middle' : 'start' }, l)); });
+    box.replaceChildren();
+    const style = getComputedStyle(box), em = parseFloat(style.fontSize), W = Math.max(18 * em, box.clientWidth), given = box.clientHeight;
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const wide = t => pen.measureText(t).width * 1.04;
+    const H = given > 9 * em ? given : Math.round(flat ? n * 2.5 * em * (series.length > 1 ? 1.4 : 1) + (bare ? 0 : 2 * em) : Math.min(26 * em, Math.max(14 * em, W * .46)));
+    const sums = labels.map((l, i) => series.reduce((a, s) => a + s.values[i], 0)), all = stacked ? sums : series.flatMap(s => s.values);
+    const top = Math.max(...all), bottom = Math.min(...all), low = bars || bottom < (top - bottom) * .6 ? Math.min(0, bottom) : bottom;
+    const rough = (top - low || 1) / 4, power = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough * .9999) * power;
+    const from = Math.floor(low / step + 1e-9) * step, to = bare ? top : Math.ceil(top / step - 1e-9) * step, key = bars && series.length > 1;
+    const ticks = []; for (let v = from; v <= to + step / 2; v += step) ticks.push(v);
+    const left = flat ? Math.min(W * .4, Math.max(...labels.map(wide)) + em) : bare ? 0 : Math.max(...ticks.map(v => wide(say(v)))) + .8 * em;
+    const right = flat ? (bare ? Math.max(...all.map(v => wide(say(v)))) + .8 * em : 1.5 * em) : bars ? 0 : Math.min(W * .35, Math.max(...series.map(s => wide(s.name || say(s.values.at(-1))))) + 1.2 * em);
+    const head = (key ? 2.2 * em : .6 * em) + (bare && !flat ? 1.3 * em : 0), foot = flat && bare ? 0 : 2 * em, w = W - left - right, h = H - head - foot;
+    const at = v => (v - from) / (to - from), slot = (flat ? h : w) / (bars ? n : Math.max(1, n - 1));
+    const x = i => flat ? left : left + slot * (bars ? i + .5 : i), y = v => head + h * (1 - at(v));
+    const svg = make('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': series.map(s => `${s.name || ''}: ${labels.map((l, i) => l + ' ' + say(s.values[i])).join(', ')}`).join('. ') });
+    if (!bare) for (const v of ticks) flat
+      ? svg.append(make('line', { class: 'grid', x1: left + w * at(v), x2: left + w * at(v), y1: head, y2: head + h }), make('text', { x: left + w * at(v), y: H - .4 * em, 'text-anchor': 'middle' }, say(v)))
+      : svg.append(make('line', { class: 'grid', x1: left, x2: left + w, y1: y(v), y2: y(v) }), make('text', { x: left - .8 * em, y: y(v) + .35 * em, 'text-anchor': 'end' }, say(v)));
+    const every = Math.ceil(n * (Math.max(...labels.map(wide)) + em) / Math.max(1, w + slot));
+    labels.forEach((l, i) => {
+      if (flat) svg.append(make('text', { class: 'name', x: left - em * .8, y: head + slot * (i + .5) + .35 * em, 'text-anchor': 'end' }, l));
+      else if (i % every === 0) svg.append(make('text', { x: x(i), y: H - .4 * em, 'text-anchor': bars || i ? 'middle' : 'start' }, l));
+    });
+    if (key) series.reduce((a, s, k) => {
+      svg.append(make('rect', { x: a, y: .25 * em, width: .8 * em, height: .8 * em, style: `fill:${colours[k % colours.length]}` }), make('text', { class: 'name', x: a + 1.2 * em, y: em }, s.name));
+      return a + 2.8 * em + wide(s.name);
+    }, left);
+    const lift = labels.map(() => 0);
     series.forEach((s, k) => {
-      const g = make('g', { style: `--c:${colours[k % colours.length]}` });
-      if (bars) {
-        const w = Math.min(56, slot * .7) / series.length;
-        s.values.forEach((v, i) => g.append(make('path', { class: 'bar', d: `M${x(i) + (k - series.length / 2) * w + 1} ${y(0)}V${y(v) + 3}q0-3 3-3h${w - 8}q3 0 3 3V${y(0)}z` })));
-      } else {
-        g.append(make('path', { class: 'line', d: 'M' + s.values.map((v, i) => `${x(i)} ${y(v)}`).join('L') }), make('circle', { class: 'spot', cx: x(n - 1), cy: y(s.values[n - 1]), r: 4.5 }), make('text', { class: 'last', x: x(n - 1) + 10, y: y(s.values[n - 1]) + 4 }, s.name || show(s.values[n - 1])));
-      }
+      const g = make('g', { style: `--c:${colours[k % colours.length]}` }), each = stacked ? 1 : series.length, thick = Math.min(flat ? 2.4 * em : 7 * em, slot * (each > 1 ? .76 : .64)) / each;
+      if (bars) s.values.forEach((v, i) => {
+        const a = at(stacked ? lift[i] : Math.max(from, 0)), b = at(stacked ? lift[i] + v : v), side = (stacked ? -.5 : k - each / 2) * thick, near = Math.min(a, b), far = Math.abs(b - a), gap = each > 1 ? thick * .06 : 0;
+        lift[i] += v;
+        g.append(make('rect', { class: 'bar', ...(chosen(i) ? {} : { style: 'fill:color-mix(in oklch, var(--soft) 38%, var(--ground, #fff))' }), ...(flat ? { x: left + w * near, y: head + slot * (i + .5) + side, width: w * far, height: thick - gap } : { x: x(i) + side, y: head + h * (1 - near - far), width: thick - gap, height: h * far }) }));
+        if (bare) g.append(flat ? make('text', { class: 'value', x: left + w * (near + far) + .4 * em, y: head + slot * (i + .5) + side + thick / 2 + .35 * em }, say(v)) : make('text', { class: 'value', x: x(i) + side + thick / 2, y: head + h * (1 - near - far) - .45 * em, 'text-anchor': 'middle' }, say(v)));
+      });
+      else g.append(make('path', { class: 'line', d: 'M' + s.values.map((v, i) => `${x(i)} ${y(v)}`).join('L') }), make('circle', { class: 'spot', cx: x(n - 1), cy: y(s.values[n - 1]), r: .32 * em }), make('text', { class: 'last', x: x(n - 1) + .75 * em, y: y(s.values[n - 1]) + .35 * em }, s.name || say(s.values[n - 1])));
       svg.append(g);
     });
-    const rule = make('line', { class: 'read', y1: 10, y2: H - foot, opacity: 0 });
+    if (bars) svg.append(flat ? make('line', { class: 'foot', x1: left, x2: left, y1: head, y2: head + h }) : make('line', { class: 'foot', x1: left, x2: left + w, y1: y(Math.max(from, 0)), y2: y(Math.max(from, 0)) }));
+    const rule = make('line', { class: 'read', y1: head, y2: head + h, opacity: 0 });
     svg.append(rule);
     svg.onpointermove = e => {
-      const i = Math.max(0, Math.min(n - 1, Math.round((e.offsetX * W / svg.clientWidth - left) / slot - (bars ? .5 : 0))));
+      if (flat) return;
+      const i = Math.max(0, Math.min(n - 1, Math.round((e.offsetX * W / svg.clientWidth - left) / slot - (bars ? .5 : 0)))), here = x(i) * svg.clientWidth / W;
       rule.setAttribute('x1', x(i));
       rule.setAttribute('x2', x(i));
       rule.setAttribute('opacity', bars ? 0 : 1);
-      out.textContent = labels[i] + '\n' + series.map(s => (s.name ? s.name + '  ' : '') + show(s.values[i])).join('\n');
+      out.textContent = labels[i] + '\n' + series.map(s => (s.name ? s.name + '  ' : '') + say(s.values[i])).join('\n');
       out.style.opacity = 1;
-      const at = x(i) * svg.clientWidth / W;
-      out.style.translate = `${at > svg.clientWidth / 2 ? at - out.offsetWidth - 12 : at + 12}px 0`;
+      out.style.translate = `${here > svg.clientWidth / 2 ? here - out.offsetWidth - 12 : here + 12}px 0`;
     };
     svg.onpointerleave = () => { out.style.opacity = 0; rule.setAttribute('opacity', 0); };
     box.replaceChildren(svg, out);
   };
-  new ResizeObserver(draw).observe(box);
+  let was = 0;
+  new ResizeObserver(() => { if (Math.abs(box.clientWidth - was) > 1) { was = box.clientWidth; draw(); } }).observe(box);
+  document.fonts.ready.then(draw);
 }
-chart(document.getElementById('sales'), { labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], series: [{ name: 'This year', values: [12, 14, 13, 18, 22, 27] }, { name: 'Last year', values: [10, 11, 13, 14, 15, 17] }], unit: ' k' });
+chart(document.getElementById('loss'), { type: 'bar', labels: ['Harbour', 'Hill', 'Market', 'Station'], series: [{ name: 'Loss', values: [38, 35, 14, 12] }], unit: ' %', show: true, mark: [0, 1] });
 </script>" },
+            new[] { "model", "an object people can turn with the mouse or a finger, from an .stl, .3mf or .step file (model_3d makes them). For where turning it answers something: what the back looks like, how the parts fit, how it opens. Not as decoration", @"<canvas class=""model"" data-model=""stand.3mf"" data-colour=""#c8462f"" role=""img"" tabindex=""0"" aria-label=""The stand. Drag to turn it""></canvas>
+<style>
+.model { display: block; width: 100%; aspect-ratio: 4 / 3; cursor: grab; touch-action: pan-y; }
+.model:active { cursor: grabbing; }
+.model:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+</style>
+The file lies next to the page. When design checks the page it writes stand.3mf.js from it and links it in the page; nothing else is needed, no library either. data-colour is for parts without a colour of their own. data-view=""-32,18"" is the first view: degrees around, degrees from above. It turns slowly until somebody takes hold of it; data-turn=""0"" keeps it still. Buttons in the same section change it without a script: <button data-show-colour=""#17181a"">Black</button> and <button data-show-view=""90,10"">Side</button>, where 0 is the front, 90 a side and 180 the back; the chosen one gets aria-pressed. A script sets canvas.dataset.colour and canvas.dataset.view. A double-click or two fingers bring it closer; the mouse wheel goes on scrolling the page. On a page about this one object it belongs in the first screen: give the file to design as picture, then it is built in there. It has no ground of its own, so give the element around it one or let it stand on the page." },
             new[] { "swap", "an icon that turns into another", @"<style>
 @view-transition { navigation: auto; }
 ::view-transition-old(root) { animation: gone .16s both; }
@@ -1800,37 +1834,6 @@ body { font: var(--text, 400 16px/1.4 sans-serif); line-height: 1.4; }
   .sheet { box-shadow: 0 10px 50px rgb(0 0 0 / .3); }
 }
 </style>" },
-            new[] { "report", "long documents for paper or PDF, with page numbers", @"<article class=""report"">
-  <h1>Water loss in the old town, 2026</h1>
-  <p class=""lead"">Two of nine districts lose more than a third of their water. Replacing 3.4 km of pipe would halve it.</p>
-  <h2>Where it is lost</h2>
-  <p>...</p>
-  <figure><table><thead><tr><th>District</th><th class=""n"">Pipe, km</th><th class=""n"">Loss, %</th></tr></thead><tbody><tr><td>Harbour</td><td class=""n"">1.9</td><td class=""n"">38</td></tr></tbody></table><figcaption>Table 1. Loss by district, metered from March to August.</figcaption></figure>
-</article>
-<style>
-*, ::before, ::after { box-sizing: border-box; margin: 0; }
-@page { size: A4; margin: 24mm 22mm 26mm; @bottom-right { content: counter(page); font: 9pt/1 var(--text, serif); color: #555; } }
-@page :first { @bottom-right { content: none; } }
-body { background: #fff; color: var(--ink); font-size: 10.5pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.report h1 { max-width: 14em; margin: 18mm 0 6mm; font-size: 27pt; line-height: 1.08; }
-.report .lead { max-width: 32em; margin-bottom: 14mm; font-size: 13.5pt; line-height: 1.4; }
-.report h2 { margin: 11mm 0 2.5mm; font-size: 15pt; line-height: 1.2; break-after: avoid; }
-.report h3 { margin: 6mm 0 1mm; font-size: 11pt; break-after: avoid; }
-.report p, .report li { max-width: 36em; orphans: 3; widows: 3; hyphens: auto; text-wrap: pretty; }
-.report p + p { margin-top: 2.6mm; }
-.report figure { margin: 6mm 0; break-inside: avoid; }
-.report figcaption { margin-top: 2mm; font-size: 8.8pt; color: var(--soft); }
-.report table { width: 100%; border-collapse: collapse; font-size: 9.6pt; font-variant-numeric: tabular-nums; }
-.report thead { display: table-header-group; }
-.report th { text-align: left; font-weight: 600; }
-.report th, .report td { padding: 1.7mm 3mm 1.7mm 0; border-bottom: .3pt solid var(--line); vertical-align: top; }
-.report tr { break-inside: avoid; }
-.report .n { text-align: right; }
-@media screen {
-  html { background: #85888d; }
-  body { max-width: 210mm; margin: 32px auto; padding: 24mm 22mm; box-shadow: 0 10px 50px rgb(0 0 0 / .3); }
-}
-</style>" },
             new[] { "slides", "slides with keyboard, full screen and PDF", @"<main class=""deck"">
   <section class=""slide full""><img src=""[picture]"" alt=""[what it shows]"" width=""1920"" height=""1080""><h1>[Title]</h1></section>
   <section class=""slide""><h2>[What this chart shows, as a sentence]</h2><figure>[one large chart, picture or table]</figure><p class=""source"">[Where the figures come from]</p></section>
@@ -1857,6 +1860,7 @@ html { scroll-snap-type: y mandatory; }
 .slide > figure { display: grid; min-height: 0; }
 .slide > figure > :is(svg, img, canvas) { width: 100%; height: 100%; object-fit: contain; object-position: 0 50%; }
 .slide:has(> .source) { padding-bottom: 92px; }
+.slide .notes { display: none; }
 .slide .source { position: absolute; left: 64px; bottom: 36px; font-size: 18px; color: var(--soft, inherit); }
 .slide.words, .slide.rows { grid-template: minmax(0, 1fr) / minmax(0, .4fr) minmax(0, .6fr); }
 .slide.words > div { display: grid; gap: 24px; align-content: start; font-size: calc(36px * var(--grow, 1)); line-height: 1.36; }
@@ -2055,13 +2059,14 @@ page.pack(fill=""both"", expand=True)
 Lay it out with grid and weights, not with fixed positions. Turn every pixel size through px()." }
         };
 
+        const string Sheets = "paper is the whole file: put the typefaces and colours into its first lines (:root and @page). The other parts go into its body in place of what stands there, their style after its own. Change order, sizes, words and measures so that the document fits its sender, and take out what isn't needed. [ ] marks what comes from the user.";
         const string Contract = "Ready blocks. They read variables that stand at the top of base: set --ground, --ink, --accent, --on-accent, --text and --head there to the colours and typefaces of this design, the rest follows from them. Keep how the blocks behave; change sizes, shapes, words and order so the design stays its own.";
 
         static readonly string[] Sections = { "prices", "words", "steps", "split", "wide", "catalogue", "hours", "contact", "booking" };
 
-        static readonly Dictionary<string, string> Also = new Dictionary<string, string> { { "answers", "accordion" }, { "faq", "accordion" }, { "questions", "accordion" }, { "form", "contact" }, { "reservation", "booking" }, { "reservations", "booking" }, { "calendar", "booking" }, { "appointment", "booking" }, { "tickets", "booking" }, { "pricing", "prices" }, { "packages", "plans" }, { "comparison", "plans" }, { "team", "people" }, { "staff", "people" }, { "services", "topics" }, { "opening", "hours" }, { "text", "words" } };
+        static readonly Dictionary<string, string> Also = new Dictionary<string, string> { { "answers", "accordion" }, { "faq", "accordion" }, { "questions", "accordion" }, { "form", "contact" }, { "report", "paper" }, { "document", "paper" }, { "proposal", "paper" }, { "minutes", "paper" }, { "manual", "paper" }, { "toc", "contents" }, { "contract", "clauses" }, { "agreement", "clauses" }, { "terms", "clauses" }, { "signatures", "clauses" }, { "resume", "cv" }, { "quote", "invoice" }, { "offer", "invoice" }, { "reservation", "booking" }, { "reservations", "booking" }, { "calendar", "booking" }, { "appointment", "booking" }, { "tickets", "booking" }, { "pricing", "prices" }, { "packages", "plans" }, { "comparison", "plans" }, { "team", "people" }, { "staff", "people" }, { "services", "topics" }, { "opening", "hours" }, { "text", "words" } };
 
-        static readonly string[] Alone = { "base", "sheet", "report", "slides", "wpf", "winforms", "tkinter" };
+        static readonly string[] Alone = { "base", "sheet", "slides", "wpf", "winforms", "tkinter", "paper", "letter", "invoice", "cv", "clauses", "contents", "blanks" };
 
         public static string List()
         {
@@ -2072,10 +2077,12 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
 
         static readonly Regex Style = new Regex(@"<style>\n?(.*?)</style>\n?", RegexOptions.Singleline | RegexOptions.CultureInvariant), Script = new Regex(@"<script>\n?(.*?)</script>\n?", RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
+        internal static string Chart() { return Array.Find(All, delegate(string[] x) { return x[0] == "chart"; })[2]; }
+
         public static bool Piece(string name, out string html, out string css, out string js)
         {
             html = css = js = "";
-            string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name; });
+            string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name; }) ?? Array.Find(Papers, delegate(string[] x) { return x[0] == name; });
             if (p == null) return false;
             foreach (Match m in Style.Matches(p[2] + "\n")) css += m.Groups[1].Value;
             foreach (Match m in Script.Matches(p[2] + "\n")) js += m.Groups[1].Value;
@@ -2093,7 +2100,8 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
                 if (name.Length == 0 || name == "and") continue;
                 string known;
                 if (Also.TryGetValue(name, out known)) name = known;
-                string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name || x[0] == name + "s" || x[0] + "s" == name; });
+                Predicate<string[]> same = delegate(string[] x) { return x[0] == name || x[0] == name + "s" || x[0] + "s" == name; };
+                string[] p = Array.Find(All, same) ?? Array.Find(Papers, same);
                 if (p == null) unknown.Add(name);
                 else if (!got.Contains(p[0])) got.Add(p[0]);
             }
@@ -2104,18 +2112,20 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
         {
             got = Names(wanted, out unknown);
             StringBuilder sb = new StringBuilder();
-            bool page = false, needs = false, lines = false;
+            bool page = false, needs = false, lines = false, paper = false;
             foreach (string name in got)
             {
                 string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name; });
-                if (p[2].StartsWith("<", StringComparison.Ordinal)) page = true;
+                if (p == null) { p = Array.Find(Papers, delegate(string[] x) { return x[0] == name; }); paper = true; }
+                else if (p[2].StartsWith("<", StringComparison.Ordinal)) page = true;
                 if (Array.IndexOf(Alone, name) < 0) needs = true;
                 if (Array.IndexOf(Sections, name) >= 0) lines = true;
                 sb.Append("\n\n=== ").Append(name).Append(" ===\n").Append(p[2]);
             }
             if (lines && !got.Contains("page")) sb.Append("\n\n=== page (the sections stand on it) ===\n").Append(Array.Find(All, delegate(string[] x) { return x[0] == "page"; })[2]);
             if (needs && !based && !got.Contains("base")) sb.Append("\n\n=== base (the other blocks stand on it) ===\n").Append(All[0][2]);
-            return got.Count == 0 ? "" : (page ? Contract : "") + sb.ToString().TrimEnd();
+            if (paper && !got.Contains("paper") && !based) sb.Append("\n\n=== paper (the file they stand in) ===\n").Append(Papers[0][2]);
+            return got.Count == 0 ? "" : (paper ? Sheets : page ? Contract : "") + sb.ToString().TrimEnd();
         }
     }
 }

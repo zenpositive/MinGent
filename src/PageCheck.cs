@@ -247,8 +247,8 @@ namespace MinGent
             public readonly List<KeyValuePair<PageLook, double[]>> Spots = new List<KeyValuePair<PageLook, double[]>>();
         }
 
-        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "sparse", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
-        const int Serious = 33;
+        static readonly string[] Order = { "off", "spill", "thin", "css", "lack0", "wide", "broad", "covered", "hidden", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "violet", "faded", "aifont", "letter", "still", "sizes", "broken", "image", "again", "font", "focus", "small", "zoom", "anchor", "nolink", "label", "near", "both", "alone", "torn", "bent", "tight", "corner", "mute", "tiny", "long", "little", "edge", "words", "sparse", "twice", "lines", "edges", "moving", "h1", "skip", "alt", "lack" };
+        const int Serious = 36;
         static readonly string[] Taste = { "drawn", "cream", "wash", "mud", "ink", "violet", "faded", "aifont", "letter", "still", "sizes" };
 
         static double[] Rect(object o)
@@ -279,6 +279,7 @@ namespace MinGent
             switch (k)
             {
                 case "lack0": return "the viewport meta tag is missing, so phones show the whole page shrunk";
+                case "broad": return "something is " + Json.Int(i, "by") + " px wider than the page between its margins" + (who.Length > 0 ? ": " + who : "");
                 case "wide": return "the page is " + Json.Int(i, "by") + " px wider than the screen and scrolls sideways" + (who.Length > 0 ? ": " + who : "");
                 case "covered": return by == "nothing" ? who + " takes no clicks" : (Json.Bool(i, "part") ? "part of " + who + " can't be clicked, " : who + " can't be clicked, ") + by + " lies on top of it";
                 case "hidden": return who + " is hidden under " + by;
@@ -314,6 +315,8 @@ namespace MinGent
                 case "wash": return "a large area is almost white but not quite (" + who + "): make it #fff, a plain grey like #f2f2f2 or a clear colour";
                 case "violet": return "indigo or violet carries the page (" + who + "): that is what generated pages wear. Take the colour of the subject itself";
                 case "still": return (Json.Int(i, "n") > 0 ? "hardly anything on this page moves" : "nothing on this page moves") + ", things only appear and disappear: give it an opening, answers to the hand, movement that shows what changed, and one moment, as the guide describes";
+                case "near": return "a heading sticks to the text above it: " + who + ". It belongs to what follows, so give it at least twice as much space above as below";
+                case "both": return "Yes and No can both be ticked. Give the two the same name and type=\"radio\", then only one of them can be chosen, in the PDF too";
                 case "torn": return "a heading is torn at a hyphen: " + who + ". Write it with a non-breaking hyphen (&#8209;) or break the line somewhere else";
                 case "again": return "the same picture stands twice on the page (" + who + "): put another one in one of the two places, or leave one out";
                 case "sparse": return (n > 1 ? "sections with" : "a section with") + " a heading and one short sentence (" + who + "): people who open it want an answer. Write what they ask there, with a gap in [brackets] for what you don't know, or put the sentence where it belongs and take the heading out";
@@ -349,7 +352,7 @@ namespace MinGent
             else if (Rect(Json.Get(issue, "r")) != null) l.Spots.Add(new KeyValuePair<PageLook, double[]>(look, Rect(Json.Get(issue, "r"))));
         }
 
-        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "faded", "aifont", "broken", "image", "font", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
+        static readonly string[] OnPaper = { "css", "clash", "cut", "contrast", "drawn", "cream", "wash", "mud", "ink", "faded", "aifont", "broken", "image", "font", "near", "both", "wide", "alone", "corner", "off", "spill", "little", "edge", "words", "hidden" };
 
         public static string Of(string name, List<PageLook> looks, object paper, bool mine, out int faults, out string left)
         {
@@ -362,6 +365,7 @@ namespace MinGent
                 {
                     string k = Json.Str(i, "k");
                     if (paper != null && Array.IndexOf(OnPaper, k) < 0) continue;
+                    if (paper != null && k == "wide") { Add(lines, look, i, "broad", "broad"); continue; }
                     if (k == "alt") { alts.Add(Json.Str(i, "who")); continue; }
                     if (k == "lack")
                     {
@@ -370,7 +374,7 @@ namespace MinGent
                         if (lack.Count > 0) Add(lines, look, Json.O("who", lack), "lack", null);
                         continue;
                     }
-                    Add(lines, look, i, k, k == "contrast" ? k + Json.Str(i, "fg") + Json.Str(i, "bg") : k == "focus" || k == "tiny" || k == "long" || k == "anchor" || k == "nolink" || k == "label" || k == "mute" || k == "h1" || k == "css" || k == "broken" || k == "alone" || k == "bent" || k == "tight" || k == "corner" || k == "edges" || Array.IndexOf(Taste, k) >= 0 ? k : null);
+                    Add(lines, look, i, k, k == "contrast" ? k + Json.Str(i, "fg") + Json.Str(i, "bg") : k == "focus" || k == "tiny" || k == "long" || k == "anchor" || k == "nolink" || k == "label" || k == "mute" || k == "h1" || k == "css" || k == "broken" || k == "alone" || k == "bent" || k == "near" || k == "both" || k == "tight" || k == "corner" || k == "edges" || Array.IndexOf(Taste, k) >= 0 ? k : null);
                 }
                 if (alts.Count > 0) Add(lines, look, Json.O("who", alts.GetRange(0, Math.Min(4, alts.Count)), "n", alts.Count), "alt", "alt");
                 foreach (object o in Json.List(look.Found, "over") ?? new List<object>())
@@ -452,7 +456,8 @@ namespace MinGent
         static string Papers(object paper)
         {
             List<object> l = Json.List(paper, "sheets") ?? new List<object>();
-            if (l.Count == 0) return "a document";
+            int count = (int)Json.Num(paper, "pages");
+            if (l.Count == 0) return "a document" + (count > 0 ? ", " + count + (count == 1 ? " page" : " pages") : "");
             double w = Json.Num(l[0], "w"), h = Json.Num(l[0], "h");
             bool mm = Json.Bool(paper, "mm");
             return l.Count + (Json.Bool(paper, "slides") ? l.Count == 1 ? " slide" : " slides" : l.Count == 1 ? " sheet" : " sheets") + ", " + (mm ? Math.Round(w / 96 * 25.4) + " x " + Math.Round(h / 96 * 25.4) + " mm" : Math.Round(w) + " x " + Math.Round(h) + " px");
@@ -684,9 +689,11 @@ namespace MinGent
             }
         }
 
-        public string InspectPaper(string url, string save, string close, CancelToken ct, List<PageLook> looks, out object paper, out byte[] pdf, out List<byte[]> pictures)
+        public string InspectPaper(string url, string save, string close, CancelToken ct, List<PageLook> looks, OfficeArt art, out object paper, out byte[] pdf, out List<byte[]> pictures, out object office)
         {
             paper = null;
+            Fields = 0;
+            office = null;
             pdf = null;
             pictures = new List<byte[]>();
             string err = Ensure(ct);
@@ -699,6 +706,7 @@ namespace MinGent
                 try
                 {
                     ArmEvents(ct);
+                    CdpCall("Emulation.setScrollbarsHidden", Json.O("hidden", true), 10000, ct, out res);
                     err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", 1500, "height", 1000, "deviceScaleFactor", 1, "mobile", false), ct, out res);
                     if (err != null) return err;
                     err = Arrive(url, ct);
@@ -708,6 +716,7 @@ namespace MinGent
                     if (err != null) return err;
                     paper = Json.Get(res, "result", "value");
                     if (!(paper is Dictionary<string, object>)) return "the page could not be checked: " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
+                    if (Json.Bool(paper, "flow")) OnSheet(ct);
                     err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Check + ")(false," + Json.Write(close ?? "") + ")", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
                     if (err != null) return err;
                     PageLook look = new PageLook(1500, false, Json.Get(res, "result", "value") ?? Json.O());
@@ -753,25 +762,167 @@ namespace MinGent
                         }
                         finally { if (clear) CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O(), 10000, ct, out res); }
                     }
+                    if (save == ".pptx" || save == ".docx") return Office(save, art, ct, out office);
                     if (save == ".pdf" || sheets.Count == 0)
                     {
-                        err = CdpCall("Page.printToPDF", Json.O("printBackground", true, "preferCSSPageSize", true, "generateTaggedPDF", true), 90000, ct, out res);
+                        List<object> blanks = null;
+                        if (save == ".pdf") blanks = CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Blanks + ")()", "returnByValue", true), 20000, ct, out res) == null ? Json.Get(res, "result", "value") as List<object> : null;
+                        err = Print(ct, out pdf);
+                        if (err == null) err = Number(ref pdf, ct);
                         if (err != null) return err;
-                        string data = Json.Str(res, "data");
-                        if (string.IsNullOrEmpty(data)) return "the PDF could not be made";
-                        pdf = Convert.FromBase64String(data);
+                        if (save == ".pdf")
+                        {
+                            try { pdf = MinGent.Workspace.PdfFinish.Make(pdf, blanks, null, out Fields); }
+                            catch (Exception ex) { if (blanks != null && blanks.Count > 0) return "the form fields could not be put into the PDF (" + ex.Message + ")"; }
+                        }
                     }
                     return null;
                 }
                 finally
                 {
                     CancelToken last = new CancelToken();
+                    CdpCall("Emulation.setEmulatedMedia", Json.O("media", ""), last, out res);
+                    CdpCall("Emulation.setScrollbarsHidden", Json.O("hidden", false), last, out res);
                     CdpCall("Emulation.clearDeviceMetricsOverride", Json.O(), last, out res);
                     string none;
                     if (BackstageWanted != null) Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
                     Busy(false);
                 }
             }
+        }
+
+        public int Fields;
+
+        public string Paged(string file, CancelToken ct, out byte[] pdf)
+        {
+            pdf = null;
+            string err = Ensure(ct);
+            if (err != null) return err;
+            lock (opLock)
+            {
+                Reveal();
+                Busy(true);
+                object res;
+                try
+                {
+                    ArmEvents(ct);
+                    AllowFolder(Path.GetDirectoryName(file));
+                    CdpCall("Emulation.setEmulatedMedia", Json.O("media", "print"), 10000, ct, out res);
+                    err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", 1400, "height", 1000, "deviceScaleFactor", 1, "mobile", false), ct, out res);
+                    if (err == null) err = Arrive(new Uri(file).AbsoluteUri, ct);
+                    if (err != null) return err;
+                    if (userDialogOpen) return "the page opened a dialog";
+                    CdpCall("Runtime.evaluate", Json.O("expression", "Promise.race([Promise.resolve(ready),new Promise(r=>setTimeout(r,8000))]).then(()=>1)", "awaitPromise", true, "returnByValue", true), 15000, ct, out res);
+                    bool heads = CdpCall("Runtime.evaluate", Json.O("expression", "typeof room==='function'?room():0", "returnByValue", true), 10000, ct, out res) == null && Json.Num(res, "result", "value") > 0;
+                    err = Print(ct, out pdf);
+                    if (err != null || !heads) return err;
+                    int n = MinGent.Workspace.PdfSource.Read(pdf, "pages.pdf", 1).Pages.Count;
+                    if (CdpCall("Runtime.evaluate", Json.O("expression", "heads(" + n + ")", "returnByValue", true), 15000, ct, out res) != null) return null;
+                    byte[] over;
+                    if (Print(ct, out over) == null) try { pdf = MinGent.Workspace.PdfFinish.Over(pdf, over); } catch (Exception) { }
+                    return null;
+                }
+                finally
+                {
+                    CancelToken last = new CancelToken();
+                    CdpCall("Emulation.setEmulatedMedia", Json.O("media", ""), last, out res);
+                    CdpCall("Emulation.clearDeviceMetricsOverride", Json.O(), last, out res);
+                    string none;
+                    if (BackstageWanted != null) Ui(delegate(Pending p) { wv.Reload(); p.Ok(null); }, 4000, last, out none);
+                    Busy(false);
+                }
+            }
+        }
+
+        string Print(CancelToken ct, out byte[] pdf)
+        {
+            object res;
+            pdf = null;
+            string err = CdpCall("Page.printToPDF", Json.O("printBackground", true, "preferCSSPageSize", true, "generateTaggedPDF", true, "generateDocumentOutline", true), 90000, ct, out res);
+            if (err != null) return err;
+            string data = Json.Str(res, "data");
+            if (string.IsNullOrEmpty(data)) return "the PDF could not be made";
+            pdf = Convert.FromBase64String(data);
+            return null;
+        }
+
+        string Number(ref byte[] pdf, CancelToken ct)
+        {
+            object res;
+            List<object> wanted = CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Contents + ")()", "returnByValue", true), 10000, ct, out res) == null ? Json.Get(res, "result", "value") as List<object> : null;
+            if (wanted == null || wanted.Count == 0) return null;
+            string was = null;
+            for (int turn = 0; turn < 3; turn++)
+            {
+                if (pdf == null) { string e = Print(ct, out pdf); if (e != null) return e; }
+                Dictionary<string, object> at;
+                try { at = MinGent.Workspace.PdfFinish.Places(pdf); }
+                catch (Exception) { return null; }
+                string now = Json.Write(at);
+                if (at.Count == 0 || now == was || CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Contents + ")(" + now + ")", "returnByValue", true), 10000, ct, out res) != null) return null;
+                was = now;
+                string err = Print(ct, out pdf);
+                if (err != null) return err;
+            }
+            return null;
+        }
+
+        void OnSheet(CancelToken ct)
+        {
+            object res;
+            List<object> z = CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Page + ")()", "returnByValue", true), 10000, ct, out res) == null ? Json.List(res, "result", "value") : null;
+            CdpCall("Emulation.setEmulatedMedia", Json.O("media", "print"), 10000, ct, out res);
+            if (z != null && z.Count == 6) CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", (int)Math.Round(Math.Max(200, Json.Num(z[0]) - Json.Num(z[3]) - Json.Num(z[5]))), "height", 1200, "deviceScaleFactor", 1, "mobile", false), ct, out res);
+            CdpCall("Runtime.evaluate", Json.O("expression", "new Promise(r=>setTimeout(r,250))", "awaitPromise", true), ct, out res);
+        }
+
+        string Office(string save, OfficeArt art, CancelToken ct, out object office)
+        {
+            office = null;
+            object res;
+            if (save == ".docx")
+            {
+                byte[] none = null;
+                Number(ref none, ct);
+                OnSheet(ct);
+            }
+            string err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Read + ")(" + Json.Write(save == ".pptx" ? "deck" : "paper") + ")", "awaitPromise", true, "returnByValue", true), 90000, ct, out res);
+            if (err != null) return err;
+            string text = Json.Str(res, "result", "value");
+            if (text == null) return "the page could not be read for " + save + ": " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
+            office = Json.TryParse(text);
+            List<object> snaps = Json.List(office, "snaps") ?? new List<object>();
+            if (snaps.Count > 0)
+            {
+                CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O("color", Json.O("r", 0, "g", 0, "b", 0, "a", 0)), 10000, ct, out res);
+                try
+                {
+                    foreach (object n in snaps)
+                    {
+                        if (ct.IsCancelled) return "Stopped.";
+                        int id = (int)Json.Num(n);
+                        if (CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Alone + ")(" + id + ")", "returnByValue", true), 10000, ct, out res) != null) continue;
+                        List<object> at = Json.List(res, "result", "value");
+                        if (at == null || at.Count < 4) continue;
+                        double w = Json.Num(at[2]), h = Json.Num(at[3]), s = Math.Min(3, Math.Sqrt(14e6 / Math.Max(1, w * h)));
+                        object pic;
+                        if (CdpCall("Page.captureScreenshot", Json.O("format", "png", "captureBeyondViewport", true, "clip", Json.O("x", Json.Num(at[0]), "y", Json.Num(at[1]), "width", w, "height", h, "scale", s)), 60000, ct, out pic) != null) continue;
+                        string data = Json.Str(pic, "data");
+                        if (!string.IsNullOrEmpty(data)) art.Snaps[id] = Convert.FromBase64String(data);
+                    }
+                }
+                finally { CdpCall("Emulation.setDefaultBackgroundColorOverride", Json.O(), 10000, ct, out res); }
+            }
+            object tree;
+            string frame = CdpCall("Page.getResourceTree", Json.O(), 10000, ct, out tree) == null ? Json.Str(tree, "frameTree", "frame", "id") : null;
+            if (frame != null) foreach (object u in Json.List(office, "far") ?? new List<object>())
+            {
+                string url = u as string;
+                object got;
+                if (url == null || CdpCall("Page.getResourceContent", Json.O("frameId", frame, "url", url), 20000, ct, out got) != null || !Json.Bool(got, "base64Encoded")) continue;
+                art.Loaded[url] = Convert.FromBase64String(Json.Str(got, "content"));
+            }
+            return null;
         }
 
         static double[] Box(List<object> l)

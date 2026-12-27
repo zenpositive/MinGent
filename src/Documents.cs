@@ -297,6 +297,9 @@ namespace MinGent
             public readonly Dictionary<string, string> NumToAbstract = new Dictionary<string, string>();
             public readonly Dictionary<string, string[]> Formats = new Dictionary<string, string[]>();
             public readonly Dictionary<string, int[]> Counters = new Dictionary<string, int[]>();
+            public readonly Dictionary<string, string[]> Texts = new Dictionary<string, string[]>();
+            public readonly Dictionary<string, int[]> Starts = new Dictionary<string, int[]>();
+            public readonly Dictionary<string, Dictionary<int, int>> Fresh = new Dictionary<string, Dictionary<int, int>>();
             public Dictionary<string, string> Links = new Dictionary<string, string>();
             public bool HasNumbering;
         }
@@ -352,19 +355,33 @@ namespace MinGent
                 {
                     string aid = Attr(n, "abstractNumId");
                     if (aid == null) continue;
-                    string[] fmts = new string[9];
+                    string[] fmts = new string[9], texts = new string[9];
+                    int[] starts = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
                     foreach (XmlNode lvl in n.ChildNodes)
                     {
                         if (lvl.LocalName != "lvl") continue;
-                        int i;
-                        if (int.TryParse(Attr(lvl, "ilvl") ?? "", out i) && i >= 0 && i < 9) fmts[i] = Val(lvl, "numFmt") ?? "decimal";
+                        int i, s;
+                        if (!int.TryParse(Attr(lvl, "ilvl") ?? "", out i) || i < 0 || i > 8) continue;
+                        fmts[i] = Val(lvl, "numFmt") ?? "decimal";
+                        texts[i] = Val(lvl, "lvlText");
+                        if (int.TryParse(Val(lvl, "start") ?? "", out s)) starts[i] = s;
                     }
                     ctx.Formats[aid] = fmts;
+                    ctx.Texts[aid] = texts;
+                    ctx.Starts[aid] = starts;
                 }
                 foreach (XmlNode n in numbering.GetElementsByTagName("num", W))
                 {
                     string nid = Attr(n, "numId"), aid = Val(n, "abstractNumId");
                     if (nid != null && aid != null) ctx.NumToAbstract[nid] = aid;
+                    if (nid == null) continue;
+                    foreach (XmlNode o in n.ChildNodes)
+                    {
+                        int i, s;
+                        if (o.LocalName != "lvlOverride" || !int.TryParse(Attr(o, "ilvl") ?? "", out i) || !int.TryParse(Val(o, "startOverride") ?? "", out s)) continue;
+                        if (!ctx.Fresh.ContainsKey(nid)) ctx.Fresh[nid] = new Dictionary<int, int>();
+                        ctx.Fresh[nid][i] = s;
+                    }
                 }
             }
             ctx.Links = Links(zip, "word/document.xml", b);
@@ -463,25 +480,38 @@ namespace MinGent
             }
             if (numId == null || numId == "0") return null;
             level = Math.Max(0, Math.Min(8, level));
-            string fmt = "bullet";
-            string aid;
-            string[] fmts;
-            if (ctx.HasNumbering && ctx.NumToAbstract.TryGetValue(numId, out aid) && ctx.Formats.TryGetValue(aid, out fmts)) fmt = fmts[level] ?? "decimal";
-            int[] counts;
-            if (!ctx.Counters.TryGetValue(numId, out counts)) ctx.Counters[numId] = counts = new int[9];
+            string aid = null, indent = new string(' ', level * 2);
+            string[] fmts = null, texts = null;
+            int[] starts = null, counts;
+            bool known = ctx.HasNumbering && ctx.NumToAbstract.TryGetValue(numId, out aid) && ctx.Formats.TryGetValue(aid, out fmts);
+            if (known) { ctx.Texts.TryGetValue(aid, out texts); ctx.Starts.TryGetValue(aid, out starts); }
+            string key = known ? "a" + aid : numId;
+            if (!ctx.Counters.TryGetValue(key, out counts)) ctx.Counters[key] = counts = new int[9];
+            Dictionary<int, int> fresh;
+            int first;
+            if (ctx.Fresh.TryGetValue(numId, out fresh) && fresh.TryGetValue(level, out first)) { counts[level] = first - 1; fresh.Remove(level); }
+            else if (counts[level] == 0 && starts != null) counts[level] = starts[level] - 1;
             counts[level]++;
             for (int i = level + 1; i < 9; i++) counts[i] = 0;
-            string indent = new string(' ', level * 2);
+            string fmt = known ? fmts[level] ?? "decimal" : "bullet";
+            if (fmt == "bullet") return indent + "- ";
+            if (fmt == "none") return indent;
+            string say = texts == null || string.IsNullOrEmpty(texts[level]) || texts[level].IndexOf('%') < 0 ? "%" + (level + 1) + "." : texts[level];
+            for (int i = 0; i <= level; i++) say = say.Replace("%" + (i + 1), Figure(counts[i] == 0 && starts != null ? starts[i] : counts[i], fmts == null ? "decimal" : fmts[i]));
+            return indent + say.Trim() + " ";
+        }
+
+        static string Figure(int n, string fmt)
+        {
             switch (fmt)
             {
-                case "bullet": return indent + "- ";
-                case "none": return indent;
-                case "lowerLetter": return indent + Letters(counts[level], false) + ". ";
-                case "upperLetter": return indent + Letters(counts[level], true) + ". ";
-                case "lowerRoman": return indent + Roman(counts[level]).ToLowerInvariant() + ". ";
-                case "upperRoman": return indent + Roman(counts[level]) + ". ";
+                case "lowerLetter": return Letters(n, false);
+                case "upperLetter": return Letters(n, true);
+                case "lowerRoman": return Roman(n).ToLowerInvariant();
+                case "upperRoman": return Roman(n);
+                case "decimalZero": return n.ToString("00", CultureInfo.InvariantCulture);
             }
-            return indent + counts[level] + ". ";
+            return n.ToString(CultureInfo.InvariantCulture);
         }
 
         static string Letters(int n, bool upper)
@@ -515,6 +545,7 @@ namespace MinGent
             else if (name == "subtitle") prefix = "## ";
             if (text.Trim().Length == 0) { sb.Append('\n'); return; }
             if (prefix.Length == 0) prefix = ListPrefix(ppr, sid.Length > 0 ? sid : null, ctx) ?? "";
+            else { string number = ListPrefix(ppr, sid, ctx); if (number != null && number.Trim() != "-") prefix += number.TrimStart(); }
             if (prefix.StartsWith("#") && sb.Length > 0 && !sb.ToString(Math.Max(0, sb.Length - 2), Math.Min(2, sb.Length)).EndsWith("\n\n")) sb.Append('\n');
             sb.Append(prefix).Append(text.TrimEnd()).Append('\n');
         }

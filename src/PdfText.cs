@@ -391,8 +391,13 @@ namespace MinGent
         const long MaxInflated = 256L * 1024 * 1024;
         static readonly string[] TrailerKeys = { "Root", "Encrypt", "ID", "Info" };
 
-        public PdfFile(byte[] data)
+        public PdfFile(byte[] data) : this(data, null) { }
+
+        readonly string password;
+
+        public PdfFile(byte[] data, string password)
         {
+            this.password = password;
             D = data;
             Scan();
             FindTrailer();
@@ -520,7 +525,7 @@ namespace MinGent
             byte[] id0 = new byte[0];
             List<object> ids = Get(Trailer, "ID") as List<object>;
             if (ids != null && ids.Count > 0 && Resolve(ids[0]) is PdfStr) id0 = ((PdfStr)Resolve(ids[0])).B;
-            Crypt = PdfCrypt.Open(ed, id0, this);
+            Crypt = PdfCrypt.Open(ed, id0, this, password);
         }
 
         void LoadObjectStreams()
@@ -569,6 +574,10 @@ namespace MinGent
         }
 
         public bool Packed(int num) { return packed.Contains(num); }
+
+        public void Put(int num, object o) { objs[num] = o; }
+
+        public int Size { get { int n = 0; foreach (int k in objs.Keys) if (k >= n) n = k + 1; return n; } }
 
         public int Gen(int num) { int g; return gens.TryGetValue(num, out g) && !packed.Contains(num) ? g : 0; }
 
@@ -956,7 +965,7 @@ namespace MinGent
             0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
             0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A };
 
-        public static PdfCrypt Open(Dictionary<string, object> ed, byte[] id0, PdfFile f)
+        public static PdfCrypt Open(Dictionary<string, object> ed, byte[] id0, PdfFile f, string password)
         {
             PdfCrypt c = new PdfCrypt();
             if (f.NameOf(ed, "Filter") != "Standard") { c.Failed = true; return c; }
@@ -984,16 +993,22 @@ namespace MinGent
             {
                 if (c.rev >= 5)
                 {
-                    PdfStr ue = f.Get(ed, "UE") as PdfStr;
-                    c.key = c.rev == 5 ? Key5(u.B, ue != null ? ue.B : null) : Key6(u.B, ue != null ? ue.B : null);
+                    PdfStr ue = f.Get(ed, "UE") as PdfStr, oe = f.Get(ed, "OE") as PdfStr;
+                    byte[] word = Take(Encoding.UTF8.GetBytes(password ?? ""), 127), none = new byte[0];
+                    c.key = Key56(c.rev, word, u.B, ue != null ? ue.B : null, none) ?? Key56(c.rev, word, o.B, oe != null ? oe.B : null, Take(u.B, 48));
                 }
                 else
                 {
                     object em = f.Get(ed, "EncryptMetadata");
                     bool encMeta = !(em is bool) || (bool)em;
                     int p = unchecked((int)(long)f.Num(ed, "P", 0));
-                    c.key = Key4(o.B, p, id0, c.rev, keyLen, encMeta);
-                    if (!c.Check(u.B, id0)) c.key = null;
+                    byte[] word = Padded(password);
+                    c.key = Key4(word, o.B, p, id0, c.rev, keyLen, encMeta);
+                    if (!c.Check(u.B, id0))
+                    {
+                        c.key = Key4(Behind(word, o.B, c.rev, keyLen), o.B, p, id0, c.rev, keyLen, encMeta);
+                        if (!c.Check(u.B, id0)) c.key = null;
+                    }
                 }
             }
             catch (CryptographicException) { c.key = null; }
@@ -1002,11 +1017,36 @@ namespace MinGent
             return c;
         }
 
-        static byte[] Key4(byte[] o, int p, byte[] id0, int rev, int n, bool encMeta)
+        static byte[] Padded(string password)
+        {
+            List<byte> b = new List<byte>(Take(Encoding.GetEncoding(1252).GetBytes(password ?? ""), 32));
+            b.AddRange(Pad);
+            return Take(b.ToArray(), 32);
+        }
+
+        static byte[] Behind(byte[] word, byte[] o, int rev, int n)
         {
             using (MD5 md5 = MD5.Create())
             {
-                List<byte> input = new List<byte>(Pad);
+                byte[] h = md5.ComputeHash(word);
+                if (rev >= 3) for (int i = 0; i < 50; i++) h = md5.ComputeHash(h, 0, Math.Min(n, 16));
+                byte[] k = Take(h, n), t = Take(o, 32);
+                if (rev <= 2) return Rc4(k, t);
+                for (int i = 19; i >= 0; i--)
+                {
+                    byte[] k2 = new byte[k.Length];
+                    for (int j = 0; j < k.Length; j++) k2[j] = (byte)(k[j] ^ i);
+                    t = Rc4(k2, t);
+                }
+                return t;
+            }
+        }
+
+        static byte[] Key4(byte[] word, byte[] o, int p, byte[] id0, int rev, int n, bool encMeta)
+        {
+            using (MD5 md5 = MD5.Create())
+            {
+                List<byte> input = new List<byte>(word);
                 input.AddRange(Take(o, 32));
                 input.Add((byte)p); input.Add((byte)(p >> 8)); input.Add((byte)(p >> 16)); input.Add((byte)(p >> 24));
                 input.AddRange(id0);
@@ -1035,32 +1075,29 @@ namespace MinGent
             }
         }
 
-        static byte[] Key5(byte[] u, byte[] ue)
+        static byte[] Key56(int rev, byte[] word, byte[] u, byte[] ue, byte[] more)
         {
             if (u.Length < 48 || ue == null || ue.Length < 32) return null;
-            using (SHA256 sha = SHA256.Create())
-            {
-                if (!Same(sha.ComputeHash(Slice(u, 32, 8)), u, 32)) return null;
-                return AesNoPad(sha.ComputeHash(Slice(u, 40, 8)), new byte[16], Take(ue, 32), false);
-            }
+            if (!Same(Hash56(rev, word, Slice(u, 32, 8), more), u, 32)) return null;
+            return AesNoPad(Hash56(rev, word, Slice(u, 40, 8), more), new byte[16], Take(ue, 32), false);
         }
 
-        static byte[] Key6(byte[] u, byte[] ue)
+        static byte[] Join(params byte[][] parts)
         {
-            if (u.Length < 48 || ue == null || ue.Length < 32) return null;
-            if (!Same(Hash2B(Slice(u, 32, 8)), u, 32)) return null;
-            return AesNoPad(Hash2B(Slice(u, 40, 8)), new byte[16], Take(ue, 32), false);
+            List<byte> l = new List<byte>();
+            foreach (byte[] p in parts) l.AddRange(p);
+            return l.ToArray();
         }
 
-        static byte[] Hash2B(byte[] salt)
+        static byte[] Hash56(int rev, byte[] word, byte[] salt, byte[] more)
         {
             byte[] k;
-            using (SHA256 s256 = SHA256.Create()) k = s256.ComputeHash(salt);
+            using (SHA256 s256 = SHA256.Create()) k = s256.ComputeHash(Join(word, salt, more));
+            if (rev == 5) return k;
             byte[] e = null;
             for (int round = 0; round < 64 || e[e.Length - 1] > round - 32; round++)
             {
-                byte[] block = Take(k, k.Length);
-                byte[] k1 = new byte[block.Length * 64];
+                byte[] block = Join(word, k, more), k1 = new byte[block.Length * 64];
                 for (int i = 0; i < 64; i++) Buffer.BlockCopy(block, 0, k1, i * block.Length, block.Length);
                 e = AesNoPad(Take(k, 16), Slice(k, 16, 16), k1, true);
                 int sum = 0;
@@ -1074,6 +1111,48 @@ namespace MinGent
                 if (round > 4096) break;
             }
             return Take(k, 32);
+        }
+
+        public static byte[] Random(int n)
+        {
+            byte[] b = new byte[n];
+            using (RandomNumberGenerator r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            return b;
+        }
+
+        public static byte[] Seal(byte[] key, byte[] data)
+        {
+            using (Aes a = Aes.Create())
+            {
+                a.Key = key;
+                a.IV = Random(16);
+                a.Mode = CipherMode.CBC;
+                a.Padding = PaddingMode.PKCS7;
+                using (ICryptoTransform t = a.CreateEncryptor()) return Join(a.IV, t.TransformFinalBlock(data, 0, data.Length));
+            }
+        }
+
+        public static Dictionary<string, object> Lock(byte[] key, string open, string owner, int allowed)
+        {
+            byte[] word = Take(Encoding.UTF8.GetBytes(open ?? ""), 127), master = Take(Encoding.UTF8.GetBytes(owner ?? ""), 127), none = new byte[0];
+            byte[] s1 = Random(8), s2 = Random(8), s3 = Random(8), s4 = Random(8);
+            byte[] u = Join(Hash56(6, word, s1, none), s1, s2), ue = AesNoPad(Hash56(6, word, s2, none), new byte[16], key, true);
+            byte[] o = Join(Hash56(6, master, s3, u), s3, s4), oe = AesNoPad(Hash56(6, master, s4, u), new byte[16], key, true);
+            byte[] perms = Join(new byte[] { (byte)allowed, (byte)(allowed >> 8), (byte)(allowed >> 16), (byte)(allowed >> 24), 255, 255, 255, 255, (byte)'T', (byte)'a', (byte)'d', (byte)'b' }, Random(4));
+            using (Aes a = Aes.Create())
+            {
+                a.Key = key;
+                a.Mode = CipherMode.ECB;
+                a.Padding = PaddingMode.None;
+                using (ICryptoTransform t = a.CreateEncryptor()) perms = t.TransformFinalBlock(perms, 0, 16);
+            }
+            Dictionary<string, object> std = new Dictionary<string, object>(), cf = new Dictionary<string, object>(), d = new Dictionary<string, object>();
+            std["CFM"] = new PdfName("AESV3"); std["AuthEvent"] = new PdfName("DocOpen"); std["Length"] = 32.0;
+            cf["StdCF"] = std;
+            d["Filter"] = new PdfName("Standard"); d["V"] = 5.0; d["R"] = 6.0; d["Length"] = 256.0; d["CF"] = cf; d["StmF"] = new PdfName("StdCF"); d["StrF"] = new PdfName("StdCF");
+            d["P"] = (double)allowed; d["EncryptMetadata"] = true;
+            d["U"] = new MinGent.Workspace.PdfText2(u); d["UE"] = new MinGent.Workspace.PdfText2(ue); d["O"] = new MinGent.Workspace.PdfText2(o); d["OE"] = new MinGent.Workspace.PdfText2(oe); d["Perms"] = new MinGent.Workspace.PdfText2(perms);
+            return d;
         }
 
         static byte[] AesNoPad(byte[] key, byte[] iv, byte[] data, bool encrypt)

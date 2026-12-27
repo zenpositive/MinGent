@@ -231,7 +231,7 @@ namespace MinGent
             {
                 string e = Ext(f);
                 if (program && e == ".ico") l.Add(f);
-                bool part = ToolKit.IsImagePath(f) || e == ".svg" || e == ".css" || e == ".js" || e == ".woff2" || e == ".ttf";
+                bool part = ToolKit.IsImagePath(f) || e == ".svg" || e == ".css" || e == ".js" || e == ".woff2" || e == ".ttf" || IsModel(f) && pages.IndexOf("data-model", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (log != null && log.IsPart(f) || part && pages.IndexOf(System.IO.Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0) l.Add(f);
             }
             return l;

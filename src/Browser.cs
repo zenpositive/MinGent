@@ -995,6 +995,7 @@ namespace MinGent
                 lastNavUrl = goingUrl;
                 goingUrl = "";
                 UpdateCapture();
+                if (lastNavOk && lastNavUrl.Length > 0 && sheets.Contains(LocalUrl.Bare(lastNavUrl))) Quietly(BrowserScripts.Sheet);
             }
             if (resetHistory && resetNavId != 0 && id == resetNavId)
             {
@@ -2908,7 +2909,17 @@ namespace MinGent
             }
         }
 
-        public void Present(string address)
+        void Quietly(string js)
+        {
+            WvScriptDone done = null;
+            done = new WvScriptDone(delegate(int hr, string json) { keep.Remove(done); });
+            keep.Add(done);
+            try { wv.ExecuteScript(js, done); } catch (Exception) { }
+        }
+
+        readonly HashSet<string> sheets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public void Present(string address, bool paper)
         {
             try
             {
@@ -2921,6 +2932,7 @@ namespace MinGent
                         Uri u = new Uri(bare);
                         if (u.IsFile) allowedFolder = Path.GetDirectoryName(u.LocalPath);
                         string to = u.AbsoluteUri + suffix;
+                        if (paper) sheets.Add(LocalUrl.Bare(to)); else sheets.Remove(LocalUrl.Bare(to));
                         ShowForAgent();
                         if (wv != null) wv.Navigate(to); else { pendingUrl = to; if (Visible) CreateView(); }
                     }

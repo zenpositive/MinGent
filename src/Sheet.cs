@@ -162,6 +162,7 @@ namespace MinGent
         Halo halo;
         bool live, opening;
         Point origin;
+        readonly System.Windows.Forms.Timer late = new System.Windows.Forms.Timer { Interval = 420 };
 
         public static int Radius { get { return UI.S(14); } }
 
@@ -179,7 +180,8 @@ namespace MinGent
             m.Closed += delegate { Leave(); };
             m.SizeChanged += delegate { if (live) Lay(1); };
             m.LocationChanged += delegate { if (live && !opening) Lay(1); };
-            m.Disposed += delegate { live = false; if (halo != null) { halo.Dispose(); halo = null; } };
+            late.Tick += delegate { late.Stop(); if (opening) { Arrived(); Deepen(); } };
+            m.Disposed += delegate { live = false; late.Dispose(); if (halo != null) { halo.Dispose(); halo = null; } };
         }
 
         void Lay(double alpha)
@@ -211,6 +213,7 @@ namespace MinGent
             if (!move) { menu.Opacity = 1; return; }
             menu.Refresh();
             opening = true;
+            late.Start();
             int pad;
             bool plays;
             using (Bitmap f = Halo.Face(menu))
@@ -226,6 +229,7 @@ namespace MinGent
 
         void Arrived()
         {
+            late.Stop();
             opening = false;
             if (!live || menu.IsDisposed) return;
             menu.Opacity = 1;

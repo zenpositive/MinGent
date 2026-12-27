@@ -96,6 +96,7 @@ namespace MinGent
             List<PageIcon> l = new List<PageIcon>();
             if (name.Length == 0) return l;
             if (name == "pin" || name == "location" || name == "marker" || name == "place") name = "map-pin";
+            if (Regex.IsMatch(name, "^(?:tea|cup|tea-?cup|cup-of-tea|hot-?(?:drink|cup)s?|cup-hot|warm-drinks?|kahvi|tee|kaffe|kaffee|cafe)$", O)) name = "coffee";
             string[] words = Array.FindAll(name.Split('-'), delegate(string w) { return w.Length > 1 && w != "icon" && w != "the" && w != "of" && w != "and"; });
             if (words.Length == 0) words = new[] { name };
             List<KeyValuePair<int, PageIcon>> found = new List<KeyValuePair<int, PageIcon>>();

@@ -574,6 +574,13 @@ namespace MinGent
             return def;
         }
 
+        public static double Num(Dictionary<string, object> e, string k, double def)
+        {
+            string s = Str(e, k);
+            double d;
+            return s != null && double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : def;
+        }
+
         public static bool IsNumber(Dictionary<string, object> e, string k)
         {
             string s = Str(e, k);
@@ -618,7 +625,7 @@ namespace MinGent
         static readonly string[] Exts = { ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm" };
 
         public override string Name { get { return "office"; } }
-        public override string Description { get { return "Read and change existing Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) in place, keeping their styles, layouts, formatting and everything you don't touch. Without edits it lists the content with anchors: numbered paragraphs (\u00b6) and tables in Word, cells with formulas in Excel, slides with shape ids in PowerPoint. Edits run in order and are saved together; if one fails nothing is saved. Ops (each edit is an object with op): replace {find, with, all} works in every file and keeps the text's formatting. Word: insert {after or before: text in a paragraph or its \u00b6 number, or at: start/end, text: lines (# heading, - bullet, 1. numbered, **bold**, *italic*), style}; delete {find or paragraph, through}; table {table: number or text in it, set: [[row, col, text]], add_rows: [[...]], after_row or before_row, delete_rows: [n]}. Excel: set {sheet, cells: {\"B4\": 12.5, \"C4\": \"=B4*2\"}} or {sheet, range: \"B4\", values: [[...]]}; insert_rows {sheet, before: row, rows: [[...]], col} moves everything below and updates formulas, charts, tables and merges, and ranges ending right above grow to include the new rows (use it to add rows above a total); append_rows {sheet, rows}; new rows take the styles of the row next to them, and a null value keeps that row's formula; delete_rows {sheet, rows: \"5-8\"}; chart {sheet, data: \"A1:C6\" (labels in the first column, names in the first row), type: bar/column/hbar/stacked/line/area/pie/donut/scatter, title, at: \"F2\", to}; add_sheet {name, rows}. PowerPoint: text {slide, shape: id, name, title, subtitle or body (or find: text in it), text: lines, indent 2 spaces per level}; duplicate_slide {slide, to}; delete_slide {slide}; move_slide {slide, to}; notes {slide, text}. Word and PowerPoint charts: chart_data {slide, chart: number, labels, series: [{name, values}], title} replaces a native chart's data. Excel recalculates formulas when the file is opened. To make a new file, write Markdown with write_file."; } }
+        public override string Description { get { return "Read and change existing Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) in place, keeping their styles, layouts, formatting and everything you don't touch. Without edits it lists the content with anchors: numbered paragraphs (\u00b6) and tables in Word, cells with formulas in Excel, slides with shape ids in PowerPoint. Edits run in order and are saved together; if one fails nothing is saved. Ops (each edit is an object with op): replace {find, with, all} works in every file and keeps the text's formatting. Word: insert {after or before: text in a paragraph or its \u00b6 number, or at: start/end, text: lines (# heading, - bullet, 1. numbered, **bold**, *italic*), style}; delete {find or paragraph, through}; table {table: number or text in it, set: [[row, col, text]], add_rows: [[...]], after_row or before_row, delete_rows: [n]}; format {find: words, or paragraph, through, bold, italic, underline, strike, color, highlight, size, font, align, style, before, after, line, indent, keep_next, page_break}; picture {path, after or before, width in cm, align, caption, alt, or replace: picture number}; header and footer {text with {page} and {pages}, align}; comment {find, text: the person who gets the file reads it, so write it as the user would say it to them, polite and with what is asked for instead}; delete_comments {id}; accept_changes and reject_changes. With track: true the changes to a Word file's text are tracked changes that somebody accepts or refuses in Word: use it for contracts and for other people's texts. Excel: set {sheet, cells: {\"B4\": 12.5, \"C4\": \"=B4*2\"}} or {sheet, range: \"B4\", values: [[...]]}; insert_rows {sheet, before: row, rows: [[...]], col} moves everything below and updates formulas, charts, tables and merges, and ranges ending right above grow to include the new rows (use it to add rows above a total); append_rows {sheet, rows}; new rows take the styles of the row next to them, and a null value keeps that row's formula; delete_rows {sheet, rows: \"5-8\"}; chart {sheet, data: \"A1:C6\" (labels in the first column, names in the first row), type: bar/column/hbar/stacked/line/area/pie/donut/scatter, title, at: \"F2\", to}; add_sheet {name, rows}. PowerPoint: text {slide, shape: id, name, title, subtitle or body (or find: text in it), text: lines, indent 2 spaces per level}; duplicate_slide {slide, to}; delete_slide {slide}; move_slide {slide, to}; notes {slide, text}; add_slide {layout: a layout name of this deck, title, text, to}; picture {slide, path, x, y, width, height in cm, or shape: replace this shape or picture and fill its place, alt}; place {slide, shape, x, y, width, height in cm}; format {slide, shape, find, bold, italic, underline, color, size, font, align, fill}; delete_shape {slide, shape}. Word and PowerPoint charts: chart_data {slide, chart: number, labels, series: [{name, values}], title} replaces a native chart's data. Excel recalculates formulas when the file is opened. To make a new file, write Markdown with write_file, or design it with the design tool. After a change to Word or PowerPoint the changed pages are shown to you."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -629,6 +636,7 @@ namespace MinGent
                 return Obj("path", P("string", "The .docx, .xlsx or .pptx file"), true,
                            "edits", edits, false,
                            "output", P("string", "Save the changed file here instead of over the original"), false,
+                           "track", P("boolean", "Word: make text changes as tracked changes"), false,
                            "sheet", P("string", "Reading Excel: only this sheet"), false,
                            "range", P("string", "Reading Excel: only these cells, like A1:H200"), false,
                            "from", P("integer", "Reading Word: start at this paragraph number"), false);
@@ -684,7 +692,7 @@ namespace MinGent
                 try
                 {
                     string text;
-                    if (kind == "word") text = new WordEdit(pkg).Inspect(Math.Max(1, I(a, "from", 1)), null);
+                    if (kind == "word") { WordEdit w = new WordEdit(pkg); text = w.Inspect(Math.Max(1, I(a, "from", 1)), null) + w.Review(); }
                     else if (kind == "excel") text = new BookEdit(pkg).Inspect(S(a, "sheet"), S(a, "range"), null);
                     else text = new DeckEdit(pkg).Inspect(null);
                     ToolOutcome r = ToolOutcome.Ok(text, "");
@@ -693,13 +701,25 @@ namespace MinGent
                 catch (OfficeException e) { return ToolOutcome.Fail(e.Message); }
                 catch (XmlException e) { return ToolOutcome.Fail(Path.GetFileName(input) + " is damaged: " + e.Message); }
             }
+            foreach (Dictionary<string, object> e in edits)
+            {
+                string op = (OfficeArgs.Str(e, "op") ?? "").Trim().ToLowerInvariant(), from = OfficeArgs.Str(e, "path") ?? OfficeArgs.Str(e, "picture") ?? OfficeArgs.Str(e, "image");
+                if (kind == "excel" || op.IndexOf("picture", StringComparison.Ordinal) < 0 && op.IndexOf("image", StringComparison.Ordinal) < 0) continue;
+                string pic = Input(ctx, from, out fail), wrong;
+                if (pic == null) return fail;
+                DocPicture got = DocPictures.Load(pic, out wrong);
+                if (got == null) return ToolOutcome.Fail(Path.GetFileName(pic) + ": " + wrong);
+                e["picture data"] = got;
+            }
             string outFull = Output(ctx, string.IsNullOrEmpty(S(a, "output")) ? input : S(a, "output"), null, out fail);
             if (outFull == null) return fail;
             if (!string.Equals(Path.GetExtension(outFull), ext, StringComparison.OrdinalIgnoreCase)) return ToolOutcome.Fail("output must be a " + ext + " file too");
             List<string> said = new List<string>();
             string after;
             byte[] outBytes;
-            try { outBytes = Edit(pkg, kind, edits, said, out after); }
+            List<string> texts = new List<string>();
+            List<int> places = new List<int>();
+            try { outBytes = Edit(pkg, kind, edits, said, out after, texts, places, B(a, "track", false)); }
             catch (OfficeException e) { return ToolOutcome.Fail(e.Message); }
             catch (XmlException e) { return ToolOutcome.Fail(Path.GetFileName(input) + " is damaged: " + e.Message); }
             try { File.WriteAllBytes(outFull, outBytes); }
@@ -708,16 +728,28 @@ namespace MinGent
             sb.Append("Saved ").Append(Rel(ctx, outFull)).Append(".\n");
             foreach (string s in said) sb.Append("- ").Append(s).Append('\n');
             if (after.Trim().Length > 0) sb.Append("\nNow:\n").Append(after);
+            List<ImageData> pics = null;
+            if (kind != "excel")
+            {
+                List<int> which;
+                int count;
+                pics = OfficePages.Pictures(ctx, outFull, kind == "powerpoint" ? (Predicate<int>)delegate(int i) { return places.Contains(i); } : null, kind == "word" ? texts : null, 3, out which, out count);
+                if (pics != null) sb.Append(OfficePages.Say(which, count, kind == "powerpoint"));
+            }
             ToolOutcome o = ToolOutcome.Ok(sb.ToString(), said.Count == 1 ? said[0] : said.Count + " changes");
+            o.Images = pics;
             o.Paths = new List<string> { outFull };
             return o;
         }
 
-        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after)
+        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after) { return Edit(pkg, kind, edits, said, out after, null, null, false); }
+
+        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after, List<string> texts, List<int> places, bool track)
         {
             WordEdit word = kind == "word" ? new WordEdit(pkg) : null;
             BookEdit book = kind == "excel" ? new BookEdit(pkg) : null;
             DeckEdit deck = kind == "powerpoint" ? new DeckEdit(pkg) : null;
+            if (word != null) { word.Track = track; string me = DocXml.Author(); if (!string.IsNullOrEmpty(me)) word.Author = me; }
             for (int i = 0; i < edits.Count; i++)
             {
                 Dictionary<string, object> e = edits[i];
@@ -731,9 +763,10 @@ namespace MinGent
             OfficePackage check = new OfficePackage(outBytes);
             foreach (string part in check.Parts)
                 if (part.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || part.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)) check.Xml(part);
-            if (word != null) after = word.Inspect(1, new HashSet<XmlElement>(word.Touched));
+            if (word != null) after = word.Inspect(1, new HashSet<XmlElement>(word.Touched)) + (track ? word.Review() : "");
             else if (book != null) after = new BookEdit(check).Inspect(null, null, book.Touched);
-            else after = new DeckEdit(check).Inspect(deck.Touched);
+            else { DeckEdit now = new DeckEdit(check); after = now.Inspect(deck.Touched); if (places != null) places.AddRange(now.Places(deck.Touched)); }
+            if (word != null && texts != null) foreach (XmlElement t in word.Touched) if (texts.Count < 12 && t.InnerText.Trim().Length > 3) texts.Add(t.InnerText);
             return outBytes;
         }
 
@@ -762,8 +795,15 @@ namespace MinGent
                     case "delete": case "delete_paragraphs": case "remove": return word.Delete(e);
                     case "table": return word.TableEdit(e);
                     case "chart_data": case "chart": return word.ChartData(e);
+                    case "format": case "style": return word.Format(e);
+                    case "picture": case "image": case "insert_picture": case "replace_picture": case "add_picture": return word.Picture(e);
+                    case "header": case "footer": return word.Edge(e, op == "header");
+                    case "comment": case "add_comment": return word.Comment(e);
+                    case "delete_comments": case "delete_comment": case "remove_comments": return word.DropComments(e);
+                    case "accept_changes": case "accept_all": case "accept": return word.Settle(true);
+                    case "reject_changes": case "reject_all": case "reject": return word.Settle(false);
                 }
-                throw new OfficeException("Word files take replace, insert, delete, table and chart_data");
+                throw new OfficeException("Word files take replace, insert, delete, table, format, picture, header, footer, comment, delete_comments, accept_changes, reject_changes and chart_data");
             }
             if (book != null)
             {
@@ -786,8 +826,13 @@ namespace MinGent
                 case "move_slide": return deck.Move(e);
                 case "notes": return deck.Notes(e);
                 case "chart_data": case "chart": return deck.ChartData(e);
+                case "format": return deck.Format(e);
+                case "place": case "move": case "resize": case "move_shape": return deck.Place(e);
+                case "delete_shape": case "remove_shape": return deck.DeleteShape(e);
+                case "picture": case "image": case "insert_picture": case "replace_picture": case "add_picture": return deck.Picture(e);
+                case "add_slide": case "new_slide": return deck.AddSlide(e);
             }
-            throw new OfficeException("PowerPoint files take replace, text, duplicate_slide, delete_slide, move_slide, notes and chart_data");
+            throw new OfficeException("PowerPoint files take replace, text, format, place, picture, delete_shape, add_slide, duplicate_slide, delete_slide, move_slide, notes and chart_data");
         }
     }
 }

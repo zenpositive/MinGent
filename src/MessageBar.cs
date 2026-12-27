@@ -121,7 +121,8 @@ namespace MinGent
         readonly System.Windows.Forms.Timer beat = new System.Windows.Forms.Timer();
         Theme th = Theme.Light(Color.SteelBlue);
 
-        bool running, plan, speakOn, speaking, handsFree, micVisible, contextOff, tall, menuClosed;
+        bool running, plan, speakOn, speaking, handsFree, micVisible, contextOff, tall;
+        int menuShut = Environment.TickCount - 100000;
         int hover, micState, usedTok, ctxTok, hoverTile = -1, hiddenTiles, lastH;
         bool hoverRemove;
         double sendRing = -1;
@@ -369,7 +370,7 @@ namespace MinGent
 
         void ShowLevelMenu()
         {
-            if (menuClosed) { menuClosed = false; return; }
+            if (unchecked(Environment.TickCount - menuShut) < 300) return;
             ContextMenuStrip m = Menus.Create(th);
             m.Items.Add(Menus.Choice("Manual", "Asks before commands, web access and changes outside the work folder", level == "manual", delegate { if (LevelChosen != null) LevelChosen("manual"); }));
             m.Items.Add(Menus.Choice("Auto", "Works on its own and asks " + Asks, level == "auto", delegate { if (LevelChosen != null) LevelChosen("auto"); }));
@@ -382,7 +383,7 @@ namespace MinGent
             {
                 bool over = false;
                 try { over = levelChip.ClientRectangle.Contains(levelChip.PointToClient(Control.MousePosition)); } catch (Exception) { }
-                menuClosed = ce.CloseReason == ToolStripDropDownCloseReason.AppClicked && over && (Control.MouseButtons & MouseButtons.Left) != MouseButtons.None;
+                if (ce.CloseReason == ToolStripDropDownCloseReason.AppClicked && over) menuShut = Environment.TickCount;
                 BeginInvoke(new Action(delegate { m.Dispose(); }));
             };
             Menus.Open(m, levelChip, UI.S(2), Down);

@@ -13,7 +13,7 @@ namespace MinGent
     class DesignTool : BrowserTool
     {
         public override string Name { get { return "design"; } }
-        public override string Description { get { return "Design what people look at, and check it: web pages, app screens, Windows programs, posters, flyers, social posts, slides, documents, PDFs, videos, edited pictures. You are the designer; this tool takes work off you and shows you the result. Before you design or restyle something, send only brief and read the guide it answers with; leave that out for small fixes in something that exists. pictures finds free real photographs and prints, take saves the ones you choose. parts gives tested code for the ordinary things: menus, dialogs, price lists, forms, slides, Windows programs and more. When it is built send path (an .html file or local address, a .pdf, .docx or .pptx, a picture or a video) or window (a program's window): it opens it, measures it, reads the words and shows it to you with what is wrong, what looks or sounds generated, and what a second designer and a copy editor say. save_as turns an HTML sheet, slides or report into .pdf or .png."; } }
+        public override string Description { get { return "Design what people look at, and check it: web pages, app screens, Windows programs, posters, flyers, social posts, slides, documents, PDFs, videos, edited pictures. You are the designer; this tool takes work off you and shows you the result. Before you design or restyle something, send only brief and read the guide it answers with; leave that out for small fixes in something that exists. pictures finds free real photographs and prints, take saves the ones you choose. parts gives tested code for the ordinary things: menus, dialogs, price lists, forms, slides, Windows programs and more. When it is built send path (an .html file or local address, a .pdf, .docx or .pptx, a picture or a video) or window (a program's window): it opens it, measures it, reads the words and shows it to you with what is wrong, what looks or sounds generated, and what a second designer and a copy editor say. save_as turns an HTML sheet, slides or document, also one that is there already, into .pdf, .png, or a .docx or .pptx that can be edited and looks the same."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -46,7 +46,7 @@ namespace MinGent
                            "done", P("string", "With screen: the word for finished, like \"Sent\" or \"Paid\". Every open row of a table then has a button that sets it with one click, so add none of your own"), false,
                            "invented", P("boolean", "With a .cs path: true if the entries in list are made up as examples. They disappear by themselves as soon as the person adds the first own one. Leave it out when they are the user's real entries"), false,
                            "sign", P("string", "With headline: one plain English word for the thing it is about, like bicycle, bread or mountains. Its symbol becomes the icon in the browser tab, or the icon of the program. Never a letter"), false,
-                           "picture", P("string", "With headline, if there is one: the saved photograph (default: the first of those taken last; none: no picture), or, for a page about an app or program, the .html of its main screen (made with screen first) or a screenshot of it"), false,
+                           "picture", P("string", "With headline, if there is one: the saved photograph (default: the first of those taken last; none: no picture), or, for a page about an app or program, the .html of its main screen (made with screen first) or a screenshot of it, or, for a page about one object, its 3D model (.stl, .3mf, .step): in the calm looks people can turn it in the first screen"), false,
                            "alt", P("string", "What the photograph shows, for people who can't see it"), false,
                            "colours", P("string", "With headline: one to four strong colours of the subject as hex values (its sign, its material, its brand). In a loud page with a photograph they are taken from it; left out, clear ones are chosen. No cream, beige or brown unless the user asked"), false,
                            "format", P("string", "With headline: leave out for a website or an app. For a poster, flyer, post or cover its size (A3, A4 landscape, 1080x1350, story, square), for a presentation: slides"), false,
@@ -61,7 +61,7 @@ namespace MinGent
                            "view", view, false,
                            "close_up", P("string", "A CSS selector, or a text on the page, to see up close as well"), false,
                            "folder", P("string", "With take or fonts: where to save (default: img or fonts in the workspace)"), false,
-                           "save_as", P("string", "With path to an HTML sheet, slides or report: the .pdf or .png file to make from it"), false);
+                           "save_as", P("string", "With path to an HTML sheet, slides or document: the file to make from it. .pdf (page numbers in the contents list) or .png; .docx for a document and .pptx for slides, both with real text, tables and charts that can be edited. Input fields, boxes to tick and dropdowns of the page become real fields in the .pdf and the .docx, so no second page made for Word is needed"), false);
             }
         }
 
@@ -147,11 +147,11 @@ namespace MinGent
                 if (!app && !o.ContainsKey("format")) o["format"] = size.Length > 0 ? size : what == "slides" ? "slides" : what == "sheet" ? "A3" : ctx.Session.SheetWanted == "app" ? "" : ctx.Session.SheetWanted ?? "";
                 bool program = path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
                 if (program && fonts.Length > 0) o["face"] = fonts;
-                ToolOutcome got = fonts.Length > 0 && !program ? WebFonts.Save(ctx, fonts, null) : null;
+                ToolOutcome got = fonts.Length > 0 && !program ? WebFonts.Save(ctx, fonts, Regex.IsMatch(path, @"[\\/][^\\/]+\.html?$", RegexOptions.IgnoreCase) ? Path.Combine(Path.GetDirectoryName(path), "fonts") : null) : null;
                 if (got != null && got.Error) return got;
                 got = PageComposer.Run(ctx, o, path, parts);
                 BrowserPane front = ctx.Browser as BrowserPane;
-                if (got.Show != null && front != null) front.Present(got.Show);
+                if (got.Show != null && front != null) front.Present(got.Show, false);
                 return got;
             }
             string icons = (S(a, "icons") ?? "").Trim();
@@ -381,7 +381,7 @@ namespace MinGent
         ToolOutcome Check(ToolContext ctx, Dictionary<string, object> a, string path)
         {
             string low = path.ToLowerInvariant(), url, name, save = (S(a, "save_as") ?? "").Trim(), ext = "", made = null;
-            List<string> drawn = new List<string>(), blank = new List<string>();
+            List<string> drawn = new List<string>(), blank = new List<string>(), models = new List<string>(), blankModels = new List<string>();
             bool web = low.StartsWith("http://", StringComparison.Ordinal) || low.StartsWith("https://", StringComparison.Ordinal), paperPage = false;
             if (!web && (low.StartsWith("localhost", StringComparison.Ordinal) || low.StartsWith("127.0.0.1", StringComparison.Ordinal))) { path = "http://" + path; web = true; }
             if (web)
@@ -413,8 +413,14 @@ namespace MinGent
                     string head = File.ReadAllText(full), filled = PageIcons.Fill(head, null, drawn, blank);
                     paperPage = Printed(head);
                     ToolOutcome no;
-                    string mineToo = filled == head ? null : FileJobTool.Output(ctx, full, null, out no);
-                    if (mineToo != null) File.WriteAllText(mineToo, filled, new UTF8Encoding(false)); else drawn.Clear();
+                    bool turns = head.IndexOf("data-model", StringComparison.OrdinalIgnoreCase) > 0;
+                    string mineToo = filled == head && !turns ? null : FileJobTool.Output(ctx, full, null, out no);
+                    if (mineToo == null) drawn.Clear();
+                    else
+                    {
+                        if (turns) filled = PageModels.Fill(filled, Path.GetDirectoryName(full), ctx.CheckRead, models, blankModels);
+                        if (filled != head) File.WriteAllText(mineToo, filled, new UTF8Encoding(false));
+                    }
                 }
                 catch (IOException) { }
                 ctx.Browser.AllowFolder(Path.GetDirectoryName(full));
@@ -422,7 +428,8 @@ namespace MinGent
                 name = Path.GetFileName(full);
             }
             string saveExt = save.Length > 0 ? Path.GetExtension(save).ToLowerInvariant() : null;
-            if (saveExt != null && saveExt != ".pdf" && saveExt != ".png") return ToolOutcome.Fail("save_as must end in .pdf or .png");
+            bool office = saveExt == ".pptx" || saveExt == ".docx";
+            if (saveExt != null && saveExt != ".pdf" && saveExt != ".png" && !office) return ToolOutcome.Fail("save_as must end in .pdf, .png, .pptx or .docx");
             string g = Gate(ctx, url);
             if (g != null) { ToolOutcome d = ToolOutcome.Fail(g); d.Denied = true; return d; }
             BrowserPane pane = ctx.Browser as BrowserPane;
@@ -446,12 +453,20 @@ namespace MinGent
                 {
                     byte[] pdf;
                     List<byte[]> pngs;
-                    string bad = pane.InspectPaper(url, saveExt, S(a, "close_up"), ctx.Ct, looks, out paper, out pdf, out pngs);
+                    OfficeArt art = new OfficeArt();
+                    object pages;
+                    string bad = pane.InspectPaper(url, saveExt, S(a, "close_up"), ctx.Ct, looks, art, out paper, out pdf, out pngs, out pages);
                     if (bad != null) return ToolOutcome.Fail(bad);
                     if (Json.Bool(paper, "flow")) Pages(pdf, looks[0], paper);
                     if (saveExt != null)
                     {
+                        string told = null;
                         List<byte[]> data = saveExt == ".pdf" ? new List<byte[]> { pdf } : pngs;
+                        if (office)
+                        {
+                            if ((Json.List(pages, "slides") ?? new List<object>()).Count == 0) return ToolOutcome.Fail(saveExt == ".pptx" ? "Only a page with .slide sections can be saved as .pptx." : "There is nothing on this page that could go into a Word file.");
+                            data = new List<byte[]> { DesignOffice.Make(ctx, saveExt, pages, art, looks.Count > 0 ? Json.Str(looks[0].Found, "title") : null, out told) };
+                        }
                         for (int i = 0; i < data.Count; i++)
                         {
                             ToolOutcome fail;
@@ -461,7 +476,32 @@ namespace MinGent
                             catch (Exception e) { return ToolOutcome.Fail("could not save " + full + ": " + e.Message); }
                             files.Add(full);
                         }
-                        made = "Saved " + string.Join(", ", files.ConvertAll(delegate(string f) { return FileJobTool.Rel(ctx, f); }).ToArray()) + ".\n";
+                        made = "Saved " + string.Join(", ", files.ConvertAll(delegate(string f) { return FileJobTool.Rel(ctx, f); }).ToArray()) + (told == null ? (saveExt == ".pdf" && pane.Fields > 0 ? ", with " + pane.Fields + (pane.Fields == 1 ? " field" : " fields") + " that can be filled in on the screen" : "") + ".\n" : ": " + told + "\n");
+                        int here = (int)Json.Num(paper, "pages");
+                        string had = web ? null : Print(new Uri(url).LocalPath), kept;
+                        bool same = had != null && ctx.Session.Clean.TryGetValue(new Uri(url).LocalPath, out kept) && kept == had;
+                        if (office)
+                        {
+                            List<int> which;
+                            int count;
+                            List<ImageData> own = OfficePages.Pictures(ctx, files[0], null, null, 12, out which, out count);
+                            if (own != null)
+                            {
+                                if (here > 0 && count != here) made += "It comes out with " + count + (count == 1 ? " page" : " pages") + ", the design with " + here + ". Word breaks lines a little differently, so if the number of pages matters, take a little text or space out where a page is full.\n";
+                                ToolOutcome done = ToolOutcome.Ok(made + OfficePages.Say(which, count, saveExt == ".pptx").TrimStart() + (same ? "" : "\nCheck the page itself with path as well, you changed it since the last check."), made.Trim());
+                                done.Paths = files;
+                                done.Page = new Uri(url).LocalPath;
+                                done.Images = own;
+                                return done;
+                            }
+                        }
+                        else if (same)
+                        {
+                            ToolOutcome done = ToolOutcome.Ok(made + (here > 0 ? "It has " + here + (here == 1 ? " page. " : " pages. ") : "") + "It is the design as you checked it last, so it is ready and needs no further check.", made.Trim());
+                            done.Paths = files;
+                            done.Page = new Uri(url).LocalPath;
+                            return done;
+                        }
                     }
                 }
                 else
@@ -475,7 +515,8 @@ namespace MinGent
                 string left, page = web ? url : new Uri(url).LocalPath;
                 bool wished = ctx.Session.Wished, mine = wished ? false : web ? Net.IsLocal(url) && ctx.Session.Made.Count > 0 : Own(ctx, page);
                 string text = PageReport.Of(name, looks, paper, mine, out faults, out left);
-                if (pane != front && files.Count == 0) front.Present(url);
+                if (!web) { string mark = Print(page); if (mark != null && faults == 0) ctx.Session.Clean[page] = mark; else ctx.Session.Clean.Remove(page); }
+                if (pane != front && files.Count == 0) front.Present(url, !web && Json.Bool(paper, "flow"));
                 bool several = looks.Exists(delegate(PageLook l) { return l.Screen != looks[0].Screen; });
                 if (several) foreach (Bitmap b in PageLook.Together(looks)) using (b) shown.Add(ImageTools.Encode(b, 1560));
                 else foreach (PageLook l in looks) if (l.Sheet != null) shown.Add(ImageTools.Encode(l.Sheet, 1560));
@@ -494,6 +535,8 @@ namespace MinGent
                     foreach (PageLook l in looks) if (l.Phone == looks[looks.Count - 1].Phone) foreach (WordLine k in Wording.Lines(Json.Get(l.Found, "words"))) if (had.Add(k.Text)) words.Add(k);
                 }
                 bool all = paper != null || looks.Count > 1;
+                if (models.Count > 0) made = "Made " + string.Join(", ", models.ConvertAll(delegate(string m) { return m + ".js"; }).ToArray()) + ", which the page needs to show the " + (models.Count == 1 ? "model" : "models") + ".\n" + made;
+                foreach (string b in blankModels) made += "- The 3D model " + b + ".\n";
                 if (drawn.Count > 0) made = "Added the icons " + string.Join(", ", drawn.ToArray()) + ".\n" + made;
                 foreach (string b in blank) { string near2 = PageIcons.Near(b); made += "- There is no icon called " + b + ", so nothing shows there" + (near2.Length > 0 ? ". There are: " + near2 : "") + ".\n"; }
                 text = (made ?? "") + text + Eyes(ctx, name, kind, words, all && shown.Count > 0, about, shown, strip, draft);
@@ -540,7 +583,7 @@ namespace MinGent
                 second = SecondLook.See(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, face);
             }
             if (reader != null) while (!reader.Join(200)) if (ctx.Ct.IsCancelled) break;
-            string text = Wording.Note(Wording.Signs(words));
+            string text = Wording.Note(Wording.Signs(words, ctx));
             if (ctx.Cfg.Vision)
                 text += "Pictures below. " + (draft && second.Length == 0
                     ? "This is the first draft, so look at it like a picky art director: does it stand in the subject's own world, or could it be anyone's? Is one thing clearly the biggest? What can go? Is something crowded, loose, out of line or the wrong size? Put that and what is listed above right, then check again before you answer."
@@ -597,9 +640,11 @@ namespace MinGent
             finally { foreach (Bitmap b in l) b.Dispose(); }
         }
 
-        ToolOutcome Finished(ToolContext ctx, string full, string ext)
+        ToolOutcome Finished(ToolContext ctx, string full, string ext) { return Finished(ctx, full, ext, full); }
+
+        ToolOutcome Finished(ToolContext ctx, string full, string ext, string source)
         {
-            string name = Path.GetFileName(full), kind = "document";
+            string name = Path.GetFileName(source), kind = "document";
             List<WordLine> words = new List<WordLine>();
             List<string> faults;
             Bitmap sheet = null;
@@ -638,7 +683,7 @@ namespace MinGent
                 bool draft = !Shown(ctx, "Checked " + name);
                 string text = "Checked " + name + (ext == ".pdf" ? ", " + n + (n == 1 ? " page" : " pages") + (n > 12 ? ", the first 12 shown" : "") : ", " + sheet.Width + " x " + sheet.Height) + ".\n" + FlatCheck.Faults(faults)
                     + Eyes(ctx, name, kind, words, true, "The picture: " + (ext == ".pdf" ? "the pages in reading order." : "the finished piece."), shown, null, draft);
-                return Judged(ctx, full, text, faults.Count, shown);
+                return Judged(ctx, source, text, faults.Count, shown);
             }
         }
 
@@ -674,9 +719,37 @@ namespace MinGent
             string err, name = Path.GetFileName(full);
             DocInfo doc = DocText.Read(full, ctx.Ct, out err);
             if (doc == null || err != null) return ToolOutcome.Fail(err ?? "could not read " + name);
+            if (ctx.Cfg.Vision || ctx.Browser != null)
+            {
+                string trouble;
+                byte[] pdf = OfficePages.Pdf(ctx.Browser as BrowserPane, ctx.Ct, full, out trouble);
+                if (pdf != null)
+                {
+                    string at = OfficePages.File2(pdf, full);
+                    try { ToolOutcome seen = Finished(ctx, at, ".pdf", full); seen.Text += "\nThe pages are drawn by Mingent; " + (ext == ".pptx" ? "PowerPoint" : "Word") + " can break a line a little differently."; return seen; }
+                    finally { try { Directory.Delete(Path.GetDirectoryName(at), true); } catch (Exception) { } }
+                }
+            }
             List<WordLine> words = Wording.Split(doc.Text);
-            string text = Wording.Note(Wording.Signs(words)) + Wording.Edit(ctx, ext == ".pptx" ? "slide deck" : "document", words);
-            return Judged(ctx, full, "Checked the words of " + name + ".\n" + (text.Length == 0 ? "They read well.\n" : text) + "Its pages can't be shown from this format. To see them, write the same text to a .pdf and check that.", 0, null);
+            string text = Wording.Note(Wording.Signs(words, ctx)) + Wording.Edit(ctx, ext == ".pptx" ? "slide deck" : "document", words);
+            return Judged(ctx, full, "Checked the words of " + name + ".\n" + (text.Length == 0 ? "They read well.\n" : text) + "Its pages could not be drawn here.", 0, null);
+        }
+
+        static string Print(string page)
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                string dir = Path.GetDirectoryName(page), html = File.ReadAllText(page);
+                using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create()) sb.Append(Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(html))));
+                foreach (Match m in Regex.Matches(html, @"(?:src|href)\s*=\s*[""']([^""'#?:]+)[""']|url\(\s*[""']?([^""')#?:]+)", RegexOptions.IgnoreCase))
+                {
+                    string f = Path.Combine(dir, Uri.UnescapeDataString(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(f)) sb.Append('|').Append(new FileInfo(f).Length).Append(':').Append(File.GetLastWriteTimeUtc(f).Ticks);
+                }
+                return sb.ToString();
+            }
+            catch (Exception) { return null; }
         }
 
         static bool Printed(string html) { return Regex.IsMatch(html, @"class=[""'][^""']*\b(sheet|slide)\b") || Regex.IsMatch(html, @"@page\b[^{]*\{[^}]*size\s*:"); }
@@ -688,9 +761,10 @@ namespace MinGent
             foreach (string f in ctx.Changes.NetPaths())
             {
                 string e = Path.GetExtension(f).ToLowerInvariant();
-                if (ToolKit.IsImagePath(f) || e == ".css" || e == ".woff2" || e == ".svg") continue;
-                if (e != ".pdf" && e != ".html" && e != ".htm") return false;
-                try { if (e != ".pdf" && !Printed(File.ReadAllText(f))) return false; } catch (IOException) { return false; }
+                if (ToolKit.IsImagePath(f) || e == ".css" || e == ".woff2" || e == ".woff" || e == ".ttf" || e == ".otf" || e == ".svg") continue;
+                bool saved = e == ".pdf" || e == ".docx" || e == ".pptx";
+                if (!saved && e != ".html" && e != ".htm") return false;
+                try { if (!saved && !Printed(File.ReadAllText(f))) return false; } catch (IOException) { return false; }
                 any = true;
             }
             return any;

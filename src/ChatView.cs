@@ -2614,7 +2614,7 @@ namespace MinGent
                 case ChatKind.Permission:
                     if (it.Ask == null) return it.Text.Trim();
                     if (it.Decision >= 0) return it.Ask.Title + (it.Decision == (int)PermissionDecision.Deny ? ": denied" : ": allowed");
-                    return string.Join("\n", new List<string> { it.Ask.Title, it.Ask.Detail, it.Ask.Where, it.Ask.Reason }.FindAll(delegate(string s) { return !string.IsNullOrEmpty(s); }).ToArray());
+                    return string.Join("\n", new List<string> { it.Ask.Title, it.Ask.Summary, it.Ask.About, it.Ask.Detail, it.Ask.Where, it.Ask.Reason }.FindAll(delegate(string s) { return !string.IsNullOrEmpty(s); }).ToArray());
                 case ChatKind.Question:
                     if (it.Question == null) return it.Text.Trim();
                     return (QTitle(it.Question) + (it.Decision >= 0 ? "\n" + it.Text : "\n" + QDetail(it.Question))).Trim();

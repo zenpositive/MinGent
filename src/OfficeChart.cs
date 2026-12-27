@@ -13,7 +13,9 @@ namespace MinGent
         public List<string> Names = new List<string>();
         public List<double[]> Values = new List<double[]>();
         public List<double[]> Xs = new List<double[]>();
-        public List<string> Colors = new List<string>();
+        public List<string> Colors = new List<string>(), Slices = new List<string>();
+        public bool Show;
+        public readonly List<int> Marked = new List<int>();
 
         public bool Scatter { get { return Type == "scatter"; } }
         public bool Round { get { return Type == "pie" || Type == "donut"; } }
@@ -36,6 +38,8 @@ namespace MinGent
             if (c.Type == "horizontal" || c.Type == "barh") c.Type = "hbar";
             c.Title = Json.Str(o, "title") ?? "";
             c.Format = Json.Str(o, "format");
+            c.Show = Json.Bool(o, "values_on") || Json.Bool(o, "show");
+            foreach (object x in Json.List(o, "colors") ?? Json.List(o, "colours") ?? new List<object>()) c.Slices.Add(x as string);
             List<object> labels = OfficeArgs.List(o, "labels");
             if (labels != null) foreach (object l in labels) c.Labels.Add(l == null ? "" : Convert.ToString(l, CultureInfo.InvariantCulture));
             List<object> series = OfficeArgs.List(o, "series");
@@ -56,6 +60,19 @@ namespace MinGent
             int n = 0;
             foreach (double[] v in c.Values) n = Math.Max(n, v.Length);
             if (n == 0) { problem = "the chart has no values"; return null; }
+            foreach (object x in Json.List(o, "mark") ?? (Json.Get(o, "mark") == null ? new List<object>() : new List<object> { Json.Get(o, "mark") }))
+            {
+                int at = x is double ? (int)(double)x : c.Labels.IndexOf(x as string);
+                if (at >= 0) c.Marked.Add(at);
+            }
+            string unit = Json.Str(o, "unit");
+            if (string.IsNullOrEmpty(c.Format) && !string.IsNullOrEmpty(unit) && unit.Length < 12)
+            {
+                int after = 0;
+                foreach (double[] v in c.Values) foreach (double x in v) while (after < 2 && !double.IsNaN(x) && Math.Abs(Math.Round(x, after) - x) > 1e-9) after++;
+                c.Format = "#,##0" + (after == 0 ? "" : "." + new string('0', after)) + "\"" + unit.Replace("\"", "") + "\"";
+            }
+            else if (string.IsNullOrEmpty(c.Format)) foreach (double[] v in c.Values) foreach (double x in v) if (Math.Abs(x) >= 1000 && Math.Abs(x - Math.Round(x)) < 1e-9) c.Format = "#,##0";
             if (!c.Scatter) while (c.Labels.Count < n) c.Labels.Add((c.Labels.Count + 1).ToString(CultureInfo.InvariantCulture));
             if (c.Round && c.Values.Count > 1) { c.Values.RemoveRange(1, c.Values.Count - 1); c.Names.RemoveRange(1, c.Names.Count - 1); c.Xs.RemoveRange(1, c.Xs.Count - 1); c.Colors.Clear(); }
             return c;
@@ -148,6 +165,49 @@ namespace MinGent
                 foreach (double[] v in Values) n = Math.Max(n, v.Length);
                 return n;
             }
+        }
+    }
+
+    sealed class OfficeChartLook
+    {
+        public string Ink = "4B5563", Strong, Grid = "E3E6EA", Axis = "B8BEC6", Accent, Calm, Face = "Segoe UI", Lang = "en-US";
+        public string[] Extra;
+        public int Size = 1100;
+        public double Width, Height;
+        public List<List<double[]>> Bars;
+        public List<List<string>> Paints;
+
+        public OfficeChartLook Seen(List<object> list, double w, double h)
+        {
+            if (list == null || list.Count == 0 || w <= 0 || h <= 0) return this;
+            List<List<double[]>> bars = new List<List<double[]>>();
+            List<List<string>> paints = new List<List<string>>();
+            foreach (object s in list)
+            {
+                List<double[]> b = new List<double[]>();
+                List<string> c = new List<string>();
+                foreach (object o in s as List<object> ?? new List<object>())
+                {
+                    List<object> v = o as List<object>;
+                    if (v == null || v.Count < 5 || !(v[4] is string)) return this;
+                    b.Add(new[] { Json.Num(v[0]) / w, Json.Num(v[1]) / h, Json.Num(v[2]) / w, Json.Num(v[3]) / h });
+                    c.Add((string)v[4]);
+                }
+                bars.Add(b);
+                paints.Add(c);
+            }
+            Bars = bars;
+            Paints = paints;
+            return this;
+        }
+    }
+
+    static class OfficeNumber
+    {
+        public static string Show(double v, string format)
+        {
+            if (string.IsNullOrEmpty(format) || format == "General") return v.ToString("0.##", CultureInfo.InvariantCulture);
+            try { return v.ToString(format, CultureInfo.InvariantCulture); } catch (FormatException) { return v.ToString("0.##", CultureInfo.InvariantCulture); }
         }
     }
 
@@ -257,88 +317,196 @@ namespace MinGent
 
         public static string Xml(OfficeChartSpec c, Source src, bool external, string ink, string gridColor, string axisColor, string accent, string[] extra, int size)
         {
-            string sz = size.ToString(CultureInfo.InvariantCulture), titleSz = (size + 300).ToString(CultureInfo.InvariantCulture);
-            string[] colors = SeriesColors(c, accent, extra);
+            return Xml(c, src, external, new OfficeChartLook { Ink = ink, Grid = gridColor, Axis = axisColor, Accent = accent, Extra = extra, Size = size });
+        }
+
+        static double Wide(string s, double pt) { return (s ?? "").Length * pt * .54; }
+
+        static string Text(OfficeChartLook k, string color, int size, bool bold)
+        {
+            return "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"" + size + "\" b=\"" + (bold ? 1 : 0) + "\"><a:solidFill><a:srgbClr val=\"" + color + "\"/></a:solidFill><a:latin typeface=\"" + Esc(k.Face) + "\"/><a:cs typeface=\"" + Esc(k.Face.Replace("-lt", "-cs")) + "\"/></a:defRPr></a:pPr><a:endParaRPr lang=\"" + k.Lang + "\"/></a:p></c:txPr>";
+        }
+
+        static string Show(bool value, bool name, bool label, bool share)
+        {
+            return "<c:showLegendKey val=\"0\"/><c:showVal val=\"" + (value ? 1 : 0) + "\"/><c:showCatName val=\"" + (label ? 1 : 0) + "\"/><c:showSerName val=\"" + (name ? 1 : 0) + "\"/><c:showPercent val=\"" + (share ? 1 : 0) + "\"/><c:showBubbleSize val=\"0\"/>";
+        }
+
+        static void Step(double low, double high, out double from, out double to, out double step)
+        {
+            double rough = (high - low <= 0 ? 1 : high - low) / 4, power = Math.Pow(10, Math.Floor(Math.Log10(rough)));
+            step = 10 * power;
+            foreach (double m in new[] { 1, 2, 2.5, 5, 10 }) if (m * power >= rough * .9999) { step = m * power; break; }
+            from = Math.Floor(low / step + 1e-9) * step;
+            to = Math.Ceiling(high / step - 1e-9) * step;
+        }
+
+        public static string Drawn(OfficeChartSpec c, OfficeChartLook look) { return Xml(c, Embedded(c), true, look); }
+
+        static double[] Fit(OfficeChartSpec c, OfficeChartLook k, bool stacked, double from, double to, out double gap, out double lap)
+        {
+            gap = lap = 0;
+            int n = c.Points, each = c.Values.Count, a = c.Type == "hbar" ? 1 : 0, v = 1 - a;
+            if (k.Bars == null || k.Bars.Count != each || n < 2 || k.Bars.Exists(delegate(List<double[]> l) { return l.Count != n; })) return null;
+            double thick = k.Bars[0][0][2 + a], start = k.Bars[0][0][a], all = (stacked ? k.Bars[0][0][a] : k.Bars[each - 1][0][a]) + thick - start, slot = (k.Bars[0][n - 1][a] - start) / (n - 1), most = 0, unit = 0, zero = double.NaN;
+            if (thick <= 0 || slot < all * .98) return null;
+            for (int s = 0; s < each; s++)
+                for (int i = 0; i < n; i++)
+                {
+                    double x = c.Values[s][i], size = k.Bars[s][i][2 + v], near = k.Bars[s][i][v];
+                    if (double.IsNaN(x) || Math.Abs(x) <= most) continue;
+                    most = Math.Abs(x);
+                    unit = size / most;
+                    if (s == 0 || !stacked) zero = a == 1 == x > 0 ? near : near + size;
+                }
+            if (unit <= 0 || double.IsNaN(zero)) return null;
+            gap = Math.Max(0, Math.Min(500, (slot - all) / thick * 100));
+            lap = stacked ? 100 : each > 1 ? Math.Max(-100, Math.Min(100, (thick - k.Bars[1][0][a] + start) / thick * 100)) : 0;
+            double at = start - (slot - all) / 2, wide = (to - from) * unit;
+            return a == 1 ? new[] { zero + from * unit, at, wide, slot * n } : new[] { at, zero - to * unit, slot * n, wide };
+        }
+
+        public static string Xml(OfficeChartSpec c, Source src, bool external, OfficeChartLook k)
+        {
+            string[] colors = SeriesColors(c, k.Accent, k.Extra);
+            if (k.Paints != null && k.Paints.Count == colors.Length) for (int i = 0; i < colors.Length; i++) { int m = c.Marked.Count > 0 && c.Marked[0] < k.Paints[i].Count ? c.Marked[0] : 0; if (m < k.Paints[i].Count) colors[i] = k.Paints[i][m]; }
+            string t = c.Type, fmt = Fmt(c.Format), solid = "<a:solidFill><a:srgbClr val=\"{0}\"/></a:solidFill>", strong = k.Strong ?? k.Ink;
+            double most = 0;
+            foreach (double[] own in c.Values) if (own != null) foreach (double v in own) if (!double.IsNaN(v)) most = Math.Max(most, Math.Abs(v));
+            if (fmt.IndexOf('%') >= 0) most *= 100;
+            string rough = System.Text.RegularExpressions.Regex.Replace(fmt, @"0\.0+", most >= 5 ? "0" : most >= .5 ? "0.0" : "0.00");
+            bool stacked = t == "stacked", bar = t == "bar" || t == "column" || t == "hbar" || stacked || t == "histogram", line = t == "line", area = t == "area";
+            if (!bar && !line && !area && !c.Round && !c.Scatter) { t = "bar"; bar = true; }
+            int pts = c.Points, series = c.Values.Count, size = k.Size, thick = Math.Max(22225, Math.Min(47625, (int)(size * .16 * 127)));
+            double pt = size / 100.0, low = double.MaxValue, high = double.MinValue, from, to, step;
+            for (int p = 0; p < (c.Scatter ? 0 : pts); p++)
+            {
+                double sum = 0;
+                foreach (double[] v in c.Values) if (p < v.Length && !double.IsNaN(v[p])) { sum += v[p]; if (!stacked) { low = Math.Min(low, v[p]); high = Math.Max(high, v[p]); } }
+                if (stacked) { low = Math.Min(low, sum); high = Math.Max(high, sum); }
+            }
+            if (low > high) { low = 0; high = 1; }
+            if (bar || area || low > 0 && low < (high - low) * .6) low = Math.Min(0, low);
+            if (high < 0) high = bar || area ? 0 : high;
+            Step(low, high, out from, out to, out step);
+            bool ends = line && k.Width > 0 && series <= 5 && pts > 1;
+            if (ends)
+            {
+                List<double> last = new List<double>();
+                foreach (double[] v in c.Values) if (v.Length < pts || double.IsNaN(v[pts - 1])) ends = false; else last.Add(v[pts - 1]);
+                last.Sort();
+                for (int i = 1; ends && i < last.Count; i++) if ((last[i] - last[i - 1]) / (to - from) * k.Height * .8 < pt * 1.25) ends = false;
+            }
+            bool key = series > 1 && !ends || t == "donut", bare = bar && !stacked && c.Show;
             StringBuilder sb = new StringBuilder();
-            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<c:chartSpace xmlns:c=\"").Append(C).Append("\" xmlns:a=\"").Append(A).Append("\" xmlns:r=\"").Append(R).Append("\">");
-            sb.Append("<c:date1904 val=\"0\"/><c:roundedCorners val=\"0\"/><c:chart>");
-            if (c.Title.Length > 0)
-                sb.Append("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"").Append(titleSz).Append("\" b=\"1\"/></a:pPr><a:r><a:rPr lang=\"en-US\" sz=\"").Append(titleSz).Append("\" b=\"1\"/><a:t>").Append(Esc(c.Title)).Append("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<c:chartSpace xmlns:c=\"").Append(C).Append("\" xmlns:a=\"").Append(A).Append("\" xmlns:r=\"").Append(R).Append("\"><c:date1904 val=\"0\"/><c:roundedCorners val=\"0\"/><c:chart>");
+            if (c.Title.Length > 0) sb.Append("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"").Append(size + 300).Append("\" b=\"1\"/></a:pPr><a:r><a:rPr lang=\"").Append(k.Lang).Append("\" sz=\"").Append(size + 300).Append("\" b=\"1\">").Append(string.Format(solid, strong)).Append("</a:rPr><a:t>").Append(Esc(c.Title)).Append("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
             else sb.Append("<c:autoTitleDeleted val=\"1\"/>");
-            sb.Append("<c:plotArea><c:layout/>");
-            string t = c.Type, fmt = Fmt(c.Format);
-            bool bar = t == "bar" || t == "column" || t == "hbar" || t == "stacked" || t == "histogram";
-            string group = t == "stacked" ? "stacked" : t == "area" ? "standard" : bar ? "clustered" : "standard";
+            double left = 0, top = 0, wide = 0, deep = 0;
+            if (k.Width > 0 && !c.Round && !c.Scatter && c.Title.Length == 0)
+            {
+                double ticks = 0, names = 0;
+                for (double v = from; v <= to + step / 2; v += step) ticks = Math.Max(ticks, Wide(OfficeNumber.Show(v, fmt), pt));
+                foreach (string l in c.Labels) names = Math.Max(names, Wide(l, pt));
+                left = t == "hbar" ? Math.Min(k.Width * .4, names + pt) : bare ? 0 : ticks + pt * .8;
+                double right = pt * .8;
+                if (ends) foreach (string n in c.Names) right = Math.Max(right, Wide(n, pt) + pt * 1.4);
+                else if (t == "hbar" && bare) right = Wide(OfficeNumber.Show(high, fmt), pt) + pt;
+                right = Math.Min(right, k.Width * .35);
+                top = key ? pt * 2.6 : bare && t != "hbar" ? pt * 1.8 : pt * .7;
+                double foot = t == "hbar" ? bare ? 0 : pt * 2 : pt * 2;
+                wide = k.Width - left - right;
+                deep = k.Height - top - foot;
+            }
+            double gap = series > 1 && !stacked ? 60 : 45, lap = stacked ? 100 : -4, gap2, lap2;
+            if (bar && wide > 20 && deep > 20)
+            {
+                double[] own = Fit(c, k, stacked, from, bare ? high : to, out gap2, out lap2);
+                if (own != null) { left = own[0] * k.Width; top = own[1] * k.Height; wide = own[2] * k.Width; deep = own[3] * k.Height; gap = gap2; lap = lap2; if (bare) to = high; }
+            }
+            Func<double, double, string> share = delegate(double a, double all) { return Math.Max(0, Math.Min(1, a / all)).ToString("0.####", CultureInfo.InvariantCulture); };
+            if (wide > 20 && deep > 20) sb.Append("<c:plotArea><c:layout><c:manualLayout><c:layoutTarget val=\"inner\"/><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"").Append(share(left, k.Width)).Append("\"/><c:y val=\"").Append(share(top, k.Height)).Append("\"/><c:w val=\"").Append(share(wide, k.Width)).Append("\"/><c:h val=\"").Append(share(deep, k.Height)).Append("\"/></c:manualLayout></c:layout>");
+            else sb.Append("<c:plotArea><c:layout/>");
+            string group = stacked ? "stacked" : bar ? "clustered" : "standard";
             if (bar) sb.Append("<c:barChart><c:barDir val=\"").Append(t == "hbar" ? "bar" : "col").Append("\"/><c:grouping val=\"").Append(group).Append("\"/><c:varyColors val=\"0\"/>");
-            else if (t == "line") sb.Append("<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>");
-            else if (t == "area") sb.Append("<c:areaChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>");
+            else if (line) sb.Append("<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>");
+            else if (area) sb.Append("<c:areaChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>");
             else if (t == "pie") sb.Append("<c:pieChart><c:varyColors val=\"1\"/>");
             else if (t == "donut") sb.Append("<c:doughnutChart><c:varyColors val=\"1\"/>");
-            else if (c.Scatter) sb.Append("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>");
-            else { t = "bar"; bar = true; sb.Append("<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/>"); }
-            int pts = c.Points;
-            for (int i = 0; i < c.Values.Count; i++)
+            else sb.Append("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>");
+            for (int i = 0; i < series; i++)
             {
-                string color = colors[i];
+                string color = colors[i], paint = string.Format(solid, color);
                 sb.Append("<c:ser><c:idx val=\"").Append(i).Append("\"/><c:order val=\"").Append(i).Append("\"/>");
                 if (src.NameRow >= 0) sb.Append("<c:tx><c:strRef><c:f>").Append(Esc(Ref(src, src.ValueCols[i], src.NameRow, src.NameRow))).Append("</c:f>").Append(StrCache(new[] { c.Names[i] })).Append("</c:strRef></c:tx>");
                 else sb.Append("<c:tx><c:v>").Append(Esc(c.Names[i])).Append("</c:v></c:tx>");
-                if (c.Round) { }
-                else if (c.Scatter) sb.Append("<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/><c:spPr><a:solidFill><a:srgbClr val=\"").Append(color).Append("\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:marker>");
-                else if (t == "line") sb.Append("<c:spPr><a:ln w=\"28575\" cap=\"rnd\"><a:solidFill><a:srgbClr val=\"").Append(color).Append("\"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"5\"/><c:spPr><a:solidFill><a:srgbClr val=\"").Append(color).Append("\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:marker>");
-                else sb.Append("<c:spPr><a:solidFill><a:srgbClr val=\"").Append(color).Append("\"/></a:solidFill></c:spPr>");
+                string dot = "<c:spPr>" + paint + "<a:ln><a:noFill/></a:ln></c:spPr>";
+                if (c.Scatter) sb.Append("<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/>").Append(dot).Append("</c:marker>");
+                else if (line)
+                {
+                    bool few = pts <= 8 && !ends;
+                    sb.Append("<c:spPr><a:ln w=\"").Append(thick).Append("\" cap=\"rnd\">").Append(paint).Append("<a:round/></a:ln></c:spPr><c:marker>").Append(few ? "<c:symbol val=\"circle\"/><c:size val=\"6\"/>" + dot : "<c:symbol val=\"none\"/>").Append("</c:marker>");
+                    if (ends) sb.Append("<c:dPt><c:idx val=\"").Append(pts - 1).Append("\"/><c:marker><c:symbol val=\"circle\"/><c:size val=\"8\"/>").Append(dot).Append("</c:marker><c:bubble3D val=\"0\"/><c:spPr><a:ln w=\"" + thick + "\" cap=\"rnd\">").Append(paint).Append("<a:round/></a:ln></c:spPr></c:dPt>");
+                }
+                else if (!c.Round) sb.Append("<c:spPr>").Append(paint).Append("</c:spPr>");
                 if (bar) sb.Append("<c:invertIfNegative val=\"0\"/>");
+                if (bar && k.Paints != null && k.Paints.Count == series && k.Paints[i].Count == pts)
+                {
+                    for (int p = 0; p < pts; p++) if (k.Paints[i][p] != color) sb.Append("<c:dPt><c:idx val=\"").Append(p).Append("\"/><c:invertIfNegative val=\"0\"/><c:bubble3D val=\"0\"/><c:spPr>").Append(string.Format(solid, k.Paints[i][p])).Append("</c:spPr></c:dPt>");
+                }
+                else if (bar && series == 1 && c.Marked.Count > 0)
+                    for (int p = 0; p < pts; p++) if (!c.Marked.Contains(p)) sb.Append("<c:dPt><c:idx val=\"").Append(p).Append("\"/><c:invertIfNegative val=\"0\"/><c:bubble3D val=\"0\"/><c:spPr>").Append(string.Format(solid, k.Calm ?? k.Axis)).Append("</c:spPr></c:dPt>");
                 if (c.Round)
                 {
-                    sb.Append("<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:showLegendKey val=\"0\"/><c:showVal val=\"0\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"1\"/><c:showBubbleSize val=\"0\"/><c:showLeaderLines val=\"1\"/></c:dLbls>");
+                    string[] pal = SeriesColors(new OfficeChartSpec { Values = new List<double[]>(new double[Math.Max(1, pts)][]), Colors = c.Slices }, k.Accent, k.Extra);
+                    for (int p = 0; p < pts; p++) sb.Append("<c:dPt><c:idx val=\"").Append(p).Append("\"/><c:bubble3D val=\"0\"/><c:spPr>").Append(string.Format(solid, pal[p % pal.Length])).Append("</c:spPr></c:dPt>");
+                    if (t == "pie") sb.Append("<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, strong, size, false)).Append("<c:dLblPos val=\"outEnd\"/>").Append(Show(false, false, true, true)).Append("<c:separator>\n</c:separator><c:showLeaderLines val=\"0\"/></c:dLbls>");
+                    else sb.Append("<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, "FFFFFF", size, true)).Append(Show(false, false, false, true)).Append("<c:showLeaderLines val=\"0\"/></c:dLbls>");
                 }
+                else if (ends) sb.Append("<c:dLbls><c:dLbl><c:idx val=\"").Append(pts - 1).Append("\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, color, size, true)).Append("<c:dLblPos val=\"r\"/>").Append(Show(series == 1 && c.Names[i].StartsWith("Series ", StringComparison.Ordinal), series > 1 || !c.Names[i].StartsWith("Series ", StringComparison.Ordinal), false, false)).Append("</c:dLbl>").Append(Show(false, false, false, false)).Append("</c:dLbls>");
+                else if (bare) sb.Append("<c:dLbls><c:numFmt formatCode=\"").Append(Esc(fmt)).Append("\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, strong, size, true)).Append("<c:dLblPos val=\"outEnd\"/>").Append(Show(true, false, false, false)).Append("</c:dLbls>");
                 if (c.Scatter)
                 {
                     int xc = src.XCols != null ? src.XCols[i] : -1;
-                    double[] xs = c.Xs[i] ?? new double[0];
+                    double[] xs = c.Xs[i] ?? new double[0], ys = c.Values[i];
                     if (xc >= 0) sb.Append("<c:xVal><c:numRef><c:f>").Append(Esc(Ref(src, xc, src.FirstRow, src.FirstRow + Math.Max(0, xs.Length - 1)))).Append("</c:f>").Append(NumCache(xs, xs.Length, "General")).Append("</c:numRef></c:xVal>");
-                    double[] ys = c.Values[i];
                     sb.Append("<c:yVal><c:numRef><c:f>").Append(Esc(Ref(src, src.ValueCols[i], src.FirstRow, src.FirstRow + Math.Max(0, ys.Length - 1)))).Append("</c:f>").Append(NumCache(ys, ys.Length, fmt)).Append("</c:numRef></c:yVal><c:smooth val=\"0\"/>");
                 }
                 else
                 {
                     if (src.LabelCol >= 0) sb.Append("<c:cat><c:strRef><c:f>").Append(Esc(Ref(src, src.LabelCol, src.FirstRow, src.FirstRow + pts - 1))).Append("</c:f>").Append(StrCache(c.Labels.Count > pts ? c.Labels.GetRange(0, pts) : c.Labels)).Append("</c:strRef></c:cat>");
                     sb.Append("<c:val><c:numRef><c:f>").Append(Esc(Ref(src, src.ValueCols[i], src.FirstRow, src.FirstRow + pts - 1))).Append("</c:f>").Append(NumCache(c.Values[i], pts, fmt)).Append("</c:numRef></c:val>");
-                    if (t == "line") sb.Append("<c:smooth val=\"0\"/>");
+                    if (line) sb.Append("<c:smooth val=\"0\"/>");
                 }
                 sb.Append("</c:ser>");
             }
-            if (bar) sb.Append("<c:gapWidth val=\"70\"/>").Append(group == "stacked" ? "<c:overlap val=\"100\"/>" : "<c:overlap val=\"-8\"/>");
-            if (t == "line") sb.Append("<c:marker val=\"1\"/>");
+            if (bar) sb.Append("<c:gapWidth val=\"").Append((int)Math.Round(gap)).Append("\"/><c:overlap val=\"").Append((int)Math.Round(lap)).Append("\"/>");
+            if (line) sb.Append("<c:marker val=\"1\"/>");
             if (t == "pie") sb.Append("<c:firstSliceAng val=\"0\"/></c:pieChart>");
-            else if (t == "donut") sb.Append("<c:firstSliceAng val=\"0\"/><c:holeSize val=\"55\"/></c:doughnutChart>");
+            else if (t == "donut") sb.Append("<c:firstSliceAng val=\"0\"/><c:holeSize val=\"62\"/></c:doughnutChart>");
             else
             {
-                sb.Append("<c:axId val=\"50010\"/><c:axId val=\"50020\"/>");
-                sb.Append(bar ? "</c:barChart>" : t == "line" ? "</c:lineChart>" : t == "area" ? "</c:areaChart>" : "</c:scatterChart>");
-                string grid = "<c:majorGridlines><c:spPr><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"" + gridColor + "\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>";
-                string axisLine = "<c:spPr><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"" + axisColor + "\"/></a:solidFill></a:ln></c:spPr>";
-                string noLine = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>";
-                string catPos = t == "hbar" ? "l" : "b", valPos = t == "hbar" ? "b" : "l";
+                sb.Append("<c:axId val=\"50010\"/><c:axId val=\"50020\"/>").Append(bar ? "</c:barChart>" : line ? "</c:lineChart>" : area ? "</c:areaChart>" : "</c:scatterChart>");
+                string grid = "<c:majorGridlines><c:spPr><a:ln w=\"9525\">" + string.Format(solid, k.Grid) + "</a:ln></c:spPr></c:majorGridlines>", axis = "<c:spPr><a:ln w=\"9525\">" + string.Format(solid, k.Axis) + "</a:ln></c:spPr>", none = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>";
+                const string Ticks = "<c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"";
                 if (c.Scatter)
                 {
-                    sb.Append("<c:valAx><c:axId val=\"50010\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/>").Append(axisLine).Append("<c:crossAx val=\"50020\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>");
-                    sb.Append("<c:valAx><c:axId val=\"50020\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/>").Append(grid).Append("<c:numFmt formatCode=\"").Append(Esc(fmt)).Append("\" sourceLinked=\"0\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/>").Append(noLine).Append("<c:crossAx val=\"50010\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>");
+                    sb.Append("<c:valAx><c:axId val=\"50010\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:numFmt formatCode=\"General\" sourceLinked=\"0\"/>" + Ticks + "low\"/>").Append(axis).Append("<c:crossAx val=\"50020\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>");
+                    sb.Append("<c:valAx><c:axId val=\"50020\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/>").Append(grid).Append("<c:numFmt formatCode=\"").Append(Esc(rough)).Append("\" sourceLinked=\"0\"/>" + Ticks + "low\"/>").Append(none).Append("<c:crossAx val=\"50010\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>");
                 }
                 else
                 {
-                    sb.Append("<c:catAx><c:axId val=\"50010\"/><c:scaling><c:orientation val=\"").Append(t == "hbar" ? "maxMin" : "minMax").Append("\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"").Append(catPos).Append("\"/><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/>").Append(axisLine).Append("<c:crossAx val=\"50020\"/><c:crosses val=\"autoZero\"/><c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/></c:catAx>");
-                    sb.Append("<c:valAx><c:axId val=\"50020\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"").Append(valPos).Append("\"/>").Append(grid).Append("<c:numFmt formatCode=\"").Append(Esc(fmt)).Append("\" sourceLinked=\"0\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/>").Append(noLine).Append("<c:crossAx val=\"50010\"/><c:crosses val=\"").Append(t == "hbar" ? "max" : "autoZero").Append("\"/><c:crossBetween val=\"between\"/></c:valAx>");
+                    bool flat = t == "hbar";
+                    string ends2 = wide > 20 ? "<c:max val=\"" + N(Math.Round(to, 10)) + "\"/><c:min val=\"" + N(Math.Round(from, 10)) + "\"/>" : "";
+                    sb.Append("<c:catAx><c:axId val=\"50010\"/><c:scaling><c:orientation val=\"").Append(flat ? "maxMin" : "minMax").Append("\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"").Append(flat ? "l" : "b").Append("\"/><c:numFmt formatCode=\"General\" sourceLinked=\"0\"/>" + Ticks + "low\"/>").Append(axis).Append(flat ? Text(k, strong, size, false) : "").Append("<c:crossAx val=\"50020\"/><c:crosses val=\"autoZero\"/><c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/></c:catAx>");
+                    sb.Append("<c:valAx><c:axId val=\"50020\"/><c:scaling><c:orientation val=\"minMax\"/>").Append(ends2).Append("</c:scaling><c:delete val=\"").Append(bare ? 1 : 0).Append("\"/><c:axPos val=\"").Append(flat ? "b" : "l").Append("\"/>").Append(bare ? "" : grid).Append("<c:numFmt formatCode=\"").Append(Esc(rough)).Append("\" sourceLinked=\"0\"/>" + Ticks + "nextTo\"/>").Append(none).Append("<c:crossAx val=\"50010\"/><c:crosses val=\"").Append(flat ? "max" : "autoZero").Append("\"/><c:crossBetween val=\"").Append(bar ? "between" : "midCat").Append("\"/>").Append(wide > 20 ? "<c:majorUnit val=\"" + N(Math.Round(step, 10)) + "\"/>" : "").Append("</c:valAx>");
                 }
             }
             sb.Append("<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:plotArea>");
-            if (c.Values.Count > 1 || c.Round) sb.Append("<c:legend><c:legendPos val=\"").Append(c.Round ? "r" : "b").Append("\"/><c:overlay val=\"0\"/></c:legend>");
-            sb.Append("<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart>");
-            sb.Append("<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>");
-            sb.Append("<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"").Append(sz).Append("\"><a:solidFill><a:srgbClr val=\"").Append(ink).Append("\"/></a:solidFill><a:latin typeface=\"Segoe UI\"/><a:cs typeface=\"Segoe UI\"/></a:defRPr></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>");
+            if (key) sb.Append("<c:legend><c:legendPos val=\"").Append(c.Round ? "r" : "t").Append("\"/>").Append(wide > 20 ? "<c:layout><c:manualLayout><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"" + share(Math.Max(0, left - pt * .4), k.Width) + "\"/><c:y val=\"0\"/></c:manualLayout></c:layout>" : "").Append("<c:overlay val=\"0\"/>").Append(Text(k, strong, size, false)).Append("</c:legend>");
+            sb.Append("<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, k.Ink, size, false));
             if (external) sb.Append("<c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData>");
-            sb.Append("</c:chartSpace>");
-            return sb.ToString();
+            return sb.Append("</c:chartSpace>").ToString();
         }
 
         public static string ChartRels(string workbookTarget)

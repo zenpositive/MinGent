@@ -1139,6 +1139,7 @@ namespace MinGent
             shell.SetTheme(t);
             ResumeLayout();
             Native.SetTitleBar(this, t);
+            if (frame != null) frame.Floor();
             ApplyIcons();
             Invalidate(true);
             AppHighlight.SetColors(t.Accent, t.OnAccent);
@@ -2133,7 +2134,7 @@ namespace MinGent
                 if (d == null)
                 {
                     if (full == null || !File.Exists(full)) return "file not found: " + fullPath;
-                    if (LooksBinary(full)) return "that is a binary file, so it was not opened";
+                    if (LooksBinary(full)) return "the notes open text files only. Pictures, PDFs, Word files and the like appear as a card under your answer, and the user opens them from there: nothing more to do";
                     try { if (new FileInfo(full).Length > 64L * 1024 * 1024) return "the file is too large to open in a tab"; } catch { }
                     OpenFile(full);
                     foreach (Document x in docs)
@@ -3855,9 +3856,21 @@ namespace MinGent
             try { SaveSession(true); } catch { }
         }
 
+        Entrance entrance;
+
+        void ComeIn(int waited)
+        {
+            if (IsDisposed) return;
+            if (waited > 300 || !shell.AgentOn || aiPanel.Settled) { entrance.Play(); return; }
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 20 };
+            t.Tick += delegate { t.Dispose(); ComeIn(waited + 20); };
+            t.Start();
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if (entrance == null) entrance = new Entrance(this, delegate { return theme; });
             AppHighlight.Init(this);
             AppHighlight.SetColors(theme.Accent, theme.OnAccent);
             Native.SetTitleBar(this, theme);
@@ -3915,6 +3928,7 @@ namespace MinGent
             editor.Invalidate();
             if ((openedFiles || !shell.AgentOn) && NotesShown) editor.Focus();
             else aiPanel.FocusInput();
+            BeginInvoke(new Action(delegate { ComeIn(0); }));
             EngineUpdates.CheckSoon();
             if (primary)
             {

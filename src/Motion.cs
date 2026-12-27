@@ -400,7 +400,10 @@ namespace MinGent
         static readonly Fall[] PopDark = { new Fall(2, 6, 0, 0.3), new Fall(18, 40, -14, 0.65) };
         static readonly Fall[] PopLight = { new Fall(2, 6, 0, 0.06), new Fall(16, 36, -14, 0.22) };
 
-        public const int Box = 0, Card = 1, Said = 2, Small = 3, Pop = 4;
+        static readonly Fall[] WindowDark = { new Fall(2, 21, 0, 0.37), new Fall(32, 64, 0, 0.37) };
+        static readonly Fall[] WindowLight = { new Fall(2, 21, 0, 0.147), new Fall(32, 64, 0, 0.188) };
+
+        public const int Box = 0, Card = 1, Said = 2, Small = 3, Pop = 4, Window = 5;
 
         sealed class Core { public int W, H; public int[] Px; }
 
@@ -416,6 +419,7 @@ namespace MinGent
                 case Card: return dark ? CardDark : CardLight;
                 case Said: return dark ? SaidDark : SaidLight;
                 case Pop: return dark ? PopDark : PopLight;
+                case Window: return dark ? WindowDark : WindowLight;
                 default: return dark ? SmallDark : SmallLight;
             }
         }

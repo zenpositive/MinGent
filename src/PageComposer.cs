@@ -35,7 +35,7 @@ namespace MinGent
     sealed class PagePlan
     {
         public readonly List<PageLayout> Layouts = new List<PageLayout>();
-        public string File, Picture, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look, Sign, About, Tone = "loud";
+        public string File, Picture, Model, Paint, Fonts, Name, Headline, Line, Lang, Accent, OnAccent, Screen, Look, Sign, About, Tone = "loud", Typed = "";
         public bool Echo;
         public List<object> Facts;
         public bool Calm { get { return Tone != "loud"; } }
@@ -231,7 +231,9 @@ namespace MinGent
                     return ToolOutcome.Fail((twice.Count > 0 ? "The facts (" + string.Join(", ", twice.ToArray()) + ") only say again what the headline and the line say, so nothing stands beside the headline and half of the first screen would be empty." : "Nothing stands beside the headline, so half of the first screen would be empty.") +
                         " Send the same call again with facts: three to five things people ask first and the headline doesn't say, one per line as label | value | icon (open, price from, how long it takes, what is included, how to begin; a [gap] for what you don't know), or with list: what there is to choose from, or what is on.");
             }
-            PagePlan made = new PagePlan { Echo = echo, Facts = facts, Tone = calm ? tone : "loud", Sign = S(want, "sign"), About = S(want, "alt"), Picture = full, Name = name.Length > 0 ? name : headline, Headline = headline, Line = line, Lang = S(want, "lang"), Paper = paper, Groups = groups, Pages = groups == null ? 1 : Math.Min(6, pages) };
+            string model = PageModels.Is(full) ? full : null;
+            if (model != null) full = null;
+            PagePlan made = new PagePlan { Model = model, Echo = echo, Facts = facts, Tone = calm ? tone : "loud", Sign = S(want, "sign"), About = S(want, "alt"), Picture = full, Name = name.Length > 0 ? name : headline, Headline = headline, Line = line, Lang = S(want, "lang"), Paper = paper, Groups = groups, Pages = groups == null ? 1 : Math.Min(6, pages) };
             string temp = Path.Combine(Path.GetTempPath(), "mingent-design-" + Guid.NewGuid().ToString("N").Substring(0, 12));
             try
             {
@@ -245,6 +247,17 @@ namespace MinGent
                     made.Picture = shown;
                     made.Screened = true;
                 }
+                if (model != null)
+                {
+                    string none, dir = Path.Combine(Path.GetTempPath(), "mingent-design-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+                    made.Paint = "#b9bdc3";
+                    foreach (string c in colours.ConvertAll(delegate(object x) { return (string)x; })) { Color k = ColorTranslator.FromHtml(c); if (Math.Max(k.R, Math.Max(k.G, k.B)) - Math.Min(k.R, Math.Min(k.G, k.B)) > 50) { made.Paint = c; break; } }
+                    Directory.CreateDirectory(dir);
+                    if (ctx.Ui != null) ctx.Ui.Phase("Looking at " + Path.GetFileName(model));
+                    made.Picture = PageModels.Still(pane, model, made.Paint, dir, ctx.Ct, out none);
+                    if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
+                    if (made.Picture == null) return ToolOutcome.Fail(none);
+                }
                 ImageData sheet;
                 int pick;
                 string said, bad = Compose(ctx, pane, made, want, button, colours, temp, out sheet, out pick, out said);
@@ -254,6 +267,7 @@ namespace MinGent
                 ctx.Session.Plan = made;
                 if (pick < 0)
                 {
+                    if (!string.IsNullOrEmpty(path) && made.File == null) { string wrong; made.File = AgentPaths.Resolve(path, ctx.Workspace, out wrong); }
                     ToolOutcome no = ToolOutcome.Ok("None of the layouts works with this picture, says a second designer who saw them: " + said + "\nTake another picture and send the call again" + (made.Layouts.Count > 0 ? ", or choose one from the sheet with {\"layout\": N}." : "."), "No layout is good enough with this picture");
                     if (ctx.Cfg.Vision && sheet != null) no.Images = new List<ImageData> { sheet };
                     return no;
@@ -329,10 +343,10 @@ namespace MinGent
                 w = pic.Width;
                 h = pic.Height;
                 if (w < 700 || h < 500) return "the picture is too small for a first screen (" + w + " x " + h + "). Take one that is at least 1400 wide.";
-                bool screen = plan.Screened || Screenshot(pic);
+                bool screen = plan.Model == null && (plan.Screened || Screenshot(pic));
                 spec["picture"] = Json.O("src", PictureMark, "w", w, "h", h, "small", Small(pic, ImageFormat.Jpeg));
                 if (screen) spec["shot"] = Json.O("src", PictureMark, "w", w, "h", h);
-                double[] box = screen ? null : SecondLook.Box(ctx, ImageTools.Encode(pic, 1024));
+                double[] box = screen || plan.Model != null ? null : SecondLook.Box(ctx, ImageTools.Encode(pic, 1024));
                 if (ctx.Ct.IsCancelled) return "Stopped.";
                 if (box != null)
                     using (Bitmap front = Copy(pic, 1920))
@@ -347,7 +361,8 @@ namespace MinGent
                         }
                     }
             }
-            SavedFace head = ctx.Session.Faces[0], text = ctx.Session.Faces.Count > 1 ? ctx.Session.Faces[1] : head;
+            SavedFace head = ctx.Session.Faces[0], text = ctx.Session.Faces.Find(delegate(SavedFace x) { return x != head && (ctx.Session.Wished || !Coded.IsMatch(x.Name)); }) ?? head, typed = ctx.Session.Wished || text != head ? null : ctx.Session.Faces.Find(delegate(SavedFace x) { return x != head; });
+            plan.Typed = typed == null ? "" : "\n" + typed.Name + " is a typewriter face, made for code, so the texts and figures stand in " + head.Name + ".";
             plan.Fonts = head.Sheet;
             Dictionary<string, object> hf = Json.O("family", head.Name, "weight", head.Heavy);
             if (head.Stretch.Length > 0) hf["stretch"] = head.Stretch;
@@ -570,6 +585,8 @@ namespace MinGent
 
         public static bool Ours(string html) { return html.Contains("<style id=\"first\">") && html.Contains("<style id=\"base\">") && Head.IsMatch(html); }
 
+        static readonly Regex Still = new Regex("<img class=\"photo arrive\" style=\"([^\"]*?)(?:; object-position: [^\";]*)?\" src=\"" + Regex.Escape(PictureMark) + "\"[^>]*>", RegexOptions.CultureInvariant);
+
         static ToolOutcome Write(ToolContext ctx, PagePlan plan, int pick, string path, string parts, ImageData sheet, string said)
         {
             PageLayout l = plan.Layouts[pick];
@@ -582,6 +599,7 @@ namespace MinGent
             ToolOutcome fail;
             List<string> written = new List<string>();
             string folder = Path.GetDirectoryName(page ? full : AgentPaths.Resolve("index.html", ctx.Workspace, out err)), front = "";
+            if (page) plan.Fonts = WebFonts.Beside(ctx, folder, plan.Fonts);
             if (l.Html.Contains(FrontMark))
             {
                 front = Path.Combine(Path.GetDirectoryName(plan.Picture), Path.GetFileNameWithoutExtension(plan.Picture) + "-front");
@@ -592,7 +610,26 @@ namespace MinGent
                 ctx.Changes.Part(front, true);
                 written.Add(front);
             }
-            string pic = plan.Picture == null ? "" : From(folder, plan.Picture), html = l.Html.Replace(PictureMark, Esc(pic)).Replace(FrontMark, front.Length > 0 ? Esc(From(folder, front)) : "");
+            string seen = plan.Picture, turned = null, look = "";
+            if (plan.Model != null && page)
+            {
+                bool own = string.Equals(Path.GetDirectoryName(plan.Model), folder, StringComparison.OrdinalIgnoreCase);
+                turned = own ? plan.Model : FileJobTool.Output(ctx, Path.Combine(folder, Path.GetFileName(plan.Model)), null, out fail);
+                if (turned == null) return ToolOutcome.Fail("the model can't be put next to the page");
+                if (!own) { File.Copy(plan.Model, turned, true); ctx.Changes.Part(turned, true); }
+                if (!Still.IsMatch(l.Html))
+                {
+                    seen = FileJobTool.Output(ctx, Path.Combine(folder, "img", Path.GetFileName(plan.Picture)), null, out fail);
+                    if (seen == null) return fail;
+                    File.Copy(plan.Picture, seen, true);
+                    ctx.Changes.Part(seen, true);
+                }
+                else look = ".opening canvas.photo { display: block; background: var(--shade); cursor: grab; touch-action: pan-y; }\n.opening canvas.photo:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }\n";
+            }
+            string pic = seen == null ? "" : From(folder, seen), html = l.Html.Replace(FrontMark, front.Length > 0 ? Esc(From(folder, front)) : "");
+            if (look.Length > 0) html = Still.Replace(html, "<canvas class=\"photo arrive\" style=\"$1\" data-model=\"" + Esc(Path.GetFileName(turned)) + "\" data-colour=\"" + plan.Paint + "\" role=\"img\" tabindex=\"0\" aria-label=\"" + Esc((plan.About.Length > 0 ? plan.About : plan.Name).TrimEnd('.')) + ". Drag to turn it\"></canvas>");
+            html = html.Replace(PictureMark, Esc(pic));
+            if (look.Length > 0 && !l.Css.Contains("canvas.photo")) l.Css += look;
             List<string> unknown, wanted = DesignParts.Names(parts, out unknown);
             foreach (string there in new[] { "base", "page", "header" }) wanted.Remove(there);
             if (plan.Paper != null) wanted.Clear();
@@ -610,6 +647,12 @@ namespace MinGent
                 string text = had != null ? Swap(had, l, html, wanted) : plan.Paper != null ? Paper(ctx, plan, l, html, folder) : Whole(ctx, plan, l, html, folder, wanted);
                 string target = FileJobTool.Output(ctx, full, null, out fail);
                 if (target == null) return fail;
+                if (look.Length > 0)
+                {
+                    List<string> filled = new List<string>(), poor = new List<string>();
+                    text = PageModels.Fill(text, folder, null, filled, poor);
+                    if (poor.Count > 0) return ToolOutcome.Fail(string.Join("; ", poor.ToArray()));
+                }
                 File.WriteAllText(target, text, new UTF8Encoding(false));
                 plan.File = full;
                 written.Add(full);
@@ -617,6 +660,8 @@ namespace MinGent
                 if (plan.Paper != null) Printed(ctx, plan, pick, rel, had == null, sheet, said, told);
                 else told.Append(rel).Append(had == null ? " is written, with typefaces, colours, sizes, the first screen (layout " : " has a new first screen now (layout ").Append(pick + 1).Append(") and the styles of the parts.");
                 if (plan.Paper == null && !string.IsNullOrEmpty(said)) told.Append(" A second designer chose it: ").Append(said);
+                told.Append(plan.Typed);
+                if (look.Length > 0) told.Append("\nThe model itself stands in the first screen and people can turn it, so it needs no second place further down. Buttons anywhere below it in the same section or on the page change it without a script: <button data-show-colour=\"#17181a\">Black</button>, <button data-show-view=\"90,10\">Side</button> (degrees around, 0 is the front; degrees from above). The chosen one gets aria-pressed.");
                 if (plan.Paper == null && sheet != null && plan.Layouts.Count > 1) told.Append(ctx.Cfg.Vision ? "\nThe sheet shows every layout on a computer and on a phone. If you would rather have another one, send {\"layout\": N}; the sections stay as they are." : "");
                 if (plan.Paper == null) told.Append(plan.Echo ? "\nThe line said what the facts beside it say, so it only stands in the description for search engines. If there is something else worth saying (what people do there, who it is for, what to bring), add it under the headline as <p class=\"line\">." : "").Append("\nColours, sizes and distances are variables at the top of the page. It is your page now: change what doesn't fit the subject.");
                 if (had == null && plan.Paper == null) told.Append("\nNow write the sections with edit_file; you don't have to read the page first. The end of it is exactly this:\n").Append(Rest(ctx, plan)).Append("The sections go into <main>. The last one (contact, booking or opening hours) goes into the footer above <div class=\"print\">, where the ground is the accent. Links in the menu lead to the id of a section. A second good photograph further down does the page good. The check saves the opening as share.jpg, the picture that other apps show under a link; once the site is online, its full address goes in front of that name in og:image.");
@@ -628,7 +673,7 @@ namespace MinGent
             string thing = plan.Paper == null ? "the first screen" : plan.Paper.Slide ? "the title slide" : "the sheet";
             ToolOutcome o = ToolOutcome.Ok(told.ToString(), (had == null ? "Built " : "Changed ") + thing);
             o.Paths = written;
-            if (written.Count > 0) o.Show = new Uri(written[0]).AbsoluteUri;
+            if (written.Count > 0) o.Show = new Uri(written[written.Count - 1]).AbsoluteUri;
             if (sheet != null && ctx.Cfg.Vision) o.Images = new List<ImageData> { sheet };
             return o;
         }

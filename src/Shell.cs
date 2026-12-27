@@ -579,7 +579,9 @@ namespace MinGent
             return Danger(command, workspace, cwd, out cat);
         }
 
-        public static string Danger(string command, string workspace, string cwd, out string category)
+        public static string Danger(string command, string workspace, string cwd, out string category) { return CommandFacts.Say(Kind(command, workspace, cwd, out category), command); }
+
+        public static string Kind(string command, string workspace, string cwd, out string category)
         {
             category = "";
             string c = command ?? "";
@@ -759,7 +761,7 @@ namespace MinGent
             return false;
         }
 
-        static string PackageInstall(string name, string rest)
+        internal static string PackageInstall(string name, string rest)
         {
             List<string> w = Words(rest);
             string a = Verb(w, 0), b = Verb(w, 1);
@@ -1221,6 +1223,14 @@ namespace MinGent
         static bool IsWorkspace(string full, string workspace)
         {
             return !string.IsNullOrEmpty(workspace) && string.Equals((full ?? "").Replace('/', '\\').TrimEnd('\\'), workspace.Replace('/', '\\').TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string Far(string full)
+        {
+            string f = (full ?? "").TrimEnd('\\');
+            if (f.Length <= 64) return f;
+            string[] p = f.Split('\\');
+            return p.Length < 4 ? Leaf(f) : p[0] + "\\" + p[1] + "\\\u2026\\" + p[p.Length - 1];
         }
 
         static string Leaf(string full)
@@ -1771,6 +1781,8 @@ namespace MinGent
                 if (recursive && piped) return "deletes files picked by an earlier command in a pipeline, so they cannot be checked";
                 if (piped && UncheckedSource(before)) return "deletes files that an earlier command picks from a folder that cannot be checked";
                 if (WildRoot.IsMatch(rest)) return "deletes a whole drive, your user folder or a system folder";
+                string far = null;
+                int others = 0;
                 foreach (string p in paths)
                 {
                     if (lost && !Rooted(p)) { computed = true; continue; }
@@ -1788,13 +1800,12 @@ namespace MinGent
                     if (!Inside(full, workspace))
                     {
                         bool wild = p.IndexOfAny(new char[] { '*', '?' }) >= 0;
-                        if (empties) { if (wild || recursive || !InTemp(full)) return wild || recursive ? "empties files outside the work folder" : "empties a file outside the work folder"; continue; }
-                        if (recursive && all && slash > 0) return "deletes everything in " + Leaf(dir) + ", outside the work folder";
-                        if (recursive) return wild ? "deletes files outside the work folder, also in the folders below it" : "deletes folders outside the work folder";
-                        if (wild) return "deletes files outside the work folder";
-                        if (!InTemp(full)) return "deletes a file outside the work folder (" + Leaf(full) + ")";
+                        if (InTemp(full) && !wild && !recursive) continue;
+                        if (far != null) { others++; continue; }
+                        far = empties ? "empties " + Far(full) : recursive && all && slash > 0 ? "deletes everything in " + Far(dir) : recursive ? wild ? "deletes " + Far(full) + ", also in the folders below it" : "deletes " + Far(full) + " with everything in it" : "deletes " + Far(full);
                     }
                 }
+                if (far != null) return far + (others > 0 ? " and " + others + " more" : "") + ", outside the work folder";
                 if (computed && recursive && !Regex.IsMatch(rest, @"^\s*\$(_|psitem)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                     return "deletes a folder whose location is worked out while it runs, so it cannot be checked";
                 if (computed || piped)
@@ -1821,7 +1832,7 @@ namespace MinGent
                     if (unknown || full == null) { computed = true; continue; }
                     if (Broad(full)) return "deletes a whole drive, your user folder or a system folder";
                     if (recursive && IsWorkspace(full, workspace)) return "deletes everything in the work folder";
-                    if (!Inside(full, workspace) && (recursive || !InTemp(full))) return recursive ? "deletes folders outside the work folder" : "deletes a file outside the work folder (" + Leaf(full) + ")";
+                    if (!Inside(full, workspace) && (recursive || !InTemp(full))) return "deletes " + Far(full) + (recursive ? " with everything in it" : "") + ", outside the work folder";
                 }
                 if (recursive && (computed || !any)) return "deletes a folder whose location is worked out while it runs, so it cannot be checked";
                 if (!any || computed)

@@ -52,7 +52,7 @@ namespace MinGent
             new KeyValuePair<string, Regex>("picture", new Regex(@"\b(photo edit|retouch\w*|collage|edit (?:the|this|my|a) (?:photo|picture|image)|photo ?montage)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
             new KeyValuePair<string, Regex>("slides", new Regex(@"\b(slides?|slide ?deck|deck|presentation|keynote|talk|pitch)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
             new KeyValuePair<string, Regex>("sheet", new Regex(@"\b(poster|flyer|leaflet|business card|banner|invitation|thumbnail|cover|social (media )?post|instagram|story|label|sticker|menu (?:card|to print)|(?:printed|restaurant) menu|price list|timetable|programme|ticket|certificate|sign)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
-            new KeyValuePair<string, Regex>("document", new Regex(@"\b(report|document|letter|cv|resume|r\u00e9sum\u00e9|proposal|invoice|brochure|handout|white ?paper|pdf)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            new KeyValuePair<string, Regex>("document", new Regex(@"\b(report|document|letter|cv|resume|r\u00e9sum\u00e9|proposal|invoice|receipt|quote|quotation|offer|brochure|handout|white ?paper|contract|agreement|terms|minutes|manual|instructions|handbook|memo|application form|registration form|form to (?:print|fill)|worksheet|statement|pdf|word (?:file|document)|docx)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
             new KeyValuePair<string, Regex>("app", new Regex(@"\b(program|desktop|windows app|wpf|winforms|tkinter|gui|ui|interface|dashboard|(?:web ?)?app|(?:admin|control|server|host(?:ing)?|management|user|client|customer) (?:panel|console|area|portal)|panel|console|monitor(?:ing)?|manager|back ?office|crm|inbox|kanban|tool window|settings|editor|tracker|player|planner|to-?do list|calculator|converter|timer|stopwatch|countdown|chat window|login|sign-?up form|booking form)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
             new KeyValuePair<string, Regex>("page", new Regex(@"\b(web ?site|web ?page|landing page|home ?page|page|site|shop|blog|portfolio|html)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         };
@@ -106,6 +106,7 @@ namespace MinGent
         {
             if (kind == "video") return FilmGuide.For(ctx);
             if (kind == "picture") return PhotoGuide.For(ctx);
+            if (kind == "document") return Said(ctx, PaperGuide.Title + "\n") ? "You have the guide for documents above." : PaperGuide.For(ctx);
             bool known = Known(ctx), told = Said(ctx, "\n" + Kinds[kind].Substring(0, Kinds[kind].IndexOf('\n') + 1));
             if (known && told) return "You have the design guide above. Decide this one's own world and look first, then build it.";
             return known ? Kinds[kind] : Title + "\n\n" + Common + "\n\n" + Kinds[kind] + "\n\n" + (Finished.Contains(kind) ? "" : Build + DesignParts.List() + "\n") + After;
@@ -129,7 +130,7 @@ namespace MinGent
             bool known = Known(ctx);
             bool made = Regex.IsMatch(low, @"localstorage|<dialog|contenteditable|draggable|<input|<textarea|<select") && Regex.IsMatch(low, @"addeventlistener|onclick|onsubmit");
             string kind = Regex.IsMatch(low, @"class=.(slide|deck)\b") ? "slides" : Regex.IsMatch(low, @"class=.sheet\b") ? "sheet" : low.IndexOf("@page", StringComparison.Ordinal) >= 0 ? "document" : made ? "app" : "page";
-            if (known) return null;
+            if (known || kind == "document" && Said(ctx, PaperGuide.Title + "\n")) return null;
             return "You haven't read the design guide in this chat, so here it is. Keep what is good in the page, put the rest right with it, and check the page with design before you answer.\n\n" + For(ctx, kind);
         }
 
@@ -243,14 +244,11 @@ Then build the logic in it with edit_file and check it with path. In a project w
 - The way: work out what people should know at the end and the five to twelve thoughts that lead there. Find a photograph for the title (pictures, take). Then one call with headline, line, format ""slides"" and fonts: it writes the file with the title slide and the styles for all kinds of slides, and shows you the kinds. Add the others with edit_file. A thought that needs a slide of its own kind gets one you design.
 - One thought per slide, and the title says it as a sentence, not as a topic. Under 40 words. The evidence is the slide: one chart from real figures, one photograph, one number, large. Label a line at the line instead of in a legend.
 - Change the kind of slide: a loud one after two or three quiet ones, a picture where one says more than text. Never two text slides in a row.
-- Charts are SVG from real figures with viewBox=""0 0 1152 460"", text in it 20 px or more, lines and marks in var(--accent), the rest in var(--ink) and var(--soft), room for every label.
+- A chart is the part chart in the <figure>: it draws from the figures you give it, and in PowerPoint it becomes a real chart with its table. The title says what it shows, mark stresses the one bar that matters, show puts the values on the bars in place of an axis.
 - A drawing explains one relation: what pushes what, what turns around what. Check the facts first: where does each arrow really begin and end, what is far bigger than what. It fills the frame to its edges, text in it is 24 px or more and stands beside its thing without a line leading there, arrows only where something moves. The same thing has the same size, place and colour on every slide that shows it.
-- Check it with path, then save it with save_as as .pdf. If the user wants to go on editing it in PowerPoint, write Markdown to a .pptx file instead." },
-            { "document", @"Documents
-- Long text for paper or PDF: the part report. 10 to 11 pt, 60 to 70 characters a line, margins of 20 mm and more, page numbers from page two.
-- The first page says what came out, not what follows. Headings carry the message. Tables with few lines, figures on the right, the unit in the heading, a caption that says what to see.
-- Check it with path, then save it with save_as as .pdf. If the user wants to go on editing it in Word, write Markdown to a .docx file instead.
-- A PDF somebody already has can't be restyled in place. Read its text with read_file, take its pictures out with the pdf tool, and set it new." },
+- What the speaker says stands in <aside class=""notes""> inside the slide. It doesn't show, and PowerPoint has it as speaker notes.
+- Check it with path, then save it with save_as: .pptx gives a real PowerPoint file in which texts, shapes, tables, charts and drawings can be changed, .pdf is for sending and showing. If the user didn't say, save the .pptx, and the .pdf too when it goes to other people." },
+            { "document", "Documents\n" },
             { "video", "Videos\n" },
             { "picture", @"Edited pictures
 - Decide what the picture is about and crop until that is clearly the biggest thing. Leave room in the direction somebody looks or moves. Don't crop through joints, tips or letters. Level the horizon.
@@ -348,7 +346,7 @@ Then build the logic in it with edit_file and check it with path. In a project w
 
         static string Three(string[] from, Random pick) { return Some(from, pick, 3); }
 
-        static string Some(string[] from, Random pick, int count)
+        internal static string Some(string[] from, Random pick, int count)
         {
             List<string> l = new List<string>(from), r = new List<string>();
             for (int i = 0; i < count; i++) { int k = pick.Next(l.Count); r.Add(l[k]); l.RemoveAt(k); }

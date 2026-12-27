@@ -1514,7 +1514,7 @@ namespace MinGent
             TextShape(sh, "Slide Number", "<p:ph type=\"sldNum\" sz=\"quarter\" idx=\"12\"/>", SlideW - Left - 80, 506, 80, 20, "ctr", np, null, false);
         }
 
-        static string NotesXml(string notes, int slideNumber)
+        internal static string NotesXml(string notes, int slideNumber)
         {
             StringBuilder paras = new StringBuilder();
             foreach (string l in notes.Split('\n'))
@@ -1584,7 +1584,7 @@ namespace MinGent
                 shapes + "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>";
         }
 
-        static string NotesMaster()
+        internal static string NotesMaster()
         {
             return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:notesMaster xmlns:a=\"" + A + "\" xmlns:r=\"" + R + "\" xmlns:p=\"" + P + "\"><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree>" +
                 "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>" +

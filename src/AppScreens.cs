@@ -342,7 +342,9 @@ namespace MinGent
         static ToolOutcome Built(ToolContext ctx, PagePlan plan, int pick, string full, string had, ImageData sheet, string said)
         {
             PageLayout l = plan.Layouts[pick];
-            string ext = Path.GetExtension(full).ToLowerInvariant(), rel = FileJobTool.Rel(ctx, full), err, folder = Path.GetDirectoryName(ext == ".html" || ext == ".htm" ? full : AgentPaths.Resolve("index.html", ctx.Workspace, out err)), fonts = "<link rel=\"stylesheet\" href=\"" + Esc(From(folder, plan.Fonts)) + "\">\n";
+            string ext = Path.GetExtension(full).ToLowerInvariant(), rel = FileJobTool.Rel(ctx, full), err, folder = Path.GetDirectoryName(ext == ".html" || ext == ".htm" ? full : AgentPaths.Resolve("index.html", ctx.Workspace, out err));
+            if (ext == ".html" || ext == ".htm") plan.Fonts = WebFonts.Beside(ctx, folder, plan.Fonts);
+            string fonts = "<link rel=\"stylesheet\" href=\"" + Esc(From(folder, plan.Fonts)) + "\">\n";
             StringBuilder told = new StringBuilder();
             List<string> written = new List<string>();
             plan.Look = l.Name;

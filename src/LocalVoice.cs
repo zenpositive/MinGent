@@ -277,16 +277,21 @@ namespace MinGent
             if (!Regex.IsMatch(s, @"[\p{L}\p{Nd}]", Plain)) return "";
             string[] signs;
             string tongue = en ? "en" : lang == "no" ? "nb" : lang;
+            s = LetterWords.Say(s, tongue);
             s = NumberWords.Spell(s, tongue, dot, Signs.TryGetValue(tongue, out signs) ? signs[5] : "plus");
             s = Regex.Replace(s, @"(?<![\p{L}\p{Nd}])\p{Lu}{6,}(?![\p{L}\p{Nd}])", delegate(Match m) { return m.Value[0] + m.Value.Substring(1).ToLowerInvariant(); }, Plain);
             return ".!?\u3002\uFF01\uFF1F\u061F".IndexOf(s[s.Length - 1]) >= 0 ? s : s + ".";
         }
 
-        public static string Say(string id, string voice, string lang, string text, CancelToken ct, out short[] pcm, out int rate)
+        static bool Again(string text) { return Regex.IsMatch(text, @"\b([\p{L}\d]+)(?:[\s,.!\-]+\1\b){2,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); }
+
+        public static string Say(string id, string voice, string lang, string text, CancelToken ct, out short[] pcm, out int rate) { return Say(id, voice, lang, text, ct, out pcm, out rate, 0); }
+
+        static string Say(string id, string voice, string lang, string text, CancelToken ct, out short[] pcm, out int rate, int depth)
         {
             pcm = null;
             rate = 24000;
-            if (!Kokoro(id)) text = Simple(text, lang);
+            if (!Kokoro(id) && depth == 0) text = Simple(text, lang);
             if (text.Length == 0) { pcm = new short[0]; return null; }
             string err = Warm(id, ct);
             if (err != null) return err;
@@ -298,9 +303,11 @@ namespace MinGent
             DateTime from = DateTime.UtcNow;
             double own = OwnWork();
             if (free) body["lang"] = lang.Length > 0 ? lang : "en";
-            for (int turn = 0; turn < 2; turn++)
+            bool again = Again(text), bad = false;
+            double[] stuck = null;
+            for (int turn = 0; turn < 3; turn++)
             {
-                if (free) body["temperature"] = turn == 0 ? 0.6 : 0.35;
+                if (free) body["temperature"] = turn == 0 ? 0.6 : turn == 1 ? 0.95 : 0.75;
                 from = DateTime.UtcNow;
                 own = OwnWork();
                 HttpResult r = SpeechEngine.Voice.Post("/tts", body, ct);
@@ -310,12 +317,153 @@ namespace MinGent
                 pcm = new short[r.Bytes.Length / 2];
                 Buffer.BlockCopy(r.Bytes, 0, pcm, 0, pcm.Length * 2);
                 double length = pcm.Length / (double)rate;
-                if (!free || length < most * 0.08 - 0.3 && length > usual * 0.35) break;
+                stuck = !free || again ? null : StuckSound.In(pcm, rate);
+                bad = free && (length >= most * 0.08 - 0.3 || length <= usual * 0.35 || stuck != null);
+                if (!bad || ct != null && ct.IsCancelled) break;
+            }
+            if (bad)
+            {
+                int cut = depth > 1 || text.Length < 24 ? -1 : text.LastIndexOf(' ', text.Length / 2);
+                short[] a, b;
+                if (cut > 6 && Say(id, voice, lang, text.Substring(0, cut), ct, out a, out rate, depth + 1) == null && Say(id, voice, lang, text.Substring(cut + 1), ct, out b, out rate, depth + 1) == null)
+                {
+                    pcm = new short[a.Length + b.Length];
+                    a.CopyTo(pcm, 0);
+                    b.CopyTo(pcm, a.Length);
+                    return null;
+                }
+                if (stuck != null)
+                {
+                    int from2 = Math.Min(pcm.Length, (int)((stuck[0] + stuck[2]) * rate)), to = Math.Min(pcm.Length, (int)((stuck[0] + stuck[1]) * rate));
+                    short[] left = new short[from2 + pcm.Length - to];
+                    Array.Copy(pcm, 0, left, 0, from2);
+                    Array.Copy(pcm, to, left, from2, pcm.Length - to);
+                    pcm = left;
+                }
             }
             double took = (DateTime.UtcNow - from).TotalSeconds, secs = pcm.Length / (double)rate;
             bool calm = OwnWork() - own < took * 0.5;
             if (took > 0.01 && secs > 1 && (calm || made == 0)) lock (gate) { speed = made == 0 ? secs / took : speed * 0.6 + secs / took * 0.4; if (calm) made++; }
             return null;
+        }
+    }
+
+    static class StuckSound
+    {
+        const int Bands = 14;
+
+        static double[][] Shape(short[] pcm, int rate)
+        {
+            int hop = rate / 50, n = rate / 25, size = 1024, count = Math.Max(0, (pcm.Length - n) / hop);
+            int[] edge = new int[Bands + 1];
+            double top = Math.Min(7000, rate / 2 - 200);
+            for (int i = 0; i <= Bands; i++) edge[i] = (int)Math.Ceiling(150 * Math.Pow(top / 150, i / (double)Bands) * size / rate);
+            double[][] f = new double[count][];
+            double[] re = new double[size], im = new double[size];
+            for (int t = 0; t < count; t++)
+            {
+                Array.Clear(re, 0, size);
+                Array.Clear(im, 0, size);
+                for (int i = 0; i < n && i < size; i++) re[i] = pcm[t * hop + i] / 32768.0 * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (n - 1)));
+                Turn(re, im);
+                f[t] = new double[Bands];
+                for (int b = 0; b < Bands; b++)
+                {
+                    double sum = 0;
+                    int k = 0;
+                    for (int i = edge[b]; i < Math.Max(edge[b] + 1, edge[b + 1]) && i < size / 2; i++, k++) sum += re[i] * re[i] + im[i] * im[i];
+                    f[t][b] = Math.Log(sum / Math.Max(1, k) + 1e-7);
+                }
+            }
+            return f;
+        }
+
+        static void Turn(double[] re, double[] im)
+        {
+            int n = re.Length;
+            for (int i = 1, j = 0; i < n; i++)
+            {
+                int bit = n >> 1;
+                for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+                j ^= bit;
+                if (i < j) { double x = re[i]; re[i] = re[j]; re[j] = x; x = im[i]; im[i] = im[j]; im[j] = x; }
+            }
+            for (int len = 2; len <= n; len <<= 1)
+            {
+                double a = -2 * Math.PI / len, wr = Math.Cos(a), wi = Math.Sin(a);
+                for (int i = 0; i < n; i += len)
+                {
+                    double cr = 1, ci = 0;
+                    for (int k = 0; k < len / 2; k++)
+                    {
+                        int p = i + k, q = p + len / 2;
+                        double tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
+                        re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
+                        double nr = cr * wr - ci * wi;
+                        ci = cr * wi + ci * wr;
+                        cr = nr;
+                    }
+                }
+            }
+        }
+
+        static double[] Spread(double[] v, int w)
+        {
+            double[] sum = new double[v.Length + 1], r = new double[v.Length];
+            for (int i = 0; i < v.Length; i++) sum[i + 1] = sum[i] + v[i];
+            for (int i = 0; i < v.Length; i++) r[i] = sum[Math.Min(v.Length, i + w + 1)] - sum[Math.Max(0, i - w)];
+            return r;
+        }
+
+        static double At(List<double> sorted, double share) { return sorted[Math.Max(0, Math.Min(sorted.Count - 1, (int)Math.Round(share * (sorted.Count - 1))))]; }
+
+        public static double[] In(short[] pcm, int rate)
+        {
+            if (pcm == null || rate < 8000 || pcm.Length < rate * 1.3) return null;
+            double[][] f = Shape(pcm, rate);
+            int count = f.Length;
+            if (count < 60) return null;
+            double[] level = new double[count];
+            for (int b = 0; b < Bands; b++)
+            {
+                List<double> all = new List<double>();
+                for (int t = 0; t < count; t++) all.Add(f[t][b]);
+                all.Sort();
+                double low = At(all, .98) - 9, mean = 0;
+                for (int t = 0; t < count; t++) { f[t][b] = Math.Max(low, f[t][b]); level[t] += f[t][b] / Bands; mean += f[t][b] / count; }
+                for (int t = 0; t < count; t++) f[t][b] -= mean;
+            }
+            List<double> loud = new List<double>(level);
+            loud.Sort();
+            double floor = At(loud, .95) - 4.5, most = 0;
+            double[] best = null;
+            double[] power = new double[count];
+            for (int t = 0; t < count; t++) foreach (double v in f[t]) power[t] += v * v;
+            for (int lag = 6; lag < 48; lag++)
+            {
+                double[] same = new double[count];
+                for (int d = -2; d <= 2; d++)
+                {
+                    int k = lag + d, n = count - k;
+                    if (n < 20) continue;
+                    double[] c = new double[n], a = new double[n], z = new double[n];
+                    for (int t = 0; t < n; t++) { double s = 0; for (int b = 0; b < Bands; b++) s += f[t][b] * f[t + k][b]; c[t] = s; a[t] = power[t]; z[t] = power[t + k]; }
+                    c = Spread(c, 10); a = Spread(a, 10); z = Spread(z, 10);
+                    for (int t = 0; t < n; t++) same[t] = Math.Max(same[t], c[t] / Math.Sqrt(a[t] * z[t] + 1e-6));
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    if (same[i] <= .72) continue;
+                    int j = i, high = 0;
+                    while (j < count && same[j] > .72) j++;
+                    int end = Math.Min(count, j + lag);
+                    for (int t = i; t < end; t++) if (level[t] > floor) high++;
+                    double length = (j - i + lag) * .02;
+                    if (length > 1.05 && length > most && length >= lag * .052 && high > (end - i) * .4) { most = length; best = new[] { i * .02, length, lag * .02 }; }
+                    i = j;
+                }
+            }
+            return best;
         }
     }
 }

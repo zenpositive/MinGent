@@ -195,7 +195,7 @@ namespace MinGent
 
     class PermissionAsk
     {
-        public string Kind = "", Title = "", Detail = "", Reason = "", Key = "", Where = "", Summary = "", Reading = "", Category = "", GuardedFrom = "";
+        public string Kind = "", Title = "", Detail = "", Reason = "", Key = "", Where = "", Summary = "", About = "", Reading = "", Category = "", GuardedFrom = "";
         public string AllowKey;
         public bool High, Never, EvenInFull;
         public bool AllowRemember = true;
@@ -947,6 +947,22 @@ namespace MinGent
             ask.GuardedFrom = held ? category ?? "" : "";
         }
 
+        public bool WillAsk(PermissionAsk ask)
+        {
+            PermissionState ps = Session.Perms;
+            return !(ps.Full && !ask.EvenInFull) && !(ps.Auto && !ask.Never && ps.AutoAllows(ask.Category));
+        }
+
+        public ToolOutcome Unexplained(PermissionAsk ask, string about, string danger, string key)
+        {
+            ask.About = PermissionAsk.PlainSummary(about, 900);
+            if (ask.About.Length >= 40 || danger == null || ask.Never || Session.IsHelper || !WillAsk(ask) || Session.Nudged.Contains("about 5") || !Session.Nudged.Add("about " + key)) return null;
+            for (int i = 1; i <= 5; i++) if (Session.Nudged.Add("about " + i)) break;
+            return ToolOutcome.Ok("Not run yet. Mingent asks the user first, because it " + danger + ". Send the same call again and add about: " + AboutHow, "Explains it to you first");
+        }
+
+        public const string AboutHow = "two to four plain sentences in the user's language that help them decide: what this is and who makes it, what will be different on their PC afterwards, whether and how it can be undone, and what you aren't sure of. Only what you really know. No ratings, no \"it is safe\"; if you don't know the thing or its source, say that.";
+
         public bool Approve(PermissionAsk ask)
         {
             PermissionState ps = Session.Perms;
@@ -1409,6 +1425,7 @@ namespace MinGent
         public RunCoach LastCoach;
         public int CaptchaTries, CaptchaBudget, SilentLooks;
         public readonly Dictionary<string, Seen> Looks = new Dictionary<string, Seen>();
+        public readonly Dictionary<string, string> Clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Read = new HashSet<string>();
         public readonly List<FreePicture> Pictures = new List<FreePicture>();
         public readonly List<SavedPicture> Taken = new List<SavedPicture>();
@@ -1431,7 +1448,17 @@ namespace MinGent
         public readonly Dictionary<string, List<string>> ModelFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         public void KeepLook(string file, byte[] png) { if (file != null && png != null) lock (faces) { if (faces.Count > 40) faces.Clear(); faces[file] = png; } }
-        public byte[] LookOf(string file) { byte[] b; lock (faces) return faces.TryGetValue(file, out b) ? b : null; }
+        public byte[] LookOf(string file)
+        {
+            byte[] b;
+            lock (faces)
+            {
+                if (faces.TryGetValue(file, out b)) return b;
+                foreach (KeyValuePair<string, byte[]> k in faces)
+                    try { if (string.Equals(Path.GetFileName(k.Key), Path.GetFileName(file), StringComparison.OrdinalIgnoreCase) && File.Exists(k.Key) && File.Exists(file) && File.ReadAllText(k.Key) == File.ReadAllText(file)) return k.Value; } catch (Exception) { }
+            }
+            return null;
+        }
         public string CaptchaTipped = "";
         public bool CaptchaActed, CaptchaSubmitted, GoogleHanded, StopAsked, ReviewDeclined;
         public string CaptchaHost;
@@ -3913,11 +3940,12 @@ namespace MinGent
             sb.Append("- write_file with append=true adds to the end of a file. Write a long file in parts: the first part normally, then the rest with append=true.\n");
             sb.Append("- run_command: commands cannot read keyboard input, so use non-interactive flags (-y, --yes, /quiet). Start servers, watchers and GUI programs with background=true, then use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do: those never wait for the user's OK.\n");
             if (cfg.Sandbox) sb.Append("- Sandbox: run_command runs commands with low rights. They can read files and use the network, but they can change files only in the workspace (not its .git folder, so git commands that change the repository need outside_sandbox) and in Mingent's own temp and cache folders, and can't change other programs, settings or the user's saved sign-ins. Commands Mingent asks the user about (installing, deleting elsewhere, opening programs) run outside the sandbox once the user allows them. If a command fails because the sandbox blocked it, run it again with outside_sandbox=true: Mingent asks the user first.\n");
-            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. Mingent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout. Don't install libraries or programs for documents. ").Append(!small && browser ? "For a PDF with a layout of its own (a poster, flyer, menu, invitation, brochure, CV or designed report) use design: it makes the PDF from HTML. " : "Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool. ").Append("Use a tool the user names.\n");
+            sb.Append("- Documents: for a PDF, Word document or PowerPoint, write Markdown with write_file to a path ending in .pdf, .docx or .pptx; for Excel, write CSV, a Markdown table or JSON rows to .xlsx. Mingent builds the real file, with headings, lists, tables, pictures, math, charts (```chart blocks) and page breaks. To change an existing Word, Excel or PowerPoint file, use the office tool: it keeps the file's own styles and layout, and marks changes so that others can accept them if that is wanted. To change a PDF the user has (words, form fields, a signature, blacked-out parts, pages, a password), use pdf. Don't install libraries or programs for documents. ").Append(!small && browser ? "For documents that other people get (a letter, invoice, offer, CV, contract, form, report, brochure, menu) and everything with a layout of its own use design: it makes the PDF from HTML, and from the same page a Word or PowerPoint file that can be edited. " : "Only when the user wants something this can't do (custom fonts, colors or an exact layout), say so and ask before using another tool. ").Append("Use a tool the user names.\n");
             string csc = Native.CSharpCompiler();
-            if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf merges, splits, fills forms, stamps and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
+            if (!small) sb.Append("- Data, PDFs and pictures need nothing installed: query_data runs SQL over CSV, Excel and JSON files and draws charts; pdf changes, signs, blacks out, marks, merges, splits, compares, fills forms and shows pages as pictures; image edits and converts pictures. For anything else that needs computing (analysis, statistics, charts, batch work on files), write a program with run_code, which comes with Mingent's library.\n");
             if (!small) sb.Append("- 3D printing and physical parts: model_3d designs them from OpenSCAD code with nothing installed and shows you the result from four sides with sizes and a print check. For a part that must fit real hardware, look up its real dimensions first (datasheets, manuals, drawings), model what it must fit as a simple reference in the right place, and fix and run again until the pictures and the check show the fit, the walls and the print side you want. Don't install OpenSCAD, Blender or Python for this.\n");
-            if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief and its kind, before any file is written: it answers with the guide. What it becomes, how loud and how full is your decision, from the subject. design helps with it: icons by name, real photographs, ready blocks, a written start for a page, a screen, a sheet, slides or a program window if you want one, and a check of the result. It saves sheets and slides as .pdf or .png. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
+            if (!small && browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, videos, edited pictures): the first step is design with a brief and its kind, before any file is written: it answers with the guide. What it becomes, how loud and how full is your decision, from the subject. design helps with it: icons by name, real photographs, ready blocks, a written start for a page, a screen, a sheet, slides or a program window if you want one, and a check of the result. It saves sheets, slides and documents as .pdf, .png, .docx or .pptx. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
+            if (!small) sb.Append("- Your tools are one crew: let them work for each other without being asked, where the task needs it. ").Append(browser ? "design finds real photographs for a document, slides or a film. " : "").Append("image cuts out, brightens or repairs a picture before it goes anywhere, also a single frame of a film. query_data or run_code works out the figures, and they become a real chart. edit_media makes the sound or the clip a page needs. model_3d makes an object").Append(browser ? " that people can turn on a page (design with parts: model)" : "").Append(". Look at a picture before you use it: too small, too dark or crooked means a step with image first. Take only what serves the task: nothing is added for show.\n");
             if (!small) sb.Append("- Films, reels, trailers, slideshows and sound: edit_media cuts recordings, films pages you animate yourself, adds captions, a voice, music and real recorded sounds, and shows a storyboard first. Nothing has to be installed, so don't reach for ffmpeg or a video library. Look at the recordings with it first").Append(browser ? ", then call design with kind video and say in the brief what is in them" : "").Append(".\n");
             if (SystemInfoTool.HasPython()) sb.Append("- Scripts: Python is installed; use it with its standard library, or PowerShell for simple jobs. Never install a language, runtime or package for one task.\n");
             else sb.Append("- Scripts: Python is not installed, so don't use or install it. Use PowerShell for simple jobs and run_code for programs").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(".\n");

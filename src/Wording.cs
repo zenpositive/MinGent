@@ -37,7 +37,17 @@ namespace MinGent
 
         static string Quote(string s) { return "\"" + (s.Length > 64 ? s.Substring(0, 62).TrimEnd() + "\u2026" : s) + "\""; }
 
-        public static List<string> Signs(List<WordLine> lines)
+        static bool Given(ToolContext ctx, string text)
+        {
+            if (ctx == null || ctx.Session == null) return false;
+            StringBuilder said = new StringBuilder();
+            foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden) said.Append(' ').Append((m.Text ?? "").ToLowerInvariant());
+            string all = said.ToString();
+            foreach (Match w in Regex.Matches(text.ToLowerInvariant(), @"\p{L}{3,}")) if (w.Value != "and" && all.IndexOf(w.Value, StringComparison.Ordinal) < 0) return false;
+            return true;
+        }
+
+        public static List<string> Signs(List<WordLine> lines, ToolContext ctx)
         {
             List<string> found = new List<string>();
             foreach (KeyValuePair<string, Regex> s in Shapes)
@@ -47,7 +57,7 @@ namespace MinGent
                 {
                     Match m = s.Value.Match(l.Text);
                     if (!m.Success || hits.Count == 3) continue;
-                    if (s.Key.StartsWith("three words", StringComparison.Ordinal) && !l.Title && l.Text.Length > 60) continue;
+                    if (s.Key.StartsWith("three words", StringComparison.Ordinal) && (!l.Title && l.Text.Length > 60 || Given(ctx, m.Value))) continue;
                     hits.Add(Quote(l.Text.Length <= 64 ? l.Text : m.Value.Trim()));
                 }
                 if (hits.Count > 0) found.Add(s.Key + ": " + string.Join(", ", hits.ToArray()));
@@ -125,11 +135,11 @@ namespace MinGent
             "- it sounds deep, announces something or praises, and gives no fact (\"at its core\", \"where X meets Y\", \"Meet\", \"Whether you're\", seamless, effortless, crafted, thoughtful, genuine, elevate, unlock)\n" +
             "- three words stand in a row only because three sound good, or a clause at the end only comments (\", ensuring ...\")\n" +
             "- it repeats the heading above it, or it could stand in front of any other business\n" +
-            "- every point of a list has the same shape (a short claim, then a sentence that reassures), or a point has no verb (\"720p to 4K, built for low delay\")\n" +
+            "- every point of a list has the same shape (a short claim, then a sentence that reassures), or a selling point has no verb (\"720p to 4K, built for low delay\")\n" +
             "- a heading, menu entry or button is clever instead of clear, so that people only understand it afterwards\n" +
             "- dashes hold it together, or a heading or button ends with a full stop\n" +
             "Write instead what someone who does this work would tell a customer: what it is, what happens, how long, how much, when, where. Plain words, the words of the trade, sentences of different length. Titles in sentence case.\n" +
-            "Leave alone: facts, names, numbers, prices, quotations, legal lines, the customer's own wording, gaps like [price], and every line that is fine. Never add a fact. Stay at about the same length, so that it still fits its place. If a line has nothing to say, put - and it is taken out.\n" +
+            "Leave alone: facts, names, numbers, prices, quotations, contracts and legal lines, addresses and contact lines, labels, the customer's own wording, gaps like [price], and every line that is fine. The entries of a CV, a form, a table, a programme or a price list are short and need no verb (\"Repair of packaging machines, Finland and Estonia\"). Never add a fact. Stay at about the same length, so that it still fits its place. If a line has nothing to say, put - and it is taken out.\n" +
             "Answer only with the lines you change, each as its number, a colon and the new text. If all of it reads well, answer only: Good as it is.";
 
         public static string Edit(ToolContext ctx, string kind, List<WordLine> lines)
@@ -185,7 +195,7 @@ namespace MinGent
             string kind = f.EndsWith(".docx", StringComparison.Ordinal) || f.EndsWith(".pdf", StringComparison.Ordinal) ? "document" : f.EndsWith(".pptx", StringComparison.Ordinal) ? "slide deck" : null;
             if (kind == null || ctx.Session == null || ctx.Session.IsHelper) return "";
             List<WordLine> l = Split(text);
-            string signs = Note(Signs(l)), edit = Edit(ctx, kind, l);
+            string signs = Note(Signs(l, ctx)), edit = Edit(ctx, kind, l);
             return signs.Length + edit.Length == 0 ? "" : "\n\n" + (signs + edit).Trim();
         }
     }

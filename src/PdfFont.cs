@@ -34,7 +34,15 @@ namespace MinGent
             {
                 FileInfo fi = new FileInfo(path);
                 if (!fi.Exists || fi.Length < 12 || fi.Length > 64L * 1024 * 1024) return null;
-                byte[] d = File.ReadAllBytes(path);
+                return Read(File.ReadAllBytes(path), path, index);
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static TtfFont Read(byte[] d, string path, int index)
+        {
+            try
+            {
                 TtfFont f = new TtfFont(d);
                 f.Path = path;
                 f.Index = index;

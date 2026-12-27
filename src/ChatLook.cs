@@ -429,7 +429,7 @@ namespace MinGent
             if (it.Decision >= 0) return StepRow;
             PermissionAsk a = it.Ask;
             int inner = w - 2 * CardPad, h = CardPad + fonts.Title.Height + UI.S(8);
-            foreach (string t in new[] { a.Summary, a.Reading }) if (!string.IsNullOrEmpty(t)) h += Fonts.Height(t, fonts.Body, inner) + UI.S(8);
+            foreach (string t in new[] { a.Summary, a.About, a.Reading }) if (!string.IsNullOrEmpty(t)) h += Fonts.Height(t, fonts.Body, inner) + UI.S(8);
             if (!string.IsNullOrEmpty(a.Detail))
             {
                 it.Md = MdRenderer.PlainBox(g, a.Detail, inner, fonts, it.Expanded ? 600 : 14);
@@ -456,11 +456,11 @@ namespace MinGent
             if (a.High) Glyphs.Draw("warning", g, new Rectangle(ix, iy, UI.S(18), fonts.Title.Height), th.Error);
             TextRenderer.DrawText(g, a.Title, fonts.Title, new Rectangle(ix + lead, iy, inner - lead, fonts.Title.Height), th.Fore, OneLine);
             iy += fonts.Title.Height + UI.S(8);
-            foreach (string t in new[] { a.Summary, a.Reading })
+            foreach (string t in new[] { a.Summary, a.About, a.Reading })
             {
                 if (string.IsNullOrEmpty(t)) continue;
                 Size s = Fonts.Measure(t, fonts.Body, inner);
-                Fonts.Draw(g, t, fonts.Body, new Rectangle(ix, iy, inner, s.Height + 2), th.Fore);
+                Fonts.Draw(g, t, fonts.Body, new Rectangle(ix, iy, inner, s.Height + 2), ReferenceEquals(t, a.About) && !th.HighContrast ? Theme.Blend(th.ChromeDim, th.Fore, 0.55) : th.Fore);
                 iy += s.Height + UI.S(8);
             }
             if (it.Md != null)
@@ -769,7 +769,7 @@ namespace MinGent
                     if (f.Busy) Glyphs.Spinner(g, mid, th.ChromeDim, phase); else Glyphs.Draw(Attachments.Glyph(f.Tile), g, mid, th.ChromeDim);
                     return;
                 }
-                bool page = Page(f) || f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && s.Height > s.Width, fills = page || f.Model;
+                bool page = Page(f) || (f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || OfficePages.Shows(f.Name)) && s.Height > s.Width, fills = page || f.Model;
                 double k = page ? r.Width / (double)s.Width : f.Model ? Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height) * (big ? 1 : 0.94) : Math.Min(f.Video ? 9 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
                 Size want = new Size(Math.Max(1, (int)Math.Round(s.Width * k)), Math.Max(1, (int)Math.Round(s.Height * k)));
                 Image pic = ChatPictures.Get(f.Shot, want, th.Accent);

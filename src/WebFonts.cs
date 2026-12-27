@@ -139,6 +139,36 @@ namespace MinGent
             return null;
         }
 
+        static string Place(OfficeFace f) { return Path.Combine(Program.DataDir ?? Path.GetTempPath(), "Fonts", "whole", Slug(f.Source) + "-" + f.Weight + (f.Wide != 100 ? "-w" + f.Wide : "") + (f.Italic ? "-italic" : "") + ".ttf"); }
+
+        internal static byte[] Kept(OfficeFace f)
+        {
+            try { string p = Place(f); return File.Exists(p) ? File.ReadAllBytes(p) : null; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        internal static byte[] Whole(OfficeFace f, CancelToken ct)
+        {
+            if (Net.Offline) return null;
+            Dictionary<string, string> plain = new Dictionary<string, string> { { "User-Agent", "Mozilla/4.0" } };
+            string axes = (f.Italic ? "ital," : "") + (f.Wide != 100 ? "wdth," : "") + "wght", at = (f.Italic ? "1," : "") + (f.Wide != 100 ? f.Wide.ToString(CultureInfo.InvariantCulture) + "," : "") + f.Weight.ToString(CultureInfo.InvariantCulture);
+            HttpResult css = Http.Get(Css + "?family=" + Uri.EscapeDataString(f.Source).Replace("%20", "+") + ":" + axes + "@" + at, plain, 15000, ct);
+            Match url = css.Ok ? Regex.Match(css.Text ?? "", @"url\((https?://[^)]+)\)\s*format\(['""]truetype['""]\)") : Match.Empty;
+            if (!url.Success && f.Weight == 400 && !f.Italic && f.Wide == 100)
+            {
+                css = Http.Get(Css + "?family=" + Uri.EscapeDataString(f.Source).Replace("%20", "+"), plain, 15000, ct);
+                url = css.Ok ? Regex.Match(css.Text ?? "", @"url\((https?://[^)]+)\)\s*format\(['""]truetype['""]\)") : Match.Empty;
+            }
+            if (!url.Success) return null;
+            HttpResult r = Http.SendBytes(url.Groups[1].Value, "GET", plain, null, 30000, ct, 6000000, true);
+            if (!r.Ok || r.Bytes == null || r.Bytes.Length < 1000) return null;
+            try { string p = Place(f); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, r.Bytes); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return r.Bytes;
+        }
+
         static string Slug(string s) { return Regex.Replace(s.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-'); }
 
         internal static List<SavedFace> Keep(string wanted, CancelToken ct, out string trouble)
@@ -183,6 +213,41 @@ namespace MinGent
                 l.Add(k);
             }
             return l;
+        }
+
+        static string Joined(string old, string css, IEnumerable<string> names)
+        {
+            foreach (string name in names) old = Regex.Replace(old, @"@font-face \{ font-family: """ + Regex.Escape(name) + @""";[^}]*\}\r?\n?", "");
+            return old + css;
+        }
+
+        internal static string Beside(ToolContext ctx, string folder, string sheet)
+        {
+            if (string.IsNullOrEmpty(sheet) || !File.Exists(sheet)) return sheet;
+            string slash = Path.DirectorySeparatorChar.ToString(), home = Path.GetFullPath(folder).TrimEnd('\\', '/') + slash, from = Path.GetDirectoryName(Path.GetFullPath(sheet)), root = (Path.GetDirectoryName(from) ?? from).TrimEnd('\\', '/') + slash;
+            if (string.Equals(home, root, StringComparison.OrdinalIgnoreCase) || home.StartsWith(from + slash, StringComparison.OrdinalIgnoreCase)) return sheet;
+            ToolOutcome no;
+            try
+            {
+                if (home.StartsWith(root, StringComparison.OrdinalIgnoreCase) && Directory.GetFiles(root, "*.htm*").Length > 0) return sheet;
+                string css = File.ReadAllText(sheet), to = FileJobTool.Output(ctx, Path.Combine(home + "fonts", "fonts.css"), null, out no);
+                if (to == null) return sheet;
+                foreach (Match m in Regex.Matches(css, @"url\(""([^""/\\]+\.woff2)""\)"))
+                {
+                    string at = FileJobTool.Output(ctx, Path.Combine(home + "fonts", m.Groups[1].Value), null, out no);
+                    if (at == null) return sheet;
+                    File.Copy(Path.Combine(from, m.Groups[1].Value), at, true);
+                    ctx.Changes.Part(at, false);
+                }
+                List<string> names = new List<string>();
+                foreach (Match m in Regex.Matches(css, @"font-family: ""([^""]+)""")) if (!names.Contains(m.Groups[1].Value)) names.Add(m.Groups[1].Value);
+                File.WriteAllText(to, Joined(File.Exists(to) ? File.ReadAllText(to) : "", css, names));
+                ctx.Changes.Part(to, false);
+                foreach (SavedFace k in ctx.Session.Faces) if (string.Equals(k.Sheet, sheet, StringComparison.OrdinalIgnoreCase)) k.Sheet = to;
+                return to;
+            }
+            catch (IOException) { return sheet; }
+            catch (UnauthorizedAccessException) { return sheet; }
         }
 
         public static ToolOutcome Save(ToolContext ctx, string wanted, string folder)
@@ -256,9 +321,7 @@ namespace MinGent
             if (sheet == null) return bad;
             try
             {
-                string old = File.Exists(sheet) ? File.ReadAllText(sheet) : "";
-                foreach (string name in done) old = Regex.Replace(old, @"@font-face \{ font-family: """ + Regex.Escape(name) + @""";[^}]*\}\r?\n?", "");
-                File.WriteAllText(sheet, old + css);
+                File.WriteAllText(sheet, Joined(File.Exists(sheet) ? File.ReadAllText(sheet) : "", css.ToString(), done));
             }
             catch (Exception e) { return ToolOutcome.Fail("could not save " + sheet + ": " + e.Message); }
             paths.Add(sheet);

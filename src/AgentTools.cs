@@ -613,6 +613,15 @@ namespace MinGent
                     }
                     if (!string.IsNullOrEmpty(S(a, "pages")) && System.IO.Path.GetExtension(t.Full).ToLowerInvariant() == ".pdf")
                         return PdfPictures(ctx, t.Full, S(a, "pages"), note);
+                    if (!string.IsNullOrEmpty(S(a, "pages")) && ctx.Cfg.Vision && OfficePages.Shows(t.Full))
+                    {
+                        string trouble;
+                        byte[] drawn = OfficePages.Pdf(ctx.Browser as BrowserPane, ctx.Ct, t.Full, out trouble);
+                        if (drawn == null) return ToolOutcome.Fail("the pages of " + System.IO.Path.GetFileName(t.Full) + " could not be drawn: " + trouble + ". Read it without pages for its text.");
+                        string at = OfficePages.File2(drawn, t.Full);
+                        try { ToolOutcome seen = PdfPictures(ctx, at, S(a, "pages"), note); seen.Text = seen.Text.Replace(at, t.Full); seen.Untrusted = !Own(ctx, t.Full); if (!seen.Error) seen.Summary = "Viewed its pages"; return seen; }
+                        finally { try { Directory.Delete(System.IO.Path.GetDirectoryName(at), true); } catch (Exception) { } }
+                    }
                     if (DocText.IsDocument(t.Full))
                     {
                         lock (ctx.Session.DocSources)
@@ -906,7 +915,16 @@ namespace MinGent
             msg.Append("\nThe user can open it from the chat. To change it later, write the whole document again (or use append=true to add to the end).");
             msg.Append(Wording.Document(ctx, full, content));
             if (full.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && content.Length > 1500) msg.Append(DesignGuide.Nudge(ctx, "document"));
+            List<ImageData> pics = null;
+            if (OfficePages.Shows(full))
+            {
+                List<int> which;
+                int count;
+                pics = OfficePages.Pictures(ctx, full, null, null, 3, out which, out count);
+                if (pics != null) msg.Append(OfficePages.Say(which, count, full.EndsWith(".pptx", StringComparison.OrdinalIgnoreCase)));
+            }
             ToolOutcome res = ToolOutcome.Ok(msg.ToString(), (append && existed ? "added, " : existed ? "replaced, " : "new, ") + r.Summary);
+            res.Images = pics;
             res.Paths = new List<string>(new string[] { full });
             res.Open = full;
             return res;
@@ -1625,6 +1643,7 @@ namespace MinGent
                 shell["enum"] = Json.A("powershell", "cmd");
                 Dictionary<string, object> o = Obj("command", P("string", "The command or script to run"), true,
                            "description", P("string", "A few plain words saying what the command does, shown to the user when Mingent asks before running it, e.g. \"Install the project's packages\""), false,
+                           "about", P("string", "Only when the command downloads, installs, deletes, publishes or changes settings: " + ToolContext.AboutHow), false,
                            "cwd", P("string", "Working folder (default: the workspace)"), false,
                            "shell", shell, false,
                            "timeout_seconds", P("integer", "Stop the command after this many seconds (default 120, max 1800)"), false,
@@ -1774,6 +1793,8 @@ namespace MinGent
                     ask.Key = danger != null ? "" : (askOut ? "sbx:" : "") + code.Key;
                     if (danger == null) ask.AllowKey = (askOut ? "sbx:" : "") + (ps.WebGuard && ps.Tainted ? code.Key : code.Network ? "code:net" : "code:plain");
                 }
+                ToolOutcome first = ctx.Unexplained(ask, S(a, "about"), danger, code != null ? code.Key : original);
+                if (first != null) return first;
                 if (!ctx.Approve(ask))
                 {
                     ToolOutcome d = ToolOutcome.Fail(code != null ? "The user chose not to run this program. Do not run it another way; continue without it or ask the user." : "The user chose not to run this command. Do not run it another way; continue without it or ask the user.");
@@ -3663,6 +3684,8 @@ namespace MinGent
 
     static class LocalUrl
     {
+        public static string Bare(string url) { string path, suffix; Split(url, out path, out suffix); return path; }
+
         public static void Split(string url, out string path, out string suffix)
         {
             path = url ?? "";

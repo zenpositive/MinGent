@@ -7,7 +7,7 @@ using System.Xml;
 
 namespace MinGent
 {
-    sealed class WordEdit
+    sealed partial class WordEdit
     {
         const string W = OfficePackage.W;
         readonly OfficePackage pkg;
@@ -213,7 +213,7 @@ namespace MinGent
                 int before = done;
                 foreach (XmlElement p in OfficeXml.All(pkg.Xml(part), W, "p"))
                 {
-                    int k = OfficeXml.Replace(p, W, "p", "t", find, with, true);
+                    int k = Track ? Tracked(p, find, with) : OfficeXml.Replace(p, W, "p", "t", find, with, true);
                     if (k > 0 && part == pkg.Main) Touched.Add(p);
                     done += k;
                 }
@@ -270,6 +270,7 @@ namespace MinGent
                 foreach (XmlElement p in made) { parent.InsertAfter(p, refNode); refNode = p; }
             }
             else foreach (XmlElement p in made) parent.InsertBefore(p, anchor);
+            if (Track) foreach (XmlElement p in made) AsNew(p);
             Touched.AddRange(made);
             int first = Number(made[0]);
             return "Inserted " + made.Count + (made.Count == 1 ? " paragraph" : " paragraphs") + (first > 0 ? " at ¶" + first : "");
@@ -565,6 +566,7 @@ namespace MinGent
         {
             if (OfficeArgs.Has(e, "table") && !OfficeArgs.Has(e, "find") && !OfficeArgs.Has(e, "paragraph"))
             {
+                if (Track) throw new OfficeException("a whole table can't be deleted as a tracked change here; leave track out for that");
                 XmlElement t = Table(e);
                 XmlNode parent = t.ParentNode;
                 parent.RemoveChild(t);
@@ -579,6 +581,7 @@ namespace MinGent
             {
                 if (OfficeArgs.Has(e, "through")) throw new OfficeException("through works for paragraphs outside tables; delete table rows with the table op");
                 XmlNode parent = start.ParentNode;
+                if (Track) { AsGone(start); Touched.Add(start); return "Marked 1 paragraph as deleted"; }
                 parent.RemoveChild(start);
                 Keep(parent);
                 XmlNode up = parent;
@@ -601,6 +604,11 @@ namespace MinGent
             }
             int paras = 0, tables = 0;
             int from = Number(blocks[i]);
+            if (Track)
+            {
+                for (int k = i; k <= j; k++) { if (blocks[k].LocalName != "p") throw new OfficeException("a table lies in between, and that can't be deleted as a tracked change here"); AsGone(blocks[k]); Touched.Add(blocks[k]); }
+                return "Marked " + (j - i + 1) + (j == i ? " paragraph" : " paragraphs") + " as deleted";
+            }
             if (i > 0) Touched.Add(blocks[i - 1]);
             else if (j + 1 < blocks.Count) Touched.Add(blocks[j + 1]);
             for (int k = i; k <= j; k++)
@@ -657,6 +665,7 @@ namespace MinGent
 
         public string TableEdit(Dictionary<string, object> e)
         {
+            if (Track) throw new OfficeException("table rows and cells can't be changed as tracked changes here. Use replace for words inside a cell, or leave track out");
             XmlElement tbl = Table(e);
             List<XmlElement> rows = Rows(tbl);
             List<string> said = new List<string>();

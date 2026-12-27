@@ -1588,7 +1588,7 @@ namespace MinGent
                 Thread reader = new Thread(delegate() { try { edit = Wording.Edit(ctx, "film", words); } catch (Exception) { edit = ""; } });
                 reader.IsBackground = true;
                 reader.Start();
-                told += Wording.Note(Wording.Signs(words));
+                told += Wording.Note(Wording.Signs(words, ctx));
                 if (!whole && pictures.Count > 0 && SecondLook.Wanted(ctx, look))
                 {
                     told += SecondLook.See(ctx, look, "the film", SecondLook.Critic("video"), SecondLook.CriticAsk("video"), "The storyboard of a film: for each clip its first moment, its middle and its end, with the time. Length " + Clock(plan.Total) + ".\n" + story + FlatCheck.Faults(job.Faults) + (string.IsNullOrEmpty(ctx.Session.FilmPlan) ? "" : "\nThe plan it comes from, which the maker was free to change:\n" + OfficeXml.Short(ctx.Session.FilmPlan, 2600)), pictures, pictures[0]);

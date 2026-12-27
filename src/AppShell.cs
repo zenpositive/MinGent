@@ -327,6 +327,18 @@ namespace MinGent
             return Rectangle.Empty;
         }
 
+        public void Foot(Graphics g)
+        {
+            int side = Math.Max(0, ListEdge), line = Math.Max(1, UI.S(1));
+            g.Clear(Backdrop.At(th, Height));
+            if (side > 0) using (SolidBrush b = new SolidBrush(th.Side)) g.FillRectangle(b, 0, 0, side, 9);
+            for (int i = 0; i < 2; i++)
+            {
+                Rectangle r = SplitRect(i);
+                if (!r.IsEmpty) using (SolidBrush b = new SolidBrush(th.Dark ? th.EdgeTop : th.Edge)) g.FillRectangle(b, r.Right - line, 0, line, 9);
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;

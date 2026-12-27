@@ -171,7 +171,7 @@ namespace MinGent
         static readonly Regex PerAfterNumber = new Regex(@"(?<=\d|\b(?:euros?|dollars?|pounds?|cents?|pence|yen|percent))\s?/\s?(1\s?M|1\s?K|M|K|k|month|mo|year|yr|day|hour|hr|h|week|wk|minute|min|second|sec|s|user|seat|person|night|GB|TB|MB|token|tokens|request|call|image|page|run|item|kg|km|mile|m)\b", O);
         static readonly Regex PerAfterWord = new Regex(@"(?<=\w)\s?/\s?(month|mo|year|yr|day|hour|hr|week|wk|user|seat|person|night|second|sec|minute)\b", O);
         static readonly Regex Unit = new Regex(@"(?<![\w.,])(\d+(?:[.,]\d+)?)(\s?)(km/h|kph|mph|m/s|km\u00B2|m\u00B2|cm\u00B2|mm\u00B2|m\u00B3|cm\u00B3|kWh|Wh|mAh|kW|MW|GHz|MHz|kHz|Hz|Gbps|Mbps|kbps|TiB|GiB|MiB|KiB|TB|GB|MB|KB|kB|km|cm|mm|nm|\u00B5m|kg|mg|g|lbs|lb|oz|ml|mL|L|ms|\u00B5s|ns|secs|sec|mins|min|hrs|hr|h|s|px|pt|mA|W|V|A|m)(?![\w\u00B2\u00B3/])", O);
-        static readonly Regex Big = new Regex(@"(?<![\w.,])(\d+(?:\.\d+)?)(k|M|B|bn)(?!\w)", O);
+        static readonly Regex Big = new Regex(@"(?<![\w.,]|\w-)(\d+(?:\.\d+)?)(k|M|B|bn)(?![\w-])", O);
         static readonly Regex UniFrac = new Regex(@"(\d)?\s?([\u00BD\u00BC\u00BE\u2153\u2154])", O);
         static readonly Regex Slash = new Regex(@"(?<![\w./])(\d+(?:\.\d+)?)/(\d+)(?![\w/]|\.\d)", O);
         static readonly Regex PerSecond = new Regex(@"(?<=\d\s?(?:[KkMGT]i?[Bb]|[kMG]bit|k?g|m?[lL]))\s?/\s?s\b", O);

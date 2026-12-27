@@ -39,14 +39,19 @@ namespace MinGent.Workspace
         public List<KeyValuePair<int, Dictionary<string, object>>> Pages = new List<KeyValuePair<int, Dictionary<string, object>>>();
         public Dictionary<string, object> Root;
         public string Path;
+        public readonly List<Dictionary<string, object>> Boxed = new List<Dictionary<string, object>>();
 
-        public static PdfSource Open(string path, int id)
+        [ThreadStatic] public static string Password;
+
+        public static PdfSource Open(string path, int id) { return Read(File.ReadAllBytes(path), path, id); }
+
+        public static PdfSource Read(byte[] data, string path, int id)
         {
             PdfSource s = new PdfSource();
             s.Path = path;
             s.Id = id;
-            s.F = new PdfFile(File.ReadAllBytes(path));
-            if (s.F.Crypt != null && s.F.Crypt.Failed) throw new UnauthorizedAccessException(System.IO.Path.GetFileName(path) + " needs a password to open, so Mingent can't change it.");
+            s.F = new PdfFile(data, Password);
+            if (s.F.Crypt != null && s.F.Crypt.Failed) throw new UnauthorizedAccessException(System.IO.Path.GetFileName(path) + (string.IsNullOrEmpty(Password) ? " is locked with a password. Ask the user for it and pass it as password." : " does not open with that password."));
             s.Root = s.F.Dict(s.F.Trailer.ContainsKey("Root") ? s.F.Trailer["Root"] : null);
             if (s.Root == null) throw new InvalidDataException(System.IO.Path.GetFileName(path) + " has no document catalog; it may be damaged.");
             s.Walk(s.Root.ContainsKey("Pages") ? s.Root["Pages"] : null, new Dictionary<string, object>(), 0, new HashSet<int>());
@@ -73,6 +78,7 @@ namespace MinGent.Workspace
                 return;
             }
             if (r == null) return;
+            Boxed.Add(d);
             foreach (KeyValuePair<string, object> kv in inh) if (!d.ContainsKey(kv.Key)) d[kv.Key] = kv.Value;
             Pages.Add(new KeyValuePair<int, Dictionary<string, object>>(r.Num, d));
         }
@@ -174,12 +180,17 @@ namespace MinGent.Workspace
             {
                 n = Reserve();
                 news[nw] = n;
-                PdfNew c = new PdfNew();
-                foreach (KeyValuePair<string, object> kv in nw.Dict) c.Dict[kv.Key] = Value(s, kv.Value, owner, 1);
-                c.Data = nw.Data;
-                objs[n - 1] = c;
+                objs[n - 1] = Whole(s, nw, owner);
             }
             return new PdfRef { Num = n };
+        }
+
+        PdfNew Whole(PdfSource s, PdfNew nw, int owner)
+        {
+            PdfNew c = new PdfNew();
+            foreach (KeyValuePair<string, object> kv in nw.Dict) c.Dict[kv.Key] = Value(s, kv.Value, owner, 1);
+            c.Data = nw.Data;
+            return c;
         }
 
         object Ref(PdfSource s, int num)
@@ -212,7 +223,7 @@ namespace MinGent.Workspace
                 int num = (int)(k & 0xFFFFFFFF);
                 int n = map[k];
                 object o = s.F.Resolve(new PdfRef { Num = num });
-                object c = Value(s, o, num, 0);
+                object c = o is PdfNew ? Whole(s, (PdfNew)o, num) : Value(s, o, num, 0);
                 if (pages.Contains(k))
                 {
                     Dictionary<string, object> pd = c as Dictionary<string, object> ?? new Dictionary<string, object>();
@@ -231,7 +242,9 @@ namespace MinGent.Workspace
             return n;
         }
 
-        public byte[] Save(Dictionary<string, object> catalog, object info)
+        public byte[] Save(Dictionary<string, object> catalog, object info) { return Save(catalog, info, null, null); }
+
+        public byte[] Save(Dictionary<string, object> catalog, object info, string open, string owner)
         {
             Drain();
             Dictionary<string, object> pages = new Dictionary<string, object>();
@@ -248,6 +261,14 @@ namespace MinGent.Workspace
             int infoNum = 0;
             if (info != null) { infoNum = Reserve(); objs[infoNum - 1] = info; }
             Drain();
+            byte[] key = null;
+            int lockNum = 0;
+            if (owner != null)
+            {
+                key = PdfCrypt.Random(32);
+                lockNum = Reserve();
+                objs[lockNum - 1] = PdfCrypt.Lock(key, open, owner, string.IsNullOrEmpty(open) ? -1068 : -1);
+            }
             using (MemoryStream ms = new MemoryStream())
             {
                 Put(ms, "%PDF-1.7\n%âãÏÓ\n");
@@ -256,11 +277,13 @@ namespace MinGent.Workspace
                 {
                     at[i] = ms.Position;
                     Put(ms, (i + 1).ToString(CultureInfo.InvariantCulture) + " 0 obj\n");
+                    sealing = i + 1 == lockNum ? null : key;
                     PdfNew st = objs[i] as PdfNew;
                     if (st != null && st.Data == null) Write(ms, st.Dict);
                     else if (st != null)
                     {
                         byte[] data = st.Data ?? new byte[0];
+                        if (sealing != null) data = PdfCrypt.Seal(sealing, data);
                         st.Dict["Length"] = (double)data.Length;
                         Write(ms, st.Dict);
                         Put(ms, "\nstream\r\n");
@@ -270,22 +293,25 @@ namespace MinGent.Workspace
                     else Write(ms, objs[i]);
                     Put(ms, "\nendobj\n");
                 }
+                sealing = null;
                 long xref = ms.Position;
                 Put(ms, "xref\n0 " + (objs.Count + 1).ToString(CultureInfo.InvariantCulture) + "\n0000000000 65535 f\r\n");
                 foreach (long a in at) Put(ms, a.ToString("0000000000", CultureInfo.InvariantCulture) + " 00000 n\r\n");
-                Put(ms, "trailer\n<< /Size " + (objs.Count + 1).ToString(CultureInfo.InvariantCulture) + " /Root " + rootNum.ToString(CultureInfo.InvariantCulture) + " 0 R" + (infoNum > 0 ? " /Info " + infoNum.ToString(CultureInfo.InvariantCulture) + " 0 R" : "") + " /ID [<" + Guid.NewGuid().ToString("N") + "> <" + Guid.NewGuid().ToString("N") + ">] >>\nstartxref\n" + xref.ToString(CultureInfo.InvariantCulture) + "\n%%EOF\n");
+                Put(ms, "trailer\n<< /Size " + (objs.Count + 1).ToString(CultureInfo.InvariantCulture) + " /Root " + rootNum.ToString(CultureInfo.InvariantCulture) + " 0 R" + (infoNum > 0 ? " /Info " + infoNum.ToString(CultureInfo.InvariantCulture) + " 0 R" : "") + (lockNum > 0 ? " /Encrypt " + lockNum.ToString(CultureInfo.InvariantCulture) + " 0 R" : "") + " /ID [<" + Guid.NewGuid().ToString("N") + "> <" + Guid.NewGuid().ToString("N") + ">] >>\nstartxref\n" + xref.ToString(CultureInfo.InvariantCulture) + "\n%%EOF\n");
                 return ms.ToArray();
             }
         }
 
-        static void Put(Stream s, string t)
+        [ThreadStatic] static byte[] sealing;
+
+        internal static void Put(Stream s, string t)
         {
             byte[] b = new byte[t.Length];
             for (int i = 0; i < t.Length; i++) b[i] = (byte)t[i];
             s.Write(b, 0, b.Length);
         }
 
-        static void Write(Stream s, object o)
+        internal static void Write(Stream s, object o)
         {
             if (o == null) { Put(s, "null"); return; }
             if (o is bool) { Put(s, (bool)o ? "true" : "false"); return; }
@@ -295,11 +321,11 @@ namespace MinGent.Workspace
             if (nm != null) { Put(s, Name(nm.V)); return; }
             PdfRef r = o as PdfRef;
             if (r != null) { Put(s, r.Num.ToString(CultureInfo.InvariantCulture) + " 0 R"); return; }
-            PdfText2 t = o as PdfText2;
+            PdfText2 t = o as PdfText2 ?? (o is PdfStr ? new PdfText2(((PdfStr)o).B) : null);
             if (t != null)
             {
                 StringBuilder sb = new StringBuilder("<");
-                foreach (byte b in t.B) sb.Append(b.ToString("X2"));
+                foreach (byte b in sealing == null ? t.B : PdfCrypt.Seal(sealing, t.B)) sb.Append(b.ToString("X2"));
                 Put(s, sb.Append('>').ToString());
                 return;
             }
@@ -443,7 +469,7 @@ namespace MinGent.Workspace
             return cat;
         }
 
-        static object Info(PdfBuild b, PdfSource s)
+        internal static object Info(PdfBuild b, PdfSource s)
         {
             object info = s.F.Trailer.ContainsKey("Info") ? s.F.Trailer["Info"] : null;
             Dictionary<string, object> d = new Dictionary<string, object>();
@@ -595,7 +621,7 @@ namespace MinGent.Workspace
             return w;
         }
 
-        static string Literal(byte[] b)
+        internal static string Literal(byte[] b)
         {
             StringBuilder sb = new StringBuilder("(");
             foreach (byte c in b)
@@ -878,13 +904,31 @@ namespace MinGent.Workspace
             return lines;
         }
 
+        internal static string Clear(string full)
+        {
+            try
+            {
+                PdfChange c = new PdfChange(File.ReadAllBytes(full), Path.GetFileName(full));
+                if (c.F.Crypt == null) return full;
+                string at = Path.Combine(Path.GetTempPath(), "mingent-" + Guid.NewGuid().ToString("N") + ".pdf");
+                File.WriteAllBytes(at, c.Save(true));
+                return at;
+            }
+            catch (InvalidDataException) { return full; }
+        }
+
         public static List<string> Render(string path, string pages, string outputFolder, int widthPx)
         {
-            string full = Files.Full(path);
-            int count = WinRt.PdfPageCount(full, null);
-            List<int> l = Range(pages, count);
-            List<double[]> sizes;
-            List<byte[]> png = WinRt.PdfPages(full, null, l, widthPx, out sizes);
+            string full = Files.Full(path), clear = Clear(full);
+            List<int> l;
+            List<byte[]> png;
+            try
+            {
+                List<double[]> sizes;
+                l = Range(pages, WinRt.PdfPageCount(clear, null));
+                png = WinRt.PdfPages(clear, null, l, widthPx, out sizes);
+            }
+            finally { if (clear != full) File.Delete(clear); }
             string dir = Files.Full(string.IsNullOrEmpty(outputFolder) ? Path.GetDirectoryName(full) : outputFolder);
             Directory.CreateDirectory(dir);
             List<string> made = new List<string>();
@@ -899,11 +943,16 @@ namespace MinGent.Workspace
 
         public static string ReadScanned(string path, string pages, string language)
         {
-            string full = Files.Full(path);
-            int count = WinRt.PdfPageCount(full, null);
-            List<int> l = Range(pages, count);
-            List<double[]> sizes;
-            List<byte[]> png = WinRt.PdfPages(full, null, l, 2400, out sizes);
+            string full = Files.Full(path), clear = Clear(full);
+            List<int> l;
+            List<byte[]> png;
+            try
+            {
+                List<double[]> sizes;
+                l = Range(pages, WinRt.PdfPageCount(clear, null));
+                png = WinRt.PdfPages(clear, null, l, 2400, out sizes);
+            }
+            finally { if (clear != full) File.Delete(clear); }
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < l.Count; i++)
             {

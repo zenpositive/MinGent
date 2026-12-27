@@ -1092,7 +1092,8 @@ namespace MinGent
             double gb = bytes / 1073741824.0;
             if (gb >= 1) return gb.ToString(gb >= 100 ? "0" : "0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB";
             double mb = bytes / 1048576.0;
-            return mb.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+            if (mb < 1) return Math.Max(1, (long)Math.Round(bytes / 1024.0)).ToString(System.Globalization.CultureInfo.InvariantCulture) + " KB";
+            return mb.ToString(mb < 10 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
         }
     }
 }

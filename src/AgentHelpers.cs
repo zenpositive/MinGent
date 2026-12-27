@@ -18,7 +18,7 @@ namespace MinGent
             return l;
         }
 
-        static List<int> Script(string[] a, string[] b)
+        internal static List<int> Script(string[] a, string[] b)
         {
             int n = a.Length, m = b.Length;
             int pre = 0;
@@ -45,7 +45,7 @@ namespace MinGent
             List<int> ops = new List<int>();
             if (n == 0 && m == 0) return ops;
             int max = n + m;
-            if (max > 40000) return null;
+            if (max > 200000) return null;
             int limit = Math.Min(max, 1500);
             int off = max + 1;
             int[] v = new int[2 * max + 3];

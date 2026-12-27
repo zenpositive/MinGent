@@ -554,6 +554,7 @@ namespace MinGent
         {
             StringBuilder sb = new StringBuilder(Phrases.Get(Lang, Phrases.NeedsOk)).Append(' ');
             sb.Append(a.Title.TrimEnd('.')).Append(". ");
+            if (a.About.Length > 0) sb.Append(a.Summary.TrimEnd('.')).Append(". ").Append(a.About.Trim()).Append(' ');
             if (!string.IsNullOrEmpty(a.Reason)) sb.Append(a.Reason.Trim()).Append(' ');
             if (a.High) sb.Append(Phrases.Get(Lang, Phrases.Click));
             else if (handsFree) sb.Append(Phrases.Get(Lang, Phrases.YesNo));
@@ -1531,6 +1532,8 @@ namespace MinGent
             }
             chat.Changed(draft);
         }
+
+        public bool Settled { get { return catalog != null || ModelRef().Length > 0; } }
 
         public void RefreshConnection(bool force)
         {
@@ -2769,6 +2772,26 @@ namespace MinGent
                     });
                     continue;
                 }
+                byte[] pages = OfficePages.Shows(f.Path) ? OfficePages.Had(f.Path) : null;
+                if (pages != null && drawn < OutFiles.Max)
+                {
+                    drawn++;
+                    f.Busy = true;
+                    OutFile sheet = f;
+                    string at = OfficePages.File2(pages, f.Path);
+                    OutFiles.DrawPdf(at, dir, delegate(string made)
+                    {
+                        try { Directory.Delete(Path.GetDirectoryName(at), true); } catch (Exception) { }
+                        OnUi(delegate
+                        {
+                            sheet.Busy = false;
+                            sheet.Shot = made;
+                            chat.Changed(foot);
+                            SaveSoon();
+                        });
+                    });
+                    continue;
+                }
                 byte[] look = session.LookOf(f.Path);
                 if (look != null && drawn < OutFiles.Max) { drawn++; f.Shot = OutFiles.KeepBytes(look, dir); continue; }
                 if (!f.Model) continue;
@@ -2801,11 +2824,29 @@ namespace MinGent
                     ShowPicture(full, Path.GetFileName(full), full);
                     return;
                 }
+                if (OfficePages.Shows(full) && !OfficePages.Opens(full) && ShowPages(full)) return;
                 if (DocExport.CanWrite(full) || (!Attachments.NotText(full) && !Binary(full))) { host.OpenLink(full + line); return; }
                 if (OpenInDefaultApp(full)) return;
                 System.Diagnostics.Process.Start(Native.WindowsExe("explorer.exe"), "/select,\"" + full + "\"");
             }
             catch (Exception) { }
+        }
+
+        bool ShowPages(string full)
+        {
+            BrowserPane pane = host == null ? null : host.Browser as BrowserPane;
+            if (pane == null) return false;
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                string trouble;
+                byte[] pdf = OfficePages.Pdf(pane, new CancelToken(), full, out trouble);
+                if (pdf == null) return;
+                string at = OfficePages.File2(pdf, full);
+                OnUi(delegate { BrowserPane.OpenPage(at); });
+            });
+            t.IsBackground = true;
+            t.Start();
+            return true;
         }
 
         static bool OpenInDefaultApp(string path)

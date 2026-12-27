@@ -362,4 +362,101 @@ namespace MinGent
             catch (ArgumentException) { return "\uFFFF"; }
         }
     }
+
+    static class LetterWords
+    {
+        const RegexOptions O = RegexOptions.CultureInvariant;
+        static readonly Regex Token = new Regex(@"(?<![\p{L}\p{Nd}])(?=[\p{L}\p{Nd}]*[A-Za-z])[A-Za-z\u00C0-\u024F\d]{2,}(?![\p{L}\p{Nd}])", O);
+        static readonly Regex Groups = new Regex(@"\d+|[^\d]+", O);
+        static readonly HashSet<string> Common = Set("a all am an and any are as at be big but by can did do down end every few first for free from get go has have he her here him his how if in into is it its just last let like long low made make many max may me min more most my must need never new next no none not now of off old on once one only open or our out over own please read real same save see set she show so some stop such sum sure than that the their them then there these they this those time to too top total true try two under until up use very via want was way we well were what when where which who why will with work yes yet you your false warning error note todo done fail failed pass passed start ready day week year hot cold");
+        static readonly HashSet<string> Short = Set("mr mrs ms dr st vs nth ltd hmm shh psst pfft nd rd th jr sr mt ft km kg cm mm ml kb mb gb tb hz db pm");
+
+        static HashSet<string> Set(string s) { return new HashSet<string>(s.Split(' ')); }
+
+        static bool Vowel(char c) { return "aeiouy".IndexOf(c) >= 0 || c > 0x7F; }
+
+        static bool Easy(string w)
+        {
+            int run = 0, first = 0, most = 0;
+            bool any = false;
+            foreach (char c in w)
+            {
+                if (Vowel(c)) { if (!any) first = run; any = true; run = 0; }
+                else run++;
+                most = Math.Max(most, run);
+            }
+            if (!any || first > 2 || most > 3) return false;
+            if (first == 2 && "bl br ch cl cr dr dw fl fr gl gr kh kn kr ph pl pr qu rh sc sh sk sl sm sn sp sq st sw th tr tw wh wr".IndexOf(w.Substring(0, 2), StringComparison.Ordinal) < 0) return false;
+            if (run < 2) return true;
+            string end = w.Substring(w.Length - 2);
+            return "ck ct cs ds ff fs ft gs ks ld lf lk lm ln lp ls lt mb mp ms nc nd ng nk ns nt nx ph ps pt rb rc rd rf rg rk rl rm rn rp rs rt sh sk sm sp ss st th ts tt ws zz ch gh ll".IndexOf(end, StringComparison.Ordinal) >= 0 && (run < 3 || "sthkd".IndexOf(w[w.Length - 1]) >= 0);
+        }
+
+        static string Letters(string w)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in w) sb.Append(sb.Length > 0 ? " " : "").Append(char.ToUpperInvariant(c));
+            return sb.ToString();
+        }
+
+        static string Group(string g, bool en, bool alone)
+        {
+            string low = g.ToLowerInvariant();
+            bool caps = g == g.ToUpperInvariant() && g != low;
+            if (g.Length == 1) return caps || !alone ? g.ToUpperInvariant() : g;
+            if (caps)
+            {
+                bool vowels = false;
+                foreach (char c in low) if (Vowel(c)) vowels = true;
+                if (en && Common.Contains(low)) return low;
+                if (g.Length == 2) return vowels ? g : Letters(g);
+                if (g.Length == 4 && Easy(low) || g.Length > 4 && vowels) return g[0] + low.Substring(1);
+                return g;
+            }
+            if (g.Length > 2 && g[g.Length - 1] == 's' && g.Substring(0, g.Length - 1) == g.Substring(0, g.Length - 1).ToUpperInvariant()) return g;
+            List<string> parts = new List<string>();
+            int from = 0;
+            for (int i = 1; i < g.Length; i++)
+                if (char.IsUpper(g[i]) && (char.IsLower(g[i - 1]) || i + 1 < g.Length && char.IsLower(g[i + 1]))) { parts.Add(g.Substring(from, i - from)); from = i; }
+            parts.Add(g.Substring(from));
+            if (parts.Count > 1)
+            {
+                bool tiny = parts.TrueForAll(delegate(string p) { return p.Length <= 2; }), keep = parts.Count == 2 && parts[0].Length <= 2 && (parts[0].Length == 2 || char.IsLower(parts[0][0]));
+                if (tiny && Easy(low)) return g[0] + low.Substring(1);
+                if (tiny) return Letters(g);
+                if (keep) return g;
+                for (int i = 0; i < parts.Count; i++) parts[i] = Group(parts[i], en, false);
+                return string.Join(" ", parts.ToArray());
+            }
+            if (Short.Contains(low)) return g;
+            bool sound = false;
+            foreach (char c in low) if (Vowel(c)) sound = true;
+            if (g.Length <= 5 && !sound) return Letters(g);
+            if (g.Length >= 4 && g.Length <= 5 && !Vowel(low[g.Length - 1]) && !Vowel(low[g.Length - 2]) && !Vowel(low[g.Length - 3]) && !Easy(low) && "sthkd".IndexOf(low[g.Length - 1]) < 0) return Letters(g);
+            return g;
+        }
+
+        public static string Say(string s, string lang)
+        {
+            bool en = lang == "en" || lang.Length == 0;
+            s = Regex.Replace(s, @"(?<![\p{L}\p{Nd}.])([A-Z])\.(?=\d{2,4}(?![\d.]))", "$1", O);
+            s = Regex.Replace(s, @"(?<=(?<![\p{L}\p{Nd}])[A-Z]{2,4})-(?=[A-Z]{2,4}(?![\p{L}\p{Nd}]))", " ", O);
+            return Regex.Replace(Token.Replace(s, delegate(Match m)
+            {
+                if (Regex.IsMatch(m.Value, @"^\d+(?:st|nd|rd|th|er|e|s)$", O)) return m.Value;
+                MatchCollection g = Groups.Matches(m.Value);
+                if (g.Count == 1) return Group(m.Value, en, true);
+                if (m.Length >= 12 && g.Count >= 5) return en ? "a long code" : "";
+                List<string> parts = new List<string>();
+                for (int i = 0; i < g.Count; i++)
+                {
+                    string v = g[i].Value;
+                    if (!char.IsDigit(v[0])) { string w = v.ToLowerInvariant(); parts.Add(v.Length <= 2 && !(i == 0 && v.Length == 2 && Easy(w) && v != v.ToUpperInvariant()) ? Letters(v) : Group(v, en, false)); }
+                    else if (en && v.Length == 3 && v[0] != '0' && v[1] != '0' && i > 0) parts.Add(v[0] + " " + v.Substring(1));
+                    else parts.Add(v);
+                }
+                return string.Join(" ", parts.ToArray());
+            }), @" {2,}", " ", O);
+        }
+    }
 }

@@ -224,6 +224,7 @@ static class MinGentRun
             else if (Regex.IsMatch(c, @"\bRegistry(Key)?\s*\.\s*\w*\s*\.?\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\b|\.\s*(SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\s*\(") && c.Contains("Registry")) { r.Danger = "changes Windows settings in the registry"; r.Category = PermissionCategory.System; }
             else if (Regex.IsMatch(c, @"EnvironmentVariableTarget\s*\.\s*(Machine|User)")) { r.Danger = "changes environment variables for the whole user or PC"; r.Category = PermissionCategory.System; }
             else if (Regex.IsMatch(c, @"\b(File|Directory|FileSystem)\s*\.\s*(Delete|DeleteDirectory|DeleteFile)\s*\(|\.\s*Delete\s*\(\s*(true)?\s*\)")) { r.Danger = "deletes files or folders"; r.Category = PermissionCategory.Delete; }
+            r.Danger = CommandFacts.Say(r.Danger, c);
             r.Plain = r.Danger == null && !Beyond.IsMatch(Regex.Replace(code, @"//[^\n]*|/\*.*?\*/", "", RegexOptions.Singleline));
             return r;
         }
@@ -279,6 +280,7 @@ static class MinGentRun
                 return Obj("code", P("string", "C# 5 source: statements, or a whole program with a static Main"), false,
                            "topic", topic, false,
                            "description", P("string", "A few plain words saying what the program does, shown to the user when Mingent asks before running it"), false,
+                           "about", P("string", "Only when the program starts other programs, deletes files or changes Windows settings: " + ToolContext.AboutHow), false,
                            "timeout_seconds", P("integer", "Stop the program after this many seconds (default 300, max 1800)"), false);
             }
         }
@@ -324,11 +326,12 @@ static class MinGentRun
             args["timeout_seconds"] = (double)Math.Max(5, Math.Min(1800, I(a, "timeout_seconds", 300)));
             string desc = S(a, "description");
             if (!string.IsNullOrEmpty(desc)) args["description"] = desc;
+            if (!string.IsNullOrEmpty(S(a, "about"))) args["about"] = S(a, "about");
             RunCommandTool runner = new RunCommandTool();
             runner.Sandboxed = Sandboxed;
             DateTime start = DateTime.UtcNow.AddSeconds(-1);
             ToolOutcome o = runner.Run(ctx, args, run);
-            if (o.Denied || (o.Error && o.Text.StartsWith("Error: Not run"))) return o;
+            if (o.Denied || (o.Error && o.Text.StartsWith("Error: Not run")) || o.Text.StartsWith("Not run yet")) return o;
             List<string> shown = new List<string>();
             o.Text = ShowMark.Replace(o.Text ?? "", delegate(Match m) { string p = m.Groups[1].Value.Trim(); if (!shown.Contains(p)) shown.Add(p); return ""; });
             if (o.Detail != null) o.Detail = ShowMark.Replace(o.Detail, "");
