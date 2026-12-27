@@ -75,8 +75,14 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `VideoPlayer.cs` | Playing videos in the chat and in a window with Windows' own media player (`mfplay.dll`), and the still picture of a video |
 | `Audio.cs` | Sound files for the agent: reads WAV and AIFF, decodes other formats with Windows Media Foundation, measures loudness, spectrum, pitch and tempo, draws the waveform and spectrogram |
 | `AudioDetail.cs`, `AudioFocus.cs` | Deeper sound analysis: hits, beats and bars, notes, sections, lining up two files, and the listening report for sound the agent made |
-| `Documents.cs`, `Doc*.cs`, `Pdf*.cs`, `DocxWriter.cs`, `XlsxWriter.cs`, `PptxWriter.cs`, `Tex*.cs` | Reading and writing documents, formulas |
-| `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, and native charts in the files Mingent writes |
+| `Documents.cs`, `Doc*.cs`, `DocxWriter.cs`, `XlsxWriter.cs`, `PptxWriter.cs`, `Tex*.cs` | Reading and writing documents, formulas. `DocCompare.cs` finds what changed between two versions |
+| `PdfText.cs`, `PdfWords.cs`, `PdfFont.cs`, `PdfLayout.cs`, `PdfWriter.cs` | Reading PDFs: text with its places and typefaces; writing plain ones |
+| `PdfChange.cs`, `PdfWork.cs`, `PdfMore.cs`, `PdfForms.cs`, `PdfEdit.cs` | Changing PDFs in place: words in the same typeface, signatures, marks, blacking out, fields, locks, pages. `PdfTool` in `WorkspaceTools.cs` is what the agent calls |
+| `DesignOffice.cs`, `DeckMaker.cs`, `PaperMaker.cs`, `OfficeScript.cs`, `OfficeFonts.cs` | A designed page becomes a PowerPoint or Word file: the script reads the laid-out page, the two makers write real text, lists, tables, charts, notes and fields, and the typefaces go into the file |
+| `PaperGuide.cs` | The guide for documents and the ready parts for paper |
+| `OfficePages.cs`, `OfficeView.cs`, `WordView.cs`, `DeckView.cs` | Drawing the pages of Word and PowerPoint files without Office: the file becomes a page for the browser pane, which prints it |
+| `PageModels.cs`, `ModelScript.cs` | 3D models on web pages: the viewer that is written beside the page |
+| `OfficeEdit.cs`, `OfficeWord.cs`, `OfficeBook.cs`, `OfficeDeck.cs`, `OfficeReview.cs`, `OfficeChart.cs` | The `office` tool: changing existing .docx, .xlsx and .pptx files in place, with tracked changes and comments, and native charts in the files Mingent writes |
 | `Workspace.cs`, `Data.cs`, `Stats.cs`, `Images.cs` (loading, saving, colour profiles), `PdfEdit.cs`, `ChartImage.cs`, `WorkspaceTools.cs`, `RunCode.cs` | Tables, statistics, pictures and PDF editing, chart pictures, their tools, and `run_code` with the library its programs get |
 | `MathLib.cs`, `Units.cs`, `Symbolic.cs`, `Codes.cs` | Math for programs (matrices, solving, optimisation, calculus, FFT), units, equations, QR codes and barcodes |
 | `Geometry.cs`, `Geometry2D.cs`, `Outlines.cs`, `Surface.cs` | 3D models: solids that carry their named parts along, 2D shapes with their offsets, and the boolean engine on closed triangle surfaces |
@@ -110,6 +116,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Heard.cs`, `WordTimes.cs`, `FilmSound.cs`, `VoiceClean.cs` | What is said in a recording and when, to a few hundredths of a second for every word, loudness, tempo and changing speed without changing pitch, taking noise out of speech |
 | `FilmSounds.cs`, `SoundSearch.cs`, `sounds.bin` | Recorded sounds that come with Mingent (Kenney, CC0), the index of free recordings on Freesound and free music on archive.org, and the search in it |
 | `NumberWords.cs` | Figures written out in 19 languages, for voices that can't read them |
+| `LocalVoice.cs` | The voice that runs on the user's PC (LFM3-Audio): asking it, and hearing when it falls into a loop |
 | `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |

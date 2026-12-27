@@ -6,6 +6,8 @@ It works in your files, runs commands, searches the web and has its own browser,
 
 Websites, app screens, posters, slides and documents go through a design tool of their own. It finds real photographs and typefaces, looks at the result on a phone and a desktop, and has a second designer and a copy editor go over it.
 
+Letters, invoices, contracts, CVs, reports and forms are laid out for paper and saved as PDF, Word or PowerPoint. The text, tables, charts and fields in them can be changed afterwards. It also works in files you already have: it answers a contract with tracked changes and comments, replaces an amount in a PDF in the same typeface, puts your signature on it, and blacks out names so that they are really gone. You can look at Word and PowerPoint files without Office.
+
 It repairs photos: light and colours, a crooked horizon, a stranger in the background. It cuts people and things out with their hair, makes small pictures bigger, turns the photo of a receipt into a clean PDF, and covers names on a screenshot. You hold a button to compare with the original. All of that is worked out on your PC, with three trained networks that are fetched once.
 
 It edits video too. It watches your recordings, cuts them by what is said, films the scenes it designs itself, and adds captions, music and recorded sounds. Small jobs take one sentence: cut an hour of video in seconds, make it small enough for Discord, or turn a moment into a GIF. Nothing has to be installed for that.

@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 1.30.0. Report problems at
+This is version 1.31.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -80,7 +80,7 @@ themselves. Each of those is a way in: a hijacked maintainer account or a
 look-alike package runs its code on your PC, next to your files, keys and
 sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
-  of it is in "src": about 186,000 lines of C# you can read, and the
+  of it is in "src": about 196,000 lines of C# you can read, and the
   optional Gemini helper for your browser, about 300 lines of JavaScript.
 - No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
@@ -111,7 +111,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-1.30.0.zip
+In PowerShell: Get-FileHash .\MinGent-1.31.0.zip
 
 
 THE WINDOW
@@ -219,8 +219,8 @@ CHATS
 - Documents: attach a PDF, Word, Excel, PowerPoint, OpenDocument, RTF or EPUB
   file with + (or name it in your message) and the agent reads its text -
   PDFs page by page, spreadsheets as tables, slides with their speaker notes.
-  It reads such files from a web link too. Scanned PDFs that are only
-  pictures can't be read.
+  It reads such files from a web link too, and scanned PDFs with the text
+  recognition of Windows.
 - Sound files: attach or name a WAV, MP3, M4A, FLAC, WMA or other sound file,
   or a video, and the agent measures its sound: loudness, peaks and clipping,
   silences and background noise, stereo, frequency balance, the strongest
@@ -238,15 +238,12 @@ CHATS
   chat.
 - It also makes Word, Excel, PowerPoint and PDF files: ask for "a Word report",
   "slides about ..." or "a spreadsheet of ..." and it writes the file, with
-  headings, tables, pictures, formulas and links. Slides split at --- lines or
-  headings, and what doesn't fit continues on the next slide. Excel files get
-  real numbers and dates; formulas that could reach the internet or other
-  files stay plain text. An existing document is never changed in place - the
-  agent writes a complete new version. Open the result with the Open link in
-  the chat. The agent uses this instead of installing Python libraries or
-  other programs; only when you want something it can't do (custom fonts,
-  colors or an exact layout) does it ask before using another tool, and it
-  uses a tool you name.
+  headings, tables, pictures, formulas and links. What people will look at goes
+  through the design tool (see Documents below). Excel files get real numbers
+  and dates; formulas that could reach the internet or other files stay plain
+  text. Open the result with the Open link in the chat. The agent uses this
+  instead of installing Python libraries or other programs, and it uses a tool
+  you name.
 - Scripts: the agent uses what is already on your PC. Python only if it is
   installed; otherwise PowerShell for small jobs and C#, compiled with the
   compiler that comes with Windows, for heavy work such as generating sound.
@@ -605,8 +602,13 @@ Data, PDFs, pictures and programs
   written the European or US way. Charts are saved as PNG pictures.
 - PDFs: it looks at pages as pictures when the model can see pictures, so it
   can read drawings, charts and scans, and it reads scanned pages with
-  Windows text recognition. It merges, splits, picks, rotates, stamps and
-  watermarks PDFs and fills in their forms.
+  Windows text recognition. It replaces words and amounts where they stand, in
+  the same typeface, highlights and underlines with notes, signs with a picture
+  of your signature, fills in forms, and adds page numbers, stamps and
+  watermarks. Names, e-mails, phone and account numbers are blacked out so that
+  the text is gone from the file and not only covered. It merges, splits, picks,
+  rotates and shrinks PDFs, locks them with a password or only against changes,
+  and says word by word what changed between two versions.
 - Photos: it looks at a photo first and measures it (light, colour cast, tilt,
   noise, sharpness, faces), then changes what the picture needs: light, colours,
   a crooked horizon, leaning walls, noise, one colour alone, or only a part like
@@ -637,11 +639,24 @@ Data, PDFs, pictures and programs
   first and shows the program; Allow for this chat covers the agent's later
   programs in that chat. A program that starts other programs, calls
   Windows directly, changes the registry or deletes files always asks.
+- Documents: letters, invoices, offers, contracts, forms, CVs, minutes and
+  reports are laid out as pages first, with rules for paper: the size of the
+  page, margins, headers and footers, page numbers, a contents list with real
+  page numbers, headings that never stand alone at the foot of a page. The same
+  page is then saved as PDF, Word or PowerPoint. In Word and PowerPoint the
+  headings, texts, lists, tables, charts, speaker notes and fields are real ones
+  that you can change, and the typefaces are put into the file. Forms can be
+  filled in on the screen, as a PDF and in Word.
 - Office files: it changes existing Word, Excel and PowerPoint files in
   place and keeps their styles and layout: it replaces text, adds and
   removes paragraphs, table rows and slides, sets cells, adds rows above a
-  total with the formulas following, and gives charts new data. Charts in
-  the documents and decks it writes are real charts you can edit in Office.
+  total with the formulas following, formats, puts in pictures, headers and
+  footers, and gives charts new data. In Word files it can work with tracked
+  changes and comments, so that the other side accepts or refuses each one, and
+  it can take over or refuse all changes at once.
+- Mingent draws the pages of Word and PowerPoint files itself. The agent checks
+  its work on them, the card in the chat shows them, and you can page through
+  them without Office. Word can break a line a little differently.
   Decks can use a light, dark, warm or ocean theme with an accent color.
 - Design: websites, app screens, Windows programs, posters, flyers, social
   posts, slides and documents. The agent gets a design guide and a proposal

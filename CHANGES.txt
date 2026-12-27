@@ -1,6 +1,41 @@
 Mingent - what changed
 ======================
 
+Version 1.31.0
+- Documents are designed now. Letters, invoices, offers, contracts, forms, CVs
+  and reports get the taste of the design tool and rules of their own for paper:
+  page sizes, margins, headers and footers, page numbers, headings that never
+  stand alone at the foot of a page.
+- The same page becomes a PDF, a Word document or a PowerPoint file. Word and
+  PowerPoint get real text, tables, lists, charts, notes and fields that you can
+  change, not pictures of them, and the typefaces come along.
+- Forms can be filled in on the screen, as a PDF and in Word. Contents lists have
+  real page numbers.
+- PDFs can be changed: words and amounts are replaced in the same typeface, and
+  you can sign with a photo of your signature, black out so that the text is
+  really gone, highlight, add notes, page numbers and passwords, take out pages
+  and make files smaller. Two versions of any document can be compared word by
+  word.
+- Word files: tracked changes and comments that others accept or refuse, all
+  changes taken over or refused at once, formatting, pictures, headers and
+  footers. PowerPoint: pictures, new slides, moving, formatting and removing
+  things.
+- Mingent draws the pages of Word and PowerPoint files itself. It checks its own
+  work on them, the chat shows them as pictures, and you can look at them without
+  Office.
+- The tools work for each other: a picture is brightened or cut out before it
+  goes into a document, figures become a real chart, and a 3D model can stand in
+  the first screen of a web page, where people turn it with the mouse or a finger
+  and choose its colour.
+- Before a command downloads something, Mingent says what it is and where it
+  comes from, and the assistant explains what it is for.
+- The window opens in one smooth movement instead of flickering.
+- No line at the bottom of the full window any more when the taskbar hides
+  itself.
+- When the voice LFM3-Audio gets stuck on one sound, Mingent notices and speaks
+  the sentence again.
+- The button for Manual, Auto and Full auto always opens on the first click.
+
 Version 1.30.0
 - New picture tool. It looks at a photo and measures it before it changes
   anything: light, colour cast, tilt, noise, sharpness, faces.
