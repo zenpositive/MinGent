@@ -154,7 +154,7 @@ namespace MinGent
                 else if (ext == ".rtf") Rtf(data, sb);
                 else
                 {
-                    using (MemoryStream ms = new MemoryStream(data))
+                    using (MemoryStream ms = new MemoryStream(ext.StartsWith(".xl", StringComparison.Ordinal) ? SheetBook.Solved(data) : data))
                     using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Read))
                     {
                         Budget b = new Budget();
@@ -789,7 +789,8 @@ namespace MinGent
         public static List<KeyValuePair<string, List<List<string>>>> XlsxSheets(string path, int maxRows)
         {
             List<KeyValuePair<string, List<List<string>>>> all = new List<KeyValuePair<string, List<List<string>>>>();
-            using (ZipArchive zip = ZipFile.OpenRead(path))
+            using (MemoryStream held = new MemoryStream(SheetBook.Solved(ToolKit.ReadShared(path))))
+            using (ZipArchive zip = new ZipArchive(held, ZipArchiveMode.Read))
             {
                 Budget b = new Budget();
                 XlsxBook book = OpenBook(zip, b);
@@ -855,6 +856,8 @@ namespace MinGent
                         switch (r.LocalName)
                         {
                             case "row":
+                                int line;
+                                if (MaxRows > 1000000 && int.TryParse(r.GetAttribute("r"), out line)) for (int gap = line - rows.Count - 1; gap > 0 && gap < 1000; gap--) { rows.Add(new List<string>()); kinds.Add(new List<string>()); }
                                 row = new List<string>();
                                 kindRow = new List<string>();
                                 if (r.IsEmptyElement) row = kindRow = null;

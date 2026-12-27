@@ -68,9 +68,9 @@ namespace MinGent
         public bool Offline, KeepNetLog, KeepErrorLog;
         public bool GeminiWeb;
         public string GeminiBrowser = "";
-        public string Dictation = "off", DictationModel = "", DictationCloud = "";
+        public string Dictation = "off", DictationModel = "", DictationCloud = "", DictationWords = "";
         public bool ReadAloud;
-        public string Speech = "", SpeechVoice = "", SpeechLocal = "", SpeechCloud = "", SpeechVoices = "";
+        public string Speech = "", SpeechVoice = "", SpeechLocal = "", SpeechCloud = "", SpeechVoices = "", SpeechPace = "";
         public string RouterRecent = "";
 
         public List<string> RecentRefs() { return new List<string>(RouterRecent.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)); }
@@ -211,12 +211,14 @@ namespace MinGent
                         case "dictation": s.Dictation = v == "local" || v == "cloud" ? v : "off"; break;
                         case "dictationModel": s.DictationModel = v; break;
                         case "dictationCloud": s.DictationCloud = v; break;
+                        case "dictationWords": s.DictationWords = v; break;
                         case "readAloud": s.ReadAloud = v == "1"; break;
                         case "speech": s.Speech = v; break;
                         case "speechVoice": s.SpeechVoice = v; break;
                         case "speechLocal": s.SpeechLocal = v; break;
                         case "speechCloud": s.SpeechCloud = v; break;
                         case "speechVoices": s.SpeechVoices = v; break;
+                        case "speechPace": s.SpeechPace = v; break;
                         case "routerRecent": s.RouterRecent = v; break;
                         case "customUrl": s.CustomUrl = v; break;
                         case "customModel": s.CustomModel = v; break;
@@ -338,12 +340,14 @@ namespace MinGent
                 if (Dictation != "off") w("dictation", Dictation);
                 if (DictationModel.Length > 0) w("dictationModel", DictationModel);
                 if (DictationCloud.Length > 0) w("dictationCloud", DictationCloud);
+                if (DictationWords.Length > 0) w("dictationWords", DictationWords);
                 if (ReadAloud) w("readAloud", "1");
                 if (Speech.Length > 0) w("speech", Speech);
                 if (SpeechVoice.Length > 0) w("speechVoice", SpeechVoice);
                 if (SpeechLocal.Length > 0) w("speechLocal", SpeechLocal);
                 if (SpeechCloud.Length > 0) w("speechCloud", SpeechCloud);
                 if (SpeechVoices.Length > 0) w("speechVoices", SpeechVoices);
+                if (SpeechPace.Length > 0) w("speechPace", SpeechPace);
                 if (RouterRecent.Length > 0) w("routerRecent", RouterRecent);
                 w("customUrl", CustomUrl);
                 w("customModel", CustomModel);
@@ -1306,7 +1310,7 @@ namespace MinGent
             Sides s = SidesOf(path);
             if (s.Pane != null && s.Pane != b) Discard(s.Pane);
             b.Doze();
-            b.Visible = false;
+            b.Visible = b.Unshown = false;
             if (b.Parent != shell) b.Parent = shell;
             s.Pane = b;
             s.Url = b.Address;
@@ -1343,7 +1347,7 @@ namespace MinGent
             {
                 Sides s = SidesOf(from);
                 s.Notes = front && shell.NotesOn;
-                s.Page = front ? shell.BrowserOn : was != null && was.Visible;
+                s.Page = front ? shell.BrowserOn : was != null && was.Visible && !was.Unshown;
                 s.Url = null;
             }
             Sides next = null;
@@ -1372,14 +1376,16 @@ namespace MinGent
         {
             BrowserPane was = browser, now = PaneFor(h);
             browserWaits = notesWait = false;
+            bool unseen = !page && now.Unshown && now.Parent == parking;
             if (was != now)
             {
                 if (was != null) was.Visible = false;
                 browser = now;
-                if (now.Parent != shell) { now.Visible = false; now.Parent = shell; }
                 shell.Browser = now;
             }
-            now.Visible = page;
+            if (now.Parent != shell && !unseen) { now.Visible = false; now.Parent = shell; }
+            if (page) now.Unshown = false;
+            if (!unseen) now.Visible = page;
             if (!page) now.MarkClosed();
             shell.BrowserOn = settings.BrowserVisible = page;
             if (!notes && !shell.AgentOn) ShowAgent(true, false);
@@ -1423,7 +1429,7 @@ namespace MinGent
                 if (notes) { browserWaits = true; notesWait = false; browser.Visible = shell.BrowserOn = settings.BrowserVisible = false; }
                 else { notesWait = true; browserWaits = false; contentPanel.Visible = shell.NotesOn = settings.NotesVisible = false; }
             }
-            else if (!show && notes && browserWaits && browser != null) { browserWaits = false; browser.Visible = shell.BrowserOn = settings.BrowserVisible = true; }
+            else if (!show && notes && browserWaits && browser != null) { browserWaits = false; if (browser.Parent != shell) { browser.Visible = false; browser.Parent = shell; browser.ParentMoved(); } browser.Unshown = false; browser.Visible = shell.BrowserOn = settings.BrowserVisible = true; }
             else if (!show && !notes && notesWait) { notesWait = false; contentPanel.Visible = shell.NotesOn = settings.NotesVisible = true; }
         }
 
@@ -1454,15 +1460,19 @@ namespace MinGent
             if (browser == null) return;
             if (shell.BrowserOn != show)
             {
+                bool home = show && browser.Parent != shell;
                 shell.Swing(delegate
                 {
                     TakeTurns(false, show);
+                    if (home) { browser.Visible = false; browser.Parent = shell; }
+                    browser.Unshown = false;
                     browser.Visible = show;
                     if (!show) browser.MarkClosed();
                     shell.BrowserOn = show;
                     shell.PerformLayout();
                     aiPanel.SetPanes(shell.NotesOn, shell.BrowserOn);
                 });
+                if (home) browser.ParentMoved();
                 settings.BrowserVisible = show;
             }
             if (show && focus) { browser.MarkUserOpened(); browser.FocusAddress(); }
@@ -1569,6 +1579,42 @@ namespace MinGent
             return b;
         }
 
+        BrowserPane searcher;
+        DateTime searched;
+        Timer searchRest;
+
+        BrowserPane Searcher()
+        {
+            BrowserPane b = null;
+            Invoke(new Action(delegate
+            {
+                searched = DateTime.UtcNow;
+                if (searcher == null || searcher.IsDisposed)
+                {
+                    searcher = NewPane();
+                    searcher.BackstageWanted = searcher.StudioWanted = searcher.SearcherWanted = null;
+                    if (theme != null) searcher.SetTheme(theme);
+                }
+                if (searchRest == null)
+                {
+                    searchRest = new Timer { Interval = 60000 };
+                    searchRest.Tick += delegate { if (!AnyRunning() && (DateTime.UtcNow - searched).TotalMinutes > 4) DropSearcher(); };
+                }
+                searchRest.Start();
+                Park(searcher);
+                b = searcher;
+            }));
+            return b;
+        }
+
+        void DropSearcher()
+        {
+            if (searchRest != null) searchRest.Stop();
+            if (searcher == null) return;
+            searcher.Dispose();
+            searcher = null;
+        }
+
         BrowserPane Studio()
         {
             BrowserPane b = null;
@@ -1600,9 +1646,11 @@ namespace MinGent
             b.AppShortcut = BrowserShortcut;
             b.BackstageWanted = Backstage;
             b.StudioWanted = Studio;
+            b.SearcherWanted = Searcher;
             b.ConsoleHeight = settings.BrowserConsoleHeight > 0 ? UI.S(settings.BrowserConsoleHeight) : 0;
             b.ConsoleHeightChanged += delegate (int h) { settings.BrowserConsoleHeight = (int)Math.Round(h / UI.Scale); };
             b.ShowRequested += delegate { if (b == browser) ShowBrowser(true, false); else Park(b); };
+            b.UnseenRequested += delegate { if (b != browser || !shell.BrowserOn) Park(b); };
             b.CloseRequested += delegate { if (b == browser) ShowBrowser(false, false); else { b.Visible = false; b.MarkClosed(); } };
             return b;
         }
@@ -1720,17 +1768,17 @@ namespace MinGent
             bool show = shell.BrowserOn;
             if (was != now)
             {
-                bool parked = now.Parent == parking && now.Visible;
+                bool unseen = now.Unshown && now.Parent == parking, parked = now.Parent == parking && now.Visible && !unseen;
                 browser = now;
                 if (was != null)
                 {
                     if (old.Running && was.Visible) Park(was);
                     else was.Visible = false;
                 }
-                if (now.Parent != shell) { now.Visible = false; now.Parent = shell; }
+                if (now.Parent != shell && !unseen) { now.Visible = false; now.Parent = shell; }
                 shell.Browser = now;
                 show = parked;
-                now.Visible = show;
+                if (!unseen) now.Visible = show;
                 if (!show) now.MarkClosed();
                 shell.BrowserOn = show;
                 settings.BrowserVisible = show;
@@ -1744,7 +1792,7 @@ namespace MinGent
 
         void Park(BrowserPane b)
         {
-            if (b == browser || b.IsDisposed) return;
+            if (b == browser && shell.BrowserOn || b.IsDisposed) return;
             if (parking == null || parking.IsDisposed)
             {
                 parking = new ParkingForm();
@@ -1764,6 +1812,8 @@ namespace MinGent
 
         void PanelState(AiPanel p)
         {
+            PanelHost ph;
+            if (!p.Running && hosts.TryGetValue(p, out ph) && ph.Pane != null && ph.Pane.Unshown && ph.Pane.Parent == parking && ph.Pane.Visible) ph.Pane.Visible = false;
             if (p == aiPanel)
             {
                 sidebar.SetActive(p.ActiveChatPath, p.Running);
@@ -1833,7 +1883,7 @@ namespace MinGent
             {
                 if (path != null && h.Pane.HasPage)
                 {
-                    if (h.Pane.Parent == parking && h.Pane.Visible) SidesOf(path).Page = true;
+                    if (h.Pane.Parent == parking && h.Pane.Visible && !h.Pane.Unshown) SidesOf(path).Page = true;
                     Keep(path, h.Pane);
                 }
                 else Discard(h.Pane);
@@ -1856,6 +1906,7 @@ namespace MinGent
             Action go = delegate
             {
                 RetireBackground();
+                DropSearcher();
                 foreach (Sides s in sides.Values) { BrowserPane b = s.Pane; s.Pane = null; s.Url = null; Discard(b); }
                 if (!browser.IsDisposed) browser.WipeAll(done);
             };
@@ -2346,6 +2397,21 @@ namespace MinGent
                     foreach (Document d in docs.ToArray())
                         if (d.Path != null && string.Equals(FullOrNull(d.Path), f, StringComparison.OrdinalIgnoreCase) && !d.Modified) DropDoc(d);
                     if (File.Exists(f) && (RecycleBin.Send(f) || TryDelete(f))) removed++;
+                }
+                List<KeyValuePair<string, string>> moves = log.MovedFiles();
+                for (int i = moves.Count - 1; i >= 0; i--)
+                {
+                    string was = moves[i].Key, now = moves[i].Value;
+                    bool dir = Directory.Exists(now), twin = string.Equals(was, now, StringComparison.OrdinalIgnoreCase);
+                    if (!dir && !File.Exists(now) || !twin && (File.Exists(was) || Directory.Exists(was))) { kept++; continue; }
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(was));
+                        if (dir) Directory.Move(now, was); else File.Move(now, was);
+                        restored++;
+                        names.Add(Path.GetFileName(was));
+                    }
+                    catch { kept++; }
                 }
                 List<string> dirs = log.CreatedFolders();
                 for (int i = dirs.Count - 1; i >= 0; i--) RemoveEmptyDirs(dirs[i]);

@@ -288,61 +288,27 @@ namespace MinGent
 
         protected string Chart(string part, double w, double h, double size)
         {
-            XmlElement x = Parts.Xml(part), plot = C(C(x, "chart"), "plotArea");
-            if (plot == null) return "";
-            XmlElement own0 = C(x, "txPr");
-            if (own0 != null) foreach (XmlNode q in own0.GetElementsByTagName("*")) if (q.LocalName == "defRPr" && A((XmlElement)q, "sz") != null) { size = Num(A((XmlElement)q, "sz"), 1000) / 100 * 4 / 3; break; }
-            foreach (XmlElement t in All(plot))
+            XmlElement x = Parts.Xml(part);
+            if (x == null || w < 20 || h < 20) return "";
+            System.Drawing.Color[] accents = new System.Drawing.Color[6];
+            for (int i = 0; i < 6; i++) accents[i] = System.Drawing.ColorTranslator.FromHtml("#" + (Hex(Scheme("accent" + (i + 1))) ? Scheme("accent" + (i + 1)) : "4472C4"));
+            string problem, svg;
+            try
             {
-                if (!t.LocalName.EndsWith("Chart", StringComparison.Ordinal)) continue;
-                List<string> labels = new List<string>();
-                StringBuilder series = new StringBuilder(), colors = new StringBuilder(), look = new StringBuilder();
-                bool show = false;
-                string unit = "";
-                int n = 0;
-                foreach (XmlElement s in All(t))
-                {
-                    if (s.LocalName == "dLbls" && A(C(s, "showVal"), "val") == "1") show = true;
-                    if (s.LocalName != "ser") continue;
-                    List<string> own = Points(C(s, "cat") ?? C(s, "xVal")), vals = Points(C(s, "val") ?? C(s, "yVal"));
-                    if (own.Count > labels.Count) labels = own;
-                    XmlElement d = C(s, "dLbls");
-                    if (d != null && A(C(d, "showVal"), "val") == "1") show = true;
-                    string code = A(C(d, "numFmt"), "formatCode");
-                    if (code == null) code = "";
-                    Match u = Regex.Match(code, "\"([^\"]+)\"");
-                    if (u.Success) unit = u.Groups[1].Value;
-                    List<string> name = Points(C(s, "tx"));
-                    series.Append(n > 0 ? "," : "").Append("{name:").Append(Json.Write(name.Count > 0 ? name[0] : "")).Append(",values:[");
-                    for (int i = 0; i < vals.Count; i++) series.Append(i > 0 ? "," : "").Append(N(Num(vals[i], 0)));
-                    series.Append("]}");
-                    XmlElement sp = C(s, "spPr");
-                    string c = Paint(C(sp, "solidFill"), null) ?? Paint(C(C(sp, "ln"), "solidFill"), null) ?? "#" + (Scheme("accent" + (n % 6 + 1)) ?? "4472C4");
-                    colors.Append(n > 0 ? "," : "").Append(Json.Write(c));
-                    foreach (XmlElement q in All(s))
-                    {
-                        string own1 = q.LocalName == "dPt" ? Paint(C(C(q, "spPr"), "solidFill"), null) : null;
-                        if (own1 != null) look.Append("#chart").Append(Charts + 1).Append(" svg>g:nth-of-type(").Append(n + 1).Append(") rect:nth-of-type(").Append((int)Num(A(C(q, "idx"), "val"), 0) + 1).Append("){fill:").Append(own1).Append("!important}");
-                    }
-                    n++;
-                }
-                if (n == 0) continue;
-                if (unit.Length == 0) foreach (XmlNode ax in x.GetElementsByTagName("*")) if (ax.LocalName == "valAx" && unit.Length == 0) { Match u = Regex.Match(A(C((XmlElement)ax, "numFmt"), "formatCode") ?? "", "\"([^\"]+)\""); if (u.Success) unit = u.Groups[1].Value; }
-                for (int i = labels.Count; i < 1; i++) labels.Add("");
-                string group = A(C(t, "grouping"), "val") ?? "", type = t.LocalName == "barChart" || t.LocalName == "bar3DChart" ? A(C(t, "barDir"), "val") == "bar" ? "hbar" : group.IndexOf("tacked", StringComparison.Ordinal) >= 0 ? "stacked" : "bar" : t.LocalName == "pieChart" || t.LocalName == "doughnutChart" ? "pie" : "line", id = "chart" + ++Charts;
-                StringBuilder title = new StringBuilder();
-                XmlElement tt = C(C(x, "chart"), "title");
-                if (tt != null) foreach (XmlNode q in tt.GetElementsByTagName("*")) if (q.LocalName == "t") title.Append(q.InnerText);
-                string soft = Written(own0) ?? Scheme("tx1"), ink = null, grid = null;
-                foreach (XmlNode q in t.ParentNode.ChildNodes) if (q.LocalName == "catAx") { ink = ink ?? Written(C((XmlElement)q, "txPr")); }
-                foreach (XmlNode q in t.GetElementsByTagName("*")) if (q.LocalName == "dLbls") ink = Written(C((XmlElement)q, "txPr")) ?? ink;
-                foreach (XmlNode q in ((XmlElement)t.ParentNode).GetElementsByTagName("*")) if (q.LocalName == "majorGridlines") grid = grid ?? Paint(C(C(C((XmlElement)q, "spPr"), "ln"), "solidFill"), null);
-                ink = ink ?? soft;
-                string tones = (soft == null ? "" : "--soft:" + Hashed(soft) + ";") + (ink == null ? "" : "--ink:" + Hashed(ink) + ";") + (grid == null ? "" : "--line:" + Hashed(grid) + ";");
-                return (look.Length > 0 ? "<style>" + look + "</style>" : "") + "<span class=\"chartbox\" style=\"" + tones + "width:" + N(w) + "px;height:" + N(h) + "px;font:" + N(size) + "px/1.25 " + Family(Minor).Replace('"', '\'') + "\">" + (title.Length > 0 ? "<span class=\"ct\">" + Esc(title.ToString()) + "</span>" : "") + "<span class=\"chart\" id=\"" + id + "\"></span></span><script>chartOf('" + id + "','" + type + "'," + Json.Write(labels.ConvertAll(delegate(string q) { return (object)q; })) + ",[" + series + "],[" + colors + "]," + (show ? "true" : "false") + "," + Json.Write(unit) + ")</script>";
+                Graph g = SheetGraph.Read(x.OwnerDocument, accents, null, out problem);
+                if (g == null) return "";
+                string ink = Written(C(x, "txPr")) ?? Scheme("tx1");
+                System.Drawing.Color tone = Workspace.ChartColors.Parse(ink == null ? "" : Hashed(ink));
+                if (!tone.IsEmpty && GraphColors.Lab(tone)[0] > .62) g.Dark = true;
+                if (Fonted(Minor)) g.Font = Minor;
+                svg = GraphPaint.Svg(g, (int)Math.Round(w), (int)Math.Round(h), "en", null);
             }
-            return "";
+            catch (Exception) { return ""; }
+            Charts++;
+            return "<span style=\"display:block;overflow:hidden;width:" + N(w) + "px;height:" + N(h) + "px\">" + Regex.Replace(svg, "<rect width=\"100%\" height=\"100%\"[^>]*/>", "") + "</span>";
         }
+
+        static bool Fonted(string name) { foreach (System.Drawing.FontFamily f in System.Drawing.FontFamily.Families) if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return true; return false; }
 
         static string Hashed(string c) { return Hex(c) ? "#" + c : c; }
 
@@ -350,35 +316,6 @@ namespace MinGent
         {
             if (text != null) foreach (XmlNode q in text.GetElementsByTagName("*")) if (q.LocalName == "defRPr") return Paint(C((XmlElement)q, "solidFill"), null);
             return null;
-        }
-
-        static List<string> Points(XmlElement holder)
-        {
-            List<string> l = new List<string>();
-            if (holder == null) return l;
-            foreach (XmlNode n in holder.GetElementsByTagName("*"))
-            {
-                if (n.LocalName != "pt") continue;
-                XmlElement v = C(n, "v");
-                int at = (int)Num(A((XmlElement)n, "idx"), l.Count);
-                if (at > 5000) break;
-                while (l.Count < at) l.Add("");
-                l.Add(v == null ? "" : v.InnerText);
-            }
-            if (l.Count == 0) foreach (XmlNode n in holder.GetElementsByTagName("*")) if (n.LocalName == "v") l.Add(n.InnerText);
-            return l;
-        }
-
-        protected const string ChartCode = @"
-const chartOf=(id,type,labels,series,colours,show,unit)=>{ const f=document.getElementById(id), b=f.parentElement, t=b.querySelector('.ct'); f.style.height=(b.clientHeight-(t?t.offsetHeight:0))+'px';
- if(type==='pie'){ const v=series[0].values, sum=v.reduce((a,c)=>a+c,0)||1, pal=['4472C4','ED7D31','A5A5A5','FFC000','5B9BD5','70AD47']; let a=0; const h=f.clientHeight||200, r=h*.42, cx=f.clientWidth/2, p=q=>[cx+r*Math.sin(q),h/2-r*Math.cos(q)]; let s='<svg width='+f.clientWidth+' height='+h+'>'; v.forEach((x,i)=>{ const z=a+x/sum*Math.PI*2, m=(a+z)/2, A=p(a), Z=p(Math.min(z,a+6.283)); s+='<path fill=\''+(i?'#'+pal[i%6]:colours[0])+'\' stroke=\'#fff\' d=\'M'+cx+' '+h/2+'L'+A+'A'+r+' '+r+' 0 '+(z-a>Math.PI?1:0)+' 1 '+Z+'Z\'/><text text-anchor=\'middle\' x='+(cx+r*1.14*Math.sin(m))+' y='+(h/2-r*1.1*Math.cos(m))+'>'+(labels[i]||'')+'</text>'; a=z; }); f.innerHTML=s+'</svg>'; return; }
- chart(f,{type,labels,series,show,unit,colours}); };";
-
-        protected static string ChartPart()
-        {
-            string t = DesignParts.Chart();
-            Match css = Regex.Match(t, @"<style>(.*?)</style>", RegexOptions.Singleline), js = Regex.Match(t, @"<script>\s*(function chart\(.*?\n\})", RegexOptions.Singleline);
-            return "<style>" + css.Groups[1].Value + ".chart output{display:none}.chartbox{--accent:#4472C4;--soft:#555;--line:#ddd;--ink:#222;overflow:hidden}.chartbox,.chartbox .chart,.chartbox .ct{display:block}.chartbox .ct{text-align:center;font-size:1.2em;padding:.2em}</style><script>" + js.Groups[1].Value + ChartCode + "</script>";
         }
     }
 }

@@ -104,7 +104,7 @@ namespace MinGent
         public bool SpeedGuess;
         public string RawProvider;
         public List<object> RawBlocks;
-        public string Compact;
+        public string Compact, Plan;
         public bool Hidden, SentBack;
         public bool Snapshot, Cut;
         public bool NoThinking;
@@ -130,7 +130,7 @@ namespace MinGent
         {
             get
             {
-                int n = (Text ?? "").Length + (Reasoning != null ? Reasoning.Length / 4 : 0) + 16;
+                int n = (Text ?? "").Length + (Plan ?? "").Length + (Reasoning != null ? Reasoning.Length / 4 : 0) + 16;
                 if (ToolCalls != null) foreach (ToolCall c in ToolCalls) n += c.Name.Length + (c.Arguments ?? "").Length + 24;
                 if (Images != null) n += Images.Count * 3000;
                 return n;
@@ -150,7 +150,7 @@ namespace MinGent
 
     class LlmResult
     {
-        public string Text = "", Reasoning = "";
+        public string Text = "", Reasoning = "", Plan;
         public List<ToolCall> ToolCalls = new List<ToolCall>();
         public List<object> RawBlocks;
         public string RawProvider;
@@ -171,6 +171,7 @@ namespace MinGent
             m.ToolCalls = ToolCalls.Count > 0 ? new List<ToolCall>(ToolCalls) : null;
             m.RawProvider = RawProvider;
             m.RawBlocks = RawBlocks;
+            m.Plan = Plan;
             return m;
         }
     }

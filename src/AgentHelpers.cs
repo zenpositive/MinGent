@@ -211,7 +211,7 @@ namespace MinGent
             lock (gate)
             {
                 Steps++;
-                if (c != null && ((c.Name ?? "").StartsWith("browser_", StringComparison.Ordinal) || c.Name == "watch_video")) BrowserCalls++;
+                if (c != null && ((c.Name ?? "").StartsWith("browser", StringComparison.Ordinal) || c.Name == "watch_video")) BrowserCalls++;
                 current = "";
                 if (c != null) labels[c] = Short(label, 90);
                 else log.Append(Short(label, 90)).Append('\n');
@@ -443,6 +443,7 @@ namespace MinGent
             h.CustomInstructions = "";
             h.RunId = c.RunId;
             h.Sandbox = c.Sandbox;
+            h.AppsAllowed = c.AppsAllowed;
             h.SkillsFolder = c.SkillsFolder;
             return h;
         }
@@ -514,27 +515,93 @@ namespace MinGent
         {
             IBrowserBridge br = browser ? ctx.Browser : null;
             string before = br != null ? br.CurrentUrl ?? "" : "";
-            ToolOutcome o = Work(ctx, kind, task, browser, br, ui);
+            ToolOutcome o = Work(ctx, kind, task, browser, br, before, ui);
             if (br != null && (ui.BrowserCalls > 0 || !string.Equals(before, br.CurrentUrl ?? "", StringComparison.Ordinal)))
             {
                 string now = br.CurrentUrl ?? "";
                 ctx.Session.BrowserMovedTo = now;
-                o.AddNote("The helper used the built-in browser, which now shows " + (now.Length > 0 ? now : "another page") + ". Element refs and screenshot positions from before are out of date: call browser_read before you click or type there.");
+                o.AddNote("The helper used the built-in browser, which now shows " + (now.Length > 0 ? now : "another page") + ". Element refs and picture positions from before are out of date: read the page before you click or type there.");
             }
             return o;
         }
 
-        static ToolOutcome Work(ToolContext ctx, string kind, string task, bool browser, IBrowserBridge br, HelperUi ui)
+        static ToolOutcome Work(ToolContext ctx, string kind, string task, bool browser, IBrowserBridge br, string before, HelperUi ui)
+        {
+            if (kind != "review") return Work(ctx, kind, task, browser, br, ui, null);
+            AgentSession hs = new AgentSession(ctx.Session.Perms);
+            List<string> changed = ctx.Changes == null ? new List<string>() : ctx.Changes.NetPaths().FindAll(File.Exists);
+            ReviewPlace place = ReviewPlace.Of(ctx.Workspace, changed, ctx.Ct);
+            try
+            {
+                if (place == null) return Work(ctx, kind, task, browser, br, ui, hs);
+                ToolContext there = ctx.CopyFor(ctx.Call);
+                there.Cfg = Copy(ctx.Cfg, browser);
+                there.Cfg.Workspace = place.Copy;
+                there.Cfg.WorkspaceIsDefault = false;
+                there.Changes = new RunChangeLog();
+                ToolOutcome o = Work(there, kind, place.There(task) + "\n\nWhat you see is a copy of the project, so try out in it whatever you like: it is thrown away afterwards.", browser, br, ui, hs);
+                o.Text = place.Back(o.Text);
+                o.Detail = place.Back(o.Detail);
+                o.Summary = place.Back(o.Summary);
+                return o;
+            }
+            finally
+            {
+                foreach (ShellJob j in Shell.Background()) if (j.Owner == hs && !j.Exited) Shell.Kill(j, "the review is over");
+                if (place != null)
+                {
+                    string now = br != null ? br.CurrentUrl ?? "" : "", said;
+                    if (place.Back(now) != now) try { br.Navigate(before.Length > 0 && before != "about:blank" ? before : place.Back(now), ctx.Ct, out said); } catch (Exception) { }
+                    place.Remove();
+                }
+            }
+        }
+
+        static bool TriedWindows(AgentSession main)
+        {
+            for (int i = main.RequestStart(); i < main.History.Count; i++)
+            {
+                Msg m = main.History[i];
+                if (m.Role == "assistant" && m.ToolCalls != null) foreach (ToolCall c in m.ToolCalls) if (c.Name == "app") return true;
+            }
+            return false;
+        }
+
+        static string WindowTries(AgentSession main)
+        {
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            for (int i = main.RequestStart(); i < main.History.Count; i++)
+            {
+                Msg m = main.History[i];
+                if (m.Role != "tool" || m.ToolName != "app" || n >= 14) continue;
+                List<string> did = new List<string>();
+                foreach (string line in (m.Text ?? "").Split('\n'))
+                {
+                    string l = line.Trim();
+                    if (l.StartsWith("Screenshot of", StringComparison.Ordinal) || l.StartsWith("Window ", StringComparison.Ordinal) || l.StartsWith("[", StringComparison.Ordinal)) break;
+                    if (l.Length > 0 && !l.StartsWith("<", StringComparison.Ordinal)) did.Add(l);
+                }
+                string s = string.Join(" ", did.ToArray());
+                if (s.Length == 0) continue;
+                sb.Append("- ").Append(s.Length > 260 ? s.Substring(0, 260) + "..." : s).Append('\n');
+                n++;
+            }
+            return sb.ToString();
+        }
+
+        static ToolOutcome Work(ToolContext ctx, string kind, string task, bool browser, IBrowserBridge br, HelperUi ui, AgentSession own)
         {
             AgentConfig hc = Copy(ctx.Cfg, browser);
-            AgentSession hs = new AgentSession(ctx.Session.Perms);
+            AgentSession hs = own ?? new AgentSession(ctx.Session.Perms);
+            bool windows = kind == "review" && ctx.Cfg.AppsAllowed && TriedWindows(ctx.Session);
             hs.IsHelper = true;
             hs.HelperKind = kind;
-            hs.StepLimit = kind == "general" ? 80 : 50;
+            hs.StepLimit = kind == "general" ? 80 : kind == "review" ? 30 : 50;
             hs.CharsPerToken = ctx.Session.CharsPerToken;
-            List<AgentTool> tools = AgentToolbox.ForHelper(kind, hc.WebAllowed, browser, hc.Vision);
+            List<AgentTool> tools = AgentToolbox.ForHelper(kind, hc.WebAllowed, browser, hc.Vision, windows);
             AgentToolbox.UseSandbox(tools, hc.Sandbox);
-            string system = HelperPrompt.Build(hc, ctx.Session.Perms, kind);
+            string system = HelperPrompt.Build(hc, ctx.Session.Perms, kind, windows);
             Msg first = new Msg("user", "[" + DateTime.Now.ToString("dddd d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture) + "]\n" + task.Trim());
             try
             {
@@ -567,7 +634,7 @@ namespace MinGent
             catch (Exception ex) { return ToolOutcome.Fail("the helper crashed: " + ex.Message); }
         }
 
-        static readonly HashSet<string> CodeExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        internal static readonly HashSet<string> CodeExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".cs", ".java", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".rb", ".php",
             ".ps1", ".psm1", ".bat", ".cmd", ".sh", ".html", ".htm", ".css", ".scss", ".vue", ".svelte", ".kt", ".swift", ".lua", ".dart", ".scala",
             ".xaml", ".fs", ".vb", ".r", ".jl", ".zig", ".nim", ".ex", ".exs", ".erl", ".hs", ".clj", ".groovy", ".pl", ".sql", ".json", ".yaml", ".yml", ".toml" };
@@ -700,10 +767,13 @@ namespace MinGent
             bool well;
             string ran = CommandsRun(main, out well);
             if (ran.Length > 0) sb.Append("Commands it ran (and how they ended):\n").Append(ran).Append('\n');
+            string tries = WindowTries(main);
+            if (tries.Length > 0) sb.Append("What it tried in the program's window:\n").Append(tries).Append('\n');
             sb.Append("Review this work independently, as a check of what is there. Start from the changes above and read only the code you need to judge them. ");
             if (changed < 150 && ran.Length == 0) sb.Append("This is a small change, so judge it by reading: don't run commands or code for it. ");
             else if (changed < 150 && well) sb.Append("This is a small change and the checks above ended well, so judge it by reading: don't run commands or code for it, unless what you read gives you a concrete reason to doubt one of those results. ");
             else sb.Append(ran.Length > 0 ? "Re-run the checks above that matter, and test further only where you suspect a real problem. " : "Run the program, its tests or its build if you can. ").Append("Read before you run: each command or piece of code may need the user's OK. ");
+            if (tries.Length > 0) sb.Append("The window has been tried out, so judge mainly by reading the code, and use the window only for what you doubt. ");
             sb.Append("If the browser shows a page that was left open for the user, you may read it, but don't reload it, open another address in it or change what it shows. ");
             sb.Append("Find real problems: bugs, crashes, wrong results, parts of the request that are missing, broken edge cases, and security issues. ");
             sb.Append("Don't change any files, and don't report matters of taste or style. If it all checks out, say so - don't invent problems.");
@@ -772,7 +842,9 @@ namespace MinGent
 
     static class HelperPrompt
     {
-        public static string Build(AgentConfig cfg, PermissionState perms, string kind)
+        public static string Build(AgentConfig cfg, PermissionState perms, string kind) { return Build(cfg, perms, kind, false); }
+
+        public static string Build(AgentConfig cfg, PermissionState perms, string kind, bool windows)
         {
             bool browser = cfg.BrowserAllowed && kind != "explore";
             StringBuilder sb = new StringBuilder();
@@ -781,10 +853,10 @@ namespace MinGent
             if (kind == "review")
             {
                 sb.Append("You check work that someone else did, independently: that it works, does what was asked and has no bugs. The work is already done: your job is to check it, not to do it again. Don't start the task over, write your own version, or create new projects or files, also not with run_command. ");
-                sb.Append("Read the changes and the code they use, and try the work the way its user would: run the program, its tests or its build with run_command").Append(browser ? ", and open web pages in the built-in browser" : "").Append(". ");
+                sb.Append("Read the changes and the code they use, and try the work the way its user would: run the program, its tests or its build with run_command").Append(browser ? ", and open web pages in the built-in browser" : "").Append(windows ? ", and use the window of a program with app" : "").Append(". ");
                 sb.Append("Look for real problems: bugs, crashes, wrong results, missing parts of what was asked, broken edge cases, security issues. Confirm a problem by reading the code or running it before you report it. ");
                 sb.Append("Don't change any files. Don't report style preferences.\n");
-                sb.Append("- Keep it focused: about 25 tool calls is plenty. When everything you checked holds up, report \"Looks good\" and stop; an honest short report beats invented problems.\n");
+                sb.Append("- The user waits until you are done, so be quick: read first, all the files you need in one message, think the code through, and then try only what you doubt, in as few messages as you can (about ten). Don't repeat what is known to work. When everything holds up, report \"Looks good\" and stop; an honest short report beats invented problems.\n");
                 sb.Append("- Don't install anything (installing always needs the user's OK). If a tool, package or test runner is missing, say so in your report and check what you can without it.\n\n");
             }
             else if (kind == "general")
@@ -804,12 +876,13 @@ namespace MinGent
                 sb.Append("- run_command uses ").Append(Shell.PowerShellName).Append(Shell.PowerShellName == "PowerShell 7" ? "" : ", which has no && or ||: separate commands with \";\"").Append(". Commands can't read keyboard input, so use non-interactive flags. Start servers with background=true and use command_status. Don't use a command for what read_file, list_directory, find_files or search_text do, such as counting lines or looking for a word: those never wait for the user's OK.\n");
                 sb.Append("- Bash commands such as ls -la, rm -rf, grep, touch, export or cat <<EOF do not work: use PowerShell (Get-ChildItem, Select-String, New-Item, $env:NAME = \"value\") or set shell to \"cmd\".\n");
                 if (browser)
-                    sb.Append("- Web pages: open them with browser_navigate in Mingent's built-in browser (a local .html file opens directly, without a server) and check them with browser_read").Append(cfg.Vision ? ", browser_screenshot" : "").Append(" or design, which checks phone and desktop size at once")
+                    sb.Append("- Web pages: open them in Mingent's built-in browser with browser (a local .html file opens directly, without a server) and check them there").Append(cfg.Vision ? ", with look=picture for how they look," : "").Append(" or with design, which checks phone and desktop size at once")
                       .Append(", clicking and typing like a user would. For a site that needs a server, open its address once the server runs, and stop the server with command_status (stop=true) when you are done.")
                       .Append(kind == "review" ? " As a reviewer you can only open pages on this PC or the local network there; read websites with web_fetch.\n" : "\n");
                 else
                     sb.Append("- Web pages: there is no browser here, so judge them by reading their code. For a site that needs a server, check its address with web_fetch, and stop the server with command_status (stop=true) when you are done.\n");
-                sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and Mingent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
+                if (windows) sb.Append("- A program with a window that belongs to this work: app with the path of its .exe starts it and shows its controls, and takes several steps in one call. Close it when you are done. Never work a window with scripts, sent keys or window messages. ").Append(browser ? "The built-in browser is the only browser you use.\n" : "\n");
+                else sb.Append("- Never start Chrome, Edge or any other program with a window from a command: you can't see or use its window, and Mingent won't open it for you. ").Append(browser ? "The built-in browser is the only browser you use. " : "")
                   .Append("Judge a desktop program by reading its code, or run the parts that work without a window. If a script checks a window, let it act on that window only, through UI Automation patterns (SetValue, Invoke): sent keys and mouse clicks go to whatever window the user has in front.\n");
             }
             if (cfg.WebAllowed && !Net.Offline) sb.Append("- Your own knowledge stops at your training date: for anything about the world as it is now, search and read the pages with web_fetch instead of trusting memory. Check each part of the task against what you found, and give the addresses of the pages you used in your report.\n");
@@ -861,10 +934,10 @@ namespace MinGent
             {
                 Dictionary<string, object> k = P("string", "explore (default), review or general");
                 k["enum"] = Json.A("explore", "review", "general");
-                Dictionary<string, object> s = Obj("task", P("string", "Complete instructions for the helper, including what to report back (not needed with stop)"), true,
+                Dictionary<string, object> s = Obj("task", P("string", "Complete instructions, including what to report back"), true,
                            "kind", k, false,
-                           "title", P("string", "A few words describing the task, shown to the user"), false,
-                           "stop", P("string", "Instead of starting a helper, stop ones working in the background: \"all\", or a word from their title or kind, like \"review\". The automatic independent review stops only when the user asked for that."), false);
+                           "title", P("string", "A few words, shown to the user"), false,
+                           "stop", P("string", "Instead of starting one: \"all\", or a word from the title or kind of the ones to stop. The automatic review stops only when the user asked for that"), false);
                 if (parallel) Json.Obj(s, "properties")["background"] = P("boolean", "Explore helpers only: it works in the background while you carry on, and its report is added to the conversation when it is done");
                 return s;
             }

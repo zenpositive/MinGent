@@ -332,16 +332,19 @@ namespace MinGent
 
         static DocBlock ChartBlock(string json, out string problem)
         {
-            OfficeChartSpec spec = OfficeChartSpec.Parse(json, out problem);
-            if (spec == null) return null;
+            Graph g = Graph.Parse(json, out problem);
+            if (g == null) return null;
             try
             {
-                using (System.Drawing.Bitmap bmp = spec.ToChart().Render(900, 506, 2))
+                if (g.Accent.Length == 0) g.Accent = "#2B59C3";
+                if (g.Ground.Length == 0 && !g.Dark) g.Ground = "#FFFFFF";
+                OfficeChartSpec spec = OfficeChartSpec.Of(g);
+                using (System.Drawing.Bitmap bmp = GraphPaint.Picture(g, 900, 506, 2, "en", null))
                 using (MemoryStream ms = new MemoryStream())
                 {
                     bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                    DocPicture p = new DocPicture { Data = ms.ToArray(), Width = bmp.Width, Height = bmp.Height, DpiX = 240, DpiY = 240, Alt = spec.Title.Length > 0 ? spec.Title : "Chart", Name = "chart.png" };
-                    return new DocBlock { Kind = DocKind.Picture, Picture = p, Chart = spec.Native ? spec : null };
+                    DocPicture p = new DocPicture { Data = ms.ToArray(), Width = bmp.Width, Height = bmp.Height, DpiX = 240, DpiY = 240, Alt = g.Title.Length > 0 ? g.Title : "Chart", Name = "chart.png" };
+                    return new DocBlock { Kind = DocKind.Picture, Picture = p, Chart = spec };
                 }
             }
             catch (Exception e) { problem = e.Message; return null; }

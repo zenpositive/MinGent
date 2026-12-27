@@ -247,12 +247,12 @@ namespace MinGent
         readonly List<ScrollHost> pages = new List<ScrollHost>();
         readonly Button ok, cancel;
 
-        InputBox customUrl, customKey, customModel, workspace, instructions, memoryBox;
+        InputBox customUrl, customKey, customModel, workspace, instructions, dictWords, memoryBox;
         ApiKeyRow anthropicKey, openaiKey, geminiKey, openrouterKey;
         SwitchRow geminiWeb;
         string geminiBrowser;
         string memoryOriginal = "";
-        ThemedCombo engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechMode, speechLocal, speechCloud, speechVoice;
+        ThemedCombo engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechMode, speechLocal, speechCloud, speechVoice, speechPace;
         readonly Dictionary<string, string> voiceOf = new Dictionary<string, string>();
         FieldRow dictRow, speechRow;
         Segmented themeBox, accentBox;
@@ -695,15 +695,18 @@ namespace MinGent
             Finish(p);
         }
 
+        const string TwoLines = "a\nb";
+
         void BuildVoice()
         {
+            WindowsVoice.Warm();
             ScrollHost p = AddPage("Voice", "bars");
             Section(p, "Dictation", null);
             Card c = NewCard(p);
             dictMode = MakeCombo(new string[] { "Off", "On this PC", "OpenRouter" }, s.Dictation == "local" ? 1 : s.Dictation == "cloud" ? 2 : 0);
             dictMode.SetNote(1, "free, works offline");
             dictMode.SetNote(2, "your voice goes to the provider");
-            dictRow = Row(c, "Speech to text", "The microphone in the message box writes down what you say. On this PC it runs on the processor and leaves the graphics card free.", dictMode, FieldW);
+            dictRow = Row(c, "Speech to text", "The microphone in the message box writes down what you say. On this PC it runs on the processor and leaves the graphics card free.", dictMode, FieldW).Fits(TwoLines);
             string[] ids = Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Id; });
             dictModel = VoiceCombo(ids, Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return m.Title; }), Array.ConvertAll(SpeechModels.All, delegate(SpeechModel m) { return OnPcNote(m, m.Note); }), SpeechModels.Find(s.DictationModel).Id);
             dictCloud = VoiceCombo(SpeechModels.CloudIds, SpeechModels.CloudNames, SpeechModels.CloudNotes, s.DictationCloud);
@@ -726,6 +729,11 @@ namespace MinGent
             Dictation.Changed += dictChanged;
             FormClosed += delegate { Dictation.Changed -= dictChanged; };
 
+            Section(p, "Names and words", "Dictation writes these the way they stand here. Separate them with commas. When you correct a name before sending a dictated message, it is added.");
+            dictWords = MakeField(string.Join(", ", SpokenWords.Parse(s.DictationWords)), false, true);
+            dictWords.Box.AccessibleName = "Names and words for dictation";
+            PlaceArea(p, dictWords, UI.S(74));
+
             Section(p, "Read aloud", null);
             c = NewCard(p);
             string active = VoiceModels.Known(s.Speech);
@@ -738,7 +746,7 @@ namespace MinGent
             speechMode = MakeCombo(new string[] { "On this PC", "OpenRouter" }, VoiceModels.OnPc(active) ? 0 : 1);
             speechMode.SetNote(0, "free, works offline");
             speechMode.SetNote(1, "the text goes to the provider");
-            speechRow = Row(c, "Runs on", "The speaker button under the message box turns it on. Mingent reads answers and questions and leaves out its steps.", speechMode, FieldW);
+            speechRow = Row(c, "Runs on", "The speaker button under the message box turns it on. Mingent reads answers and questions and leaves out its steps.", speechMode, FieldW).Fits(TwoLines);
             string[] notes = (string[])VoiceModels.LocalNotes.Clone();
             for (int i = 0; i < notes.Length; i++) if (LocalVoice.Is(VoiceModels.LocalIds[i])) notes[i] = OnPcNote(SpeechModels.Voice(VoiceModels.LocalIds[i]), notes[i]);
             speechLocal = VoiceCombo(VoiceModels.LocalIds, VoiceModels.LocalNames, notes, VoiceModels.OnPc(active) ? active : s.SpeechLocal);
@@ -748,6 +756,8 @@ namespace MinGent
             FieldRow speechModelRow = Row(c, "Model", null, speechModels, FieldW);
             speechVoice = MakeCombo(new string[] { "Default" }, 0);
             Row(c, "Voice", null, speechVoice, FieldW);
+            speechPace = MakeCombo(Pace.Names, Math.Max(0, Array.IndexOf(Pace.Values, Array.IndexOf(Pace.Values, s.SpeechPace) >= 0 ? s.SpeechPace : "")));
+            Row(c, "Speed", null, speechPace, FieldW);
             Place(p, c);
             bool filling = false;
             EventHandler picked = delegate
@@ -876,7 +886,7 @@ namespace MinGent
         {
             ScrollHost p = AddPage("Memory", "bookmark");
             Card c = NewCard(p);
-            memoryOn = Switch(c, "Remember things between chats", "Such as your hardware, your projects and how you like things done. Passwords and keys are never saved. It all stays on this PC.", s.AiMemory);
+            memoryOn = Switch(c, "Remember things between chats", "Such as your hardware, your projects and how you like things done. It can also look things up in your earlier chats. Passwords and keys are never saved, and all of it is kept on this PC.", s.AiMemory);
             Place(p, c);
 
             Section(p, "Saved facts", "One fact per line.");
@@ -1132,6 +1142,7 @@ namespace MinGent
             s.Dictation = dictMode.SelectedIndex == 1 ? "local" : dictMode.SelectedIndex == 2 ? "cloud" : "off";
             s.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
             s.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
+            s.DictationWords = string.Join(", ", SpokenWords.Parse(dictWords.Box.Text));
             s.Speech = SpeechId();
             s.SpeechVoice = voiceOf[s.Speech] = PickedVoice();
             s.SpeechLocal = VoiceModels.LocalIds[Math.Max(0, speechLocal.SelectedIndex)];
@@ -1139,6 +1150,7 @@ namespace MinGent
             List<string> kept = new List<string>();
             foreach (KeyValuePair<string, string> v in voiceOf) if (v.Value.Length > 0) kept.Add(v.Key + "=" + v.Value);
             s.SpeechVoices = string.Join(";", kept.ToArray());
+            s.SpeechPace = Pace.Values[Math.Max(0, speechPace.SelectedIndex)];
             s.KeyAnthropic = pAnthropic;
             s.KeyOpenAi = pOpenAi;
             s.KeyGemini = pGemini;

@@ -1672,7 +1672,7 @@ document.querySelectorAll('.data').forEach(table => {
   });
 });
 </script>" },
-            new[] { "chart", "a chart from real figures: line, bar, hbar, stacked. show writes the values on the bars, mark stresses some of them. It stays a real chart in PowerPoint and Word", @"<figure class=""chart"" id=""loss""></figure>
+            new[] { "chart", "a chart from real figures: type line, bar, hbar or stacked, all of it in data-chart. show writes the values on the bars, mark stresses some of them, colours sets one for each series, goals: [{\"at\": 40, \"name\": \"Goal\"}] draws a line across, guess: 3 makes the last three points of a line a forecast. It stays a real chart in PowerPoint and Word. For ranges, notes in the picture and other forms use the chart tool and put its .svg in the page", @"<figure class=""chart"" data-chart='{""type"": ""bar"", ""labels"": [""Harbour"", ""Hill"", ""Market"", ""Station""], ""series"": [{""name"": ""Loss"", ""values"": [38, 35, 14, 12]}], ""unit"": "" %"", ""show"": true, ""mark"": [0, 1]}'></figure>
 <style>
 .chart { position: relative; font-variant-numeric: tabular-nums; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -1686,12 +1686,14 @@ document.querySelectorAll('.data').forEach(table => {
 .chart .bar { fill: var(--c); }
 .chart .spot { fill: var(--c); stroke: var(--ground, #fff); stroke-width: 2; }
 .chart .read { stroke: var(--soft); stroke-dasharray: 2 3; }
+.chart .goal { stroke: var(--ink); stroke-dasharray: 5 4; }
+.chart .value, .chart .name { paint-order: stroke; stroke: var(--ground, #fff); stroke-width: .28em; stroke-linejoin: round; }
 .chart output { position: absolute; top: 0; left: 0; padding: .4em .65em; border-radius: .4em; background: var(--ink); color: var(--ground, #fff); font-size: .85em; line-height: 1.4; white-space: pre; pointer-events: none; opacity: 0; transition: opacity .12s; }
 @media print { .chart output { display: none; } }
 </style>
 <script>
-function chart(box, { type = 'line', labels, series, unit = '', show = false, mark = [], colours = ['var(--accent)', 'var(--soft)', 'color-mix(in oklch, var(--accent) 45%, var(--ground, #fff))', 'var(--ink)'] }) {
-  box.dataset.chart = JSON.stringify({ type, labels, series, unit, show, mark });
+function chart(box, { type = 'line', labels, series, unit = '', show = false, mark = [], goals = [], guess = 0, colours = ['var(--accent)', 'var(--soft)', 'color-mix(in oklch, var(--accent) 45%, var(--ground, #fff))', 'var(--ink)'] }) {
+  box.dataset.chart = JSON.stringify({ type, labels, series, unit, show, mark, goals, guess });
   const make = (name, attributes, text) => {
     const e = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const k in attributes) e.setAttribute(k, attributes[k]);
@@ -1708,7 +1710,7 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
     pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const wide = t => pen.measureText(t).width * 1.04;
     const H = given > 9 * em ? given : Math.round(flat ? n * 2.5 * em * (series.length > 1 ? 1.4 : 1) + (bare ? 0 : 2 * em) : Math.min(26 * em, Math.max(14 * em, W * .46)));
-    const sums = labels.map((l, i) => series.reduce((a, s) => a + s.values[i], 0)), all = stacked ? sums : series.flatMap(s => s.values);
+    const sums = labels.map((l, i) => series.reduce((a, s) => a + s.values[i], 0)), all = [...(stacked ? sums : series.flatMap(s => s.values)), ...goals.map(g => g.at)];
     const top = Math.max(...all), bottom = Math.min(...all), low = bars || bottom < (top - bottom) * .6 ? Math.min(0, bottom) : bottom;
     const rough = (top - low || 1) / 4, power = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough * .9999) * power;
     const from = Math.floor(low / step + 1e-9) * step, to = bare ? top : Math.ceil(top / step - 1e-9) * step, key = bars && series.length > 1;
@@ -1731,7 +1733,11 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
       svg.append(make('rect', { x: a, y: .25 * em, width: .8 * em, height: .8 * em, style: `fill:${colours[k % colours.length]}` }), make('text', { class: 'name', x: a + 1.2 * em, y: em }, s.name));
       return a + 2.8 * em + wide(s.name);
     }, left);
-    const lift = labels.map(() => 0);
+    const lift = labels.map(() => 0), ends = series.map((s, k) => ({ k, y: y(s.values[n - 1]) })).sort((a, b) => a.y - b.y);
+    for (let r = 0; r < 60 && !bars; r++) for (let i = 1; i < ends.length; i++) {
+      const more = 1.25 * em - (ends[i].y - ends[i - 1].y);
+      if (more > .01) { ends[i - 1].y -= more / 2; ends[i].y += more / 2; }
+    }
     series.forEach((s, k) => {
       const g = make('g', { style: `--c:${colours[k % colours.length]}` }), each = stacked ? 1 : series.length, thick = Math.min(flat ? 2.4 * em : 7 * em, slot * (each > 1 ? .76 : .64)) / each;
       if (bars) s.values.forEach((v, i) => {
@@ -1740,10 +1746,16 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
         g.append(make('rect', { class: 'bar', ...(chosen(i) ? {} : { style: 'fill:color-mix(in oklch, var(--soft) 38%, var(--ground, #fff))' }), ...(flat ? { x: left + w * near, y: head + slot * (i + .5) + side, width: w * far, height: thick - gap } : { x: x(i) + side, y: head + h * (1 - near - far), width: thick - gap, height: h * far }) }));
         if (bare) g.append(flat ? make('text', { class: 'value', x: left + w * (near + far) + .4 * em, y: head + slot * (i + .5) + side + thick / 2 + .35 * em }, say(v)) : make('text', { class: 'value', x: x(i) + side + thick / 2, y: head + h * (1 - near - far) - .45 * em, 'text-anchor': 'middle' }, say(v)));
       });
-      else g.append(make('path', { class: 'line', d: 'M' + s.values.map((v, i) => `${x(i)} ${y(v)}`).join('L') }), make('circle', { class: 'spot', cx: x(n - 1), cy: y(s.values[n - 1]), r: .32 * em }), make('text', { class: 'last', x: x(n - 1) + .75 * em, y: y(s.values[n - 1]) + .35 * em }, s.name || say(s.values[n - 1])));
+      else g.append(...[s.values.slice(0, n - guess), guess ? s.values.slice(n - guess - 1) : []].map((part, half) => make('path', { class: 'line', ...(half ? { 'stroke-dasharray': `0 ${.45 * em}` } : {}), d: part.length > 1 ? 'M' + part.map((v, i) => `${x(half ? n - guess - 1 + i : i)} ${y(v)}`).join('L') : '' })), make('circle', { class: 'spot', cx: x(n - 1), cy: y(s.values[n - 1]), r: .32 * em }), make('text', { class: 'last', x: x(n - 1) + .75 * em, y: ends.find(e => e.k === k).y + .35 * em }, s.name || say(s.values[n - 1])));
       svg.append(g);
     });
     if (bars) svg.append(flat ? make('line', { class: 'foot', x1: left, x2: left, y1: head, y2: head + h }) : make('line', { class: 'foot', x1: left, x2: left + w, y1: y(Math.max(from, 0)), y2: y(Math.max(from, 0)) }));
+    for (const goal of goals) {
+      const tall = labels.map((l, i) => Math.max(...series.map(s => s.values[i]))), free = bars && !stacked ? tall.indexOf(Math.min(...tall)) : 0, p = at(goal.at);
+      svg.append(flat ? make('line', { class: 'goal', x1: left + w * p, x2: left + w * p, y1: head, y2: head + h }) : make('line', { class: 'goal', x1: left, x2: left + w, y1: y(goal.at), y2: y(goal.at) }));
+      if (goal.name) svg.append(flat ? make('text', { class: 'name', x: left + w * p + .4 * em, y: head + .8 * em }, goal.name) : make('text', { class: 'name', x: bars ? x(free) : left, y: y(goal.at) - .4 * em, 'text-anchor': bars ? 'middle' : 'start' }, goal.name));
+    }
+    if (goals.length) svg.append(...svg.querySelectorAll('.value'));
     const rule = make('line', { class: 'read', y1: head, y2: head + h, opacity: 0 });
     svg.append(rule);
     svg.onpointermove = e => {
@@ -1763,7 +1775,10 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
   new ResizeObserver(() => { if (Math.abs(box.clientWidth - was) > 1) { was = box.clientWidth; draw(); } }).observe(box);
   document.fonts.ready.then(draw);
 }
-chart(document.getElementById('loss'), { type: 'bar', labels: ['Harbour', 'Hill', 'Market', 'Station'], series: [{ name: 'Loss', values: [38, 35, 14, 12] }], unit: ' %', show: true, mark: [0, 1] });
+document.querySelectorAll('.chart[data-chart]').forEach(box => {
+  try { chart(box, JSON.parse(box.dataset.chart)); }
+  catch (e) { box.textContent = 'data-chart can\u2019t be read: ' + e.message + '. An apostrophe inside it is written &#39;'; }
+});
 </script>" },
             new[] { "model", "an object people can turn with the mouse or a finger, from an .stl, .3mf or .step file (model_3d makes them). For where turning it answers something: what the back looks like, how the parts fit, how it opens. Not as decoration", @"<canvas class=""model"" data-model=""stand.3mf"" data-colour=""#c8462f"" role=""img"" tabindex=""0"" aria-label=""The stand. Drag to turn it""></canvas>
 <style>

@@ -1054,14 +1054,14 @@ namespace MinGent
                 return id;
             }
 
-            public string Chart(OfficeChartSpec c)
+            public string Chart(OfficeChartSpec c, double w, double h)
             {
                 int k = 1;
                 foreach (KeyValuePair<string, byte[]> m in Media) if (m.Key.StartsWith("ppt/charts/chart", StringComparison.Ordinal)) k++;
                 string id = "rId" + (Next++).ToString(CultureInfo.InvariantCulture);
                 string ks = k.ToString(CultureInfo.InvariantCulture);
                 Encoding utf8 = new UTF8Encoding(false);
-                Media.Add(new KeyValuePair<string, byte[]>("ppt/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Xml(c, OfficeChart.Embedded(c), true, Muted, Line, Pal.Rule, Accent, Pal.Extra, 1400))));
+                Media.Add(new KeyValuePair<string, byte[]>("ppt/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Drawn(c, new OfficeChartLook { Ink = Muted, Strong = Ink, Grid = Line, Axis = Pal.Rule, Accent = Accent, Extra = Pal.Extra, Size = 1400, Width = w, Height = h }))));
                 Media.Add(new KeyValuePair<string, byte[]>("ppt/charts/_rels/chart" + ks + ".xml.rels", utf8.GetBytes(OfficeChart.ChartRels("../embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx"))));
                 Media.Add(new KeyValuePair<string, byte[]>("ppt/embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx", c.Workbook()));
                 Xml.Append("<Relationship Id=\"").Append(id).Append("\" Type=\"").Append(OfficeChart.ChartRel).Append("\" Target=\"../charts/chart").Append(ks).Append(".xml\"/>");
@@ -1151,7 +1151,7 @@ namespace MinGent
         {
             if (it.Chart == null) { Picture(sh, it.Picture, x, y, w, h); return; }
             int id = sh.Next++;
-            string rid = sh.Rels.Chart(it.Chart);
+            string rid = sh.Rels.Chart(it.Chart, w, h);
             sh.Xml.Append("<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"").Append(id).Append("\" name=\"Chart ").Append(id - 1).Append("\" descr=\"").Append(DocXml.Esc(it.Chart.Title)).Append("\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>");
             sh.Xml.Append("<p:xfrm><a:off x=\"").Append(E(x)).Append("\" y=\"").Append(E(y)).Append("\"/><a:ext cx=\"").Append(Math.Max(1, E(w))).Append("\" cy=\"").Append(Math.Max(1, E(h))).Append("\"/></p:xfrm>");
             sh.Xml.Append("<a:graphic><a:graphicData uri=\"").Append(OfficeChart.C).Append("\"><c:chart xmlns:c=\"").Append(OfficeChart.C).Append("\" r:id=\"").Append(rid).Append("\"/></a:graphicData></a:graphic></p:graphicFrame>");

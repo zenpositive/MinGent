@@ -16,8 +16,12 @@ namespace MinGent
         readonly Theme th;
         readonly string path;
         readonly Action[] actions;
-        static readonly string[] Icons = { "undo", "folder", "download", "external" };
+        static readonly string[] Few = { "undo", "folder", "download", "external" }, More = { "apart", "undo", "folder", "download", "external" };
         static readonly string[] Tips = { "Back to the first view (double-click)", "Show in its folder", "Save a copy...", "Open in another program" };
+        ModelParts parts;
+        double apart;
+        bool pulled;
+        Motion pulling;
         readonly ThemedTip tip = new ThemedTip();
         readonly object gate = new object();
         ModelScene scene;
@@ -51,6 +55,28 @@ namespace MinGent
             push = Glows.Press(this);
             fade.Interval = 15;
             fade.Tick += delegate { Invalidate(); };
+        }
+
+        string[] Icons { get { return parts != null ? More : Few; } }
+
+        string TipOf(int i) { return parts == null ? Tips[i] : i == 0 ? pulled ? "Put it together" : "Take it apart" : Tips[i - 1]; }
+
+        void Do(int i)
+        {
+            if (parts != null && i == 0) { Pull(); return; }
+            Action a = actions[parts == null ? i : i - 1];
+            if (a != null) a();
+        }
+
+        void Pull()
+        {
+            pulled = !pulled;
+            if (pulling != null) pulling.Stop();
+            pulling = null;
+            tip.SetToolTip(this, hover == 0 ? TipOf(0) : null);
+            double from = apart, to = pulled ? 1 : 0;
+            if (!Motion.Allowed(this)) { apart = to; Ask(); return; }
+            pulling = Motion.Run(this, 620, Curve.Move, delegate(double k) { lock (gate) apart = from + (to - from) * k; Ask(); }, delegate { lock (gate) apart = to; Ask(); });
         }
 
         public static void Show(Form owner, Theme th, string path, string name, Action folder, Action save, Action other)
@@ -97,6 +123,42 @@ namespace MinGent
             base.Dispose(disposing);
         }
 
+        void Find(Mesh m)
+        {
+            ModelParts p = null;
+            try { p = ModelParts.Of(m); }
+            catch (Exception) { }
+            if (p == null) return;
+            lock (gate) { if (closed) return; parts = p; }
+            try { BeginInvoke(new Action(delegate { hover = -1; glow.To(null); Invalidate(); })); } catch (Exception) { }
+        }
+
+        void Name(Bitmap b, ModelView v, ModelParts p, double much, int shrink)
+        {
+            if (p == null || p.Names.Count == 0 || much < 0.55) return;
+            int a = (int)(255 * Math.Min(1, (much - 0.55) / 0.45));
+            using (Graphics g = Graphics.FromImage(b))
+            using (Font f = new Font(Fonts.Semi.FontFamily, Math.Max(6, Fonts.Semi.SizeInPoints * 96f / 72f * UI.S(100) / 100f / shrink), Fonts.Semi.Style, GraphicsUnit.Pixel))
+            using (SolidBrush ink = new SolidBrush(Color.FromArgb(a, th.Fore)))
+            using (SolidBrush plate = new SolidBrush(Color.FromArgb(a * 200 / 255, th.Back)))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                List<RectangleF> taken = new List<RectangleF>();
+                float padX = UI.S(8) / (float)shrink, padY = UI.S(3) / (float)shrink;
+                foreach (KeyValuePair<string, List<Vec3>> n in p.Names)
+                {
+                    PointF at = scene.Spot(v, b.Width, b.Height, n.Value);
+                    SizeF s = g.MeasureString(n.Key, f);
+                    RectangleF r = new RectangleF(at.X - s.Width / 2 - padX, at.Y - s.Height / 2 - padY, s.Width + 2 * padX, s.Height + 2 * padY);
+                    for (int i = 0; i < 24 && taken.Exists(delegate(RectangleF o) { return o.IntersectsWith(r); }); i++) r.Y += r.Height * 0.55f;
+                    taken.Add(r);
+                    using (GraphicsPath gp = Glyphs.RoundF(r, UI.S(6) / shrink)) g.FillPath(plate, gp);
+                    g.DrawString(n.Key, f, ink, r.X + padX, r.Y + padY);
+                }
+            }
+        }
+
         void Work()
         {
             try
@@ -110,6 +172,10 @@ namespace MinGent
                     size = ModelCheck.Mm(b.X) + " \u00D7 " + ModelCheck.Mm(b.Y) + " \u00D7 " + ModelCheck.Mm(b.Z) + " mm";
                     ModelView v = s.First;
                     lock (gate) { if (!moved) view = v; scene = s; }
+                    Thread t0 = new Thread(delegate() { Find(m); });
+                    t0.IsBackground = true;
+                    t0.Priority = ThreadPriority.BelowNormal;
+                    t0.Start();
                 }
             }
             catch (Exception ex) { problem = "Mingent can\u2019t show this model: " + ex.Message; }
@@ -123,6 +189,8 @@ namespace MinGent
                 ModelView v;
                 Size area;
                 bool rest;
+                ModelParts bits;
+                double much;
                 lock (gate)
                 {
                     while (!closed && want == seen && still) Monitor.Wait(gate);
@@ -134,6 +202,8 @@ namespace MinGent
                     seen = want;
                     v = view;
                     area = canvas;
+                    bits = parts;
+                    much = apart;
                 }
                 if (area.Width < 8 || area.Height < 8) { still = true; continue; }
                 int most = (long)area.Width * area.Height < 3000000 ? Smooth : Plain, was = level, now = Math.Min(most, rest ? Smooth : level);
@@ -143,7 +213,8 @@ namespace MinGent
                 v.Y /= shrink;
                 DateTime t = DateTime.UtcNow;
                 Bitmap b = null;
-                try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, now == Smooth, tone, th.Back); }
+                scene.Take(bits, much);
+                try { b = scene.Live(v, area.Width / shrink, area.Height / shrink, now == Smooth, tone, th.Back); Name(b, v, bits, much, shrink); }
                 catch (Exception ex) { problem = "Mingent can\u2019t show this model: " + ex.Message; Post(null, false); return; }
                 double ms = (DateTime.UtcNow - t).TotalMilliseconds, one = now == Smooth ? ms / 3 : now == Half ? ms * 3.2 : ms;
                 plain = plain == 0 || rest ? one : plain * 0.7 + one * 0.3;
@@ -288,7 +359,7 @@ namespace MinGent
                 hover = h;
                 glow.To(h < 0 ? null : Icons[h]);
                 Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
-                tip.SetToolTip(this, h >= 0 ? Tips[h] : null);
+                tip.SetToolTip(this, h >= 0 ? TipOf(h) : null);
                 return;
             }
             int dx = e.X - last.X, dy = e.Y - last.Y;
@@ -313,7 +384,7 @@ namespace MinGent
             bool was = drag != MouseButtons.None;
             drag = MouseButtons.None;
             int i = IconAt(e.Location);
-            if (!was && i >= 0 && e.Button == MouseButtons.Left && actions[i] != null) actions[i]();
+            if (!was && i >= 0 && e.Button == MouseButtons.Left) Do(i);
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -361,6 +432,7 @@ namespace MinGent
                 case Keys.Add: case Keys.Oemplus: Zoom(1.2, mid); return true;
                 case Keys.Subtract: case Keys.OemMinus: Zoom(1 / 1.2, mid); return true;
                 case Keys.Home: case Keys.D0: Reset(); return true;
+                case Keys.E: case Keys.Space: if (parts != null) Pull(); return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }

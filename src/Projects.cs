@@ -51,13 +51,13 @@ namespace MinGent
 
         static readonly string[] Reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
 
-        public static string SafeName(string title)
+        public static string SafeName(string title, bool brackets = false)
         {
             StringBuilder sb = new StringBuilder();
             bool space = false;
             foreach (char ch in title ?? "")
             {
-                bool bad = ch < 32 || ch == 127 || "<>:\"/\\|?*".IndexOf(ch) >= 0 || char.IsSurrogate(ch);
+                bool bad = ch < 32 || ch == 127 || "<>:\"/\\|?*".IndexOf(ch) >= 0 || !brackets && "()[]{}".IndexOf(ch) >= 0 || char.IsSurrogate(ch);
                 if (bad || char.IsWhiteSpace(ch)) { space = sb.Length > 0; continue; }
                 if (space) { sb.Append(' '); space = false; }
                 sb.Append(ch);
@@ -87,7 +87,8 @@ namespace MinGent
 
         public static string TaskFolder(string workRoot, string taskName)
         {
-            return Path.Combine(Path.Combine(workRoot, TasksName), SafeName(taskName));
+            string all = Path.Combine(workRoot, TasksName), kept = Path.Combine(all, SafeName(taskName, true));
+            return Directory.Exists(kept) ? kept : Path.Combine(all, SafeName(taskName));
         }
 
         public static List<string> Kept(string workRoot)

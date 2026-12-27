@@ -369,18 +369,29 @@ namespace MinGent
             try { p.Dispose(); } catch { }
         }
 
-        public string Transcribe(byte[] wav, CancelToken ct, out string text)
+        public string Dictate(byte[] wav, CancelToken ct, out string text)
+        {
+            bool takes;
+            lock (gate) takes = modelId.StartsWith("qwen", StringComparison.Ordinal);
+            return Transcribe(wav, takes, ct, out text);
+        }
+
+        public string Transcribe(byte[] wav, CancelToken ct, out string text) { return Transcribe(wav, false, ct, out text); }
+
+        string Transcribe(byte[] wav, bool hint, CancelToken ct, out string text)
         {
             bool brief = wav.Length < 44 + 4 * 2 * MicCapture.Rate, asks;
             lock (gate) asks = modelId.StartsWith("cohere", StringComparison.Ordinal);
-            string err = Transcribe(wav, brief && asks ? spoken : "", ct, out text);
+            string err = Transcribe(wav, brief && asks ? spoken : "", hint, ct, out text);
             if (err != null || brief || text == null) return err;
             string l = SpeechModels.LanguageOf(text);
             if (l != null) spoken = l;
             return null;
         }
 
-        public string Transcribe(byte[] wav, string language, CancelToken ct, out string text)
+        public string Transcribe(byte[] wav, string language, CancelToken ct, out string text) { return Transcribe(wav, language, false, ct, out text); }
+
+        string Transcribe(byte[] wav, string language, bool hint, CancelToken ct, out string text)
         {
             text = null;
             int pt;
@@ -392,6 +403,8 @@ namespace MinGent
             f["temperature"] = "0";
             f["max_tokens"] = "512";
             if (language.Length > 0) f["language"] = language;
+            string[] words = hint ? SpokenWords.Some(60, 700) : new string[0];
+            if (words.Length > 0) f["prompt"] = string.Join(", ", words);
             return SpeechHttp.Post("http://127.0.0.1:" + pt + "/v1/audio/transcriptions", k, f, wav, ct, out text);
         }
 
@@ -622,7 +635,7 @@ namespace MinGent
     {
         const int Rate = MicCapture.Rate, Frame = SpeechDetector.Size;
         const int PreRoll = Rate * 3 / 10, PauseFrames = 35, ShortPauseFrames = 9, WordPauseFrames = 12;
-        const int NoticedFrames = 8, SureFrames = 16;
+        const int NoticedFrames = 8, SureFrames = 16, StopFrames = 24;
         const int LongSegment = Rate * 16, MaxSegment = Rate * 28;
 
         readonly object gate = new object();
@@ -640,7 +653,7 @@ namespace MinGent
         {
             public short[] Audio;
             public string Text = "";
-            public bool Typed, Over;
+            public bool Typed, Over, Open;
         }
 
         readonly List<Piece> pieces = new List<Piece>();
@@ -704,7 +717,20 @@ namespace MinGent
             }
         }
 
-        public bool Talking { get { lock (gate) return voiced >= SureFrames || worded; } }
+        public bool Talking { get { lock (gate) return voiced >= (Strict ? StopFrames : SureFrames) || worded; } }
+
+        public volatile bool Answers;
+        volatile bool hesitates;
+
+        public bool Hesitates { get { return hesitates; } }
+
+        string Tidied(string text)
+        {
+            hesitates = SpokenWords.Hesitates(text);
+            return SpokenWords.Tidy(text);
+        }
+
+
 
         public int QuietMs { get { lock (gate) return (int)Math.Min(int.MaxValue, (heard - lastSpeech) * 1000 / Rate); } }
 
@@ -861,10 +887,25 @@ namespace MinGent
             ReleaseMic();
         }
 
+        readonly StringBuilder recognized = new StringBuilder();
+
+        public string Recognized { get { lock (gate) return recognized.ToString(); } }
+
+        void Obey(Piece p)
+        {
+            if (p.Text.Length > 0) recognized.Append(recognized.Length > 0 ? " " : "").Append(p.Text);
+            string order = WantEchoFree ? null : SpokenWords.Order(p.Text);
+            if (order == null) return;
+            int at = pieces.IndexOf(p);
+            if (order != "-") { p.Text = order; p.Typed = true; return; }
+            pieces.RemoveAt(at);
+            if (at > 0 && !(pieces[at - 1].Typed && pieces[at - 1].Text.Trim().Length > 0)) pieces.RemoveAt(at - 1);
+        }
+
         void Settle(string text)
         {
             text = (text ?? "").Trim();
-            if (text.Length > 0) pieces.Add(new Piece { Text = text });
+            if (text.Length > 0) { Piece p = new Piece { Text = text }; pieces.Add(p); Obey(p); }
             live.Clear();
             Rest();
         }
@@ -953,7 +994,7 @@ namespace MinGent
                 voiced++;
                 hush = 0;
                 if (voiced == NoticedFrames) noticed = true;
-                if (Strict && (voiced == NoticedFrames || voiced == SureFrames)) Notice();
+                if (Strict && (voiced == NoticedFrames || voiced == StopFrames)) Notice();
             }
             else if (++hush > NoticedFrames) voiced = 0;
             if (speechFrames >= Least)
@@ -980,7 +1021,7 @@ namespace MinGent
 
         void Heard(string text, bool over)
         {
-            if (!over || !Strict || Talk.Noise(text)) return;
+            if (!over || !Strict || Talk.Noise(text) || !Answers && Talk.Nod(text)) return;
             worded = true;
             Notice();
         }
@@ -990,7 +1031,7 @@ namespace MinGent
             if (speechFrames >= Least || (all && speechFrames >= 2))
             {
                 int from = Math.Max(0, firstSpeech - PreRoll);
-                pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial, Over = Strict });
+                pieces.Add(new Piece { Audio = live.GetRange(from, live.Count - from).ToArray(), Text = partial, Over = Strict, Open = Answers });
             }
             else if (all && partial.Length > 0) pieces.Add(new Piece { Text = partial });
             live.Clear();
@@ -1054,7 +1095,8 @@ namespace MinGent
                         string err = stt(wav, ct, out text);
                         if (err != null && !ct.IsCancelled) { Thread.Sleep(600); if (!ct.IsCancelled) err = stt(wav, ct, out text); }
                         if (err != null) { lock (gate) busy = false; if (!ct.IsCancelled) error = err; break; }
-                        lock (gate) { if (!Lost(seg.Text, text)) seg.Text = text ?? ""; seg.Audio = null; Heard(seg.Text, seg.Over); if (seg.Text.Length == 0) pieces.Remove(seg); busy = false; }
+                        text = Tidied(text);
+                        lock (gate) { if (!Lost(seg.Text, text)) seg.Text = text ?? ""; seg.Audio = null; Heard(seg.Text, seg.Over); if (seg.Text.Length == 0 || seg.Over && !seg.Open && Talk.Nod(seg.Text)) pieces.Remove(seg); else Obey(seg); busy = false; }
                         Fire(TextChanged, Text);
                         continue;
                     }
@@ -1063,6 +1105,7 @@ namespace MinGent
                         lastPartial = DateTime.UtcNow;
                         string text;
                         string err = stt(SpeechHttp.Wav(snap, 0, snap.Length, Rate), pct, out text);
+                        if (err == null) text = Tidied(text);
                         double took = (DateTime.UtcNow - lastPartial).TotalMilliseconds;
                         if (err == null) pace = pace == 0 ? took : pace * 0.6 + took * 0.4;
                         bool last;
@@ -1128,6 +1171,7 @@ namespace MinGent
 
         public static void Apply(Settings s)
         {
+            SpokenWords.Apply(s);
             string m = s.Dictation == "local" || s.Dictation == "cloud" ? s.Dictation : "off";
             SpeechModel model = SpeechModels.Find(s.DictationModel);
             CancelToken ct = new CancelToken(), before;
@@ -1237,12 +1281,27 @@ namespace MinGent
                 string model = cm;
                 s = new DictationSession(delegate (byte[] wav, CancelToken ct, out string text)
                 {
+                    List<object> words = new List<object>(SpokenWords.Some(60, 700));
+                    if (deaf == model) words.Clear();
+                    bool azure = model.StartsWith("microsoft/", StringComparison.Ordinal), terms = words.Count > 0 && !azure;
+                    Dictionary<string, object> own = Json.O("profanityFilterMode", "None");
+                    if (azure && words.Count > 0) own["phraseList"] = Json.O("phrases", words);
                     Dictionary<string, object> body = Json.O(
                         "model", model,
                         "input_audio", Json.O("data", Convert.ToBase64String(wav), "format", "wav"),
                         "response_format", "json",
-                        "provider", Json.O("options", Json.O("azure", Json.O("profanityFilterMode", "None"))));
-                    return SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
+                        "provider", Json.O("options", Json.O("azure", own)));
+                    if (terms) body["keyterms"] = words;
+                    string wrong = SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
+                    if (wrong != null && words.Count > 0 && !ct.IsCancelled && (terms || own.ContainsKey("phraseList")))
+                    {
+                        body.Remove("keyterms");
+                        own.Remove("phraseList");
+                        string again = SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
+                        if (again == null) deaf = model;
+                        wrong = again;
+                    }
+                    return wrong;
                 }, null, true);
             }
             else
@@ -1253,7 +1312,7 @@ namespace MinGent
                     if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Voice."; return null; }
                     Revive();
                 }
-                s = new DictationSession(SpeechEngine.Instance.Transcribe, delegate
+                s = new DictationSession(SpeechEngine.Instance.Dictate, delegate
                 {
                     if (SpeechEngine.Instance.Ready) return null;
                     if (preparing) return "";
@@ -1263,6 +1322,7 @@ namespace MinGent
             return s;
         }
 
+        static volatile string deaf;
         static int borrowed;
         static bool lent;
 

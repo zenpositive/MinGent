@@ -109,7 +109,8 @@ namespace MinGent
             if (kind == "document") return Said(ctx, PaperGuide.Title + "\n") ? "You have the guide for documents above." : PaperGuide.For(ctx);
             bool known = Known(ctx), told = Said(ctx, "\n" + Kinds[kind].Substring(0, Kinds[kind].IndexOf('\n') + 1));
             if (known && told) return "You have the design guide above. Decide this one's own world and look first, then build it.";
-            return known ? Kinds[kind] : Title + "\n\n" + Common + "\n\n" + Kinds[kind] + "\n\n" + (Finished.Contains(kind) ? "" : Build + DesignParts.List() + "\n") + After;
+            string own = Kinds[kind] + (Filling(kind, null).Length > 0 ? "\n\n" + Filling(kind, null) : "");
+            return known ? own : Title + "\n\n" + Common + "\n\n" + own + "\n\n" + (Finished.Contains(kind) ? "" : Build + DesignParts.List() + "\n") + After;
         }
 
         public static string Sample(bool program)
@@ -257,6 +258,50 @@ Then build the logic in it with edit_file and check it with path. In a project w
 - Pictures with words (a thumbnail, a post, a cover) are designed as a sheet: headline with the picture and the format. The image tool sets plain type only.
 - The original stays as it is. Save at the size it is used in, at least 1080 px wide for screens and 300 px for every 25 mm on paper. Check it with path." }
         };
+
+        const string Everywhere = @"sign: one plain English word for what it is about, like bicycle, bread or mountains; its symbol becomes the icon, never a letter. colours: one to four strong hex values of the subject (its sign, its material, its brand); left out, clear ones are chosen. lang: like en or fi; the ready-made words (Search, Save, dates) come in it too.";
+
+        static readonly Dictionary<string, string> Fill = new Dictionary<string, string>
+        {
+            { "app", @"What a start with screen takes
+- path: .html, or .cs for a Windows program; the same path again adds the next screen. headline: what stands at the top, like Invoices. name: of the app. links: its screens, up to seven. icons: one for each of them in order, or left out. button: the one main button. look: only loud, for a huge title. " + Everywhere + @" invented: true with a .cs path if the entries in list are made up: they disappear as soon as the person adds the first own one.
+- list, always: everything that stands on the screen, one entry per line, and all of them when their number is known (40 bikes are 40 lines). It depends on screen:
+- table (many records) and people (members with roles): the values in the order of columns (three to seven headings, like Customer, For, Amount, Status), like Lumi Oy | Menu | 320 € | Paid, empty where there is nothing. When something is due goes in as 2 Jan, tomorrow or today 17:00: the table finds out by itself what is late and by how much. Things that are lent, rented or booked and come back: the free ones stand in the list too, with their state Free and the rest left empty, and button is what the free ones get, like Rent out. watch: the state that has to be seen at once, and the words for when there is none, like late | Nothing is late: the headline counts it live and those entries stand first. done: the word for finished, like Sent or Paid: every open row gets a button that sets it, so add none of your own.
+- list (things beside the chosen one: an inbox, orders) and board (things that move through stages, # for each stage): name | value or time | note | state, longer text below as > lines.
+- record (one thing in detail): # Order, Customer | Amara Okafor | amara@okafor.fi, then up to three groups, one with times is the history.
+- dashboard (one big figure, its curve, others): # Now with the big figure first, then up to two groups. points: the real values of the curve, one per line, like 1 Nov | 1240; if they are not the development of the big figure, begin with what they are, like # Average load, %. columns: periods to switch between, like Month, Week.
+- control (things that run and are watched: servers, printers): a # heading for each with State | running, its figures (Memory | 5.2 / 8 GB) and facts, and # Console with the last lines. Gives start, stop, restart, meters and a console.
+- calendar: # Tue 5 (today), Board meeting | 10:00-11:30 | Room 3.
+- settings: # Group, Theme | System / Light* / Dark, Summary | on | Every Monday, Wait | 10 min, Name | Night owls, Delete this shop.
+- form (adding or changing one): Name | [Winter market], Kind | Concert / Market*, Returns | on.
+- signin: Email | | The one you signed up with, Password, then # Other ways, Create an account.
+- plan (what people pay for): # Plans, Studio | 18 € / 180 € | 50 projects | current, # Used, Projects | 31 of 50, # Invoices.
+- steps (one question after the other): each # is a question, below it the answers or Phone | [040 123 4567].
+- chat: Olli | 09:12 | The text, own ones as Me.
+- focus (one thing huge, others small below it: days until, a timer, what is left): Lapland by train | 18 days | Tuesday 12 January.
+- tool (values in, result out): # Given, Amount | 12000 € (1000 to 50000), # Result, A month | 225.91 €.
+- editor: the thing people make in the middle, tools at the edges." },
+            { "page", @"What a start with headline takes
+- path: .html. headline: a few words that say what it is, like Dog walks in Tampere. name: of the business, place or thing. look: loud (one picture or huge letters fill the first screen), plain (a title of normal size and what people need at once) or quiet (for reading). fonts, always: like Familjen Grotesk 700, Libre Franklin 400 600.
+- line: one sentence of facts: what exactly, where, when. Nothing about the page itself, no praise. button: what the one main button says. links: two to four menu entries, like Walks, Prices, Contact.
+- For plain and quiet pages: facts: what people ask first, one per line, label | value | icon, like Open | Mon to Fri 8-16 | clock. second: a quiet link beside the button (a phone number, an email, a section). list: what is on or what there is, name | price or date | one fact | icon, # for a heading.
+- picture: the saved photograph (left out: the first of those taken last; none: no picture); for a page about an app or program the .html of its main screen (made with screen first) or a screenshot of it; for a page about one object its 3D model (.stl, .3mf, .step), which people can turn in the calm looks. alt: what the photograph shows, for people who can't see it. " + Everywhere },
+            { "sheet", @"What a start with headline takes
+- path: .html. format: A3, A4 landscape, 1080x1350, story, square. headline, name. line: the facts at its foot, separated by semicolons. picture: the saved photograph (left out: the first of those taken last). alt: what it shows. fonts. " + Everywhere + @"
+- For a menu, price list, programme or timetable: list: name | price or time | short note | marks (hot 1 to hot 3, vegan, vegetarian, gluten free), section headings as # Starters. pages: on how many (default 1)." },
+            { "slides", @"What a start with headline takes
+- path: .html, format: slides. headline, name, line, picture, alt, fonts. " + Everywhere }
+        };
+
+        public static string Filling(string kind, string screen)
+        {
+            string t;
+            if (!Fill.TryGetValue(kind, out t)) return "";
+            t = t.Replace("\\u20ac", "\u20ac");
+            if (string.IsNullOrEmpty(screen)) return t;
+            foreach (string line in t.Split('\n')) if (Regex.IsMatch(line, @"^- (?:\w+ \([^)]*\) and )?" + Regex.Escape(screen) + @"\b")) return line.Trim();
+            return "";
+        }
 
         static readonly HashSet<string> Finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "video", "picture" };
 

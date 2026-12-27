@@ -269,8 +269,9 @@ namespace MinGent
                 if (running) { Notice("Stop the current task before undoing.", 1); return; }
                 int reverted, kept;
                 List<string> touched = log != null ? log.NetPaths() : new List<string>(), made = log != null ? log.CreatedFiles() : new List<string>();
+                int moved = log == null ? 0 : log.MovedFiles().Count;
                 string summary = host.UndoRun(run, log, out reverted, out kept);
-                if (reverted > 0) Undone(touched, made, kept > 0);
+                if (reverted > 0) Undone(touched, made, moved, kept > 0);
                 self.Undone = true;
                 self.UndoneText = kept == 0 ? null : reverted > 0 ? "Partly undone (" + kept + " kept)" : "Nothing undone (" + kept + " kept)";
                 DropUndo(self.UndoKey);
@@ -279,7 +280,7 @@ namespace MinGent
             };
         }
 
-        void Undone(List<string> paths, List<string> made, bool partly)
+        void Undone(List<string> paths, List<string> made, int moved, bool partly)
         {
             List<string> back = new List<string>(), binned = new List<string>();
             foreach (string f in paths)
@@ -291,6 +292,7 @@ namespace MinGent
             StringBuilder sb = new StringBuilder("[MinGent] The user pressed Undo on file changes you made earlier in this chat.");
             if (back.Count > 0) sb.Append(" These files are back to how they were before: ").Append(Listed(back)).Append('.');
             if (binned.Count > 0) sb.Append(" These files you created went to the Recycle Bin: ").Append(Listed(binned)).Append('.');
+            if (moved > 0) sb.Append(moved == 1 ? " The file you moved is back in its old place." : " The " + moved + " files you moved are back in their old places.");
             if (partly) sb.Append(" Files that were changed again afterwards were left as they are.");
             sb.Append(" Read files again before you rely on what you remember of them.");
             session.UndoNote = sb.ToString();
@@ -472,6 +474,7 @@ namespace MinGent
                 if (!speakingNow && !StartDictation(true)) StopHandsFree();
                 return;
             }
+            d.Answers = !speakingNow || chat.PendingPermission() != null || chat.PendingQuestion() != null || Asking();
             d.Strict = speakingNow && d.EchoFree;
             d.Muted = !d.EchoFree && (speakingNow || DateTime.UtcNow < talkHush);
             GiveWay();
@@ -490,7 +493,7 @@ namespace MinGent
             if (!said || speakingNow || !d.Settled || quiet < 350 || text.Length == 0) composer.SendRing = -1;
             else
             {
-                int wait = Talk.Unfinished(text) ? 2600 : ".!?\u2026".IndexOf(text[text.Length - 1]) >= 0 ? 1000 : 1400;
+                int wait = d.Hesitates || Talk.Unfinished(text, Lang) ? 2600 : ".!?\u2026".IndexOf(text[text.Length - 1]) >= 0 ? 1000 : 1400;
                 composer.SendRing = Math.Min(1.0, (quiet - 350) / (double)(wait - 350));
                 if (quiet >= wait) { TalkSend(); return; }
             }
@@ -499,6 +502,37 @@ namespace MinGent
                 StopHandsFree();
                 Notice("Voice mode switched off after 5 minutes of quiet. Click the wave button to start it again.", 0);
             }
+        }
+
+        ChatItem askedOf;
+        bool asks;
+
+        bool Asking()
+        {
+            for (int i = chat.Items.Count - 1; i >= 0; i--)
+            {
+                ChatItem x = chat.Items[i];
+                if (x.Kind == ChatKind.User) return false;
+                if (x.Kind != ChatKind.Assistant || x.Under != null) continue;
+                if (x == askedOf && !x.Streaming) return asks;
+                string t = (x.Text ?? "").TrimEnd(' ', '\n', '*', '_', ')', '"', '\u201D');
+                askedOf = x;
+                return asks = t.IndexOfAny(new[] { '?', '\uFF1F', '\u061F', '\u037E' }, Math.Max(0, t.Length - 160)) >= 0;
+            }
+            return false;
+        }
+
+        DateTime voiceLast;
+        int stepsSaid;
+
+        void SayStep(ChatItem x)
+        {
+            if (!handsFree || !running || !Voiced || x == null || x.Spoken || x.Under != null || ReadAloud.Speaking || MidSentence) return;
+            string t = x.Text.Trim();
+            if (t.Length == 0 || t.Length > 180 || t.IndexOf('\n') >= 0 || (DateTime.UtcNow - voiceLast).TotalSeconds < (stepsSaid == 0 ? 7 : 30)) return;
+            stepsSaid++;
+            voiceLast = DateTime.UtcNow;
+            Say(x, null);
         }
 
         void TalkSend()
@@ -527,6 +561,7 @@ namespace MinGent
                 return;
             }
             ChatItem pq = chat.PendingQuestion();
+            if (!asked && running && perm == null && pq == null && Talk.Nod(said)) { DropSaid(); return; }
             if (pq != null && pq.Question != null && pq.Question.Options.Count > 0 && !pq.Question.Wait)
             {
                 int c = Talk.Choice(said, pq.Question.Options.Count, Lang);
@@ -536,6 +571,8 @@ namespace MinGent
             dictAfter = "";
             dictShown = null;
             composer.Text = text;
+            if (!running) stepsSaid = 0;
+            voiceLast = DateTime.UtcNow;
             Send();
             Cues.Play(false);
             if (perm != null && unsaid.Value == null) TalkSay(Phrases.Get(Lang, click ? Phrases.Click : Phrases.YesNo));
@@ -574,6 +611,7 @@ namespace MinGent
             OnUiThread(delegate
             {
                 composer.Speaking = ReadAloud.Speaking;
+                if (!ReadAloud.Speaking) voiceLast = DateTime.UtcNow;
                 if (handsFree && !ReadAloud.Speaking && !running)
                 {
                     if (!talkBarged) TalkTurn();
@@ -680,6 +718,7 @@ namespace MinGent
             dictAfter = t.Substring(at + len);
             dictShown = null;
             dictSend = false;
+            if (t.Trim().Length == 0) dictHeard = "";
             d.TextChanged += delegate (string text) { OnUiThread(delegate { if (dictation == d) { if (!string.IsNullOrEmpty(text)) { wasDictated = true; if (handsFree) composer.Sound.React(Moods.Heard(text)); } ShowDictated(text); } }); };
             d.Ended += delegate (string error) { OnUiThread(delegate { if (dictation == d) EndDictation(error); }); };
             d.Changed += delegate { OnUiThread(delegate { if (dictation == d) UpdateMic(); }); };
@@ -798,8 +837,26 @@ namespace MinGent
             dictShown = now;
         }
 
+        string dictHeard = "";
+
+        void LearnWords(string sent)
+        {
+            string heard = dictHeard;
+            dictHeard = "";
+            if (heard.Length == 0) return;
+            List<string> learned = SpokenWords.Learn(heard, sent);
+            if (learned.Count == 0) return;
+            List<string> all = new List<string>(SpokenWords.Mine);
+            all.AddRange(learned);
+            settings.DictationWords = string.Join(", ", all.ToArray());
+            SpokenWords.Apply(settings);
+            settings.Save();
+            Notice("Dictation writes " + string.Join(", ", learned.ConvertAll(delegate(string w) { return "\u201C" + w + "\u201D"; }).ToArray()) + " like this from now on. Settings > Voice has the list.", 0);
+        }
+
         void EndDictation(string error)
         {
+            if (dictation != null) dictHeard = (dictHeard + " " + dictation.Recognized).Trim();
             dictation = null;
             Shape(delegate { composer.Dictating = false; UpdateMic(); });
             if (error != null) Notice(error, 1);
@@ -2359,6 +2416,7 @@ namespace MinGent
             if (Workspace.ModelShot.CanDraw(then)) ShowModel(then, name, now);
             else if (VideoShots.IsVideo(then)) ShowVideo(then, name, now);
             else if (ToolKit.IsImagePath(then)) ShowPicture(then, name, now);
+            else if (SheetViewer.Shows(then) && (!SheetViewer.Book(then) || !OfficePages.Opens(then))) ShowSheet(then, name, now);
             else
             {
                 string copy = OutFiles.Earlier(then, name, now, PictureDir);
@@ -2480,6 +2538,11 @@ namespace MinGent
         void ShowModel(string full, string name, string now, Action save = null)
         {
             ModelViewer.Show(FindForm(), th, full, Titled(full, name, now), delegate { ShowInFolder(now ?? full); }, save ?? delegate { SaveCopy(full, name); }, delegate { if (!OpenInDefaultApp(full)) ShowInFolder(now ?? full); });
+        }
+
+        void ShowSheet(string full, string name, string now, Action save = null)
+        {
+            SheetViewer.Show(FindForm(), th, full, Titled(full, name, now), delegate { ShowInFolder(now ?? full); }, save ?? delegate { SaveCopy(full, name); }, delegate { if (!SheetViewer.Book(full)) host.OpenLink(full); else if (!OpenInDefaultApp(full)) ShowInFolder(now ?? full); });
         }
 
         void ShowVideo(string full, string name, string now)
@@ -2772,6 +2835,23 @@ namespace MinGent
                     });
                     continue;
                 }
+                if (drawn < OutFiles.Max && SheetViewer.Shows(f.Path))
+                {
+                    drawn++;
+                    f.Busy = true;
+                    OutFile table = f;
+                    SheetShots.Draw(f.Path, dir, delegate(string made)
+                    {
+                        OnUi(delegate
+                        {
+                            table.Busy = false;
+                            table.Shot = made;
+                            chat.Changed(foot);
+                            SaveSoon();
+                        });
+                    });
+                    continue;
+                }
                 byte[] pages = OfficePages.Shows(f.Path) ? OfficePages.Had(f.Path) : null;
                 if (pages != null && drawn < OutFiles.Max)
                 {
@@ -2824,6 +2904,7 @@ namespace MinGent
                     ShowPicture(full, Path.GetFileName(full), full);
                     return;
                 }
+                if (line.Length == 0 && SheetViewer.Shows(full) && (!SheetViewer.Book(full) || !OfficePages.Opens(full))) { ShowSheet(full, Path.GetFileName(full), full); return; }
                 if (OfficePages.Shows(full) && !OfficePages.Opens(full) && ShowPages(full)) return;
                 if (DocExport.CanWrite(full) || (!Attachments.NotText(full) && !Binary(full))) { host.OpenLink(full + line); return; }
                 if (OpenInDefaultApp(full)) return;
@@ -2972,10 +3053,11 @@ namespace MinGent
                 queued.Add(u);
                 chat.Add(u);
                 UpdateQueueNotes();
+                LearnWords(q);
                 chat.ScrollToEnd();
                 return;
             }
-            string text = composer.Text.Trim();
+            string text = composer.Text.Trim(), written = text;
             if (text.Length == 0 && !composer.HasAttachments) return;
             if (!composer.HasAttachments && Slash(text)) return;
             List<Attachment> parked;
@@ -2997,6 +3079,7 @@ namespace MinGent
             string ctxText = settings.AiSendContext && composer.ContextEnabled ? host.ActiveContext(out label) : null;
             if (ctxText == null) label = null;
             StartRun(text, atts, ctxText, label, null);
+            LearnWords(written);
         }
 
         static string InboxText(ChatItem u)
@@ -3235,7 +3318,7 @@ namespace MinGent
             StringBuilder sb = new StringBuilder();
             bool wsDefault;
             string wsNow = WorkFolder(out wsDefault);
-            sb.Append(SystemPrompt.EnvLine(host.Editor.Tabs(false), session, wsNow, wsDefault, level, SoundState())).Append("\n\n");
+            sb.Append(SystemPrompt.EnvLine(host.Editor.Tabs(false), session, wsNow, wsDefault, level, SoundState(), text)).Append("\n\n");
             if (session.UndoNote != null) { sb.Append(session.UndoNote).Append("\n\n"); session.UndoNote = null; }
             if (!string.IsNullOrEmpty(ctxText)) sb.Append(ctxText).Append("\n\n");
             string body = Attachments.WithBlock(text, atts);
@@ -3383,6 +3466,7 @@ namespace MinGent
                     AppHighlight.NewTask();
                     cfg.Sandbox = settings.AiSandbox && Sandbox.Supported;
                     cfg.ConsoleFree = settings.AiConsoleFree;
+                    cfg.AppsAllowed = appsOk;
                     cfg.OtherApps = appsOk && settings.AiOtherApps;
                     cfg.RestrictedApps = appsOk && settings.AiRestrictedApps;
                     AppControl.Unlocked = cfg.RestrictedApps;
@@ -3390,23 +3474,26 @@ namespace MinGent
                     if (browserOk) { browser.CaptchaMode = cfg.TryCaptchas; browser.AgentCanSee = cfg.Vision; }
                     cfg.CustomInstructions = settings.AiInstructions;
                     cfg.GuidePath = guide;
-                    cfg.Skills = Skills.ForPrompt(skills, skillFolder, cfg.ContextTokens < 16000);
+                    cfg.Skills = Skills.ForPrompt(skills, skillFolder, SystemPrompt.Small(cfg));
                     cfg.SkillsFolder = skillFolder;
                     cfg.MemoryOff = memoryOn ? null : temp ? "this is a temporary chat" : "it is switched off in Settings > Memory";
                     cfg.RunId = run;
+                    cfg.ChatPath = namePath;
                     if (browserOk) browser.SnapshotChars = Math.Max(6000, Math.Min(24000, (int)(cfg.ContextTokens * 0.15 * 3.3)));
                     bool helpersOk = settings.AiHelpers;
                     List<AgentTool> tools = AgentToolbox.Create(settings.AiWeb, browserOk, cfg.Vision, cfg.ContextTokens, memoryOn, appsOk, helpersOk, Helpers.Parallel(cfg));
                     AgentToolbox.UseSandbox(tools, cfg.Sandbox);
                     if (cfg.OtherApps) AgentToolbox.UseOtherApps(tools);
+                    tools = AgentToolbox.Fit(tools, cfg.ContextTokens, out cfg.LeftOut);
+                    if (cfg.TryCaptchas) foreach (AgentTool at in tools) { OldName on = at as OldName; if (on != null) on.ForCaptchas(); }
                     foreach (AgentTool at in tools) { BrowserConsoleTool bc = at as BrowserConsoleTool; if (bc != null) bc.Free = cfg.ConsoleFree; }
                     bool helperTools = false;
                     foreach (AgentTool at in tools) if (at.Name == "delegate") helperTools = true;
                     sess.AutoReview = helperTools && settings.AiAutoReview;
                     bool appTools = false;
-                    foreach (AgentTool at in tools) if (at.Name == "app_read") appTools = true;
+                    foreach (AgentTool at in tools) if (at.Name == "app") appTools = true;
                     bool browserTools = false;
-                    foreach (AgentTool at in tools) if (at.Name == "browser_navigate") browserTools = true;
+                    foreach (AgentTool at in tools) if (at.Name == "browser") browserTools = true;
                     string key = SystemPrompt.Key(cfg, sess.Perms, browserTools, cfg.Vision, appTools, memoryOn) + (helperTools ? "|h" + (sess.AutoReview ? "r" : "") : "") + (cfg.TryCaptchas ? "|c" : "") + (Net.Offline ? "|o" : "") + "|n" + (notes ?? "").GetHashCode().ToString(CultureInfo.InvariantCulture) + "|g" + (cfg.GuidePath ?? "") + "|k" + (cfg.Skills ?? "").GetHashCode().ToString(CultureInfo.InvariantCulture);
                     if (sess.FrozenSystem == null || sess.FrozenKey != key)
                     {
@@ -3556,7 +3643,7 @@ namespace MinGent
             if (!failed && !stopped) OutFiles.Tidy(runLog, LastText());
             if (runLog != null) runLog.Seal();
             List<string> touched = host.RunFiles(run, runLog);
-            int changes = touched.Count;
+            int changes = touched.Count + (runLog == null ? 0 : runLog.MovedFiles().Count);
             if (changes == 0)
             {
                 ChatItem only = new ChatItem();
@@ -3670,6 +3757,7 @@ namespace MinGent
             public UserAnswer AskUser(UserQuestion q, CancelToken ct)
             {
                 if (q == null) return UserAnswer.None();
+                if (q.NoWait) { Post(delegate { p.ShowPlan(q.Plan); }); return UserAnswer.None(); }
                 ManualResetEvent done = new ManualResetEvent(false);
                 UserAnswer result = null;
                 ChatItem item = null;
@@ -3875,6 +3963,33 @@ namespace MinGent
             }
             else curAssistant.Text += d;
             chat.Changed(curAssistant);
+            if (Voiced) SayMore(curAssistant, false);
+        }
+
+        int sayStops;
+
+        void SayMore(ChatItem x, bool all)
+        {
+            if (x.Draft || x.Under != null || x.SaidTo == 0 && (x.Spoken || !all && !ChatView.Substantial(x.Text)) || x.SaidTo > 0 && ReadAloud.Stops != sayStops) return;
+            string t = (x.Raw ?? x.Text).TrimStart();
+            if (x.SaidTo == int.MaxValue) return;
+            if (x.SaidOf != null && !t.StartsWith(x.SaidOf, StringComparison.Ordinal))
+            {
+                string tail = x.SaidOf.Substring(Math.Max(0, x.SaidOf.Length - 40));
+                int found = t.IndexOf(tail, StringComparison.Ordinal);
+                if (found < 0) return;
+                x.SaidTo = found + tail.Length;
+            }
+            if (x.SaidTo >= t.Length) return;
+            bool over = false;
+            int to = all ? t.Length : SpeechText.Ready(t, x.SaidTo, out over);
+            if (!all && !over && to - x.SaidTo < (x.SaidTo == 0 ? 40 : 120)) return;
+            string more = t.Substring(x.SaidTo, to - x.SaidTo);
+            x.SaidTo = over ? int.MaxValue : to;
+            x.SaidOf = t.Substring(0, to);
+            x.Spoken = true;
+            if (more.Trim().Length > 0) ReadAloud.Speak(more, this, true, null);
+            sayStops = ReadAloud.Stops;
         }
 
         bool talked;
@@ -3908,7 +4023,7 @@ namespace MinGent
                 curAssistant.Cached = m.Cached;
                 curAssistant.SpeedGuess = m.SpeedGuess;
                 if (text.Trim().Length == 0) chat.Items.Remove(curAssistant);
-                else { KeepPictures(curAssistant); if (whole || curAssistant.Front) SpeakItem(curAssistant); }
+                else { KeepPictures(curAssistant); if (curAssistant.SaidTo > 0) { if (Voiced) SayMore(curAssistant, true); } else if (whole || curAssistant.Front) SpeakItem(curAssistant); else SayStep(curAssistant); }
                 chat.Changed(curAssistant);
             }
             else if (text.Trim().Length > 0 && !text.StartsWith("(stopped"))
@@ -3925,7 +4040,7 @@ namespace MinGent
                 a.Whole = whole;
                 KeepPictures(a);
                 AddReply(a);
-                if (whole || a.Front) SpeakItem(a);
+                if (whole || a.Front) SpeakItem(a); else SayStep(a);
             }
             curAssistant = null;
             curThinking = null;
@@ -4007,11 +4122,12 @@ namespace MinGent
                 case "read_file": return "file";
                 case "edit_file": case "write_file": return "pencil";
                 case "delete_file": return "trash";
-                case "list_directory": case "find_files": return "folder";
+                case "list_directory": case "find_files": case "move_files": return "folder";
                 case "search_text": return "search";
                 case "run_command": case "command_status": return "terminal";
                 case "run_code": return "code";
-                case "query_data": return "chart";
+                case "query_data": return "table";
+                case "chart": return "chart";
                 case "pdf": return "pdf";
                 case "image": return "image";
                 case "model_3d": return "cube";
@@ -4032,10 +4148,11 @@ namespace MinGent
                 case "schedule_task": return "history";
                 case "close_pane": return "pane";
                 case "memory": return "bookmark";
+                case SearchChatsTool.ToolName: return "search";
                 case "screen_look": return "app";
             }
-            if (tool.StartsWith("browser_")) return "cursor";
-            if (tool.StartsWith("app_")) return "app";
+            if (tool.StartsWith("browser")) return "cursor";
+            if (tool.StartsWith("app")) return "app";
             return "dot";
         }
 
@@ -4157,6 +4274,19 @@ namespace MinGent
 
         bool planAsked, approveNext;
 
+        void ShowPlan(string text)
+        {
+            FinishStreaming();
+            curAssistant = null;
+            planAsked = true;
+            ChatItem plan = new ChatItem();
+            plan.Kind = ChatKind.Assistant;
+            plan.Pinned = true;
+            plan.Text = text;
+            chat.Add(plan);
+            chat.ScrollToEnd();
+        }
+
         ChatItem AddQuestion(UserQuestion q, Action<UserAnswer> answered)
         {
             FinishStreaming();
@@ -4224,7 +4354,7 @@ namespace MinGent
             if (t.Length < 80 || t.EndsWith("?") || PlanStep.Matches(t).Count < 2) return;
             UserQuestion q = new UserQuestion();
             q.Title = "Ready to start?";
-            q.Detail = composer.Auto ? "Nothing has been changed yet. Auto is on, so the agent will only ask before risky steps." : "Nothing has been changed yet. Start still asks before commands and web access; Auto only asks before risky steps.";
+            q.Detail = level == "full" ? "Nothing has been changed yet. Full auto is on, so the agent won't ask again." : composer.Auto ? "Nothing has been changed yet. Auto is on, so the agent will only ask before risky steps." : "Nothing has been changed yet. Start still asks before commands and web access; Auto only asks before risky steps.";
             q.PlanApproval = true;
             q.Options.Add(PresentPlanTool.Start);
             if (!composer.Auto) q.Options.Add(PresentPlanTool.StartAuto);
@@ -4398,6 +4528,13 @@ namespace MinGent
         static string TitleFrom(string text)
         {
             string t = (text ?? "").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+            t = Address.Replace(t, delegate(System.Text.RegularExpressions.Match m)
+            {
+                string at = m.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '"', '\'', '\\', '/'), rest = m.Value.Substring(at.Length).TrimStart('\\', '/');
+                Uri web;
+                if (at.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return (Uri.TryCreate(at, UriKind.Absolute, out web) ? web.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? web.Host.Substring(4) : web.Host : "") + rest;
+                return at.Substring(at.LastIndexOfAny(new[] { '\\', '/' }) + 1) + rest;
+            });
             while (t.IndexOf("  ", StringComparison.Ordinal) >= 0) t = t.Replace("  ", " ");
             t = t.TrimStart('#', '>', '-', '*', ' ');
             System.Text.RegularExpressions.Match end = SentenceEnd.Match(t.Length > 200 ? t.Substring(0, 200) : t);
@@ -4408,6 +4545,7 @@ namespace MinGent
             return Dangling.Replace(t.Substring(0, cut).TrimEnd(',', '.', ';', ':', ' '), "") + "\u2026";
         }
 
+        static readonly System.Text.RegularExpressions.Regex Address = new System.Text.RegularExpressions.Regex(@"https?://\S+|(?<![A-Za-z])[A-Za-z]:[\\/]\S+|\\\\\S+", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         static readonly System.Text.RegularExpressions.Regex SentenceEnd = new System.Text.RegularExpressions.Regex(@"(?:[.!?](?=\s)|[\u3002\uFF01\uFF1F])(?<=^.{12,})", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         static readonly System.Text.RegularExpressions.Regex Dangling = new System.Text.RegularExpressions.Regex(@"(?<=^.{16,})(?:[\s,]+(?:an?|the|my|our|your|for|to|of|in|on|at|by|with|from|into|about|and|or|that|which|who|how|many|where|when|why|is|are|i|we|it|its|as|so|this|there))+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
@@ -5032,6 +5170,7 @@ namespace MinGent
                 if (it.Kind == ChatKind.Notice) o["lv"] = it.Level;
                 if (it.Draft && (it.Kind == ChatKind.Notice || it.Kind == ChatKind.Assistant)) o["df"] = true;
                 if (it.Whole && it.Kind == ChatKind.Assistant) o["wh"] = true;
+                if (it.Pinned) o["pin"] = true;
                 if (it.Kind == ChatKind.Assistant && it.Shots != null && it.Shots.Count > 0)
                 {
                     Dictionary<string, object> shots = new Dictionary<string, object>();
@@ -5064,6 +5203,7 @@ namespace MinGent
                 if (m.Compact != null) o["c"] = m.Compact;
                 if (m.Hidden) o["h"] = true;
                 if (m.SentBack) o["sb"] = true;
+                if (m.Plan != null) o["pl"] = m.Plan;
                 if (m.ToolCallId != null) { o["id"] = m.ToolCallId; o["n"] = m.ToolName ?? ""; o["e"] = m.ToolError; }
                 if (m.ToolCalls != null && m.ToolCalls.Count > 0)
                 {
@@ -5247,6 +5387,7 @@ namespace MinGent
                     if (it.Kind == ChatKind.Assistant)
                     {
                         it.Whole = Json.Bool(o, "wh");
+                        it.Pinned = Json.Bool(o, "pin");
                         Dictionary<string, object> shots = Json.Get(o, "sh") as Dictionary<string, object>;
                         if (shots != null) foreach (KeyValuePair<string, object> kv in shots) { string shot = OutFiles.Kept(PicturesOf(path), kv.Value as string); if (shot != null) KeepShot(it, kv.Key, shot); }
                     }
@@ -5267,6 +5408,7 @@ namespace MinGent
                     m.Compact = Json.Str(o, "c");
                     m.Hidden = Json.Bool(o, "h");
                     m.SentBack = m.Hidden && Json.Bool(o, "sb");
+                    m.Plan = Json.Str(o, "pl");
                     if (Json.Get(o, "id") != null) { m.ToolCallId = Json.Str(o, "id"); m.ToolName = Json.Str(o, "n"); m.ToolError = Json.Bool(o, "e"); }
                     List<object> calls = Json.List(o, "calls");
                     if (calls != null)
@@ -5448,7 +5590,8 @@ namespace MinGent
             for (int i = session.History.Count - 1; i >= 0 && found == null; i--)
             {
                 Msg m = session.History[i];
-                if (m.Role != "assistant" || m.ToolCalls == null) continue;
+                if (m.Role == "assistant" && m.Plan != null) found = PlanBlock.Parse(m.Plan);
+                if (found != null || m.Role != "assistant" || m.ToolCalls == null) continue;
                 for (int k = m.ToolCalls.Count - 1; k >= 0; k--)
                 {
                     ToolCall c = m.ToolCalls[k];
@@ -5458,6 +5601,8 @@ namespace MinGent
                     if (found != null) break;
                 }
             }
+            Msg end = session.History.Count > 0 ? session.History[session.History.Count - 1] : null;
+            if (found != null && !running && end != null && end.Role == "assistant" && (end.ToolCalls == null || end.ToolCalls.Count == 0) && !RunCoach.IsQuestion(end.Text)) found = PlanBlock.Settled(found);
             session.Todos = found ?? new List<TodoItem>();
             todo.SetItems(running ? new List<TodoItem>(session.Todos) : Open(session.Todos));
         }
@@ -5643,7 +5788,7 @@ namespace MinGent
             if (cut < session.History.Count)
             {
                 foreach (Msg m in session.History.GetRange(cut, session.History.Count - cut))
-                    if (m.ToolCalls != null) foreach (ToolCall c in m.ToolCalls) if (c.Name == "todo_write") todos = true;
+                { if (m.Plan != null) todos = true; if (m.ToolCalls != null) foreach (ToolCall c in m.ToolCalls) if (c.Name == "todo_write") todos = true; }
                 session.History.RemoveRange(cut, session.History.Count - cut);
             }
             session.HistoryCut(turn, false);
@@ -5698,7 +5843,7 @@ namespace MinGent
             bool todos = RemovesTodos(chat.Items, i, end);
             int turn = user.Turn;
             foreach (Msg m in session.History)
-                if (m.Turn == turn && m.ToolCalls != null) foreach (ToolCall c in m.ToolCalls) if (c.Name == "todo_write") todos = true;
+                if (m.Turn == turn) { if (m.Plan != null) todos = true; if (m.ToolCalls != null) foreach (ToolCall c in m.ToolCalls) if (c.Name == "todo_write") todos = true; }
             RemoveItems(i, end);
             session.History.RemoveAll(delegate (Msg m) { return m.Turn == turn; });
             session.HistoryCut(turn, true);
@@ -6118,43 +6263,68 @@ namespace MinGent
 
     class ModelChip : WordChip
     {
-        struct Look { public string Name, Sub; public int State; }
+        struct Named { public string Name, Level; public int State; }
 
-        Look now = new Look { Name = "", Sub = "" }, was = new Look { Name = "", Sub = "" };
+        Named now = new Named { Name = "", Level = "" };
+        string sub = "";
+        readonly Drum names, levels;
         int zone;
         public event EventHandler LevelClicked, ZoneChanged;
 
-        public ModelChip() { AccessibleName = "Model"; }
-
-        public bool Set(string name, string sub, int state)
+        public ModelChip()
         {
-            Look l = new Look { Name = name ?? "", Sub = sub ?? "", State = state };
-            if (l.Name == now.Name && l.Sub == now.Sub && l.State == now.State) return false;
-            was = now;
-            now = l;
+            AccessibleName = "Model";
+            names = new Drum(this, Turned);
+            levels = new Drum(this, Turned);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { names.Dispose(); levels.Dispose(); }
+            base.Dispose(disposing);
+        }
+
+        public override bool Settled { get { return names.Still && levels.Still; } }
+
+        public bool Set(string name, string level, int state)
+        {
+            level = level ?? "";
+            Named to = new Named { Name = name ?? "", Level = level, State = state };
+            bool other = to.Name != now.Name || to.State != now.State, higher = level != sub, first = now.Name.Length == 0;
+            if (!other && !higher) return false;
+            now = to;
+            sub = level;
             AccessibleDescription = now.Name;
-            Change(was.Name.Length > 0);
+            if (other) names.Turn(now, 1, !first); else names.Put(now);
+            if (higher || first) levels.Turn(sub, 1, !first);
             return true;
         }
 
         const TextFormatFlags Bare = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding, Flat = Bare | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
         int Wide(string t) { return TextRenderer.MeasureText(t, Font, Size.Empty, Bare).Width; }
-        int NameW(Look l) { return Wide(l.Name) + UI.S(18) + (l.State == 2 ? UI.S(13) : 0); }
-        int LevelW(Look l) { return l.Sub.Length > 0 ? Wide(l.Sub) + UI.S(18) : 0; }
+        float NameW(object o) { Named n = (Named)o; return Wide(n.Name) + UI.S(18) + (n.State == 2 ? UI.S(13) : 0); }
+        float LevelW(object o) { string t = (string)o; return t.Length > 0 ? Wide(t) + UI.S(18) : 0; }
 
-        public int PreferredWidth { get { int n = NameW(now) + LevelW(now); return Settled ? n : Math.Max(n, NameW(was) + LevelW(was)); } }
-
-        void Place(Look l, out Rectangle name, out Rectangle level)
+        public int PreferredWidth
         {
-            int n = NameW(l), w = LevelW(l);
-            if (w > 0 && n + w > Width && Width - w < UI.S(110)) w = 0;
-            level = w == 0 ? Rectangle.Empty : new Rectangle(Width - w, 0, w, Height);
-            n = Math.Min(n, Width - w);
-            name = new Rectangle(Width - w - n, 0, n, Height);
+            get
+            {
+                float w = NameW(now) + LevelW(sub);
+                return (int)Math.Ceiling(Settled ? w : Math.Max(w, Math.Max(names.Most(delegate(object o) { return NameW(o) + LevelW(((Named)o).Level); }), NameW(now) + levels.Most(LevelW))));
+            }
         }
 
-        public Rectangle Level { get { Rectangle n, v; Place(now, out n, out v); return v; } }
+        void Place(float name, float level, out Rectangle n, out Rectangle v)
+        {
+            int a = (int)Math.Round(name), w = (int)Math.Round(level);
+            if (w > 0 && a + w > Width && Width - w < UI.S(110)) w = 0;
+            v = w == 0 ? Rectangle.Empty : new Rectangle(Width - w, 0, w, Height);
+            a = Math.Min(a, Width - w);
+            n = new Rectangle(Width - w - a, 0, a, Height);
+        }
+
+        public Rectangle Level { get { Rectangle n, v; Place(NameW(now), LevelW(sub), out n, out v); return v; } }
 
         public int Zone { get { return zone; } }
 
@@ -6185,43 +6355,48 @@ namespace MinGent
             List<AccPart> l = new List<AccPart>();
             Rectangle v = Level;
             l.Add(new AccPart(new Rectangle(0, 0, v.IsEmpty ? Width : v.X, Height), "Model: " + now.Name, AccessibleRole.PushButton, delegate { base.OnClick(EventArgs.Empty); }));
-            if (!v.IsEmpty) l.Add(new AccPart(v, now.Sub, AccessibleRole.PushButton, delegate { if (LevelClicked != null) LevelClicked(this, EventArgs.Empty); }));
+            if (!v.IsEmpty) l.Add(new AccPart(v, sub, AccessibleRole.PushButton, delegate { if (LevelClicked != null) LevelClicked(this, EventArgs.Empty); }));
             return l;
         }
 
-        void Title(Graphics g, Look l, Rectangle r, Color ground, float a)
+        void Title(Graphics g, Named l, int right, Color ground, float d, float k)
         {
-            if (a <= 0 || r.Width <= UI.S(17)) return;
-            int x = r.X + UI.S(9), d = UI.S(7);
-            if (l.State == 2) { Glyphs.Dot(g, new Rectangle(x, (Height - d) / 2, d, d), Theme.Blend(ground, th.Error, a), d); x += UI.S(13); }
-            TextRenderer.DrawText(g, l.Name, Font, new Rectangle(x, 0, Math.Max(0, r.Right - UI.S(8) - x), Height), Theme.Blend(ground, th.Fore, a), Flat);
+            int left = Math.Max(0, right - (int)Math.Round(NameW(l))), x = left + UI.S(9), dot = UI.S(7), y = Lines(d);
+            float a = k * (1 - Math.Abs(d));
+            if (right - left <= UI.S(17)) return;
+            if (l.State == 2) { Glyphs.Dot(g, new Rectangle(x, (Height - dot) / 2 + y, dot, dot), Theme.Blend(ground, th.Error, a), dot); x += UI.S(13); }
+            TextRenderer.DrawText(g, l.Name, Font, new Rectangle(x, y, Math.Max(0, right - UI.S(8) - x), Height), Theme.Blend(ground, th.Fore, a), Settled ? Flat : Flat | TextFormatFlags.PreserveGraphicsClipping);
         }
 
-        void Word(Graphics g, string t, Rectangle r, Color ground, float a)
+        void Word(Graphics g, string t, Color ground, float d, float k)
         {
-            if (a <= 0 || r.IsEmpty) return;
+            int w = (int)Math.Round(LevelW(t));
+            if (w == 0) return;
             Color c = th.HighContrast ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, glow["level"]);
-            TextRenderer.DrawText(g, t, Font, new Rectangle(r.X + UI.S(9), 0, r.Width - UI.S(16), Height), Theme.Blend(ground, c, a), Flat);
+            TextRenderer.DrawText(g, t, Font, new Rectangle(Width - w + UI.S(9), Lines(d), w - UI.S(16), Height), Theme.Blend(ground, c, k * (1 - Math.Abs(d))), Settled ? Flat : Flat | TextFormatFlags.PreserveGraphicsClipping);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            Color ground = Ground(g, th.Chrome), under = Theme.Blend(ground, th.ButtonHover, glow["name"]);
-            Rectangle n, v, n0, v0;
-            Place(now, out n, out v);
-            Place(was, out n0, out v0);
-            bool same = was.Name == now.Name && was.State == now.State;
-            Rectangle plate = n;
-            if (!Settled) { plate.X = (int)Math.Round(n0.X + (n.X - n0.X) * Turned); plate.Width = (int)Math.Round(n0.Right + (n.Right - n0.Right) * Turned) - plate.X; }
-            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(plate.X, 0, plate.Width - 1, Height - 1), UI.S(8), glow["name"], push["name"]);
-            if (!Settled && !same) Title(g, was, n0, under, Leaving);
-            Title(g, now, same ? plate : n, under, same ? 1 : Coming);
+            Color ground = Ground(g, th.Chrome), under = Theme.Blend(ground, th.ButtonHover, glow["name"]), below = Theme.Blend(ground, th.ButtonHover, glow["level"]);
+            Rectangle n, v;
+            Place(names.Still ? NameW(now) : names.Size(NameW, true), levels.Still ? LevelW(sub) : levels.Size(LevelW, true), out n, out v);
+            Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(n.X, 0, n.Width - 1, Height - 1), UI.S(8), glow["name"], push["name"]);
             if (!v.IsEmpty) Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(v.X, 0, v.Width - 1, Height - 1), UI.S(8), glow["level"], push["level"]);
-            under = Theme.Blend(ground, th.ButtonHover, glow["level"]);
-            same = was.Sub == now.Sub;
-            if (!Settled && !same) Word(g, was.Sub, v0, under, Leaving);
-            Word(g, now.Sub, v, under, same ? 1 : Coming);
+            if (Settled)
+            {
+                Title(g, now, n.Right, under, 0, 1);
+                if (!v.IsEmpty) Word(g, sub, below, 0, 1);
+                return;
+            }
+            Drum.Slices(g, ClientRectangle, Band, delegate(float k)
+            {
+                if (names.Still) Title(g, now, n.Right, under, 0, k);
+                else names.Paint(delegate(object o, float d) { Named l = (Named)o; Title(g, l, Width - (int)Math.Round(LevelW(l.Level)), under, d, k); });
+                if (levels.Still) { if (!v.IsEmpty) Word(g, sub, below, 0, k); }
+                else levels.Paint(delegate(object o, float d) { Word(g, (string)o, below, d, k); });
+            });
         }
     }
 

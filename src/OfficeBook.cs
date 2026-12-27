@@ -7,7 +7,7 @@ using System.Xml;
 
 namespace MinGent
 {
-    sealed class BookEdit
+    sealed partial class BookEdit
     {
         const string S = OfficePackage.S, R = OfficePackage.R, A = OfficePackage.A, C = OfficePackage.C, XDR = OfficePackage.XDR;
         const int MostRows = 1048576, MostCols = 16384;
@@ -45,7 +45,11 @@ namespace MinGent
             return l;
         }
 
-        Sheet Pick(Dictionary<string, object> e)
+        Sheet Pick(Dictionary<string, object> e) { Sheet s = Found(e); Changed.Add(s.Name); return s; }
+
+        public readonly HashSet<string> Changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        Sheet Found(Dictionary<string, object> e)
         {
             List<Sheet> ss = Sheets();
             if (ss.Count == 0) throw new OfficeException("the workbook has no worksheets");
@@ -145,7 +149,8 @@ namespace MinGent
 
         static XmlElement Row(XmlElement data, int r, bool create)
         {
-            XmlElement before = null;
+            XmlElement before = null, end = data.LastChild as XmlElement;
+            if (end != null && end.LocalName == "row") { int n = RowNo(end); if (n == r) return end; if (n > 0 && n < r) { if (!create) return null; XmlElement add = data.OwnerDocument.CreateElement(data.Prefix, "row", S); add.SetAttribute("r", r.ToString(CultureInfo.InvariantCulture)); data.AppendChild(add); return add; } }
             foreach (XmlElement row in OfficeXml.Children(data, S, "row"))
             {
                 int n = RowNo(row);
@@ -167,7 +172,8 @@ namespace MinGent
 
         static XmlElement Cell(XmlElement row, int col, bool create)
         {
-            XmlElement before = null;
+            XmlElement before = null, end = row.LastChild as XmlElement;
+            if (end != null && end.LocalName == "c") { int n = CellCol(end); if (n == col) return end; if (n >= 0 && n < col) { if (!create) return null; XmlElement add = row.OwnerDocument.CreateElement(row.Prefix, "c", S); add.SetAttribute("r", Name(col, RowNo(row))); row.AppendChild(add); if (row.HasAttribute("spans")) row.RemoveAttribute("spans"); return add; } }
             foreach (XmlElement c in OfficeXml.Children(row, S, "c"))
             {
                 int n = CellCol(c);
@@ -253,10 +259,13 @@ namespace MinGent
                 Add(c, "f", XlsxWriter.Stored(shaped));
                 return;
             }
-            if (Plain.IsMatch(s.Trim()))
+            XlsxCell typed = s.StartsWith("'", StringComparison.Ordinal) ? null : XlsxWriter.Typed(s, false, null, null);
+            if (typed != null && typed.Kind == XlsxCell.Bool) { c.SetAttribute("t", "b"); Add(c, "v", typed.Num != 0 ? "1" : "0"); return; }
+            if (typed != null && typed.Kind == XlsxCell.Number)
             {
-                double n = double.Parse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture);
-                if (!double.IsInfinity(n)) { Add(c, "v", n.ToString("R", CultureInfo.InvariantCulture)); return; }
+                Add(c, "v", typed.Num.ToString("R", CultureInfo.InvariantCulture));
+                if (typed.Format != null) Shown(c, typed.Format == "yyyy-mm-dd" ? "date" : typed.Format);
+                return;
             }
             if (s.StartsWith("'", StringComparison.Ordinal)) s = s.Substring(1);
             if (s.Length == 0) return;
@@ -268,6 +277,22 @@ namespace MinGent
             OfficeXml.Preserve(t);
             isEl.AppendChild(t);
             c.AppendChild(isEl);
+        }
+
+        string Now(int s)
+        {
+            XmlElement st = Styles(), xf = Nth(Slot(st, "cellXfs", Order2, false), s), own = OfficeXml.Child(st, S, "numFmts");
+            int id = xf == null ? 0 : Num(xf, "numFmtId");
+            if (own != null) foreach (XmlElement f in OfficeXml.Children(own, S, "numFmt")) if (Num(f, "numFmtId") == id) return f.GetAttribute("formatCode");
+            return CellFormat.Code(id);
+        }
+
+        void Shown(XmlElement c, string code)
+        {
+            int s = Num(c, "s");
+            string had = Now(s);
+            bool day = code == "date" || CellFormat.IsDate(code), dayNow = CellFormat.IsDate(had);
+            if (had == "General" || day != dayNow || code.IndexOf('%') >= 0 != had.IndexOf('%') >= 0 || SheetMaker.Money(code) && !SheetMaker.Money(had)) c.SetAttribute("s", Restyle(s, new Look { Format = code }, null).ToString(CultureInfo.InvariantCulture));
         }
 
         static void Add(XmlElement c, string local, string text)
@@ -330,10 +355,35 @@ namespace MinGent
                 c = Cell(r, col, true);
                 XmlElement above = row > 1 ? Row(data, row - 1, false) : null;
                 XmlElement ac = above != null ? Cell(above, col, false) : null;
-                if (ac != null && ac.HasAttribute("s")) c.SetAttribute("s", ac.GetAttribute("s"));
+                if (ac != null && ac.HasAttribute("s"))
+                {
+                    string f = v is string && ((string)v).StartsWith("=", StringComparison.Ordinal) ? ((string)v).Substring(1).Trim() : null, up = f == null ? null : Formula(ac);
+                    bool same = f == null || up != null && string.Equals(MoveFormula(up, 1, 0).Replace(" ", ""), f.Replace(" ", ""), StringComparison.OrdinalIgnoreCase);
+                    c.SetAttribute("s", same ? ac.GetAttribute("s") : Restyle(Num(ac, "s"), new Look { Format = "General" }, null).ToString(CultureInfo.InvariantCulture));
+                }
                 else if (r.HasAttribute("s") && r.GetAttribute("customFormat") == "1") c.SetAttribute("s", r.GetAttribute("s"));
             }
             Set(c, v, sheet + "!" + Name(col, row));
+            Seen(sheet, row);
+            if (OfficeXml.Child(c, S, "f") != null) New.Add(sheet + "!" + SheetGrid.Key(col, row).ToString(CultureInfo.InvariantCulture));
+        }
+
+        public readonly Dictionary<string, HashSet<int>> Rows = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> New = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Fresh = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<Dictionary<string, object>> Later = new List<Dictionary<string, object>>();
+        public bool Moved;
+
+        void Seen(string sheet, int row) { if (!Rows.ContainsKey(sheet)) Rows[sheet] = new HashSet<int>(); Rows[sheet].Add(row); }
+
+        void Slid(string sheet, int at, int by)
+        {
+            Moved = true;
+            New.Clear();
+            HashSet<int> had;
+            if (!Rows.TryGetValue(sheet, out had)) return;
+            HashSet<int> now = new HashSet<int>();
+            foreach (int r in had) if (r < at) now.Add(r); else if (by > 0 || r >= at - by) now.Add(r + by);
+            Rows[sheet] = now;
         }
 
         void Done(Sheet sh, XmlDocument sd)
@@ -648,6 +698,23 @@ namespace MinGent
             return last;
         }
 
+        bool Total(XmlElement data, int r)
+        {
+            XmlElement row = Row(data, r, false);
+            if (row == null) return false;
+            int sums = 0;
+            bool named = false, first = true;
+            foreach (XmlElement c in OfficeXml.Children(row, S, "c"))
+            {
+                string f = Formula(c);
+                Match m = f == null ? null : Regex.Match(f, @"^(?:SUM|SUBTOTAL)\((?:\d+,)?\$?([A-Z]{1,3})\$?\d+:\$?([A-Z]{1,3})\$?(\d+)\)$", RegexOptions.IgnoreCase);
+                if (m != null && m.Success && ColIndex(m.Groups[1].Value) == CellCol(c) && int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) == r - 1) sums++;
+                string v = f == null ? Value(c) : "";
+                if (first && v.Length > 0) { named = SheetMaker.Sums(v); first = false; }
+            }
+            return sums > 0 || named;
+        }
+
         public string InsertRows(Dictionary<string, object> e, bool append)
         {
             Sheet sh = Pick(e);
@@ -659,7 +726,8 @@ namespace MinGent
             if (count < 1) throw new OfficeException("rows (a list of rows, each a list of values) is required");
             if (count > 100000) throw new OfficeException("too many rows at once");
             int last = LastRow(data);
-            int at = append ? last + 1 : OfficeArgs.Int(e, "before", OfficeArgs.Int(e, "at", 0));
+            bool above = append && last > 2 && Total(data, last);
+            int at = above ? last : append ? last + 1 : OfficeArgs.Int(e, "before", OfficeArgs.Int(e, "at", 0));
             if (at < 1 || at > last + 1) throw new OfficeException("before must be a row number from 1 to " + (last + 1));
             if (last + count > MostRows) throw new OfficeException("the sheet would pass Excel's row limit");
             int c0 = 0;
@@ -670,6 +738,8 @@ namespace MinGent
             if (tpl == 1 && last == 1) tpl = -1;
             Shift s = new Shift { Sheet = sh.Name, At = at, Count = count };
             Apply(s);
+            Slid(sh.Name, at, count);
+            for (int i = 0; i < Math.Min(count, 60); i++) Seen(sh.Name, at + i);
             data = Data(sd);
             int tplNow = tpl < 0 ? -1 : (tpl >= at ? tpl + count : tpl);
             XmlElement tplRow = tplNow > 0 ? Row(data, tplNow, false) : null;
@@ -713,7 +783,7 @@ namespace MinGent
                 }
             }
             Done(sh, sd);
-            string where = append ? "after row " + last : "at row " + at;
+            string where = above ? "above the total in row " + (last + count) : append ? "after row " + last : "at row " + at;
             return "Sheet " + sh.Name + ": " + (append ? "added " : "inserted ") + count + (count == 1 ? " row " : " rows ") + where + (copied > 0 ? "; formulas copied from the row " + (tpl < at ? "above" : "below") : "") + (append ? "" : "; formulas, tables, charts and merged cells below moved down");
         }
 
@@ -730,6 +800,7 @@ namespace MinGent
             to = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : from;
             if (to < from || from < 1 || to > MostRows) throw new OfficeException("rows should look like \"5\" or \"5-8\"");
             Apply(new Shift { Sheet = sh.Name, At = from, Count = -(to - from + 1) });
+            Slid(sh.Name, from, -(to - from + 1));
             Done(sh, sd);
             return "Sheet " + sh.Name + ": deleted " + (to == from ? "row " + from : "rows " + from + "-" + to) + "; rows below moved up and formulas, tables and charts were updated (formulas that pointed only at deleted cells now show #REF!)";
         }
@@ -778,132 +849,283 @@ namespace MinGent
             sheets.AppendChild(el);
             pkg.Touch(pkg.Main);
             Sheet ns = new Sheet { Name = name, Part = part, Rid = rid, El = el };
-            List<object> rows = OfficeArgs.List(e, "rows");
+            List<object> rows = OfficeArgs.List(e, "rows") ?? OfficeArgs.List(e, "data");
             int n = 0;
+            List<string> odd = new List<string>();
             if (rows != null)
             {
+                List<XlsxSheet> made = new List<XlsxSheet>();
+                XlsxWriter.AddJsonSheet(name, rows, made, odd, XlsxWriter.Head(e));
                 XmlDocument sd = pkg.Xml(part);
                 XmlElement data = Data(sd);
-                for (int i = 0; i < rows.Count; i++)
+                if (made.Count > 0)
                 {
-                    List<object> row = rows[i] as List<object> ?? new List<object> { rows[i] };
-                    for (int j = 0; j < row.Count; j++) if (row[j] != null) { Put(data, j, i + 1, Arg(row[j]), name); n++; }
+                    XlsxSheet xs = made[0];
+                    xs.Name = name;
+                    n = xs.Rows.Count;
+                    for (int i = 0; i < xs.Rows.Count; i++)
+                        for (int j = 0; j < xs.Rows[i].Count; j++)
+                        {
+                            XlsxCell x = xs.Rows[i][j];
+                            if (x.Kind == XlsxCell.Empty) continue;
+                            Put(data, j, i + 1, x.Kind == XlsxCell.Number ? (object)x.Num : x.Kind == XlsxCell.Bool ? (object)(x.Num != 0) : x.Kind == XlsxCell.Formula ? "=" + x.Value : "'" + x.Value, name);
+                            XmlElement c = Cell(Row(data, i + 1, false), j, false);
+                            if (c.HasAttribute("s")) c.RemoveAttribute("s");
+                            if (x.Format != null) Shown(c, x.Format == "yyyy-mm-dd" ? "date" : x.Format);
+                        }
+                    Fresh.Add(name);
+                    HashSet<string> own = new HashSet<string>(e.Keys);
+                    if (xs.Header && xs.Rows.Count > 1) SheetMaker.Top(xs, own, this);
+                    SheetMaker.Dressed(xs, own, this);
                 }
                 Done(ns, sd);
             }
             Touched.Add(name);
-            return "Added sheet " + name + (n > 0 ? " with " + rows.Count + (rows.Count == 1 ? " row" : " rows") : "");
+            Changed.Add(name);
+            foreach (Dictionary<string, object> op in SheetMaker.Ops(e, name)) if (OfficeArgs.Str(op, "op") == "chart") Later.Add(op); else OfficeTool.Apply(OfficeArgs.Str(op, "op"), op, null, this, null);
+            return "Added sheet " + name + (n > 0 ? " with " + n + (n == 1 ? " row" : " rows") : "") + (odd.Count > 0 ? ". " + string.Join(". ", odd.ToArray()) : "");
+        }
+
+        List<string> codes;
+
+        string Text(XmlElement c)
+        {
+            if (c == null) return "";
+            double v = Num(c);
+            string t = c.GetAttribute("t"), color;
+            if (double.IsNaN(v) || t.Length > 0 && t != "n") return Value(c);
+            if (codes == null) codes = new SheetBook(pkg).Formats;
+            int s = Num(c, "s");
+            return CellFormat.Show(v, s < codes.Count ? codes[s] : "General", CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim();
+        }
+
+        string Code(XmlElement c)
+        {
+            if (codes == null) codes = new SheetBook(pkg).Formats;
+            int s = c == null ? 0 : Num(c, "s");
+            return s < codes.Count ? codes[s] : "General";
+        }
+
+        Sheet Named(string range, Sheet here, out string cells)
+        {
+            int cut = range.LastIndexOf('!');
+            cells = range.Substring(cut + 1).Replace("$", "").Trim();
+            if (cut < 0) return here;
+            string n = range.Substring(0, cut).Trim().TrimStart('=');
+            if (n.StartsWith("'", StringComparison.Ordinal) && n.EndsWith("'", StringComparison.Ordinal) && n.Length > 1) n = n.Substring(1, n.Length - 2).Replace("''", "'");
+            foreach (Sheet s in Sheets()) if (string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase)) return s;
+            throw new OfficeException("there is no sheet " + n);
+        }
+
+        static double Px(XmlDocument sd, int col)
+        {
+            XmlElement cols = OfficeXml.Child(sd.DocumentElement, S, "cols");
+            double w = 9.14;
+            if (cols != null) foreach (XmlElement x in OfficeXml.Children(cols, S, "col")) if (col + 1 >= Num(x, "min") && col + 1 <= Num(x, "max")) { if (x.GetAttribute("hidden") == "1") return 0; double.TryParse(x.GetAttribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out w); }
+            return Math.Truncate((256 * w + Math.Truncate(128 / 7.0)) / 256 * 7);
+        }
+
+        readonly Dictionary<string, int> below = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        static string Highest(OfficeChartSpec s)
+        {
+            if (s.Values.Count != 1 || s.Labels.Count != s.Values[0].Length || s.Labels.Count < 2) return "";
+            int hi = -1, lo = -1;
+            double[] v = s.Values[0];
+            for (int i = 0; i < v.Length; i++) if (!double.IsNaN(v[i])) { if (hi < 0 || v[i] > v[hi]) hi = i; if (lo < 0 || v[i] < v[lo]) lo = i; }
+            return hi < 0 || hi == lo ? "" : ". Highest: " + s.Labels[hi] + " " + v[hi].ToString("0.####", CultureInfo.InvariantCulture) + ", lowest: " + s.Labels[lo] + " " + v[lo].ToString("0.####", CultureInfo.InvariantCulture);
         }
 
         public string Chart(Dictionary<string, object> e)
         {
-            Sheet sh = Pick(e);
-            XmlDocument sd = pkg.Xml(sh.Part);
-            XmlElement data = Data(sd);
-            Number(data);
-            string range = OfficeArgs.Str(e, "data") ?? OfficeArgs.Str(e, "range");
-            int c1, r1, c2, r2;
-            if (range != null && range.IndexOf('!') >= 0) range = range.Substring(range.LastIndexOf('!') + 1);
-            if (range == null || !Area(range.Replace("$", ""), out c1, out r1, out c2, out r2) || (c1 == c2 && r1 == r2)) throw new OfficeException("data should be a range like A1:C6 (labels in the first column, names in the first row)");
+            Sheet sh = Pick(e), from = sh;
             string type = (OfficeArgs.Str(e, "type") ?? "bar").Trim().ToLowerInvariant();
             if (type == "doughnut") type = "donut";
             if (type == "barh" || type == "horizontal") type = "hbar";
             string[] types = { "bar", "column", "hbar", "stacked", "line", "area", "pie", "donut", "scatter" };
             if (Array.IndexOf(types, type) < 0) throw new OfficeException("type must be one of " + string.Join(", ", types));
-            bool header = false;
-            for (int c = (c2 > c1 ? c1 + 1 : c1); c <= c2; c++)
+            string range = OfficeArgs.Str(e, "data") ?? OfficeArgs.Str(e, "range"), said, by = (OfficeArgs.Str(e, "by") ?? "").Trim().ToLowerInvariant();
+            List<string> parts = new List<string>();
+            foreach (object o in OfficeArgs.List(e, "values") ?? new List<object>()) if (o is string && ((string)o).IndexOfAny("0123456789".ToCharArray()) > 0) parts.AddRange(((string)o).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+            string names = OfficeArgs.Str(e, "labels");
+            int c1 = 0, r1 = 1, c2 = 0, r2 = 1, label = -1, name = -1, first, last;
+            bool across, header = false;
+            List<int> lines = new List<int>();
+            XmlElement data;
+            Func<int, int, XmlElement> at = null;
+            if (parts.Count > 0)
             {
-                XmlElement row = Row(data, r1, false);
-                XmlElement cell = row != null ? Cell(row, c, false) : null;
-                if (cell != null && Value(cell).Length > 0 && double.IsNaN(Num(cell))) header = true;
+                from = Named(parts[0], sh, out said);
+                List<int[]> l = new List<int[]>();
+                foreach (string p in parts) { string cells; int[] q = new int[4]; if (Named(p, from, out cells) != from || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("values should be ranges on one sheet, like D4:D15"); l.Add(q); }
+                across = l[0][3] == l[0][1] && l[0][2] > l[0][0];
+                first = across ? l[0][0] : l[0][1] - 1;
+                last = across ? l[0][2] : l[0][3] - 1;
+                foreach (int[] q in l)
+                {
+                    if ((across ? q[0] : q[1] - 1) != first || (across ? q[2] : q[3] - 1) != last) throw new OfficeException("the ranges in values must cover the same " + (across ? "columns" : "rows"));
+                    for (int i = across ? q[1] - 1 : q[0]; i <= (across ? q[3] - 1 : q[2]); i++) lines.Add(i);
+                }
+                if (names != null) { string cells; int[] q = new int[4]; if (Named(names, from, out cells) != from || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("labels should be a range beside the values, like A4:A15"); label = across ? q[1] - 1 : q[0]; }
+                data = Data(pkg.Xml(from.Part));
+                Number(data);
+                range = string.Join(", ", parts.ToArray());
             }
-            int first = header ? r1 + 1 : r1;
-            if (first > r2) throw new OfficeException("the range has no data rows under its names");
-            bool labels = c2 > c1;
-            OfficeChartSpec spec = new OfficeChartSpec();
-            spec.Type = type;
-            spec.Title = OfficeArgs.Str(e, "title") ?? "";
-            spec.Format = OfficeArgs.Str(e, "format");
-            OfficeChart.Source src = new OfficeChart.Source { Sheet = sh.Name, FirstRow = first - 1, LastRow = r2 - 1, NameRow = header ? r1 - 1 : -1 };
-            List<int> valueCols = new List<int>();
-            for (int c = labels ? c1 + 1 : c1; c <= c2; c++) valueCols.Add(c);
-            if (spec.Round && valueCols.Count > 1) valueCols.RemoveRange(1, valueCols.Count - 1);
-            src.ValueCols = valueCols.ToArray();
+            else
+            {
+                string cells = null;
+                if (range != null) from = Named(range, sh, out cells);
+                if (range == null || !Area(cells, out c1, out r1, out c2, out r2) || c1 == c2 && r1 == r2) throw new OfficeException("data should be a range like A1:C6 (labels in the first column, names in the first row), or give labels and values as ranges");
+                data = Data(pkg.Xml(from.Part));
+                Number(data);
+                across = by.StartsWith("row", StringComparison.Ordinal) || by.Length == 0 && c2 - c1 > r2 - r1;
+                if (by.Length == 0 && c2 > c1 && r2 > r1)
+                {
+                    if (type == "pie" || type == "donut") across = r2 - r1 == 1 && c2 - c1 > 1;
+                    else if (type == "line" || type == "area")
+                    {
+                        List<XmlElement> head = new List<XmlElement>(), side = new List<XmlElement>();
+                        foreach (XmlElement r in OfficeXml.Children(data, S, "row"))
+                        {
+                            int n = RowNo(r);
+                            if (n == r1) for (int i = c1 + 1; i <= c2; i++) head.Add(Cell(r, i, false));
+                            else if (n > r1 && n <= r2) side.Add(Cell(r, c1, false));
+                        }
+                        bool there = Timely(head);
+                        if (there != Timely(side)) across = there;
+                    }
+                }
+                first = across ? c1 : r1 - 1;
+                last = across ? c2 : r2 - 1;
+                int a = across ? r1 - 1 : c1, b = across ? r2 - 1 : c2;
+                if (b > a) label = a++;
+                for (int i = a; i <= b; i++) lines.Add(i);
+            }
+            Dictionary<int, XmlElement> rows = new Dictionary<int, XmlElement>();
+            foreach (XmlElement r in OfficeXml.Children(data, S, "row")) rows[RowNo(r)] = r;
+            at = delegate(int line, int point) { XmlElement r; return rows.TryGetValue((across ? line : point) + 1, out r) ? Cell(r, across ? point : line, false) : null; };
+            if (parts.Count > 0) { if (first > 0) { bool all = true; foreach (int i in lines) { XmlElement c = at(i, first - 1); if (c == null || Value(c).Length == 0 || !double.IsNaN(Num(c))) all = false; } if (all) name = first - 1; } }
+            else
+            {
+                foreach (int i in lines) { XmlElement c = at(i, first); if (c != null && Value(c).Length > 0 && double.IsNaN(Num(c))) header = true; }
+                if (!header && label >= 0 && last > first)
+                {
+                    XmlElement corner = at(label, first);
+                    List<XmlElement> over = lines.ConvertAll<XmlElement>(delegate(int i) { return at(i, first); }), next = lines.ConvertAll<XmlElement>(delegate(int i) { return at(i, first + 1); });
+                    if (corner == null || Value(corner).Length == 0) header = lines.Count > 1;
+                    else header = double.IsNaN(Num(corner)) && over.TrueForAll(IsYear) && !next.TrueForAll(IsYear);
+                }
+                if (header) name = first++;
+            }
+            if (first > last) throw new OfficeException("the range has no data under its names");
+            OfficeChartSpec spec = new OfficeChartSpec { Type = type, Title = OfficeArgs.Str(e, "title") ?? "", Format = OfficeArgs.Str(e, "format") };
+            if (spec.Round && lines.Count > 1) lines.RemoveRange(1, lines.Count - 1);
+            OfficeChart.Source src = new OfficeChart.Source { Sheet = from.Name, FirstRow = first, LastRow = last, NameRow = name, ValueCols = lines.ToArray(), Across = across };
             if (type == "scatter")
             {
-                if (!labels) throw new OfficeException("a scatter chart needs x values in the first column and y values beside them");
-                src.XCols = new int[valueCols.Count];
-                for (int i = 0; i < src.XCols.Length; i++) src.XCols[i] = c1;
+                if (label < 0) throw new OfficeException("a scatter chart needs x values in the first column and y values beside them");
+                src.XCols = new int[lines.Count];
+                for (int i = 0; i < src.XCols.Length; i++) src.XCols[i] = label;
             }
-            else if (labels) src.LabelCol = c1;
-            int pts = r2 - first + 1;
-            for (int r = first; r <= r2; r++)
+            else src.LabelCol = label;
+            int pts = last - first + 1;
+            if (type != "scatter") for (int p = first; p <= last; p++) spec.Labels.Add(label >= 0 ? Text(at(label, p)) : (p - first + 1).ToString(CultureInfo.InvariantCulture));
+            string code = null;
+            foreach (int i in lines)
             {
-                XmlElement row = Row(data, r, false);
-                if (labels && type != "scatter") spec.Labels.Add(row != null ? Value(Cell(row, c1, false)) : "");
-                if (!labels) spec.Labels.Add((r - first + 1).ToString(CultureInfo.InvariantCulture));
-            }
-            foreach (int c in valueCols)
-            {
-                XmlElement hr = header ? Row(data, r1, false) : null;
-                string nm = hr != null ? Value(Cell(hr, c, false)) : "";
+                string nm = name >= 0 ? Text(at(i, name)) : "";
                 spec.Names.Add(nm.Length > 0 ? nm : "Series " + (spec.Names.Count + 1));
-                double[] vals = new double[pts];
-                double[] xs = type == "scatter" ? new double[pts] : null;
-                for (int r = first; r <= r2; r++)
+                double[] vals = new double[pts], xs = type == "scatter" ? new double[pts] : null;
+                for (int p = first; p <= last; p++)
                 {
-                    XmlElement row = Row(data, r, false);
-                    vals[r - first] = row != null ? Num(Cell(row, c, false)) : double.NaN;
-                    if (xs != null) xs[r - first] = row != null ? Num(Cell(row, c1, false)) : double.NaN;
+                    XmlElement c = at(i, p);
+                    vals[p - first] = c != null ? Num(c) : double.NaN;
+                    if (code == null && c != null && !double.IsNaN(vals[p - first]) && Code(c) != "General") code = Code(c);
+                    if (xs != null) xs[p - first] = Num(at(label, p));
                 }
                 spec.Values.Add(vals);
                 spec.Xs.Add(xs);
             }
-            string chartPart = pkg.NewName("xl/charts/chart{0}.xml");
-            pkg.Put(chartPart, OfficeChart.Xml(spec, src, false));
-            pkg.Override(chartPart, OfficeChart.ChartType);
-            string drawing = null;
+            if (string.IsNullOrEmpty(spec.Format) && code != null && code.IndexOf('\u0001') < 0 && !CellFormat.IsDate(code)) spec.Format = code.Split(';')[0].Replace("_(", "").Replace("_)", "").Replace("* ", "").Replace("*", "");
+            foreach (object o in OfficeArgs.List(e, "colors") ?? OfficeArgs.List(e, "color") ?? new List<object>()) if (o is string) { if (spec.Round) spec.Slices.Add((string)o); else spec.Colors.Add((string)o); }
+            foreach (object o in OfficeArgs.List(e, "highlight") ?? new List<object>()) { int i = o is double ? (int)(double)o - 1 : spec.Labels.FindIndex(delegate(string s) { return string.Equals(s, o as string, StringComparison.OrdinalIgnoreCase); }); if (i >= 0) spec.Marked.Add(i); }
+            spec.Show = OfficeArgs.Has(e, "show") ? OfficeArgs.Bool(e, "show") : spec.Values.Count == 1 && pts <= 12;
+            XmlDocument sd = pkg.Xml(sh.Part);
+            string drawing = null, place = OfficeArgs.Str(e, "at"), to = OfficeArgs.Str(e, "to");
             foreach (OfficePackage.Rel rel in pkg.Rels(sh.Part))
                 if (!rel.External && rel.Type.EndsWith("/drawing", StringComparison.Ordinal) && pkg.Has(rel.Part)) drawing = rel.Part;
+            double wide = Math.Max(200, Math.Min(2000, OfficeArgs.Num(e, "width", 560))), high = Math.Max(140, Math.Min(1600, OfficeArgs.Num(e, "height", 320)));
+            int ac = Right(Data(sd)) + 2, ar = 1, tc = 0, tr = 0;
+            if (from == sh && parts.Count == 0) ar = r1;
+            if (!string.IsNullOrEmpty(place)) { if (!ParseRef(place.Trim().Replace("$", ""), out ac, out ar)) throw new OfficeException("at should be a cell like F2"); }
+            else { int next; if (below.TryGetValue(sh.Name, out next)) ar = next; below[sh.Name] = ar + (int)Math.Ceiling(high / 20) + 2; }
+            if (!string.IsNullOrEmpty(to))
+            {
+                if (!ParseRef(to.Trim().Replace("$", ""), out tc, out tr) || tc <= ac || tr <= ar) throw new OfficeException("to should be a cell right of and below at, like N18");
+                wide = 0;
+                for (int c = ac; c < tc; c++) wide += Px(sd, c);
+                high = 0;
+                for (int r = ar; r < tr; r++) { XmlElement row = Row(Data(sd), r, false); double h; high += row != null && double.TryParse(row.GetAttribute("ht"), NumberStyles.Float, CultureInfo.InvariantCulture, out h) ? h / .75 : 20; }
+            }
+            OfficeChartLook look = new OfficeChartLook { Width = wide * .75, Height = high * .75, Size = 1000, Strong = "1F2328", Face = "Calibri", Accent = Hex(OfficeArgs.Str(e, "accent"), "accent") };
+            if (look.Accent != null) look.Accent = look.Accent.Substring(2);
+            string chartPart = pkg.NewName("xl/charts/chart{0}.xml");
+            pkg.Put(chartPart, OfficeChart.Xml(spec, src, false, look));
+            pkg.Override(chartPart, OfficeChart.ChartType);
             if (drawing == null)
             {
                 drawing = pkg.NewName("xl/drawings/drawing{0}.xml");
                 pkg.Put(drawing, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<xdr:wsDr xmlns:xdr=\"" + XDR + "\" xmlns:a=\"" + A + "\"></xdr:wsDr>");
                 pkg.Override(drawing, "application/vnd.openxmlformats-officedocument.drawing+xml");
-                string drid = pkg.AddRel(sh.Part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing", drawing);
-                XmlElement del = sd.CreateElement(sd.DocumentElement.Prefix, "drawing", S);
-                OfficeXml.Attr(del, "r", "id", R, drid);
-                string[] after = { "legacyDrawing", "legacyDrawingHF", "drawingHF", "picture", "oleObjects", "controls", "webPublishItems", "tableParts", "extLst" };
-                XmlNode refNode = null;
-                foreach (XmlNode n in sd.DocumentElement.ChildNodes)
-                {
-                    XmlElement x = n as XmlElement;
-                    if (x != null && Array.IndexOf(after, x.LocalName) >= 0) { refNode = x; break; }
-                }
-                sd.DocumentElement.InsertBefore(del, refNode);
+                OfficeXml.Attr(Slot(sd.DocumentElement, "drawing", Order1, false), "r", "id", R, pkg.AddRel(sh.Part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing", drawing));
                 pkg.Touch(sh.Part);
             }
             string crid = pkg.AddRel(drawing, OfficeChart.ChartRel, chartPart);
-            int ac = c2 + 2, ar = r1;
-            string at = OfficeArgs.Str(e, "at");
-            if (!string.IsNullOrEmpty(at) && !ParseRef(at.Trim(), out ac, out ar)) throw new OfficeException("at should be a cell like F2");
-            int tc = ac + 8, tr = ar + 15;
-            string to = OfficeArgs.Str(e, "to");
-            if (!string.IsNullOrEmpty(to) && !ParseRef(to.Trim(), out tc, out tr)) throw new OfficeException("to should be a cell like N18");
             XmlDocument dd = pkg.Xml(drawing);
             int id = 1;
             foreach (XmlElement cnv in OfficeXml.All(dd, XDR, "cNvPr")) { int v; if (int.TryParse(cnv.GetAttribute("id"), out v)) id = Math.Max(id, v); }
             id++;
             int charts = OfficeXml.All(dd, C, "chart").Count + 1;
-            string anchor = "<xdr:twoCellAnchor xmlns:xdr=\"" + XDR + "\" xmlns:a=\"" + A + "\" editAs=\"oneCell\"><xdr:from><xdr:col>" + ac + "</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>" + (ar - 1) + "</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>" + tc + "</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>" + (tr - 1) + "</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>" +
+            string tag = tr > 0 ? "twoCellAnchor" : "oneCellAnchor";
+            string anchor = "<xdr:" + tag + " xmlns:xdr=\"" + XDR + "\" xmlns:a=\"" + A + "\"" + (tr > 0 ? " editAs=\"oneCell\"" : "") + "><xdr:from><xdr:col>" + ac + "</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>" + (ar - 1) + "</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>" +
+                (tr > 0 ? "<xdr:to><xdr:col>" + tc + "</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>" + (tr - 1) + "</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>" : "<xdr:ext cx=\"" + (long)(wide * 9525) + "\" cy=\"" + (long)(high * 9525) + "\"/>") +
                 "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"" + id + "\" name=\"Chart " + charts + "\"" + (spec.Title.Length > 0 ? " descr=\"" + DocXml.Esc(spec.Title) + "\"" : "") + "/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>" +
-                "<a:graphic><a:graphicData uri=\"" + C + "\"><c:chart xmlns:c=\"" + C + "\" xmlns:r=\"" + R + "\" r:id=\"" + crid + "\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>";
+                "<a:graphic><a:graphicData uri=\"" + C + "\"><c:chart xmlns:c=\"" + C + "\" xmlns:r=\"" + R + "\" r:id=\"" + crid + "\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:" + tag + ">";
             XmlDocument frag = new XmlDocument();
             frag.LoadXml(anchor);
             dd.DocumentElement.AppendChild(dd.ImportNode(frag.DocumentElement, true));
             pkg.Touch(drawing);
             Touched.Add(sh.Name);
-            return "Sheet " + sh.Name + ": added a " + type + " chart of " + range.ToUpperInvariant() + " at " + Name(ac, ar) + " (" + spec.Values.Count + (spec.Values.Count == 1 ? " series, " : " series, ") + pts + " points); it follows the cells";
+            return "Sheet " + sh.Name + ": added a " + type + " chart of " + range.ToUpperInvariant() + " at " + Name(ac, ar) + " (" + spec.Values.Count + " series, " + pts + " points" + (across ? ", one line of the chart per row" : "") + ")" + Highest(spec);
+        }
+
+        bool IsYear(XmlElement c) { double v = c == null ? double.NaN : Num(c); return v >= 1900 && v <= 2100 && v == Math.Floor(v); }
+
+        static Regex time;
+
+        bool Timely(List<XmlElement> cells)
+        {
+            if (time == null)
+            {
+                HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string l in new[] { "en", "fi", "de", "fr", "es", "it", "pt", "sv", "nl", "pl", "da", "nb", CultureInfo.CurrentCulture.TwoLetterISOLanguageName })
+                    try
+                    {
+                        DateTimeFormatInfo f = CultureInfo.GetCultureInfo(l).DateTimeFormat;
+                        foreach (string[] a in new[] { f.MonthNames, f.MonthGenitiveNames, f.AbbreviatedMonthNames, f.DayNames, f.AbbreviatedDayNames }) foreach (string s in a) if (s.Length > 1) names.Add(Regex.Escape(s.TrimEnd('.')));
+                    }
+                    catch (ArgumentException) { }
+                const string Year = @"(?:19|20)\d{2}", End = @"(?:[\s./'\u2019\-]*(?:(?:19|20)?\d{2}))?";
+                time = new Regex(@"^\s*(?:(?:FY\s?)?" + Year + @"(?:\s?[/\u2013\-]\s?(?:(?:19|20)?\d{2}))?|" + Year + @"-\d{2}-\d{2}.*|" + Year + @"[\s\-]?(?:Q[1-4]|H[12]|W\d{1,2})|(?:Q[1-4]|H[12]|W(?:eek)?\s?\d{1,2}|KW\s?\d{1,2}|Vko?\s?\d{1,2})" + End + @"|\d{1,2}[./\-]\d{1,2}(?:[./\-](?:19|20)?\d{2})?\.?|(?:\d{1,2}\.?\s)?(?:" + string.Join("|", new List<string>(names).ToArray()) + @")\.?" + End + @")\s*[*\u2020]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            }
+            int n = 0;
+            foreach (XmlElement c in cells)
+            {
+                if (c == null || Value(c).Length == 0) continue;
+                if (!IsYear(c) && !(double.IsNaN(Num(c)) ? time.IsMatch(Text(c)) : CellFormat.IsDate(Code(c)))) return false;
+                n++;
+            }
+            return n > 1;
         }
 
         public void Finish()
@@ -970,7 +1192,17 @@ namespace MinGent
             return l;
         }
 
-        public string Inspect(string onlySheet, string range, HashSet<string> only)
+        string Told(XmlElement c)
+        {
+            double v = Num(c);
+            string t = c.GetAttribute("t"), color;
+            if (double.IsNaN(v) || t.Length > 0 && t != "n" || !CellFormat.IsDate(Code(c))) return Value(c);
+            return CellFormat.Show(v, v == Math.Floor(v) ? "yyyy-mm-dd" : v < 1 ? "hh:mm:ss" : "yyyy-mm-dd hh:mm", CultureInfo.InvariantCulture, out color);
+        }
+
+        public string Inspect(string onlySheet, string range, HashSet<string> only) { return Inspect(onlySheet, range, only, null); }
+
+        public string Inspect(string onlySheet, string range, HashSet<string> only, Dictionary<string, HashSet<int>> changed)
         {
             StringBuilder sb = new StringBuilder();
             List<Sheet> ss = Sheets();
@@ -979,7 +1211,7 @@ namespace MinGent
                 sb.Append("Excel workbook: ").Append(ss.Count).Append(ss.Count == 1 ? " sheet" : " sheets").Append(". Cells show value, or =formula with its last saved result after →.\n");
             }
             int c1 = 0, r1 = 1, c2 = 25, r2 = int.MaxValue;
-            bool ranged = false;
+            bool ranged = false, up = false;
             if (!string.IsNullOrEmpty(range))
             {
                 if (!Area(range.Replace("$", ""), out c1, out r1, out c2, out r2)) throw new OfficeException("range should look like A1:F40");
@@ -1007,36 +1239,76 @@ namespace MinGent
                 if (merges.Count > 0) sb.Append(" [merged ").Append(string.Join(", ", merges.ToArray())).Append(']');
                 sb.Append('\n');
                 int k = 0;
-                foreach (string cp in SheetCharts(sh)) sb.Append("  Chart ").Append(++k).Append(": ").Append(ChartEdit.Describe(pkg, cp)).Append('\n');
+                if (changed == null) foreach (string cp in SheetCharts(sh)) sb.Append("  Chart ").Append(++k).Append(": ").Append(ChartEdit.Describe(pkg, cp)).Append('\n');
                 List<XmlElement> rows = OfficeXml.Children(data, S, "row");
                 List<XmlElement> keep = new List<XmlElement>();
                 foreach (XmlElement row in rows)
                 {
                     int r = RowNo(row);
                     if (r < r1 || r > r2 || OfficeXml.Children(row, S, "c").Count == 0) continue;
+                    if (changed != null) { HashSet<int> mine; if (!changed.TryGetValue(sh.Name, out mine) || !mine.Contains(r)) continue; }
                     keep.Add(row);
                 }
-                int limit = ranged ? 400 : 60;
+                int limit = ranged ? 400 : changed != null ? 30 : 60, aboveRow = -1;
+                Dictionary<int, string> above = null;
                 for (int i = 0; i < keep.Count; i++)
                 {
                     if (keep.Count > limit && i == limit - 10) { sb.Append("  … ").Append(keep.Count - limit).Append(" more rows (use range to see them)\n"); i = keep.Count - 10; }
                     XmlElement row = keep[i];
-                    List<string> cells = new List<string>();
+                    List<string> cells = new List<string>(), keys = new List<string>();
+                    List<int> at = new List<int>();
+                    List<string[]> said = new List<string[]>();
+                    int no = RowNo(row);
                     foreach (XmlElement c in OfficeXml.Children(row, S, "c"))
                     {
                         int col = CellCol(c);
                         if (col < c1 || col > c2) continue;
-                        string f = Formula(c), v = Value(c);
+                        string f = Formula(c), v = Told(c);
                         if (f == null && v.Length == 0) continue;
-                        string shown = f != null ? "=" + f + (v.Length > 0 ? " → " + OfficeXml.Short(v, 40) : "") : OfficeXml.Short(v, 80);
-                        cells.Add(OfficeChart.Col(col) + " " + shown);
+                        double num;
+                        if (f != null && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out num)) v = num.ToString("G7", CultureInfo.InvariantCulture);
+                        at.Add(col);
+                        keys.Add(f == null ? null : Relative(f, col, no));
+                        said.Add(new[] { f, f != null ? OfficeXml.Short(v, 40) : OfficeXml.Short(v, 80) });
                     }
+                    Dictionary<int, string> now = new Dictionary<int, string>();
+                    for (int a = 0; a < at.Count; )
+                    {
+                        int z = a;
+                        while (keys[a] != null && z + 1 < at.Count && at[z + 1] == at[z] + 1 && keys[z + 1] == keys[a]) z++;
+                        if (z < a + 2) z = a;
+                        string f = said[a][0], name = OfficeChart.Col(at[a]) + (z > a ? RowName(no) + ":" + OfficeChart.Col(at[z]) + RowName(no) : ""), before;
+                        bool same = f != null && above != null && aboveRow == no - 1 && above.TryGetValue(at[a], out before) && before == keys[a] + "|" + z;
+                        string v = said[a][1] + (z > a ? (z > a + 1 ? ", " + said[a + 1][1] : "") + (z > a + 2 ? " \u2026 " : ", ") + said[z][1] : "");
+                        cells.Add(name + (f == null ? " " + v : same ? " \u2191 " + v : " =" + f + (v.Length > 0 ? " \u2192 " + v : "")));
+                        if (same) up = true;
+                        if (f != null) now[at[a]] = keys[a] + "|" + z;
+                        a = z + 1;
+                    }
+                    above = now;
+                    aboveRow = no;
                     if (cells.Count == 0) continue;
                     sb.Append("  ").Append(RowNo(row)).Append(": ").Append(string.Join(" | ", cells.ToArray())).Append('\n');
                     if (sb.Length > 16000) { sb.Append("  … (use range to see more)\n"); break; }
                 }
             }
+            if (up) sb.Append("\u2191 is the formula of the row above, moved down one row.\n");
             return sb.ToString();
+        }
+
+        static string RowName(int r) { return r.ToString(CultureInfo.InvariantCulture); }
+
+        static readonly Regex RefSpot = new Regex("\"[^\"]*\"|'[^']*'!|(?<![\\p{L}\\d_.$])(\\$?)([A-Za-z]{1,3})(\\$?)(\\d{1,7})(?![\\p{L}\\d_(.!])", RegexOptions.CultureInvariant);
+
+        internal static string Relative(string formula, int col, int row)
+        {
+            return RefSpot.Replace(formula, delegate(Match m)
+            {
+                if (!m.Groups[2].Success) return m.Value;
+                int c = 0;
+                foreach (char ch in m.Groups[2].Value.ToUpperInvariant()) c = c * 26 + ch - 'A' + 1;
+                return (m.Groups[1].Length > 0 ? "$" + c : "c" + (c - 1 - col)) + (m.Groups[3].Length > 0 ? "$" + m.Groups[4].Value : "r" + (int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture) - row));
+            });
         }
     }
 }

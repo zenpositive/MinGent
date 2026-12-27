@@ -14,6 +14,7 @@ namespace MinGent.Workspace
         public List<string> Warnings = new List<string>();
         public List<string> Parts = new List<string>();
         public readonly List<string> Ghosts = new List<string>();
+        public readonly Dictionary<string, string> Of = new Dictionary<string, string>(), Bought = new Dictionary<string, string>();
     }
 
     public sealed class ScadException : Exception
@@ -206,6 +207,7 @@ namespace MinGent.Workspace
 
         Token Expect(string op)
         {
+            if (op == "]" && IsId("for")) throw new ScadException("OpenSCAD puts the loop first: [for (t = [0:5:90]) [x, y]], not [[x, y] for (t = ...)]; inside a longer list write each [for (...) ...] or join lists with concat()", Peek.Line);
             if (!IsOp(op)) throw new ScadException("expected '" + op + "' but found " + Peek, Peek.Line);
             return Next();
         }
@@ -695,6 +697,7 @@ namespace MinGent.Workspace
     {
         public Solid S;
         public Shape2D P;
+        public string Tag;
     }
 
     sealed partial class ScadInterp
@@ -754,6 +757,15 @@ namespace MinGent.Workspace
 
         void Combine(List<Geom> g, out Solid solid, out Shape2D shape)
         {
+            if (g.Exists(delegate(Geom x) { return x.Tag != null; }))
+            {
+                string cut = removing ?? "remove";
+                if (carving == 0 && g.Exists(delegate(Geom x) { return HasTag(cut, x.Tag); })) Warn("what has tag(\"" + cut + "\") was cut away, but without diff() in front of the shape other programs would add it", 0);
+                Geom one = Carve(g, cut, keeping ?? "keep");
+                solid = one.S;
+                shape = one.P;
+                return;
+            }
             List<Solid> ss = new List<Solid>();
             List<Shape2D> ps = new List<Shape2D>();
             foreach (Geom x in g)
@@ -806,10 +818,15 @@ namespace MinGent.Workspace
             }
             foreach (string n in order) env.Vars[n] = Eval(assigns[n], env);
             List<Geom> r = new List<Geom>();
+            Frame only = null;
+            int shapes = 0;
             foreach (SStmt s in stmts)
             {
                 if (s is SAssign || s is SModuleDef || s is SFuncDef || s is SInclude) continue;
+                placed = null;
                 List<Geom> made = Instance(s, env);
+                if (made.Count > 0 && ++shapes == 1) only = placed;
+                else if (made.Count > 0 && !grouped) only = null;
                 if (!grouped) { r.AddRange(made); continue; }
                 if (made.Count == 0 && Silent(s)) continue;
                 Solid solid;
@@ -873,8 +890,39 @@ module zflip_copy() { children(); mirror([0,0,1]) children(); }
 module rot_copies(n=2, v=[0,0,1]) for (i=[0:1:n-1]) rotate(a=i*360/n, v=v) children();
 module zrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([0,0,i*360/n]) translate([r,0,0]) children();
 module arc_copies(n=2, r=1, sa=0, ea=360) for (i=[0:1:n-1]) let(a = sa + (ea - sa) * i / ((ea - sa) % 360 == 0 ? n : max(n-1,1))) translate([r*cos(a), r*sin(a), 0]) rotate([0,0,a]) children();
-module diff() difference() { children(0); children([1:$children-1]); }
-module torus(r_maj, r_min, d_maj, d_min, or, ir, od, id) {
+module line_copies(spacing, n, l, p1, p2) {
+  k = is_undef(n) ? (is_undef(l) || is_undef(spacing) ? 2 : floor(l/norm(spacing))+1) : n;
+  d = !is_undef(p1) && !is_undef(p2) ? (p2-p1)/max(k-1,1) : is_undef(spacing) ? [l/max(k-1,1),0,0] : is_list(spacing) ? spacing : [spacing,0,0];
+  for (i=[0:1:k-1]) translate(is_undef(p1) ? (i-(k-1)/2)*d : p1+i*d) children();
+}
+module xrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([i*360/n,0,0]) translate([0,r,0]) children();
+module yrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([0,i*360/n,0]) translate([-r,0,0]) children();
+module half_of(v=[0,0,1], cp=[0,0,0], s=2000) { u = v/norm(v); c = is_list(cp) ? cp : cp*u; intersection() { union() children(); translate(c) rotate(a=acos(u[2]), v=abs(u[2]) > 0.999999 ? [1,0,0] : [-u[1],u[0],0]) translate([-s/2,-s/2,0]) cube(s); } }
+module left_half(s=2000, x=0) half_of([-1,0,0], [x,0,0], s) children();
+module right_half(s=2000, x=0) half_of([1,0,0], [x,0,0], s) children();
+module front_half(s=2000, y=0) half_of([0,-1,0], [0,y,0], s) children();
+module back_half(s=2000, y=0) half_of([0,1,0], [0,y,0], s) children();
+module bottom_half(s=2000, z=0) half_of([0,0,-1], [0,0,z], s) children();
+module top_half(s=2000, z=0) half_of([0,0,1], [0,0,z], s) children();
+module chain_hull() { if ($children == 1) children(); else for (i=[1:1:$children-1]) hull() { children(i-1); children(i); } }
+module rect_tube(h, size, isize, center, shift, wall, size1, size2, isize1, isize2, rounding=0, irounding, chamfer=0, ichamfer, anchor, spin=0, orient=[0,0,1], l, height, length) {
+  hh = !is_undef(h) ? h : !is_undef(l) ? l : !is_undef(height) ? height : !is_undef(length) ? length : 1;
+  o = is_list(size) ? size : !is_undef(size) ? [size,size] : !is_undef(size1) ? (is_list(size1) ? size1 : [size1,size1]) : (is_list(isize) ? isize : [isize,isize]) + 2*[wall,wall];
+  i = is_list(isize) ? isize : !is_undef(isize) ? [isize,isize] : o - 2*[wall,wall];
+  t = (o[0]-i[0])/2;
+  an = !is_undef(anchor) ? anchor : center == true ? [0,0,0] : [0,0,-1];
+  assert(i[0] > 0 && i[1] > 0 && t > 0, ""rect_tube needs an outer size larger than its inner size: give size and wall, or size and isize"");
+  attachable(an, spin, orient, size=[o[0],o[1],hh]) {
+    linear_extrude(height=hh, center=true) difference() { rect(o, rounding=rounding, chamfer=chamfer); rect(i, rounding=!is_undef(irounding) ? irounding : max(0, rounding-t), chamfer=!is_undef(ichamfer) ? ichamfer : max(0, chamfer-t)); }
+    children();
+  }
+}
+module regular_prism(n=6, h, r, d, or, od, ir, id, side, rounding=0, realign=false, center, anchor, spin=0, orient=[0,0,1], l, height) {
+  hh = !is_undef(h) ? h : !is_undef(l) ? l : !is_undef(height) ? height : 1;
+  R = !is_undef(r) ? r : !is_undef(or) ? or : !is_undef(d) ? d/2 : !is_undef(od) ? od/2 : !is_undef(ir) ? ir/cos(180/n) : !is_undef(id) ? id/2/cos(180/n) : !is_undef(side) ? side/2/sin(180/n) : 1;
+  attachable(!is_undef(anchor) ? anchor : center == false ? [0,0,-1] : [0,0,0], spin, orient, r=R, h=hh) { linear_extrude(height=hh, center=true) regular_ngon(n=n, r=R, rounding=rounding, realign=realign); children(); }
+}
+module torus(r_maj, r_min, d_maj, d_min, or, ir, od, id, anchor=[0,0,0], spin=0, orient=[0,0,1]) {
   a = !is_undef(r_maj) ? r_maj : !is_undef(d_maj) ? d_maj/2 : undef;
   b = !is_undef(r_min) ? r_min : !is_undef(d_min) ? d_min/2 : undef;
   o = !is_undef(or) ? or : !is_undef(od) ? od/2 : undef;
@@ -882,13 +930,14 @@ module torus(r_maj, r_min, d_maj, d_min, or, ir, od, id) {
   rmaj = !is_undef(a) ? a : (!is_undef(o) && !is_undef(i)) ? (o+i)/2 : (!is_undef(o) && !is_undef(b)) ? o-b : (!is_undef(i) && !is_undef(b)) ? i+b : 1;
   rmin = !is_undef(b) ? b : (!is_undef(o) && !is_undef(i)) ? (o-i)/2 : !is_undef(o) ? o-rmaj : !is_undef(i) ? rmaj-i : 0.5;
   assert(rmin > 0 && rmaj > rmin, ""torus needs a major radius larger than its minor radius"");
-  rotate_extrude() translate([rmaj,0]) circle(r=rmin);
+  attachable(anchor, spin, orient, r=rmaj+rmin, h=2*rmin) { rotate_extrude() translate([rmaj,0]) circle(r=rmin); children(); }
 }
-module wedge(size=[1,1,1], center, anchor) {
+module wedge(size=[1,1,1], center, anchor, spin=0, orient=[0,0,1]) {
   s = is_list(size) ? size : [size,size,size];
-  an = !is_undef(anchor) ? anchor : center == true ? [0,0,0] : [-1,-1,-1];
-  translate([-(an[0]+1)*s[0]/2, -(an[1]+1)*s[1]/2, -(an[2]+1)*s[2]/2])
-    polyhedron(points=[[0,0,0],[s[0],0,0],[s[0],s[1],0],[0,s[1],0],[0,0,s[2]],[s[0],0,s[2]]], faces=[[0,1,2,3],[0,4,5,1],[1,5,2],[0,3,4],[3,2,5,4]]);
+  attachable(!is_undef(anchor) ? anchor : center == true ? [0,0,0] : [-1,-1,-1], spin, orient, size=s) {
+    translate(-s/2) polyhedron(points=[[0,0,0],[s[0],0,0],[s[0],s[1],0],[0,s[1],0],[0,0,s[2]],[s[0],0,s[2]]], faces=[[0,1,2,3],[0,4,5,1],[1,5,2],[0,3,4],[3,2,5,4]]);
+    children();
+  }
 }
 module teardrop2d(r, d, ang=45, cap_h) {
   rr = !is_undef(r) ? r : !is_undef(d) ? d/2 : 1;
@@ -901,9 +950,10 @@ module teardrop2d(r, d, ang=45, cap_h) {
     translate([-rr-1,-rr-1]) square([2*rr+2, (is_undef(cap_h) ? tip : min(cap_h, tip)) + rr + 1]);
   }
 }
-module teardrop(h, r, ang=45, cap_h, d, l, length, height) {
+module teardrop(h, r, ang=45, cap_h, d, l, length, height, anchor=[0,0,0], spin=0, orient=[0,0,1]) {
   hh = !is_undef(h) ? h : !is_undef(l) ? l : !is_undef(length) ? length : !is_undef(height) ? height : 1;
-  rotate([90,0,0]) linear_extrude(height=hh, center=true) teardrop2d(r=r, d=d, ang=ang, cap_h=cap_h);
+  rr = !is_undef(r) ? r : !is_undef(d) ? d/2 : 1;
+  attachable(anchor, spin, orient, size=[2*rr,hh,2*rr]) { rotate([90,0,0]) linear_extrude(height=hh, center=true) teardrop2d(r=rr, ang=ang, cap_h=cap_h); children(); }
 }
 module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false) {
   R = !is_undef(r) ? r : !is_undef(or) ? or : !is_undef(d) ? d/2 : !is_undef(od) ? od/2 : !is_undef(ir) ? ir/cos(180/n) : !is_undef(id) ? id/2/cos(180/n) : !is_undef(side) ? side/2/sin(180/n) : 1;
@@ -1103,6 +1153,16 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             return a;
         }
 
+        void Gone(Shape2D p, string what, int line)
+        {
+            Vec2 s = p.Max - p.Min;
+            double lo = 0, hi = Math.Min(s.X, s.Y) / 2 + 0.01;
+            for (int i = 0; i < 14; i++) { double r = (lo + hi) / 2; if (p.Offset(-r, 16).IsEmpty) hi = r; else lo = r; }
+            Warn(what + " leaves nothing of this shape: it is only " + ModelCheck.Mm(Math.Round(2 * lo, 1)) + " mm wide, so stay below " + ModelCheck.Mm(Math.Floor(lo * 10) / 10), line);
+        }
+
+        static readonly string[] PartWords = { "name", "print", "of", "material", "bought", "buy" };
+
         static readonly string[] Placing = { "anchor", "spin", "orient", "rounding", "rounding1", "rounding2", "chamfer", "chamfer1", "chamfer2", "edges", "except" };
 
         static double Num(Dictionary<string, object> a, string k, double def)
@@ -1144,7 +1204,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
         {
             List<Geom> r = new List<Geom>(g.Count);
             foreach (Geom x in g)
-                r.Add(new Geom { S = x.S == null ? null : fs(x.S), P = x.P == null ? null : fp(x.P) });
+                r.Add(new Geom { S = x.S == null ? null : fs(x.S), P = x.P == null ? null : fp(x.P), Tag = x.Tag });
             return r;
         }
 
@@ -1154,6 +1214,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
         {
             List<string> known = new List<string>(BuiltinModules);
             known.AddRange(MoreModules);
+            known.AddRange(AttachModules);
             for (ScadEnv e = env; e != null; e = e.Parent)
                 if (e.Modules != null) known.AddRange(e.Modules.Keys);
             foreach (SStmt st in Library)
@@ -1191,14 +1252,39 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
         {
             string n = c.Name, before = Scad.Doing;
             if (++depth > 2000) throw new ScadException("modules call each other too deeply (endless recursion?)", c.Line);
+            SCall outer = now;
             try
             {
                 Scad.Doing = n + " on line " + c.Line;
-                SModuleDef ud;
-                ScadEnv home;
-                ud = env.Module(n, out home);
-                if (ud != null) return UserModule(ud, home, c, env);
-                ScadEnv local = new ScadEnv(env, null);
+                now = c;
+                placed = null;
+                ScadEnv home, local = new ScadEnv(env, null);
+                SModuleDef ud = env.Module(n, out home);
+                Joint j = joint;
+                bool whole = j != null && (ud != null ? !Shifts.Contains(n) : Wholes.Contains(n));
+                List<Geom> r;
+                if (whole) joint = null;
+                try { r = ud != null ? UserModule(ud, home, c, env) : Made(n, c, env, local); }
+                finally { joint = j; }
+                Frame f = placed;
+                if (ud == null && f != null && f.Of == c) r = Attached(r, f, c.Children, env, local);
+                else if (ud == null ? n != "attachable" && !Carriers.Contains(n) : Shifts.Contains(n)) f = null;
+                Box3 box;
+                if (whole && f == null && Around(r, out box)) f = new Frame { BX = box.Size.X, BY = box.Size.Y, TX = box.Size.X, TY = box.Size.Y, H = box.Size.Z, At = Mat4.Translate(box.Center.X, box.Center.Y, box.Center.Z) };
+                if (whole && f != null)
+                {
+                    Mat4 to = j.Of(f);
+                    r = Transform(r, to * Frame.Undo(f.At));
+                    f = f.With(to);
+                }
+                placed = f;
+                return r;
+            }
+            finally { depth--; now = outer; Scad.Doing = before; }
+        }
+
+        List<Geom> Made(string n, SCall c, ScadEnv env, ScadEnv local)
+        {
                 switch (n)
                 {
                     case "union":
@@ -1207,6 +1293,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                         {
                             Bind(c.Args, new string[0], env, local);
                             List<Geom> ch = Children(c, env, local);
+                            if (ch.Exists(delegate(Geom x) { return x.Tag != null; })) return ch;
                             Solid s;
                             Shape2D p;
                             Combine(ch, out s, out p);
@@ -1221,29 +1308,29 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                         }
                     case "cube":
                         {
-                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "size", "center" }, env, local), c, "size center");
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "size", "center" }, env, local), c, "size center anchor spin orient");
                             object size;
                             if (!a.TryGetValue("size", out size)) size = 1.0;
                             Vec3 v = V3(size, 1, c.Line, "cube size");
                             if (v.X <= 0 || v.Y <= 0 || v.Z <= 0) { Warn("cube size must be above 0 in every direction", c.Line); return new List<Geom>(); }
-                            return new List<Geom> { Wrap(Solid.Cube(v.X, v.Y, v.Z, Truthy(Get(a, "center")))) };
+                            return new List<Geom> { Wrap(Place(Solid.Cube(v.X, v.Y, v.Z, true), v, a, Truthy(Get(a, "center")) ? new Vec3(0, 0, 0) : new Vec3(-1, -1, -1), c.Line)) };
                         }
                     case "sphere":
                         {
-                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "r" }, env, local), c, "r d", "radius", "r", "diameter", "d");
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "r" }, env, local), c, "r d anchor spin orient", "radius", "r", "diameter", "d");
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             if (r <= 0) return new List<Geom>();
-                            return new List<Geom> { Wrap(Solid.SphereFn(r, Frags(local, r))) };
+                            return new List<Geom> { Wrap(Place(Solid.SphereFn(r, Frags(local, r)), new Vec3(2 * r, 2 * r, 2 * r), a, new Vec3(0, 0, 0), c.Line, Frame.Ball(r))) };
                         }
                     case "cylinder":
                         {
-                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "h", "r1", "r2", "center" }, env, local), c, "h r r1 r2 d d1 d2 center", "height", "h", "l", "h", "length", "h", "radius", "r", "diameter", "d");
+                            Dictionary<string, object> a = Only(Bind(c.Args, new[] { "h", "r1", "r2", "center" }, env, local), c, "h r r1 r2 d d1 d2 center anchor spin orient", "height", "h", "l", "h", "length", "h", "radius", "r", "diameter", "d");
                             double h = Num(a, "h", 1);
                             double r = a.ContainsKey("d") ? Num(a, "d", 2) / 2 : Num(a, "r", 1);
                             double r1 = a.ContainsKey("d1") ? Num(a, "d1", 2) / 2 : a.ContainsKey("r1") ? Num(a, "r1", r) : r;
                             double r2 = a.ContainsKey("d2") ? Num(a, "d2", 2) / 2 : a.ContainsKey("r2") ? Num(a, "r2", r) : r;
                             if (h <= 0 || (r1 <= 0 && r2 <= 0)) { Warn("cylinder needs a height and a radius above 0", c.Line); return new List<Geom>(); }
-                            return new List<Geom> { Wrap(Solid.CylinderFn(h, Math.Max(r1, 0), Math.Max(r2, 0), Truthy(Get(a, "center")), Frags(local, Math.Max(r1, r2)))) };
+                            return new List<Geom> { Wrap(Place(Solid.CylinderFn(h, Math.Max(r1, 0), Math.Max(r2, 0), true, Frags(local, Math.Max(r1, r2))), new Vec3(0, 0, h), a, Truthy(Get(a, "center")) ? new Vec3(0, 0, 0) : new Vec3(0, 0, -1), c.Line, Frame.Round(Math.Max(r1, 0), Math.Max(r2, 0), h))) };
                         }
                     case "polyhedron":
                         {
@@ -1517,8 +1604,10 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             {
                                 Vec3 u = V3(p1, 0, c.Line, "p1"), w = V3(p2, 0, c.Line, "p2");
                                 size = new Vec3(Math.Abs(w.X - u.X), Math.Abs(w.Y - u.Y), Math.Abs(w.Z - u.Z));
-                                Solid box = Shaped(a, size, c.Line, local);
-                                return new List<Geom> { Wrap(box.Translate((u.X + w.X) / 2, (u.Y + w.Y) / 2, (u.Z + w.Z) / 2)) };
+                                placed = Frame.Box(size);
+                                placed.Of = c;
+                                placed.At = Mat4.Translate((u.X + w.X) / 2, (u.Y + w.Y) / 2, (u.Z + w.Z) / 2);
+                                return new List<Geom> { Wrap(Shaped(a, size, c.Line, local).Transform(placed.At)) };
                             }
                             object sz;
                             if (!a.TryGetValue("size", out sz)) sz = 1.0;
@@ -1570,7 +1659,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             Vec3 size = new Vec3(rr * 2, rr * 2, h);
                             if (n == "xcyl") { body = body.Rotate(0, 90, 0); size = new Vec3(h, rr * 2, rr * 2); }
                             else if (n == "ycyl") { body = body.Rotate(-90, 0, 0); size = new Vec3(rr * 2, h, rr * 2); }
-                            return new List<Geom> { Wrap(Place(body, size, a, anchor, c.Line)) };
+                            return new List<Geom> { Wrap(Place(body, size, a, anchor, c.Line, Frame.Round(Math.Max(r1, 0), Math.Max(r2, 0), h, n == "xcyl" ? 0 : n == "ycyl" ? 1 : 2))) };
                         }
                     case "tube":
                         {
@@ -1592,7 +1681,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             object center = Get(a, "center");
                             Vec3 anchor = center != null && !Truthy(center) ? new Vec3(0, 0, -1) : new Vec3(0, 0, 0);
                             double rr = Math.Max(or1, or2);
-                            return new List<Geom> { Wrap(Place(body, new Vec3(rr * 2, rr * 2, h), a, anchor, c.Line)) };
+                            return new List<Geom> { Wrap(Place(body, new Vec3(rr * 2, rr * 2, h), a, anchor, c.Line, Frame.Round(or1, or2, h))) };
                         }
                     case "prismoid":
                         {
@@ -1605,7 +1694,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             if (h <= 0 || s1.X <= 0 || s1.Y <= 0) { Warn("prismoid needs size1 and a height above 0", c.Line); return new List<Geom>(); }
                             Solid body = RoundShapes.Prismoid(s1.X, s1.Y, Math.Max(0, s2.X), Math.Max(0, s2.Y), h, shift.X, shift.Y, rd > 0 ? rd : ch, rd <= 0 && ch > 0, Frags(local, Math.Max(rd, ch)));
                             Vec3 anchor = new Vec3(0, 0, -1);
-                            return new List<Geom> { Wrap(Place(body, new Vec3(Math.Max(s1.X, s2.X), Math.Max(s1.Y, s2.Y), h), a, anchor, c.Line).Translate(0, 0, 0)) };
+                            return new List<Geom> { Wrap(Place(body.Translate(0, 0, 0), new Vec3(Math.Max(s1.X, s2.X), Math.Max(s1.Y, s2.Y), h), a, anchor, c.Line, Frame.Taper(s1.X, s1.Y, Math.Max(0, s2.X), Math.Max(0, s2.Y), h, shift.X, shift.Y))) };
                         }
                     case "rect":
                         {
@@ -1621,19 +1710,25 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             if (p == null) { Warn("round2d works on 2D shapes only", c.Line); return new List<Geom>(); }
                             double r = Num(a, "r", 0);
                             double outer = a.ContainsKey("or") ? Num(a, "or", 0) : r, inner = a.ContainsKey("ir") ? Num(a, "ir", 0) : r;
-                            return new List<Geom> { Wrap(RoundShapes.Round2D(p, outer, inner, Frags(local, Math.Max(outer, inner)))) };
+                            Shape2D soft = RoundShapes.Round2D(p, outer, inner, Frags(local, Math.Max(outer, inner)));
+                            if (soft.IsEmpty && !p.IsEmpty) Gone(p, "round2d(" + (outer == inner ? "r" : "or") + "=" + NumStr(outer) + ")", c.Line);
+                            return new List<Geom> { Wrap(soft) };
                         }
                     case "part":
                         {
                             Dictionary<string, object> a = Bind(c.Args, new[] { "name", "print" }, env, local);
-                            object nv = Get(a, "name"), pv = Get(a, "print");
+                            object nv = Get(a, "name"), pv = Get(a, "print"), of = Get(a, "of") ?? Get(a, "material"), buy = Get(a, "bought") ?? Get(a, "buy");
+                            foreach (string k in a.Keys) if (Array.IndexOf(PartWords, k) < 0) Warn("part() takes name, print, of and bought, so " + k + " was left out", c.Line);
                             string name = nv == null ? "part " + (result.Parts.Count + 1) : nv as string ?? Str(nv);
                             int id = result.Parts.IndexOf(name);
                             if (id < 0) { result.Parts.Add(name); id = result.Parts.Count - 1; }
-                            if (pv != null && !Truthy(pv) && !result.Ghosts.Contains(name)) result.Ghosts.Add(name);
+                            bool ghost = pv != null && !Truthy(pv);
+                            if (ghost && !result.Ghosts.Contains(name)) result.Ghosts.Add(name);
+                            if (of != null) result.Of[name] = of as string ?? Str(of);
+                            if (buy is string || buy != null && Truthy(buy)) result.Bought[name] = buy as string ?? "";
                             List<Geom> ch = Children(c, env, local);
                             List<Geom> res = new List<Geom>();
-                            foreach (Geom g in ch) res.Add(g.S != null ? Wrap(g.S.Tagged(id + 1)) : g);
+                            foreach (Geom g in ch) res.Add(g.S != null ? new Geom { S = g.S.Tagged(id + 1, ghost), Tag = g.Tag } : g);
                             return res;
                         }
                     case "rounding_edge_mask":
@@ -1720,12 +1815,10 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             return new List<Geom> { Wrap(body) };
                         }
                     default:
-                        List<Geom> more = More(n, c, env, local);
+                        List<Geom> more = Attach(n, c, env, local) ?? More(n, c, env, local);
                         if (more != null) return more;
                         throw new ScadException("unknown module " + n + "()" + Suggest(n, env), c.Line);
                 }
-            }
-            finally { depth--; Scad.Doing = before; }
         }
 
         List<Geom> UserModule(SModuleDef ud, ScadEnv home, SCall c, ScadEnv env)
@@ -2290,29 +2383,6 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             if (a.ContainsKey(d)) return Num(a, d, 0) / 2;
             if (a.ContainsKey(r)) return Num(a, r, 0);
             return 0;
-        }
-
-        Solid Place(Solid s, Vec3 size, Dictionary<string, object> a, Vec3 anchor, int line)
-        {
-            object av = Get(a, "anchor");
-            if (av is List<object>) anchor = V3(av, 0, line, "anchor");
-            s = s.Translate(-anchor.X * size.X / 2, -anchor.Y * size.Y / 2, -anchor.Z * size.Z / 2);
-            double spin = Num(a, "spin", 0);
-            if (spin != 0) s = s.Rotate(0, 0, spin);
-            object ov = Get(a, "orient");
-            if (ov is List<object>)
-            {
-                Vec3 o = V3(ov, 0, line, "orient");
-                double len = Math.Sqrt(o.X * o.X + o.Y * o.Y + o.Z * o.Z);
-                if (len > 1e-9)
-                {
-                    double ang = Math.Acos(Math.Max(-1, Math.Min(1, o.Z / len))) * 180 / Math.PI;
-                    Vec3 axis = new Vec3(-o.Y, o.X, 0);
-                    if (ang > 179.999) s = s.Rotate(180, new Vec3(1, 0, 0));
-                    else if (ang > 1e-6) s = s.Rotate(ang, axis);
-                }
-            }
-            return s;
         }
 
         List<Vec2> RectPath(Dictionary<string, object> a, ScadEnv env, int line)

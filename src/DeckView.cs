@@ -512,7 +512,7 @@ namespace MinGent
             }
             return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>" + Faces + "@page{size:" + N(w) + "px " + N(h) + "px;margin:0}*{box-sizing:border-box}html,body{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.slide{position:relative;width:" + N(w) + "px;height:" + N(h - .5) + @"px;overflow:hidden;contain:strict;break-after:page}
 .s{position:absolute}.s>svg{position:absolute;inset:0;overflow:visible}.b{position:absolute;inset:0;display:flex;flex-direction:column}.i{width:100%}.nw{width:max-content;max-width:none}.nw p{white-space:pre}p{margin:0;white-space:pre-wrap;overflow-wrap:break-word}.m{display:inline-block;text-indent:0}
-table{border-collapse:collapse;table-layout:fixed;width:100%}td .i{position:static}</style>" + (Charts > 0 ? ChartPart() : "") + "</head><body>" + o + @"<script>
+table{border-collapse:collapse;table-layout:fixed;width:100%}td .i{position:static}</style></head><body>" + o + @"<script>
 const ready=(async()=>{ await document.fonts.ready; const seen={}, pen=document.createElement('canvas').getContext('2d');
  const r=s=>{ const k=s.fontWeight+' 200px '+s.fontFamily; if(!(k in seen)){ pen.font=k; const m=pen.measureText('Hxg'); seen[k]=[m.fontBoundingBoxAscent/200,m.fontBoundingBoxDescent/200]; } return seen[k]; };
  for(const p of document.querySelectorAll('p')){ const u=parseFloat(p.style.getPropertyValue('--u')), q=p.querySelector('span:not(.m)'); if(!u) continue; if(q){ const k=getComputedStyle(q); p.style.fontFamily=k.fontFamily; p.style.fontWeight=k.fontWeight; } const s=getComputedStyle(q||p), z=parseFloat(s.fontSize), [a,d]=r(s); p.style.position='relative'; p.style.top=(u-((parseFloat(getComputedStyle(p).lineHeight)-(a+d)*z)/2+a*z)).toFixed(2)+'px'; }

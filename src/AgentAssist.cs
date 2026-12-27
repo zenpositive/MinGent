@@ -63,6 +63,7 @@ namespace MinGent
             Add("read_file", "read", "view", "cat", "open_file", "file_read", "view_file", "get_file", "get_file_contents", "get_file_content", "read_text_file", "show_file", "load_file", "fs_read", "read_file_content", "read_document", "read_text", "view_source", "read_code", "read_lines", "read_files");
             Add("write_file", "write", "create_file", "create", "file_write", "save_file", "write_to_file", "new_file", "put_file", "fs_write", "create_new_file", "write_document", "save", "write_text", "overwrite_file", "write_code", "make_file", "append_file", "append_to_file");
             Add("edit_file", "edit", "str_replace", "replace_in_file", "search_replace", "search_and_replace", "apply_edit", "modify_file", "update_file", "file_edit", "replace", "edit_text", "replace_text", "change_file", "multi_edit", "edit_code", "apply_changes", "code_edit", "edit_document", "find_and_replace", "find_replace", "insert_text", "insert_code");
+            Add("move_files", "move_file", "rename_file", "rename_files", "copy_file", "copy_files", "mv", "move", "rename", "cp", "organize_files");
             Add("delete_file", "delete", "remove", "rm", "del", "remove_file", "delete_files", "remove_files", "delete_folder", "remove_folder", "delete_directory", "remove_directory", "rmdir", "trash", "move_to_trash", "recycle", "unlink", "fs_delete", "delete_path", "file_delete");
             Add("list_directory", "ls", "list", "list_dir", "list_files", "listdir", "dir", "list_folder", "read_dir", "read_directory", "list_directory_contents", "get_directory", "directory_list", "list_contents", "show_directory", "tree", "list_folder_contents", "view_directory", "folder_contents", "get_files");
             Add("find_files", "glob", "find", "find_file", "search_files", "file_search", "find_by_name", "locate", "find_path", "search_file", "list_files_recursive", "glob_files", "find_files_by_name", "search_file_names", "find_filenames");
@@ -111,6 +112,7 @@ namespace MinGent
                 "browser_run_javascript", "execute_js", "browser_run_js");
             AddImplied("memory", Json.O("action", "add"), "remember", "save_memory", "add_memory", "memorize", "store_memory", "save_note", "update_memory", "write_memory", "memory_add", "remember_fact", "save_fact", "store_fact", "memory_save");
             AddImplied("memory", Json.O("action", "list"), "recall", "list_memory", "read_memory", "get_memory", "view_memory", "memories", "list_memories", "memory_list", "memory_read", "show_memory");
+            Add(SearchChatsTool.ToolName, "conversation_search", "search_conversations", "chat_search", "chat_history", "search_history", "past_chats", "recent_chats", "find_chat", "search_past_chats");
             AddImplied("memory", Json.O("action", "remove"), "forget", "remove_memory", "delete_memory", "memory_remove", "memory_delete", "forget_fact");
             Add("schedule_task", "schedule", "scheduled_task", "scheduled_tasks", "schedule_job", "task_schedule", "set_schedule");
             AddImplied("schedule_task", Json.O("action", "add"), "create_scheduled_task", "add_scheduled_task", "create_schedule", "schedule_create", "set_reminder", "create_reminder");
@@ -1831,7 +1833,7 @@ namespace MinGent
             {
                 string url = DetectUrl(o);
                 if (url != null || Regex.IsMatch(o, @"listening|server (is )?(running|started)|ready in|compiled successfully|watching for", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-                    hints.Add("This is a server or watcher that keeps running. Start it with background=true, then check it with command_status" + (url != null ? " and open " + url + " with browser_navigate" : "") + ".");
+                    hints.Add("This is a server or watcher that keeps running. Start it with background=true, then check it with command_status" + (url != null ? " and open " + url + " with the browser tool" : "") + ".");
             }
             if (hints.Count == 0) return null;
             return "Hint: " + string.Join(" ", hints.ToArray());
@@ -2024,6 +2026,7 @@ namespace MinGent
         public HashSet<string> Tools = new HashSet<string>(StringComparer.Ordinal);
         public HashSet<string> Known = new HashSet<string>(StringComparer.Ordinal);
         public bool Helper, WaitingOnUser;
+        public object Going;
         public string WrapReason;
         int refusals, unknown, edits;
         readonly Dictionary<string, Trail> trails = new Dictionary<string, Trail>(StringComparer.Ordinal);
@@ -2041,7 +2044,7 @@ namespace MinGent
             ".xaml", ".fs", ".vb", ".r", ".jl", ".zig", ".nim", ".ex", ".exs", ".erl", ".hs", ".clj", ".groovy", ".pl" };
 
         static readonly HashSet<string> Checks = new HashSet<string>(StringComparer.Ordinal) {
-            "run_command", "command_status", "browser_navigate", "browser_read", "browser_screenshot", "browser_click", "browser_type", "browser_console", "design",
+            "run_command", "command_status", "browser", "app", "browser_navigate", "browser_read", "browser_screenshot", "browser_click", "browser_type", "browser_console", "design",
             "app_read", "app_screenshot", "app_click", "app_type", "app_key", "app_scroll", "app_hover", "app_drag" };
 
         static readonly Regex Refusal = new Regex(
@@ -2118,9 +2121,9 @@ namespace MinGent
                 }
                 return "cmd";
             }
-            if (name == "browser_navigate")
+            if (name == "browser_navigate" || name == "browser")
             {
-                string h = BlockCheck.HostOf(WebFetchTool.NormalizeUrl(Json.Str(args, "url")));
+                string h = BlockCheck.HostOf(WebFetchTool.NormalizeUrl(name == "browser" ? BrowseTool.FirstUrl(args) : Json.Str(args, "url")));
                 return h != null ? "browser:" + h : "browser";
             }
             if (name == "web_search") return "search";
@@ -2142,7 +2145,7 @@ namespace MinGent
                 r.Add("say in your report that " + (host ?? "the site") + " blocks automated access, and use other sources if you have them");
                 return string.Join("; ", r.ToArray());
             }
-            if (Tools.Contains("browser_navigate") && (host == null || !browserBlocked.Contains(host))) r.Add("open the page in the built-in browser with browser_navigate (it is a full browser, so it often gets through)");
+            if (Tools.Contains("browser") && (host == null || !browserBlocked.Contains(host))) r.Add("open the page with the browser tool (it is a full browser, so it often gets through)");
             if (Tools.Contains("web_search")) r.Add("look for the same information on another site with web_search");
             r.Add("tell the user what you could not get");
             return JoinRoutes(r);
@@ -2158,7 +2161,7 @@ namespace MinGent
         {
             if (Helper) return "say in your report that web search is not working right now, and work from what you already have";
             List<string> r = new List<string>();
-            if (Tools.Contains("browser_navigate")) r.Add("search with another engine in the built-in browser with browser_navigate (for example https://search.brave.com/search?q=your+words) and read the results there");
+            if (Tools.Contains("browser")) r.Add("search with another engine in the browser (for example https://search.brave.com/search?q=your+words)");
             if (Tools.Contains("web_fetch")) r.Add("read a page whose address you already know with web_fetch");
             r.Add("tell the user");
             return JoinRoutes(r);
@@ -2197,25 +2200,33 @@ namespace MinGent
             if (refusals >= 3 && WrapReason == null) WrapReason = "several calls were not run because they would only have repeated earlier results or requests";
         }
 
-        int sinceTodo, bare, lone;
+        int sinceTodo, roundsSince, bare, lone;
 
         public string Together(List<ToolCall> calls)
         {
             string only = calls.Count == 1 ? calls[0].Name : null;
             lone = only == "edit_file" ? lone + 1 : 0;
-            if (only == "todo_write" && bare++ % 4 == 0) return "Only the checklist was in that message, so the user waited a whole step for it. From now on send todo_write in the same message as the next call.";
+            if (only == "todo_write" && bare++ % 4 == 0) return "That call cost the user a whole step. The checklist needs none: write it as a ```plan block into the text of the message that has your next tool calls.";
             if (lone == 3 || lone == 8) return "Those were " + lone + " edits in a row, each in a message of its own, and the user waited for every one. Send all the changes you already know in one message, one edit_file call for each, and the check after them in the same message too.";
             return null;
         }
 
-        public string StaleChecklist(List<TodoItem> todos)
+        public string StaleChecklist(List<TodoItem> todos, bool roundEnds)
         {
             if (todos == null || todos.Count == 0 || Helper) return null;
             int open = 0;
             foreach (TodoItem t in todos) if (t.Status != "completed") open++;
-            if (open == 0 || ++sinceTodo < 10) return null;
-            sinceTodo = 0;
-            return "Your checklist was last updated 10 steps ago and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. If some are done, mark them with todo_write in the same message as your next call.";
+            sinceTodo++;
+            if (roundEnds) roundsSince++;
+            if (open == 0 || !roundEnds || sinceTodo < 10 || roundsSince < 4) return null;
+            sinceTodo = roundsSince = 0;
+            return "Your checklist hasn't changed for a while and still shows " + open + " of " + todos.Count + " items open; the user sees it beside the chat. If some are done, send the ```plan block again, with [x] in front of them, together with your next tool calls.";
+        }
+
+        public void Planned()
+        {
+            sinceTodo = roundsSince = 0;
+            Listed = true;
         }
 
         public void AfterTool(string name, Dictionary<string, object> args, ToolOutcome o)
@@ -2223,10 +2234,10 @@ namespace MinGent
             AnyTool = true;
             limit = 0;
             handedNow = false;
-            if (name == "todo_write") sinceTodo = 0;
+            if (name == "todo_write") sinceTodo = roundsSince = 0;
             if (name == "todo_write" && o != null && !o.Error) Listed = true;
-            if (name.StartsWith("app_", StringComparison.Ordinal)) LastFamily = "app";
-            else if (name.StartsWith("browser_", StringComparison.Ordinal) || name == "watch_video") LastFamily = "browser";
+            if (name == "app" || name.StartsWith("app_", StringComparison.Ordinal)) LastFamily = "app";
+            else if (name.StartsWith("browser", StringComparison.Ordinal) || name == "watch_video") LastFamily = "browser";
             if (o == null) return;
             if (o.WaitsOnUser) WaitingOnUser = true;
             if ((o.WaitsOnUser || o.HostBlocked) && !string.IsNullOrEmpty(o.Host)) browserBlocked.Add(o.Host);
@@ -2326,7 +2337,7 @@ namespace MinGent
             if (block == "js")
             {
                 o.AddNote("This page returned almost no text, which usually means it needs JavaScript to show its content. Next: " +
-                          (Tools.Contains("browser_navigate") && !Helper ? "open it with browser_navigate." : "try another source for this information."));
+                          (Tools.Contains("browser") && !Helper ? "open it with the browser tool." : "try another source for this information."));
                 return;
             }
             bool failed = o.Error || o.Failed || block != null;
@@ -2497,15 +2508,15 @@ namespace MinGent
             if (!question && !WaitingOnUser && todo == 0 && todos != null)
             {
                 List<string> open = new List<string>();
-                foreach (TodoItem it in todos) if (it.Status != "completed") open.Add(it.Content);
-                if (open.Count > 0)
+                foreach (TodoItem it in todos) if (it.Status == "pending") open.Add(it.Content);
+                if (open.Count > 0 && t.Length < 900)
                 {
                     todo++;
                     Nudges++;
                     Told = "The checklist still has open items, so Mingent asked the agent to carry on.";
                     StringBuilder sb = new StringBuilder("[MinGent] Your checklist still has unfinished items:\n");
                     foreach (string s in open) sb.Append("- ").Append(s).Append('\n');
-                    sb.Append("Continue working on them. If an item is no longer needed or cannot be done, update the checklist with todo_write and explain why in your answer. " + Standalone);
+                    sb.Append("Continue working on them. If an item is no longer needed or cannot be done, say why in your answer and send the ```plan block with it as it is now. " + Standalone);
                     return sb.ToString();
                 }
             }
@@ -2517,6 +2528,15 @@ namespace MinGent
                 Nudges++;
                 Told = "The design still had open points, so Mingent sent the agent back to finish it.";
                 return "[MinGent] The design isn't finished. " + unfinished + "\nFix what is open, then check it with design again. If the user asked for exactly this, leave it and say so in one sentence. " + Standalone;
+            }
+            List<ShellJob> going = Going == null ? new List<ShellJob>() : Shell.Moved(Going);
+            if (going.Count > 0)
+            {
+                Nudges++;
+                Told = "A command was still running, so Mingent asked the agent to wait for it or stop it.";
+                List<string> ids = new List<string>();
+                foreach (ShellJob j in going) { j.Asked = true; ids.Add(j.Id.ToString(CultureInfo.InvariantCulture)); }
+                return "[MinGent] Command " + string.Join(" and command ", ids.ToArray()) + (ids.Count == 1 ? " is" : " are") + " still running in the background. If your work depends on it, wait for its end with command_status (wait_seconds up to 60) and look at the result. If it isn't needed any more, stop it. " + Standalone;
             }
             if (!question && verify == 0 && unverified.Count > 0 && !Denied && !Untested.IsMatch(t))
             {
@@ -2592,7 +2612,7 @@ namespace MinGent
         static readonly HashSet<string> Reads = new HashSet<string>(StringComparer.Ordinal) {
             "read_file", "list_directory", "find_files", "search_text", "web_fetch", "web_search", "system_info", "analyze_audio" };
         static readonly HashSet<string> Live = new HashSet<string>(StringComparer.Ordinal) {
-            "command_status", "browser_read", "browser_screenshot", "design", "watch_video", "browser_console", "app_read", "app_screenshot", "screen_look" };
+            "command_status", "browser", "app", "browser_read", "browser_screenshot", "design", "watch_video", "browser_console", "app_read", "app_screenshot", "screen_look" };
         static readonly HashSet<string> Inert = new HashSet<string>(StringComparer.Ordinal) { "todo_write", "open_in_editor" };
         static readonly HashSet<string> AppActions = new HashSet<string>(StringComparer.Ordinal) { "app_click", "app_type", "app_key", "app_scroll", "app_hover", "app_drag" };
         static readonly Regex ScriptName = new Regex(@"cmd-[0-9a-f]{12}\.ps1", RegexOptions.CultureInvariant);
@@ -2600,6 +2620,8 @@ namespace MinGent
         public static bool Changes(string name, Dictionary<string, object> args)
         {
             if (name == "browser_console") return (Json.Str(args, "code") ?? "").Trim().Length > 0;
+            if (name == "browser") return !BrowseTool.OnlyLooks(args);
+            if (name == "app") return !ProgramTool.OnlyLooks(args);
             if (Reads.Contains(name) || Live.Contains(name) || Inert.Contains(name)) return false;
             if (name == "memory") { string a = (Json.Str(args, "action") ?? "").ToLowerInvariant(); return a != "list" && a != "read"; }
             if (name == "schedule_task") return (Json.Str(args, "action") ?? "list").Trim().ToLowerInvariant() != "list";
@@ -2652,7 +2674,7 @@ namespace MinGent
             if (same < 2) return null;
             string extra = name == "command_status" ? " If the command is still working, give it more time between checks (wait_seconds can be up to 60)."
                          : Live.Contains(name) ? " Nothing on the page or in the program has changed in between."
-                         : AppActions.Contains(name) ? " The window's controls read the same each time." + (Vision ? " If the program draws its own picture, like a game, check what changed with app_screenshot." : " If the program draws its own picture, like a game, its controls can't show what changed: try another way, or ask the user.") : "";
+                         : AppActions.Contains(name) ? " The window's controls read the same each time." + (Vision ? " If the program draws its own picture, like a game, check what changed in a picture (look=picture)." : " If the program draws its own picture, like a game, its controls can't show what changed: try another way, or ask the user.") : "";
             return "This returned exactly the same result as your previous " + same + " identical calls." + extra;
         }
 

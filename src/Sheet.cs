@@ -105,7 +105,7 @@ namespace MinGent
                 BitBlt(to, 0, 0, w, h, from, 0, 0, 0x00CC0020);
                 ReleaseDC(window.Handle, from);
                 g.ReleaseHdc(to);
-                Stage.Edges(window, window, new Rectangle(0, 0, w, h), g);
+                Stage.Edges(window, window, new Rectangle(0, 0, w, h), g, false);
             }
             return b;
         }
@@ -450,6 +450,7 @@ namespace MinGent
             Stage s = f != null && area.Width > 0 && area.Height > 0 && Stage.Possible(f) && host.Visible ? Stage.Open(f) : null;
             if (s == null) { change(); return; }
             Rectangle r = Rectangle.Intersect(f.RectangleToClient(host.RectangleToScreen(area)), f.ClientRectangle);
+            s.Beneath = true;
             using (Bitmap b = Stage.Grab(f, r))
             {
                 Layer l = s.Top.Add(b, r.X, r.Y);
@@ -471,6 +472,7 @@ namespace MinGent
             if (cover == null) { change(); return; }
             Rectangle r = Rectangle.Intersect(f.RectangleToClient(host.RectangleToScreen(area)), f.ClientRectangle);
             Bitmap before = Stage.Grab(f, r);
+            cover.Beneath = true;
             cover.Top.Add(before, r.X, r.Y);
             if (!cover.Show()) { before.Dispose(); change(); return; }
             cover.Settled();
@@ -480,12 +482,15 @@ namespace MinGent
                 change();
                 Native.PaintNow(host);
                 if ((s = Stage.Open(f)) != null)
+                {
+                    s.Beneath = true;
                     using (Bitmap after = Stage.Grab(f, r))
-                    using (Bitmap both = Stage.Shared(before, after, f.BackColor.GetBrightness() < 0.5f))
+                    using (Bitmap both = Stage.Shared(before, after))
                     {
                         s.Top.Add(both, r.X, r.Y).Fade(1, 0, ms * 7 / 10, ms * 3 / 10, Curve.Out);
                         s.Top.Add(before, r.X, r.Y).Fade(1, 0, ms * 2 / 5, 0, Curve.Out);
                     }
+                }
             }
             finally
             {

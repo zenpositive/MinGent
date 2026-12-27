@@ -86,6 +86,69 @@ namespace MinGent.Workspace
         public static ModelView Start { get { return new ModelView { Yaw = -61.7, Pitch = 26.8, Zoom = 1 }; } }
     }
 
+    sealed class ModelParts
+    {
+        public readonly List<KeyValuePair<string, List<Vec3>>> Names = new List<KeyValuePair<string, List<Vec3>>>();
+        public float[] X, Y, Z;
+        public Box3 Box;
+
+        public static ModelParts Of(Mesh m)
+        {
+            int n = m.Vertices.Count;
+            int[] root = new int[n];
+            for (int i = 0; i < n; i++) root[i] = i;
+            Func<int, int> find = delegate(int x) { while (root[x] != x) { root[x] = root[root[x]]; x = root[x]; } return x; };
+            foreach (int[] t in m.Triangles) { int a = find(t[0]); root[find(t[1])] = a; root[find(t[2])] = a; }
+            Dictionary<int, int> which = new Dictionary<int, int>();
+            List<Mesh> meshes = new List<Mesh>();
+            List<int> first = new List<int>();
+            int[] part = new int[n], at = new int[n];
+            for (int i = 0; i < n; i++) at[i] = -1;
+            foreach (int[] t in m.Triangles)
+            {
+                int r = find(t[0]), k;
+                if (!which.TryGetValue(r, out k)) { which[r] = k = meshes.Count; meshes.Add(new Mesh()); first.Add(t[0]); if (k > 60) return null; }
+                int[] c = new int[3];
+                for (int j = 0; j < 3; j++)
+                {
+                    if (at[t[j]] < 0) { at[t[j]] = meshes[k].Vertices.Count; meshes[k].Vertices.Add(m.Vertices[t[j]]); part[t[j]] = k; }
+                    c[j] = at[t[j]];
+                }
+                meshes[k].Triangles.Add(c);
+            }
+            if (meshes.Count < 2) return null;
+            bool told = m.Named.Count > 1;
+            List<string> names = new List<string>();
+            Dictionary<string, int> count = new Dictionary<string, int>();
+            for (int k = 0; k < meshes.Count; k++)
+            {
+                string name = "";
+                foreach (KeyValuePair<int, string> g in m.Named) if (g.Key <= first[k]) name = g.Value ?? "";
+                int had;
+                count.TryGetValue(name, out had);
+                count[name] = had + 1;
+                names.Add(had == 0 ? name : name + " " + (had + 1));
+            }
+            Together t0 = Together.Of(meshes, names);
+            if (t0.Stages.Count < 2 || t0.Pieces.Count != meshes.Count) return null;
+            int alone = 0;
+            foreach (Together.Piece p in t0.Pieces) if (p.Next.Count == 0) alone++;
+            if (alone * 2 > t0.Pieces.Count) return null;
+            ModelParts r0 = new ModelParts { X = new float[n], Y = new float[n], Z = new float[n] };
+            for (int i = 0; i < n; i++) { Vec3 o = t0.Pieces[part[i]].Out; r0.X[i] = (float)o.X; r0.Y[i] = (float)o.Y; r0.Z[i] = (float)o.Z; }
+            Vec3 lo = new Vec3(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
+            foreach (Together.Piece p in t0.Pieces) { lo = Vec3.Min(lo, p.Box.Min + p.Out); hi = Vec3.Max(hi, p.Box.Max + p.Out); }
+            r0.Box = new Box3(lo, hi);
+            if (told)
+                foreach (Together.Stage s in t0.Stages)
+                {
+                    string name = Together.Named(s.Pieces);
+                    if (name.Trim().Length > 0) r0.Names.Add(new KeyValuePair<string, List<Vec3>>(name, s.Pieces.ConvertAll(delegate(Together.Piece p) { return p.Box.Center + p.Out; })));
+                }
+            return r0;
+        }
+    }
+
     sealed class ModelScene
     {
         readonly int nt, nv;
@@ -225,7 +288,12 @@ namespace MinGent.Workspace
             return seen;
         }
 
-        public double FitScale(int w, int h) { return Math.Min(w, h) * 0.46 / radius; }
+        public double FitScale(int w, int h)
+        {
+            double r = radius;
+            if (parts != null && pull > 0) r += (Math.Max(radius, parts.Box.Size.Length / 2) - radius) * pull;
+            return Math.Min(w, h) * 0.46 / r;
+        }
 
         public Bitmap Still(int pw, int ph)
         {
@@ -245,6 +313,21 @@ namespace MinGent.Workspace
             return Render(l, pw, ph, ss, Color.Empty, Color.Empty);
         }
 
+        ModelParts parts;
+        float pull;
+
+        public void Take(ModelParts p, double much) { parts = p; pull = p == null ? 0 : (float)much; }
+
+        public PointF Spot(ModelView v, int w, int h, List<Vec3> any)
+        {
+            Lens l = new Lens(v.Yaw, v.Pitch);
+            Vec3 at = any[0];
+            foreach (Vec3 q in any) if (q.Dot(l.F) < at.Dot(l.F) - 1e-6) at = q;
+            Vec3 p = at - center - (parts == null ? new Vec3(0, 0, 0) : (parts.Box.Center - center) * pull);
+            double s = FitScale(w, h) * v.Zoom;
+            return new PointF((float)(w / 2.0 + v.X + p.Dot(l.R) * s), (float)(h / 2.0 + v.Y - p.Dot(l.U) * s));
+        }
+
         public Bitmap Live(ModelView v, int pw, int ph, bool smooth, Color tone, Color back)
         {
             int ss = smooth ? 2 : 1;
@@ -260,12 +343,16 @@ namespace MinGent.Workspace
             int W = pw * ss, H = ph * ss;
             float[] X = new float[nv], Y = new float[nv], D = new float[nv];
             float rx = (float)(l.R.X * l.S), ry = (float)(l.R.Y * l.S), rz = (float)(l.R.Z * l.S), ux = (float)(l.U.X * l.S), uy = (float)(l.U.Y * l.S), uz = (float)(l.U.Z * l.S);
-            float fx = (float)l.F.X, fy = (float)l.F.Y, fz = (float)l.F.Z, ox = (float)l.Ox, oy = (float)l.Oy;
+            float fx = (float)l.F.X, fy = (float)l.F.Y, fz = (float)l.F.Z, ox = (float)l.Ox, oy = (float)l.Oy, go = parts == null ? 0 : pull;
+            float[] ex = go > 0 ? parts.X : null, ey = go > 0 ? parts.Y : null, ez = go > 0 ? parts.Z : null;
+            Vec3 mid = go > 0 ? (parts.Box.Center - center) * go : new Vec3(0, 0, 0);
+            float cx = (float)mid.X, cy = (float)mid.Y, cz = (float)mid.Z;
             Split(nv, delegate(int a, int b)
             {
                 for (int i = a; i < b; i++)
                 {
                     float x = px[i], y = py[i], z = pz[i];
+                    if (ex != null) { x += ex[i] * go - cx; y += ey[i] * go - cy; z += ez[i] * go - cz; }
                     X[i] = ox + x * rx + y * ry + z * rz;
                     Y[i] = oy - (x * ux + y * uy + z * uz);
                     D[i] = x * fx + y * fy + z * fz;
@@ -584,7 +671,7 @@ namespace MinGent.Workspace
 
         Floor Shade(Lens l, int pw, int ph, int ss, Color back)
         {
-            double show = Math.Max(0, Math.Min(1, (-l.F.Z - 0.02) / 0.22));
+            double show = Math.Max(0, Math.Min(1, (-l.F.Z - 0.02) / 0.22)) * (parts == null ? 1 : Math.Max(0, 1 - 1.6 * pull));
             if (show <= 0) return null;
             show = show * show * (3 - 2 * show);
             float[] key;

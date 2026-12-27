@@ -312,7 +312,7 @@ namespace MinGent
             foreach (KeyValuePair<string, byte[]> m in c.Media) if (m.Key.StartsWith("word/charts/chart", StringComparison.Ordinal)) k++;
             string ks = k.ToString(CultureInfo.InvariantCulture);
             Encoding utf8 = new UTF8Encoding(false);
-            c.Media.Add(new KeyValuePair<string, byte[]>("word/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Xml(spec, OfficeChart.Embedded(spec), true))));
+            c.Media.Add(new KeyValuePair<string, byte[]>("word/charts/chart" + ks + ".xml", utf8.GetBytes(OfficeChart.Drawn(spec, new OfficeChartLook { Width = wIn * 72, Height = hIn * 72, Size = 1000, Strong = "1F2328", Face = "Calibri" }))));
             c.Media.Add(new KeyValuePair<string, byte[]>("word/charts/_rels/chart" + ks + ".xml.rels", utf8.GetBytes(OfficeChart.ChartRels("../embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx"))));
             c.Media.Add(new KeyValuePair<string, byte[]>("word/embeddings/Microsoft_Excel_Worksheet" + ks + ".xlsx", spec.Workbook()));
             string rid = "rId" + (c.NextRel++).ToString(CultureInfo.InvariantCulture);

@@ -8,12 +8,12 @@ namespace MinGent
 
         public static string For(ToolContext ctx)
         {
-            return DesignGuide.Said(ctx, Title + "\n") ? "You have the film guide above. Decide this film's own story first, then how it looks and sounds." : Title + "\n\n" + Text + "\n\n" + Pages;
+            return DesignGuide.Said(ctx, Title + "\n") ? "You have the film guide above. Decide this film's own story first, then how it looks and sounds." : Title + "\n\n" + Text + "\n\n" + Pages + "\n\n" + Ways(ctx);
         }
 
         public static string Late(ToolContext ctx)
         {
-            return DesignGuide.Said(ctx, Title + "\n") || ctx.Cfg.ContextTokens < 16000 ? "" : "\n\nYou haven't read the film guide in this chat, so here it is. Keep what is good in your film, put the rest right with it, and send it again.\n\n" + Title + "\n\n" + Text + "\n\n" + Pages;
+            return DesignGuide.Said(ctx, Title + "\n") || ctx.Cfg.ContextTokens < 16000 ? "" : "\n\nYou haven't read the film guide in this chat, so here it is. Keep what is good in your film, put the rest right with it, and send it again.\n\n" + Title + "\n\n" + Text + "\n\n" + Pages + "\n\n" + Ways(ctx);
         }
 
         const string Text = @"What decides, in this order: what the user asked for; the recordings, names, logos and the look they already have; then this guide. You are the director and the editor. Mingent cuts, films and mixes what you plan, exact to the frame. The ready scenes are finished work for what should look ordinary; nothing obliges you to use them, and a film made of nothing else could be anyone's.
@@ -89,6 +89,24 @@ Signs of a generated film. Leave them out unless the user asks for them
 
 How it goes
 1. Look at the recordings. 2. Write your pages and send all clips: you get a storyboard, what was measured and what a second editor says. 3. Put it right by sending only output and the clips that change ({clip: 3, ...}), and look again if a lot has changed. 4. Film it with draft: false. 5. Your answer says what it is and where, whom to name for music and pictures, and what you would still need from the user. The checks and the second editor stay out of it.";
+
+        const string Heading = "How clips are written";
+
+        const string Clips = @"- a recording: {path, from, to}, or {path, said: ""first words ... last words""} to cut by what is said. Also speed (0.5 slow, 2 fast), zoom (1.3, or [1, 1.2] for a slow move) with focus ([x, y] in percent; faces are found by themselves), turn (90, 180 or 270 clockwise), mirror, crop ([left, top, width, height] in percent, or bars for black bars), fit (cover fills the film's shape, blur shows all of the recording over a blurred copy of it, contain shows all of it on black), look (auto, or {light, contrast, colour, warmth} from -1 to 1), volume, mute, fade_in, fade_out, clean (takes noise out), lead and lag (seconds its sound starts before or lasts after its picture), text and line on it, name and line for who is speaking (a small name tag), page (your own see-through page on top of it), over: [{path or image, said or at, seconds}] (other pictures while it goes on speaking; sync: true for a second camera of the same moment, lined up by the sound).
+  It can also have hide (faces, or [{at: ""0:04"", box: [left, top, width, height]}] in percent for a number plate or a name: blurred and followed), retouch (what the image tool does to a photo, the same over the whole clip so that nothing flickers: [""auto"", ""shadows 30"", ""denoise 45"", ""sharpen 40"", ""remove 72% 8% 12% 10%""], or {at: ""0:04"", changes: [...]} with the moment the box was measured at. remove takes out what stands still in the scene, like a sign, a cable or a stain on the wall, also when the camera moves), steady (calms a shaky recording), follow (faces, or such a box: the picture stays with it, for an upright film), zooms ([{at, seconds, zoom, focus}]: closer to one place and back, for screen recordings; at 0 begins close, and one that lasts to the end stays close), backwards, hold (seconds its last picture stands still), key (green or blue: the screen behind the person goes; beside something in a corner the person is cut to size without crop) with behind (picture, recording or colour), sound (another recording of the same moment, like from a microphone; it is lined up by itself), bleep ([""word""], *** in the captions), disguise (a lower voice nobody recognises), beside ([{path, from, place}]: another recording at the same time. place left, right, above or below shares the picture, a corner like ""bottom right"" lays it small on top, with size and shape: circle. sync: true lines two cameras up by their sound).
+- your own scene: {page: ""scene.html"", seconds}, an HTML page you design and animate yourself, with recordings inside it if you like. Or {page: ""app.html"", script: ""tour.js"", seconds}: a page or web app that exists, used by your script.
+- a photograph: {photo: ""hands kneading bread dough""} finds and chooses a free one, or {image: file}, also inside over. One picture of a recording can go through the image tool first (path recording.mp4@0:12.5): for a thumbnail, a freeze frame or a still between two clips.
+- a ready scene for ordinary things: {image or photo, text}, {text}, {number, text}, {items}, {values}, {image, spots}, {image, second}. {frames: folder, fps}: a folder of pictures as a timelapse.
+Every clip can have say (words a voice speaks; {say} alone with .mp3 or .m4a as output is a spoken text) and enter (cut, fade, dip, up, side).";
+
+        const string Rest = @"- sounds: name is one of NAMES; find is plain English for any other sound. at counts from the start of the film, with clip from the start of that clip.
+- music: clips without a fixed length change on its beat. voice and tone can also stand in a single clip that has say; the voice is chosen within what the user picked under Settings > Voice.
+- captions in another language: write an .srt file with the times of the sentences and give its path. size vertical is 1080 x 1920.";
+
+        public static string Ways(ToolContext ctx)
+        {
+            return DesignGuide.Said(ctx, Heading + "\n") ? "You have the list of what a clip can have above." : Heading + "\n" + Clips + "\n" + Rest.Replace("NAMES", FilmSounds.Names);
+        }
 
         const string Pages = @"Your own pages: one HTML file each, as big as the film (1920 x 1080, 1080 x 1920 px ...), nothing scrolls. Time is moved picture by picture, so CSS animations, requestAnimationFrame and timelines written for gsap run exactly too. For everything else there is film; times are seconds from the start of the scene:
 film.from("".needle"", {rotate: -60, duration: .8, ease: ""back.out(1.4)""}, 1.2), and film.to, film.fromTo, film.set (the time as the last value or as at: 1.2 inside) with x, y, scale, rotate, opacity, blur, clipPath, colours and any other CSS. const t = film.timeline(); t.from(""h1"", {...}).to("".a"", {...}, ""-=.2"").to("".b"", {...}, ""<"")

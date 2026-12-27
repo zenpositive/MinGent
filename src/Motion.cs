@@ -199,6 +199,124 @@ namespace MinGent
         public void Dispose() { if (run != null) { run.Stop(); run = null; } }
     }
 
+    sealed class Drum : IDisposable
+    {
+        readonly Control owner;
+        readonly Action changed;
+        Dictionary<int, object> words = new Dictionary<int, object>();
+        Motion run;
+        double before;
+        float at;
+        int goal;
+
+        public Drum(Control owner, Action changed) { this.owner = owner; this.changed = changed; }
+
+        public bool Still { get { return run == null; } }
+
+        public void Turn(object word, int way, bool animate)
+        {
+            if (!animate || words.Count == 0 || !Motion.Allowed(owner))
+            {
+                words.Clear();
+                words[goal = 0] = word;
+                Rest();
+                changed();
+                return;
+            }
+            object there;
+            way = way < 0 ? -1 : 1;
+            int next = goal + way;
+            if (Math.Abs(next - at) < 1 && words.TryGetValue(next, out there) && !Equals(there, word)) next = goal - way;
+            words[goal = next] = word;
+            float low = Math.Min(at, goal) - 1, high = Math.Max(at, goal) + 1;
+            foreach (int k in new List<int>(words.Keys)) if (k < low || k > high) words.Remove(k);
+            if (run == null) { before = Motion.Now; run = Motion.Run(owner, 3600000, Curve.Flat, delegate { Step(); }, null); }
+            changed();
+        }
+
+        public void Put(object word) { words[goal] = word; }
+
+        public static void Edges(Graphics g, Rectangle box, int band, Color ground)
+        {
+            if (band < 2) return;
+            Rectangle top = new Rectangle(box.X, box.Y, box.Width, band), end = new Rectangle(box.X, box.Bottom - band, box.Width, band);
+            Color none = Color.FromArgb(0, ground);
+            using (LinearGradientBrush b = new LinearGradientBrush(top, ground, none, LinearGradientMode.Vertical)) { b.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(b, top); }
+            using (LinearGradientBrush b = new LinearGradientBrush(end, none, ground, LinearGradientMode.Vertical)) { b.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(b, end); }
+        }
+
+        public static void Slices(Graphics g, Rectangle box, int band, Action<float> draw)
+        {
+            Region was = g.Clip;
+            g.SetClip(new Rectangle(box.X, box.Y + band, box.Width, box.Height - band * 2), CombineMode.Intersect);
+            draw(1);
+            for (int i = 0; i < band; i++)
+                foreach (int y in new[] { box.Y + i, box.Bottom - 1 - i })
+                {
+                    g.Clip = was;
+                    g.SetClip(new Rectangle(box.X, y, box.Width, 1), CombineMode.Intersect);
+                    draw((i + 0.5f) / band);
+                }
+            g.Clip = was;
+            was.Dispose();
+        }
+
+        public void Take(Drum d)
+        {
+            words = new Dictionary<int, object>(d.words);
+            goal = d.goal;
+            if (run != null) { run.Stop(); run = null; }
+            at = d.at;
+        }
+
+        void Rest()
+        {
+            if (run != null) { run.Stop(); run = null; }
+            at = goal;
+        }
+
+        void Step()
+        {
+            double now = Motion.Now;
+            at = goal + (at - goal) * (float)Math.Exp(-Math.Max(1, Math.Min(40, now - before)) / 52);
+            before = now;
+            if (Math.Abs(at - goal) < 0.02f) Rest();
+            changed();
+        }
+
+        public void Paint(Action<object, float> draw)
+        {
+            int a = (int)Math.Floor(at);
+            for (int i = a; i <= a + 1; i++)
+            {
+                object w;
+                if (Math.Abs(i - at) < 0.97f && words.TryGetValue(i, out w)) draw(w, i - at);
+            }
+        }
+
+        public float Size(Func<object, float> of, bool early)
+        {
+            int a = (int)Math.Floor(at);
+            float part = at - a;
+            object p, q;
+            bool first = words.TryGetValue(a, out p), second = words.TryGetValue(a + 1, out q);
+            if (part <= 0 || !second) return first ? of(p) : 0;
+            if (!first) return of(q);
+            float x = of(p), y = of(q);
+            if (early) part = y > x ? Math.Min(1, part / 0.6f) : Math.Max(0, (part - 0.4f) / 0.6f);
+            return x + (y - x) * part;
+        }
+
+        public float Most(Func<object, float> of)
+        {
+            float most = 0;
+            Paint(delegate(object w, float d) { most = Math.Max(most, of(w)); });
+            return most;
+        }
+
+        public void Dispose() { if (run != null) { run.Stop(); run = null; } }
+    }
+
     sealed class Glows : IDisposable
     {
         readonly Control owner;

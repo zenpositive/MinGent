@@ -186,6 +186,7 @@ namespace MinGent
             int ms = grown != null ? 520 : fold != null ? 260 : 300, delay = fold != null ? 200 : 0;
             Func<double, double> curve = fold != null ? (Func<double, double>)Curve.Move : Curve.Out;
             bool closing = toggled != null && !toggled.Expanded, opening = toggled != null && toggled.Expanded;
+            List<Rectangle> cards = new List<Rectangle>();
             if (gone.Count > 0 && old != null)
             {
                 List<Seen> rows = gone.ConvertAll<Seen>(delegate(ChatItem x) { return seen[x]; });
@@ -200,6 +201,12 @@ namespace MinGent
                     top = Math.Max(0, top);
                     low = Math.Min(h, low);
                     if (low <= top) continue;
+                    if (low - top >= UI.S(56) && !(closing && whole))
+                    {
+                        cards.Add(Rectangle.FromLTRB(0, Math.Max(0, top - UI.S(22)), w, Math.Min(Math.Min(h, old.Height), low + UI.S(30))));
+                        delay = Math.Max(delay, 90);
+                        continue;
+                    }
                     using (Bitmap p = old.Clone(new Rectangle(0, top, w, low - top), PixelFormat.Format32bppPArgb))
                     {
                         Layer l = g.Add(p, 0, top + drop);
@@ -249,8 +256,9 @@ namespace MinGent
                     int p;
                     if (it == skip) continue;
                     Layer with = push.TryGetValue(it, out p) && p != 0 && Math.Abs(p) < 2 * h ? g.Group().Slide(0, p, 0, 0, ms, delay, curve) : g;
-                    Come(with, it, it == grown, fold != null ? 460 : 0);
+                    Come(with, it, it == grown, fold != null ? 460 : cards.Count > 0 ? 80 : 0);
                 }
+            foreach (Rectangle r in cards) using (Bitmap p = old.Clone(r, PixelFormat.Format32bppPArgb)) g.Add(p, 0, r.Y + drop).Fade(1, 0, 130, 0, Curve.Out);
             if (fold != null && old != null) Fold(g, fold, old, drop);
         }
 
@@ -399,12 +407,12 @@ namespace MinGent
                 foreach (ChatItem x in Items)
                 {
                     if (x.Arrives == null) continue;
-                    bool more = x.Arrives.Step();
+                    bool more = x.Arrives.Step() | (x.Md != null && Charts.Moving(x.Md));
                     any |= more;
                     if (!more && !x.Streaming) x.Arrives = null;
                     if (x.Md == null || x.Hidden) continue;
                     int n = 0, top = x.Md.Height;
-                    foreach (DrawOp op in x.Md.Ops) { n += Arrivals.Count(op); if (x.Arrives != null && n > x.Arrives.Settled) { top = op.R.Y; break; } }
+                    foreach (DrawOp op in x.Md.Ops) { if (op.Kind == DrawOp.KGraph && op.Card.Moving) { top = op.R.Y; break; } n += Arrivals.Count(op); if (x.Arrives != null && n > x.Arrives.Settled) { top = op.R.Y; break; } }
                     int y = x.Top - scrollY + Math.Max(0, top - UI.S(40));
                     Invalidate(new Rectangle(0, y, ClientSize.Width, Math.Max(UI.S(60), x.Top - scrollY + x.H - y + UI.S(8))));
                 }

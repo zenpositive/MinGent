@@ -15,7 +15,7 @@ namespace MinGent
         public class Result
         {
             public byte[] Data;
-            public string Summary = "";
+            public string Summary = "", Check = "";
             public string Error;
             public readonly List<string> Problems = new List<string>();
         }
@@ -145,7 +145,7 @@ namespace MinGent
                             int rows = 0;
                             foreach (XlsxSheet s in sheets) rows += s.Rows.Count;
                             string title = Path.GetFileNameWithoutExtension(path);
-                            r.Data = XlsxWriter.Build(sheets, title);
+                            r.Data = SheetMaker.Finish(XlsxWriter.Build(sheets, title), sheets, r.Problems, out r.Check);
                             r.Summary = "Excel workbook, " + (sheets.Count == 1 ? "1 sheet" : sheets.Count + " sheets") + ", " + rows + (rows == 1 ? " row" : " rows");
                             break;
                         }

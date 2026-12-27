@@ -637,15 +637,15 @@ namespace MinGent
             string w = string.IsNullOrEmpty(what) ? "" : " (" + what + ")";
             switch (kind)
             {
-                case Clicks: return "Not run: this code clicks, focuses or fires events on the page" + w + ". The console is only for looking into the page and debugging it. To click, use browser_click with a ref from browser_read.";
-                case Typing: return "Not run: this code fills in or changes form fields" + w + ". The console is only for looking into the page and debugging it. Type with browser_type.";
-                case Keys: return "Not run: this code fakes key presses" + w + ". Use browser_press_key.";
-                case Submits: return "Not run: this code submits a form" + w + ". Click the form's button with browser_click, or use browser_type with submit=true.";
-                case Scrolls: return "Not run: this code scrolls the page" + w + ". Use browser_scroll.";
-                case Pages: return "Not run: this code opens another page or changes the address" + w + ". Use browser_navigate; it also goes back, forward and reloads.";
-                case Windows: return "Not run: this code opens a window or dialog" + w + ". Open addresses with browser_navigate.";
+                case Clicks: return "Not run: this code clicks, focuses or fires events on the page" + w + ". The console is only for looking into the page and debugging it. To click, use a click step of the browser tool.";
+                case Typing: return "Not run: this code fills in or changes form fields" + w + ". The console is only for looking into the page and debugging it. Type with a type step of the browser tool.";
+                case Keys: return "Not run: this code fakes key presses" + w + ". Use a key step of the browser tool.";
+                case Submits: return "Not run: this code submits a form" + w + ". Click the form's button with the browser tool, or type with enter=true.";
+                case Scrolls: return "Not run: this code scrolls the page" + w + ". Use a scroll step of the browser tool.";
+                case Pages: return "Not run: this code opens another page or changes the address" + w + ". Use an open step of the browser tool; it also goes back, forward and reloads.";
+                case Windows: return "Not run: this code opens a window or dialog" + w + ". Open addresses with the browser tool.";
                 case Hidden: return "Not run: this code builds or hides the code it runs" + w + ". Write it out plainly, without eval, Function, timers given text, HTML that can run scripts, encoded text, or calls through computed names, call, apply or bind.";
-                case Network: return "Not run: on websites the console can't make network requests or load addresses" + w + ". Read pages with browser_navigate and browser_read, or with web_fetch.";
+                case Network: return "Not run: on websites the console can't make network requests or load addresses" + w + ". Read pages with the browser tool or web_fetch.";
                 case Secrets: return "Not run: on websites the console can't read cookies, storage, saved sign-ins or form fields" + w + ".";
                 case Devices: return "Not run: the console can't use the clipboard or ask for devices, files or permissions" + w + ". The value of the code comes back to you, so return what you need instead.";
             }

@@ -734,11 +734,13 @@ namespace MinGent
             return low.Contains("failed to load multimodal model") || low.Contains("unknown projector type") || low.Contains("mtmd_init_from_file: error");
         }
 
+        static string repeats = " --spec-type ngram-mod";
+
         static bool ArgsRejected(string tail)
         {
             string low = (tail ?? "").ToLowerInvariant();
             return (low.Contains("invalid argument") || low.Contains("unknown argument") || low.Contains("unrecognized")) &&
-                   (low.Contains("fit") || low.Contains("cache-ram"));
+                   (low.Contains("fit") || low.Contains("cache-ram") || low.Contains("spec-type"));
         }
 
         string Launch(string backend, LocalModel model, int ctx, string kvQuant, bool modern, bool eyes, Action<string> progress, CancelToken ct)
@@ -759,7 +761,7 @@ namespace MinGent
                 args.Append(" --reasoning-format deepseek --cors-origins localhost");
                 if (ctx > 0) args.Append(" -c ").Append(ctx);
                 else args.Append(" --fit on --fit-ctx ").Append(MinAutoContext);
-                if (modern) args.Append(" --cache-ram ").Append(PromptCacheMiB());
+                if (modern) args.Append(" --cache-ram ").Append(PromptCacheMiB()).Append(repeats);
                 if (!string.IsNullOrEmpty(kvQuant) && (kvQuant == "q8_0" || kvQuant == "q4_0")) args.Append(" -ctk ").Append(kvQuant).Append(" -ctv ").Append(kvQuant);
                 if (eyes) args.Append(" --mmproj ").Append(Q(model.ProjectorPath));
                 args.Append(" --alias local");

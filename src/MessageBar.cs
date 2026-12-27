@@ -12,8 +12,6 @@ namespace MinGent
     {
         protected readonly Glows glow, push;
         protected Theme th = Theme.Light(Color.SteelBlue);
-        readonly Tween turn;
-        float seen = 1;
         public Color Surface = Color.Empty;
         public event Action Turning;
 
@@ -25,28 +23,23 @@ namespace MinGent
             Cursor = Cursors.Hand;
             glow = Glows.Hover(this);
             push = Glows.Press(this);
-            turn = new Tween(this, 1, delegate { Invalidate(); if (Turning != null) Turning(); });
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { glow.Dispose(); push.Dispose(); turn.Dispose(); }
+            if (disposing) { glow.Dispose(); push.Dispose(); }
             base.Dispose(disposing);
         }
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
 
-        public bool Settled { get { return turn.Value >= 1; } }
-        protected float Turned { get { return (float)Curve.Ease(turn.Value); } }
-        protected float Leaving { get { return seen * Math.Max(0, 1 - turn.Value / 0.45f); } }
-        protected float Coming { get { return Math.Max(0, (turn.Value - 0.3f) / 0.7f); } }
+        public abstract bool Settled { get; }
 
-        protected void Change(bool animate)
-        {
-            seen = Coming;
-            turn.Value = 0;
-            turn.To(1, 200, animate, Curve.Flat);
-        }
+        protected void Turned() { Invalidate(); if (Turning != null) Turning(); }
+
+        protected int Band { get { return Math.Max(0, (Height - Font.Height) / 2); } }
+
+        protected int Lines(float d) { return (int)Math.Round(d * (Font.Height + UI.S(4))); }
 
         protected Color Ground(Graphics g, Color plain)
         {
@@ -66,24 +59,33 @@ namespace MinGent
 
     class TextChip : WordChip
     {
-        string was = "";
-        bool alarm, alarmed;
+        struct Said { public string Text; public bool Warn; }
 
-        public TextChip() { AccessibleRole = AccessibleRole.ButtonDropDown; }
+        readonly Drum drum;
+        bool alarm;
+
+        public TextChip()
+        {
+            AccessibleRole = AccessibleRole.ButtonDropDown;
+            drum = new Drum(this, Turned);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) drum.Dispose(); base.Dispose(disposing); }
 
         public void Say(string text, bool warn)
         {
             if (text == Text && warn == alarm) return;
-            was = Text;
-            alarmed = alarm;
+            bool first = Text.Length == 0;
             alarm = warn;
             Text = text;
-            Change(was.Length > 0);
+            drum.Turn(new Said { Text = text, Warn = warn }, 1, !first);
         }
+
+        public override bool Settled { get { return drum.Still; } }
 
         int Need(string t) { return TextRenderer.MeasureText(t, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + UI.S(16); }
 
-        public int PreferredWidth { get { int n = Need(Text); return Settled ? n : (int)Math.Round(Need(was) + (n - Need(was)) * Turned); } }
+        public int PreferredWidth { get { return drum.Still ? Need(Text) : (int)Math.Round(drum.Size(delegate(object o) { return Need(((Said)o).Text); }, true)); } }
 
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); glow.On = true; }
@@ -91,12 +93,13 @@ namespace MinGent
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) push.On = true; }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); push.On = false; }
 
-        void Word(Graphics g, string t, bool warn, Color ground, float a)
+        void Word(Graphics g, string t, bool warn, Color ground, float a, int y)
         {
             if (a <= 0 || t.Length == 0) return;
             Color c = warn && !th.HighContrast ? th.Error : Theme.Blend(th.ChromeFore, th.Fore, glow.Value);
-            TextRenderer.DrawText(g, t, Font, ClientRectangle, a >= 1 ? c : Theme.Blend(ground, c, a),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            int need = Need(t);
+            TextRenderer.DrawText(g, t, Font, new Rectangle(Width - need, y, need, Height), a >= 1 ? c : Theme.Blend(ground, c, a),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | (drum.Still ? 0 : TextFormatFlags.PreserveGraphicsClipping));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -105,8 +108,8 @@ namespace MinGent
             Color ground = Ground(g, th.Back);
             Glyphs.Hover(g, th, th.ButtonHover, new Rectangle(0, 0, Width - 1, Height - 1), UI.S(8), glow.Value, push.Value);
             ground = Theme.Blend(ground, th.ButtonHover, glow.Value);
-            if (!Settled) Word(g, was, alarmed, ground, Leaving);
-            Word(g, Text, alarm, ground, Coming);
+            if (drum.Still) Word(g, Text, alarm, ground, 1, 0);
+            else Drum.Slices(g, ClientRectangle, Band, delegate(float k) { drum.Paint(delegate(object o, float d) { Said s = (Said)o; Word(g, s.Text, s.Warn, ground, k * (1 - Math.Abs(d)), Lines(d)); }); });
         }
     }
 
@@ -162,6 +165,8 @@ namespace MinGent
 
         const string IdleCue = "Ask anything, or describe a task";
         const string BusyCue = "Send a message, and the agent reads it at its next step";
+
+        string Cue(string whole, string brief) { return Box.Width > 40 && TextRenderer.MeasureText(whole, Box.Font, Size.Empty, TextFormatFlags.NoPadding).Width > Box.Width - 8 ? brief : whole; }
 
         public Composer()
         {
@@ -338,7 +343,7 @@ namespace MinGent
         void UpdateCue()
         {
             string cue = handsFree ? (speaking ? (hears ? "Speaking. Talk to interrupt" : "Speaking. Click the cat to stop it") : running ? "Working on it" : "Listening. It sends when you pause")
-                : micState == 1 ? "Listening" : prompt ?? (running ? BusyCue : IdleCue);
+                : micState == 1 ? "Listening" : prompt ?? (running ? Cue(BusyCue, "Send a message") : Cue(IdleCue, "Ask anything"));
             if (Box.Cue != cue) { Box.Cue = cue; Box.Invalidate(); }
         }
 
@@ -700,6 +705,7 @@ namespace MinGent
             {
                 int left = attachAt.Right + UI.S(6);
                 Box.SetBounds(left, attachAt.Y + (Ctl - LineH) / 2 + UI.S(1), Math.Max(UI.S(20), right - left), LineH);
+                UpdateCue();
             }
             bool heard = !soundAt.IsEmpty && soundAt.Width > UI.S(30);
             if (heard) sound.Bounds = soundAt;

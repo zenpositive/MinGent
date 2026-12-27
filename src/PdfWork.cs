@@ -181,6 +181,18 @@ namespace MinGent.Workspace
             return Math.Min(most, next - l.Size * .5);
         }
 
+        static bool Justified(PdfWords w, PdfLine l, double limit)
+        {
+            int flush = 0, all = 0;
+            foreach (PdfLine o in w.Lines)
+            {
+                if (o == l || Math.Abs(o.Left - l.Left) > .9 || Math.Abs(o.Size - l.Size) > l.Size * .1 || Math.Abs(o.Across - l.Across) > l.Size * 26) continue;
+                all++;
+                if (Math.Abs(o.Right - limit) < 1) flush++;
+            }
+            return flush >= 2 && flush >= .4 * all;
+        }
+
         public int Replace(List<int> on, string find, string put, bool pattern, int only)
         {
             int n = 0, count = 0;
@@ -254,7 +266,7 @@ namespace MinGent.Workspace
                 double more = 0;
                 pen.Set(mine, 0, out wide);
                 bool ends = b == Last(cell);
-                if (h.Lines.Count > 1 && i < h.Lines.Count - 1 && words.Count > 0 && Math.Abs(cell.Right - limit) < 1 && mine.IndexOf(' ') > 0)
+                if (h.Lines.Count > 1 && i < h.Lines.Count - 1 && words.Count > 0 && Math.Abs(cell.Right - limit) < 1 && mine.IndexOf(' ') > 0 && Justified(w, cell, limit))
                 {
                     double free = (limit - a.Along - wide * scale) / scale / mine.Split(' ').Length;
                     if (free > 0 && free < pen.Size * .5) more = (limit - a.Along - wide * scale) / scale / (mine.Split(' ').Length - 1);

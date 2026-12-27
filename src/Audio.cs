@@ -2201,23 +2201,21 @@ namespace MinGent
         {
             get
             {
-                return "Measure the sound of an audio or video file: loudness (LUFS, peak, RMS), clipping, silences, background noise, stereo, frequency balance, strongest tones, pitch, tempo and a rough key, " +
-                       "plus a waveform and a spectrogram for models that see images. It can't name a song, and what is said is written down by edit_media with path. WAV, AIFF, MP3, M4A, FLAC, WMA and more. Covers the first hour unless you set start and end. " +
-                       "Set focus for beat and bar times, hits, notes, song sections, or listen (how a sound you made comes out: start and end, clicks, pitch, tone), and compare_with to find where another file lines up with this one.";
+                return "Measure the sound of an audio or video file: loudness (LUFS, peak, RMS), clipping, silences, noise, stereo, frequency balance, strongest tones, pitch, tempo and a rough key, with a waveform and a spectrogram. It can't name a song, and what is said is written down by edit_media with path. Covers the first hour unless you set start and end.";
             }
         }
         public override Dictionary<string, object> Schema
         {
             get
             {
-                Dictionary<string, object> focus = P("string", "overview (default), beats, hits, notes, sections or listen; long lists are saved to a .csv file");
+                Dictionary<string, object> focus = P("string", "listen: how a sound you made comes out (start and end, clicks, pitch, tone); long lists are saved to a .csv file");
                 focus["enum"] = Json.A("overview", "beats", "hits", "notes", "sections", "listen");
-                return Obj("path", P("string", "Sound or video file"), true,
-                           "start", P("number", "Seconds (default 0)"), false,
-                           "end", P("number", "Seconds (default: one hour after start)"), false,
+                return Obj("path", P("string", ""), true,
+                           "start", P("number", "Seconds"), false,
+                           "end", P("number", "Seconds"), false,
                            "focus", focus, false,
                            "compare_with", P("string", "Another sound file: where it lines up with this one, and its tempo, key and loudness"), false,
-                           "pictures", P("boolean", "Waveform and spectrogram; default true for the overview, false for a focus. False when checking many files"), false);
+                           "pictures", P("boolean", "Waveform and spectrogram; false when checking many files"), false);
             }
         }
         public override string Label(Dictionary<string, object> a)

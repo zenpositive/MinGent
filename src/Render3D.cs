@@ -524,6 +524,41 @@ namespace MinGent.Workspace
             return c;
         }
 
+        public static ModelCheck Whole(Mesh mesh, Mesh reference, ModelCheck prints)
+        {
+            ModelCheck c = new ModelCheck { Mesh = mesh, Reference = reference, Shown = mesh, Thin = new bool[mesh.Triangles.Count], ShownThin = new bool[mesh.Triangles.Count] };
+            MeshIndex ix = new MeshIndex(mesh);
+            Box3 b = ix.Bounds;
+            c.Lines.Add("size " + Mm(b.Size.X) + " x " + Mm(b.Size.Y) + " x " + Mm(b.Size.Z) + " mm (x " + Mm(b.Min.X) + " to " + Mm(b.Max.X) + ", y " + Mm(b.Min.Y) + " to " + Mm(b.Max.Y) + ", z " + Mm(b.Min.Z) + " to " + Mm(b.Max.Z) + ")");
+            string stands = Balance.Of(mesh).Says(b);
+            if (stands != null) c.Lines.Add(stands);
+            if (stands != null && stands.Contains("falls over")) c.Faults.Add(stands);
+            if (reference != null && reference.Triangles.Count > 0) c.Against(ix, new MeshIndex(reference));
+            if (prints != null)
+            {
+                foreach (string l in prints.Lines) if (!l.StartsWith("size ", StringComparison.Ordinal) && !l.StartsWith("closed and", StringComparison.Ordinal)) c.Lines.Add("printed parts: " + l);
+                c.Faults.AddRange(prints.Faults);
+                c.Support = prints.Support;
+                c.Grams = prints.Grams;
+            }
+            return c;
+        }
+
+        static string Span(double seconds)
+        {
+            double m = seconds / 60;
+            if (m < 55) return Math.Max(5, Math.Round(m / 5) * 5).ToString("0", Inv) + " min";
+            double h = Math.Round(m / 60 * (m < 240 ? 2 : 1)) / (m < 240 ? 2 : 1);
+            return h.ToString("0.#", Inv) + " h";
+        }
+
+        public static string Time(double grams, double tall)
+        {
+            if (double.IsNaN(grams) || grams <= 0) return null;
+            double cubic = grams / 1.24 * 1000, layers = tall / 0.2;
+            return "printing takes very roughly " + Span(480 + cubic / 9 + layers * 5) + " on a fast printer, " + Span(600 + cubic / 2.6 + layers * 9) + " on an older one; the slicer shows the real time";
+        }
+
         void Run()
         {
             Shown = Mesh;
@@ -1693,7 +1728,17 @@ namespace MinGent.Workspace
     public static class Render3D
     {
         const int SS = 2;
-        static bool Dark { get { return Environment.GetEnvironmentVariable("MINGENT_DARK") == "1"; } }
+        [ThreadStatic] static bool paper;
+        static bool Dark { get { return !paper && Environment.GetEnvironmentVariable("MINGENT_DARK") == "1"; } }
+
+        static T OnPaper<T>(Func<T> draw)
+        {
+            bool was = paper;
+            paper = true;
+            try { return draw(); }
+            finally { paper = was; }
+        }
+
         static int Bg { get { return Dark ? Argb(30, 30, 30) : Argb(255, 255, 255); } }
         static int GridC { get { return Dark ? Argb(46, 47, 50) : Argb(223, 228, 235); } }
         static int GridMajor { get { return Dark ? Argb(66, 68, 73) : Argb(196, 204, 215); } }
@@ -1908,7 +1953,7 @@ namespace MinGent.Workspace
                 Mesh m = new Mesh();
                 m.Vertices.AddRange(c.Still.Vertices);
                 m.Triangles.AddRange(c.Still.Triangles);
-                for (int i = 0; i < m.Triangles.Count; i++) m.Colors.Add(0);
+                m.Colors.AddRange(c.Still.Colors);
                 Mat4 at = c.Ask.At(t);
                 int first = m.Vertices.Count;
                 foreach (Vec3 v in c.Moving.Vertices) m.Vertices.Add(at.Apply(v));
@@ -1940,6 +1985,141 @@ namespace MinGent.Workspace
                 if (!one) using (Pen p = new Pen(Color.FromArgb(RuleC), 1)) { g.DrawLine(p, pw, 0, pw, height); g.DrawLine(p, 0, ph, width, ph); }
             }
             return bmp;
+        }
+
+        const int Pale = unchecked((int)0xffd3d8de);
+
+        static void Put(Mesh all, Together.Piece p, Vec3 by, int tint)
+        {
+            int first = all.Vertices.Count;
+            foreach (Vec3 v in p.Mesh.Vertices) all.Vertices.Add(v + by);
+            foreach (int[] t in p.Mesh.Triangles) { all.Triangles.Add(new[] { t[0] + first, t[1] + first, t[2] + first }); all.Colors.Add(tint); }
+        }
+
+        static int Paint(Together.Piece p) { return (p.Tint == 0 ? PartBody.Tints[0] : p.Tint) | unchecked((int)0xff000000); }
+
+        static void Labels(Graphics g, List<KeyValuePair<PointF, string>> l, float size)
+        {
+            List<RectangleF> taken = new List<RectangleF>();
+            using (Font f = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel))
+                foreach (KeyValuePair<PointF, string> n in l)
+                {
+                    SizeF s = g.MeasureString(n.Value, f);
+                    RectangleF r = new RectangleF(n.Key.X - s.Width / 2, n.Key.Y - s.Height / 2, s.Width, s.Height);
+                    for (int i = 0; i < 40 && taken.Exists(delegate(RectangleF o) { return o.IntersectsWith(r); }); i++) r.Y += s.Height * 0.55f;
+                    taken.Add(r);
+                    Tag(g, new PointF(r.X + s.Width / 2, r.Y + s.Height / 2), n.Value, f, Ink);
+                }
+        }
+
+        public static Bitmap Apart(Together t) { return OnPaper(delegate() { return Apart(t, 1400, 1050); }); }
+
+        public static List<Bitmap> Steps(Together t, int count) { return OnPaper(delegate() { return Steps(t, 1200, 900, false, count); }); }
+
+        public static Bitmap Finished(Together t)
+        {
+            return OnPaper(delegate()
+            {
+                Mesh all = new Mesh();
+                foreach (Together.Stage s in t.Stages) foreach (Together.Piece p in s.Pieces) Put(all, p, new Vec3(0, 0, 0), Paint(s.Pieces[0]));
+                return Panel(1400, 1050, new LookAt { From = ViewFrom[0], Iso = true, Plain = true, Title = "" }, new SceneMesh(all), null, null, all.Bounds, 0);
+            });
+        }
+
+        static Bitmap Apart(Together t, int width, int height)
+        {
+            Mesh all = new Mesh();
+            foreach (Together.Stage s in t.Stages) foreach (Together.Piece p in s.Pieces) Put(all, p, p.Out, Paint(s.Pieces[0]));
+            LookAt look = new LookAt { From = ViewFrom[0], Iso = true, Plain = true, Title = "Taken apart" };
+            look.Extra = delegate(Graphics g, Func<Vec3, PointF> at)
+            {
+                using (Pen dash = new Pen(Muted, 1.4f) { DashPattern = new[] { 5f, 4f } })
+                    foreach (Together.Piece p in t.Pieces) if (p.Out.Length > 1e-6) g.DrawLine(dash, at(p.Box.Center + p.Out), at(p.Box.Center));
+                List<KeyValuePair<PointF, string>> l = new List<KeyValuePair<PointF, string>>();
+                foreach (Together.Stage s in t.Stages)
+                {
+                    Together.Piece near = s.Pieces[0];
+                    foreach (Together.Piece p in s.Pieces) if ((p.Box.Center + p.Out).Dot(ViewFrom[0]) > (near.Box.Center + near.Out).Dot(ViewFrom[0])) near = p;
+                    PointF spot = at(near.Box.Center + near.Out);
+                    double small = Math.Max(near.Box.Size.X, Math.Max(near.Box.Size.Y, near.Box.Size.Z));
+                    PointF one = at(near.Box.Center + near.Out + new Vec3(0, 0, small / 2));
+                    if (spot.Y - one.Y < 26) spot.Y = one.Y - 16;
+                    l.Add(new KeyValuePair<PointF, string>(spot, Together.Named(s.Pieces)));
+                }
+                Labels(g, l, 15);
+            };
+            return Panel(width, height, look, new SceneMesh(all), null, null, all.Bounds, 0);
+        }
+
+        static Vec3 Lifted(Together t, int k, Together.Piece p)
+        {
+            if (p.Way < 0) return new Vec3(0, 0, 0);
+            Box3 whole = t.Whole;
+            int axis = p.Way / 2, ua = (axis + 1) % 3, va = (axis + 2) % 3;
+            double L = Math.Max(whole.Size.X, Math.Max(whole.Size.Y, whole.Size.Z)), go = 0;
+            for (int s = 0; s < k; s++)
+                foreach (Together.Piece o in t.Stages[s].Pieces)
+                {
+                    if (Math.Min(p.Box.Max[ua], o.Box.Max[ua]) - Math.Max(p.Box.Min[ua], o.Box.Min[ua]) < 0.02 * p.Box.Size[ua] || Math.Min(p.Box.Max[va], o.Box.Max[va]) - Math.Max(p.Box.Min[va], o.Box.Min[va]) < 0.02 * p.Box.Size[va]) continue;
+                    go = Math.Max(go, p.Way % 2 == 0 ? o.Box.Max[axis] - p.Box.Min[axis] : p.Box.Max[axis] - o.Box.Min[axis]);
+                }
+            return Together.Dir(p.Way) * Math.Min(0.75 * L, go + 0.1 * L);
+        }
+
+        static List<Bitmap> Steps(Together t, int width, int height, bool words, int most)
+        {
+            Box3 frame = t.Whole;
+            for (int k = 1; k < t.Stages.Count; k++)
+                foreach (Together.Piece p in t.Stages[k].Pieces) { Vec3 by = Lifted(t, k, p); frame = new Box3(Vec3.Min(frame.Min, p.Box.Min + by), Vec3.Max(frame.Max, p.Box.Max + by)); }
+            List<Bitmap> l = new List<Bitmap>();
+            for (int k = 0; k < t.Stages.Count && k < most; k++)
+            {
+                Mesh m = new Mesh();
+                for (int s = 0; s < k; s++) foreach (Together.Piece p in t.Stages[s].Pieces) Put(m, p, new Vec3(0, 0, 0), Pale);
+                foreach (Together.Piece p in t.Stages[k].Pieces) Put(m, p, Lifted(t, k, p), Paint(t.Stages[k].Pieces[0]));
+                string coming = Together.Coming(t.Stages[k].Pieces);
+                int now = k;
+                LookAt look = new LookAt { From = ViewFrom[0], Iso = true, Plain = true, Title = words ? (k + 1) + "   " + Together.Named(t.Stages[k].Pieces) + (coming.Length > 0 ? ", " + coming : "") : "" };
+                look.Extra = delegate(Graphics g, Func<Vec3, PointF> at)
+                {
+                    foreach (Together.Piece p in t.Stages[now].Pieces)
+                    {
+                        Vec3 by = Lifted(t, now, p);
+                        if (by.Length < 1e-6) continue;
+                        PointF a = at(p.Box.Center + by), b = at(p.Box.Center);
+                        float dx = b.X - a.X, dy = b.Y - a.Y, long0 = (float)Math.Sqrt(dx * dx + dy * dy);
+                        if (long0 < 12) continue;
+                        float bold = Math.Max(1, width / 640f);
+                        using (Pen halo = new Pen(Color.FromArgb(220, Color.FromArgb(Bg)), 7 * bold) { EndCap = LineCap.Round, StartCap = LineCap.Round }) g.DrawLine(halo, a, b);
+                        using (AdjustableArrowCap cap = new AdjustableArrowCap(4.2f, 4.2f, true))
+                        using (Pen line = new Pen(SizeC, 2.6f * bold) { CustomEndCap = cap }) g.DrawLine(line, a, b);
+                    }
+                };
+                l.Add(Panel(width, height, look, new SceneMesh(m), null, null, frame, 0));
+            }
+            return l;
+        }
+
+        public static Bitmap Sheet(Together t) { return OnPaper(delegate() { return Laid(t); }); }
+
+        static Bitmap Laid(Together t)
+        {
+            int n = Math.Min(12, t.Stages.Count), cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4, rows = (n + cols - 1) / cols, w = n <= 4 ? 760 : n <= 9 ? 540 : 440, h = w * 3 / 4;
+            List<Bitmap> l = Steps(t, w, h, true, n);
+            Bitmap b = new Bitmap(cols * w, rows * h, PixelFormat.Format32bppArgb);
+            b.SetResolution(96, 96);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.Clear(Color.FromArgb(Bg));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                for (int i = 0; i < n; i++) using (l[i]) g.DrawImageUnscaled(l[i], i % cols * w, i / cols * h);
+                using (Pen p = new Pen(Color.FromArgb(RuleC), 1))
+                {
+                    for (int i = 1; i < cols; i++) g.DrawLine(p, i * w, 0, i * w, rows * h);
+                    for (int i = 1; i < rows; i++) g.DrawLine(p, 0, i * h, cols * w, i * h);
+                }
+            }
+            return b;
         }
 
         static void Tag(Graphics g, PointF at, string text, Font f, Color c)
@@ -2110,7 +2290,7 @@ namespace MinGent.Workspace
         {
             public Vec3 From;
             public string Title, Note;
-            public bool Iso, XRay, Focus;
+            public bool Iso, XRay, Focus, Plain;
             public int Axis = -1;
             public Action<Graphics, Func<Vec3, PointF>> Extra;
         }
@@ -2135,7 +2315,7 @@ namespace MinGent.Workspace
                 double gx0 = Math.Floor((frame.Min.X - L * 0.08) / step) * step, gx1 = Math.Ceiling((frame.Max.X + L * 0.08) / step) * step;
                 double gy0 = Math.Floor((frame.Min.Y - L * 0.08) / step) * step, gy1 = Math.Ceiling((frame.Max.Y + L * 0.08) / step) * step;
                 gridBox = new Box3(new Vec3(gx0, gy0, frame.Min.Z), new Vec3(gx1, gy1, frame.Max.Z));
-                cam.Fit(look.Focus ? frame : gridBox, (pw - 40.0) * SS, (ph - 96.0) * SS, W / 2.0, (mT + (ph - 96.0) / 2 + 4) * SS);
+                cam.Fit(look.Focus || look.Plain ? frame : gridBox, (pw - 40.0) * SS, (ph - 96.0) * SS, W / 2.0, (mT + (ph - 96.0) / 2 + 4) * SS);
             }
             else
             {
@@ -2156,7 +2336,7 @@ namespace MinGent.Workspace
                 for (int i = 0; i < ra.C.Length; i++) if (!float.IsPositiveInfinity(ra.Z[i])) ra.C[i] = Mix(ra.C[i], bg, 0.6);
                 DrawHidden(ra, cam, sm, HiddenC, 1.1 * SS);
             }
-            if (iso && !look.Focus)
+            if (iso && !look.Focus && !look.Plain)
             {
                 double z = frame.Min.Z;
                 double lw = 1.5 * SS / 2;
@@ -2197,7 +2377,8 @@ namespace MinGent.Workspace
                     g.DrawString(look.Title, title, ink, 14, 11);
                     Box3 mb = sm.M.Bounds;
                     Vec3 ms = mb.Size;
-                    if (iso)
+                    if (look.Plain) { }
+                    else if (iso)
                     {
                         string sz = look.Note ?? ("Size " + ModelCheck.Mm(ms.X) + " x " + ModelCheck.Mm(ms.Y) + " x " + ModelCheck.Mm(ms.Z) + " mm   grid " + ModelCheck.Mm(step) + " mm");
                         SizeF tsz = g.MeasureString(sz, small);
@@ -2588,7 +2769,7 @@ namespace MinGent.Workspace
             return p;
         }
 
-        static List<List<double[]>> Slice(Mesh m, int ax, double at, int ha, int va)
+        internal static List<List<double[]>> Slice(Mesh m, int ax, double at, int ha, int va)
         {
             double plane = at;
             foreach (Vec3 v in m.Vertices)

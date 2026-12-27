@@ -247,14 +247,14 @@ namespace MinGent
     class MemoryTool : AgentTool
     {
         public override string Name { get { return "memory"; } }
-        public override string Description { get { return "Your long-term memory about this user and their PC, kept across chats (it is shown to you at the start of every chat). Use action \"add\" to save a durable fact you learned (hardware, installed tools and versions, project locations, how the user likes things done), \"remove\" to delete an outdated fact (give part of its text), or \"list\". Save short, specific facts. Never save passwords, keys or other secrets."; } }
+        public override string Description { get { return "Your long-term memory about this user and their PC, kept across chats and shown to you at the start of each. add saves a lasting fact you learned (hardware, installed tools, project locations, how the user likes things done), short and specific, never passwords or keys. remove deletes an outdated one."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
                 Dictionary<string, object> act = P("string", "add, remove or list");
                 act["enum"] = Json.A("add", "remove", "list");
-                return Obj("action", act, true, "fact", P("string", "The fact to add, or text identifying the fact to remove"), false);
+                return Obj("action", act, true, "fact", P("string", "The fact, or part of the text of the one to remove"), false);
             }
         }
         public override string Label(Dictionary<string, object> a)
@@ -331,7 +331,7 @@ namespace MinGent
     class ScheduleTaskTool : AgentTool
     {
         public override string Name { get { return "schedule_task"; } }
-        public override string Description { get { return "Scheduled tasks: jobs Mingent starts by itself at a set time, each in a new chat that can't see this one, so write prompt as a complete instruction. Use it when the user asks for something to be done later or regularly. Mingent asks the user before it saves a change."; } }
+        public override string Description { get { return "Scheduled tasks: jobs Mingent starts by itself at a set time, each in a new chat that can't see this one, so write prompt as a complete instruction. A run remembers nothing of the one before: when it has to know what is new since then, let it keep a small file in its folder and compare with that, so that nothing gets lost over a weekend or while the PC was off. Use it when the user asks for something to be done later or regularly. Mingent asks the user before it saves a change."; } }
         public override Dictionary<string, object> Schema
         {
             get
@@ -340,9 +340,9 @@ namespace MinGent
                 act["enum"] = Json.A("add", "change", "remove", "list");
                 Dictionary<string, object> rep = P("string", "How often");
                 rep["enum"] = Json.A("daily", "weekdays", "weekly", "monthly", "once");
-                return Obj("action", act, true, "name", P("string", "Task name; an existing one for change and remove"), false, "prompt", P("string", "The instruction to run"), false,
-                    "repeat", rep, false, "time", P("string", "Such as 08:30"), false, "day", P("string", "weekly: weekday; monthly: 1-31; once: date like 2026-12-24"), false,
-                    "folder", P("string", "Work folder; the task's own folder when left out"), false, "on", P("boolean", "false pauses it"), false);
+                return Obj("action", act, true, "name", P("string", "An existing one for change and remove"), false, "prompt", P("string", ""), false,
+                    "repeat", rep, false, "time", P("string", "Such as 08:30"), false, "day", P("string", "weekly: weekday; monthly: 1-31; once: like 2026-12-24"), false,
+                    "folder", P("string", "Work folder (default: the task's own)"), false, "on", P("boolean", "false pauses it"), false);
             }
         }
         public override string Label(Dictionary<string, object> a)
@@ -497,7 +497,7 @@ namespace MinGent
     class SystemInfoTool : AgentTool
     {
         public override string Name { get { return "system_info"; } }
-        public override string Description { get { return "Describe this PC without running anything: Windows version, CPU, memory, graphics cards, disks, screens, the shell, and which developer tools are installed (found on PATH, with their locations). Use it to learn the user's setup, then save the useful facts with the memory tool."; } }
+        public override string Description { get { return "Describe this PC without running anything: Windows version, CPU, memory, graphics cards, disks, screens, the shell and the installed developer tools."; } }
         public override Dictionary<string, object> Schema { get { return Obj(); } }
         public override string Label(Dictionary<string, object> a) { return "Look at this PC's setup"; }
 
@@ -566,13 +566,16 @@ namespace MinGent
             {
                 string p;
                 if (!found.TryGetValue(t, out p)) continue;
-                if (StoreShortcut(p)) p += " (looks like only the Microsoft Store shortcut, which opens the Store instead of running Python)";
+                if (StoreShortcut(p)) continue;
+                if (NoSdk(t, p)) p += " (only runs finished programs: there is no SDK, so it can't build)";
                 sb.Append("  ").Append(t).Append(": ").Append(p).Append('\n');
                 n++;
             }
             if (n == 0) sb.Append("  (none of the common ones)\n");
+            string csc = Native.CSharpCompiler();
+            if (csc != null) sb.Append("C# 5 compiler that comes with Windows (.NET Framework, also for programs with a window): ").Append(csc).Append('\n');
             List<string> missing = new List<string>();
-            foreach (string t in Key) if (!found.ContainsKey(t)) missing.Add(t);
+            foreach (string t in Key) { string p; if (!found.TryGetValue(t, out p)) missing.Add(t); else if (StoreShortcut(p)) missing.Add(t + " (only a Microsoft Store shortcut)"); }
             if (missing.Count > 0) sb.Append("Not found on PATH: ").Append(string.Join(", ", missing.ToArray())).Append('\n');
             return ToolOutcome.Ok(sb.ToString(), n + " tools found");
         }
@@ -644,6 +647,17 @@ namespace MinGent
             catch { return false; }
         }
 
+        static bool NoSdk(string tool, string path)
+        {
+            if (tool != "dotnet") return false;
+            try
+            {
+                string sdk = Path.Combine(Path.GetDirectoryName(path), "sdk");
+                return Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) && !(Directory.Exists(sdk) && Directory.GetDirectories(sdk).Length > 0);
+            }
+            catch (Exception) { return false; }
+        }
+
         public static bool HasPython()
         {
             Dictionary<string, string> found = OnPath();
@@ -662,7 +676,7 @@ namespace MinGent
             foreach (string t in Tools)
             {
                 string p;
-                if (found.TryGetValue(t, out p) && !StoreShortcut(p)) have.Add(t);
+                if (found.TryGetValue(t, out p) && !StoreShortcut(p)) have.Add(NoSdk(t, p) ? t + " (runs programs, no SDK to build with)" : t);
             }
             foreach (string t in Key)
             {
@@ -1066,7 +1080,7 @@ namespace MinGent
         public int Role, State;
         public string Name = "", Value = "", Text = "", Details = "";
         public Rectangle Rect;
-        public bool Inside, Writable;
+        public bool Inside, Writable, Number;
     }
 
     class WalkBudget
@@ -1553,6 +1567,34 @@ namespace MinGent
             return t.Join(ms);
         }
 
+        public static bool RunUntil(Action work, int ms, Func<bool> enough)
+        {
+            Thread t = new Thread(delegate () { try { work(); } catch { } });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+            DateTime until = DateTime.UtcNow.AddMilliseconds(ms);
+            while (!t.Join(60))
+            {
+                if (DateTime.UtcNow > until) return false;
+                if (enough()) return t.Join(120);
+            }
+            return true;
+        }
+
+        public static void Tap(ushort vk, int times)
+        {
+            while (times > 0)
+            {
+                int n = Math.Min(24, times);
+                INPUT[] l = new INPUT[n * 2];
+                for (int i = 0; i < n; i++) { l[i * 2] = KeyInput(vk, false); l[i * 2 + 1] = KeyInput(vk, true); l[i * 2].u.ki.flags |= 1; l[i * 2 + 1].u.ki.flags |= 1; }
+                SendInput((uint)l.Length, l, InputSize);
+                times -= n;
+                Thread.Sleep(20 + n * 2);
+            }
+        }
+
         static readonly object adoptGate = new object();
         static readonly Dictionary<int, DateTime> adopted = new Dictionary<int, DateTime>();
         static readonly List<KeyValuePair<DateTime, DateTime>> launches = new List<KeyValuePair<DateTime, DateTime>>();
@@ -1726,8 +1768,8 @@ namespace MinGent
             string kind = OpenKind(name, id, out x);
             if (kind == null) return null;
             if (kind == "never") return RemoteTerminals.Contains(x) ? n + " reaches other computers, so Mingent never lets the agent use it. For a server, open a terminal with run_command as your instructions say." : "Mingent never lets the agent use " + n + ", because " + NeverWhy(x) + ".";
-            if (kind == "a terminal" && Unlocked) return n + " is a terminal. Run commands with run_command; to work in a terminal window the user can watch, open one with run_command as your instructions say. To type in a terminal the user already has open, ask for it with app_access.";
-            if (kind == "File Explorer" && Unlocked) return "File Explorer opens inside the user's own session, so it can't be opened for you. Work with files through your file tools; to click and type in a File Explorer window the user has open, ask for it with app_access.";
+            if (kind == "a terminal" && Unlocked) return n + " is a terminal. Run commands with run_command; to work in a terminal window the user can watch, open one with run_command as your instructions say. To type in a terminal the user already has open, ask for it: app with its name.";
+            if (kind == "File Explorer" && Unlocked) return "File Explorer opens inside the user's own session, so it can't be opened for you. Work with files through your file tools; to click and type in a File Explorer window the user has open, ask for it: app with its name.";
             if (Unlocked) return null;
             if (kind == "a mail or chat program") return n + " is a mail or chat program, which Mingent keeps off limits." + LockedNote;
             if (kind == "a web browser") return n + " is a web browser, and Mingent keeps the user's own browser off limits. For the web, use your browser tools." + LockedNote;
@@ -1800,7 +1842,7 @@ namespace MinGent
                 for (int i = 0; i < apps.Count; i++) if (apps[i].Value.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) hits.Add(i);
                 if (hits.Count == 1) return hits[0];
             }
-            if (hits.Count == 0) { error = "No program in the Start menu matches \"" + w + "\". Call app_open without name to list them."; return -1; }
+            if (hits.Count == 0) { error = "No program in the Start menu matches \"" + w + "\". The app tool with look=programs lists them."; return -1; }
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < hits.Count && i < 8; i++) sb.Append(i > 0 ? ", " : "").Append('"').Append(apps[hits[i]].Key).Append('"');
             error = "Several programs match \"" + w + "\": " + sb + (hits.Count > 8 ? " and more" : "") + ". Use the full name of one.";
@@ -2376,9 +2418,9 @@ namespace MinGent
         public static string SystemKey(KeyPress k)
         {
             if (k.Win || k.Vk == 91 || k.Vk == 92) return "the Windows key works on Windows itself, not on the program, so the agent can't press it";
-            if (k.Alt && (k.Vk == 9 || k.Vk == 27)) return k.Label + " switches to other windows, so the agent can't press it. To work in another window of your program, pass its window (w1, w2... from app_read)";
+            if (k.Alt && (k.Vk == 9 || k.Vk == 27)) return k.Label + " switches to other windows, so the agent can't press it. To work in another window of your program, name it in app (w1, w2...)";
             if (k.Ctrl && k.Vk == 27) return k.Label + " opens the Start menu or Task Manager, so the agent can't press it";
-            if (k.Vk == 44) return "PrintScreen works on Windows itself; use app_screenshot to see the window";
+            if (k.Vk == 44) return "PrintScreen works on Windows itself; look=picture shows the window";
             if (k.Ctrl && k.Alt && k.Vk == 46) return "Ctrl+Alt+Delete can't be pressed by programs";
             return null;
         }
@@ -2396,7 +2438,7 @@ namespace MinGent
             if (RemoteTerminals.Contains(w.Process)) return "'" + w.Process + "' reaches other computers, so the assistant may not control it. For a server, open a terminal with run_command as your instructions say";
             if (Unlocked) return null;
             if (Blocked.Contains(w.Process) || SystemTools.Contains(w.Process)) return "'" + w.Process + "' is a shell or system tool, which the assistant may not control (use run_command for commands)." + LockedNote;
-            if (Browsers.Contains(w.Process)) return "'" + w.Process + "' is a web browser with the user's own sign-ins, which the assistant may not control. Use Mingent's built-in browser (browser_navigate) instead." + LockedNote;
+            if (Browsers.Contains(w.Process)) return "'" + w.Process + "' is a web browser with the user's own sign-ins, which the assistant may not control. Use Mingent's built-in browser instead." + LockedNote;
             if (Messaging.Contains(w.Process)) return "'" + w.Process + "' handles the user's messages, so the assistant may not control it." + LockedNote;
             if (w.Class == "ConsoleWindowClass" || w.Class == "CASCADIA_HOSTING_WINDOW_CLASS" || w.Class == "PseudoConsoleWindow") return "console windows cannot be controlled (use run_command for commands)." + LockedNote;
             return null;
@@ -2512,6 +2554,10 @@ namespace MinGent
 
         public static bool IsEdit(AppElement e) { return e != null && e.Role == RoleText; }
 
+        public static bool IsHeading(AppElement e) { return e != null && e.Role == RoleColumnHeader; }
+
+        public static bool IsCombo(AppElement e) { return e != null && e.Role == RoleCombo; }
+
         public static bool EditableCombo(AppElement e) { return e != null && e.Role == RoleCombo && e.Writable; }
 
         public static bool StillDisabled(AppElement e)
@@ -2607,12 +2653,12 @@ namespace MinGent
             string starting = all.Count == 0 ? Starting(null, out ago) : null;
             if (starting != null)
             {
-                error = "No window of " + starting + " has shown up yet: Windows was asked to open it " + ago + " seconds ago, and it is still starting. A program that starts through a launcher, such as a game store, can take a minute or more. Look again with app_read in a few seconds, and don't open it again.";
+                error = "No window of " + starting + " has shown up yet: Windows was asked to open it " + ago + " seconds ago, and it is still starting. A program that starts through a launcher, such as a game store, can take a minute or more. Look again in a few seconds, and don't open it again.";
                 return null;
             }
             if (all.Count == 0)
             {
-                error = "No window of a program you may use is open. " + (others ? "If the user has the program open, ask for it with app_access. " : "") + "Otherwise open it with app_open, or start your own with run_command (background=true), wait a moment, then try again. " +
+                error = "No window of a program you may use is open. " + (others ? "If the user has the program open, name it in app and Mingent asks them. " : "") + "Otherwise name it in app to open it, or start your own with run_command (background=true), wait a moment, then try again. " +
                         (others ? "" : "A program that was already open before your command belongs to the user. They can let you ask for such programs with the switch \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that, and don't work around it.") + AdminMatch(which);
                 return null;
             }
@@ -2639,11 +2685,11 @@ namespace MinGent
                     foreach (AppWindow x in all) if (x.Id > 0) { ids = true; if (x.Id == n) return x; }
                     if (!ids && n >= 1 && n <= all.Count) return all[n - 1];
                 }
-                error = "there is no window " + w + " now (it may have closed); call app_read to list the windows";
+                error = "there is no window " + w + " now, it may have closed. The app tool without app shows what is open";
                 return null;
             }
             foreach (AppWindow x in all) if (x.Title.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) return x;
-            error = "no window of your programs has \"" + w + "\" in its title; call app_read to list them." + AdminMatch(w);
+            error = "no window of your programs has \"" + w + "\" in its title." + AdminMatch(w);
             return null;
         }
 
@@ -2711,6 +2757,23 @@ namespace MinGent
             }
             w.Rect = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
             return bm;
+        }
+
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowBox(IntPtr hwnd, int attr, out RECT value, int size);
+
+        public static Rectangle Visible(AppWindow w)
+        {
+            Rectangle all = new Rectangle(0, 0, w.Rect.Width, w.Rect.Height);
+            try
+            {
+                RECT r;
+                if (DwmGetWindowBox(w.Hwnd, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) return all;
+                Rectangle v = Rectangle.Intersect(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom), w.Rect);
+                if (v.Width * 4 < all.Width * 3 || v.Height * 4 < all.Height * 3) return all;
+                v.Offset(-w.Rect.X, -w.Rect.Y);
+                return v;
+            }
+            catch (Exception) { return all; }
         }
 
         public static bool Splash(AppWindow w)
@@ -2843,7 +2906,7 @@ namespace MinGent
                 e.Role = it.Role;
                 e.State = it.State;
                 e.Name = it.Name.Replace('\n', ' ').Trim();
-                if (e.Role == RoleText || e.Role == RoleCombo || e.Role == RoleSlider || e.Role == RoleSpin)
+                if (e.Role == RoleText || e.Role == RoleCombo || e.Role == RoleSlider || e.Role == RoleSpin || e.Role == RoleCell)
                 {
                     e.Value = it.Value.Replace('\n', ' ');
                     if (e.Role == RoleText) e.Text = it.Value;
@@ -3004,9 +3067,10 @@ namespace MinGent
                 try { e.Name = (e.Acc.get_accName(e.Child) ?? "").Replace('\n', ' ').Trim(); } catch { }
                 try
                 {
-                    if (e.Role == RoleText || e.Role == RoleCombo || e.Role == RoleSlider || e.Role == RoleSpin)
+                    if (e.Role == RoleText || e.Role == RoleCombo || e.Role == RoleSlider || e.Role == RoleSpin || e.Role == RoleCell)
                     {
                         string raw = e.Acc.get_accValue(e.Child) ?? "";
+                        if (e.Role == RoleCell && raw == "(null)") raw = "";
                         e.Value = raw.Replace('\n', ' ');
                         if (e.Role == RoleText) e.Text = raw;
                     }
@@ -3031,6 +3095,38 @@ namespace MinGent
                 if (later == null && (e.Role == RoleListItem || e.Role == RoleOutlineItem) && e.Name.Length > 0) continue;
                 Walk(child, depth + 1, list, b, until, ct, later, cap);
                 if (at >= 0 && e.Role == RoleWindow) Unwrap(list, at, e, b);
+                if (at >= 0 && (e.Role == RoleCombo || e.Role == RoleSpin)) Numbers(list, at, e, b);
+            }
+        }
+
+        static void Numbers(List<AppElement> list, int at, AppElement e, WalkBudget b)
+        {
+            lock (list)
+            {
+                if (at >= list.Count || list[at] != e) return;
+                AppElement text = null;
+                int spins = 0, buttons = 0;
+                for (int j = at + 1; j < list.Count; j++)
+                {
+                    int r = list[j].Role;
+                    if (r == RoleText && text == null) text = list[j];
+                    else if (r == RoleSpin) spins++;
+                    else if (r == RoleButton) buttons++;
+                    else return;
+                }
+                if (buttons > 2 || spins > 1) return;
+                int keep = at;
+                if (e.Role == RoleSpin)
+                {
+                    text = text ?? (at > 0 && list[at - 1].Role == RoleText ? list[at - 1] : null);
+                    if (text == null || Math.Abs(text.Rect.Bottom - e.Rect.Bottom) > 12 || e.Rect.Left - text.Rect.Right > 16) return;
+                }
+                else if (text == null || spins == 0 && !text.Number) return;
+                text.Number = true;
+                if (text.Name.Length == 0) text.Name = e.Name;
+                b.Useful = Math.Max(0, b.Useful - (list.Count - keep - 1));
+                list.RemoveRange(keep, list.Count - keep);
+                if (!list.Contains(text)) list.Add(text);
             }
         }
 
@@ -3101,9 +3197,55 @@ namespace MinGent
                    role == RoleListItem || role == RoleTab || role == RoleOutlineItem || role == RoleSlider || role == RoleSpin || role == RoleDropButton || role == RoleSplitButton || role == RoleCell;
         }
 
+        public static bool IsCell(AppElement e) { return e.Role == RoleCell; }
+
+        public static string Called(AppElement e) { return e.Role == RoleCell && e.Value.Trim().Length > 0 ? e.Value.Trim() : e.Name; }
+
+        public static bool IsRow(AppElement e) { return e.Role == RoleRow; }
+
+        public static int RowEnd(List<AppElement> l, int from, Dictionary<AppElement, string> ids)
+        {
+            int last = from;
+            while (last + 1 < l.Count && l[last + 1].Role == RoleCell && ids.ContainsKey(l[last + 1]) && Math.Abs(l[last + 1].Rect.Y - l[from].Rect.Y) <= 3 && Math.Abs(l[last + 1].Rect.Height - l[from].Rect.Height) <= 6) last++;
+            return last;
+        }
+
+        public static string DescribeRow(List<AppElement> l, int from, int to, Dictionary<AppElement, string> ids, List<string> heads)
+        {
+            StringBuilder names = new StringBuilder(), cells = new StringBuilder();
+            bool run = true;
+            int first = Number(ids[l[from]]), picked = 0;
+            string focus = null;
+            for (int i = from; i <= to; i++)
+            {
+                AppElement e = l[i];
+                if (Number(ids[e]) != first + i - from) run = false;
+                if ((e.State & StateSelected) != 0) picked++;
+                if ((e.State & StateFocused) != 0) focus = ids[e];
+                string v = e.Value.Trim(), n = e.Name.Trim(), said = v;
+                bool made = heads.Exists(delegate(string h) { return h.Length > 0 && n.Length > h.Length + 1 && n.StartsWith(h + " ", StringComparison.Ordinal) && char.IsDigit(n[n.Length - 1]); });
+                if (v.Length == 0) said = made ? "" : n;
+                else if (n.Length > 0 && !made && n != v) said = n + ": " + v;
+                if ((e.State & StateChecked) != 0 && v.Length == 0) said = (said + " checked").Trim();
+                cells.Append(i > from ? " | " : "").Append(said.Length > 70 ? said.Substring(0, 67) + "..." : said);
+            }
+            if (run) names.Append(ids[l[from]]).Append(" to ").Append(ids[l[to]]);
+            else for (int i = from; i <= to; i++) names.Append(i > from ? " " : "").Append(ids[l[i]]);
+            names.Append(" cells").Append(picked == to - from + 1 ? " selected" : "");
+            if (picked > 0 && picked <= to - from) for (int i = from; i <= to; i++) if ((l[i].State & StateSelected) != 0) names.Append(' ').Append(ids[l[i]]).Append(" selected");
+            if (focus != null) names.Append(" focus on ").Append(focus);
+            return "[" + names + "] " + cells;
+        }
+
+        static int Number(string id)
+        {
+            int n;
+            return id.Length > 1 && int.TryParse(id.Substring(1), out n) ? n : -1;
+        }
+
         public static string Describe(AppElement e, string id)
         {
-            string role = RoleName(e.Role) ?? "element";
+            string role = e.Number ? "number" : RoleName(e.Role) ?? "element";
             StringBuilder sb = new StringBuilder();
             sb.Append('[').Append(id).Append(' ').Append(role);
             if (e.Name.Length > 0) sb.Append(" \"").Append(e.Name.Length > 80 ? e.Name.Substring(0, 80) + "..." : e.Name).Append('"');
@@ -3195,6 +3337,8 @@ namespace MinGent
             if (fg == w.Hwnd || fg == root || GetAncestor(fg, 3) == root) return null;
             keybd_event(0x12, 0, 0, UIntPtr.Zero);
             SetForegroundWindow(w.Hwnd);
+            keybd_event(0xE8, 0, 0, UIntPtr.Zero);
+            keybd_event(0xE8, 0, 2, UIntPtr.Zero);
             keybd_event(0x12, 0, 2, UIntPtr.Zero);
             for (int i = 0; i < 10; i++)
             {
@@ -3697,7 +3841,7 @@ namespace MinGent
     class AppSession
     {
         public readonly Dictionary<string, AppElement> Refs = new Dictionary<string, AppElement>();
-        public HashSet<IntPtr> Before;
+        public HashSet<IntPtr> Before, BeforeAll;
         public int BeforePid;
         public readonly Dictionary<IntPtr, DateTime> Woken = new Dictionary<IntPtr, DateTime>();
 
@@ -3709,7 +3853,17 @@ namespace MinGent
             return true;
         }
         public readonly Dictionary<string, Dictionary<string, AppMark>> Marks = new Dictionary<string, Dictionary<string, AppMark>>(StringComparer.Ordinal);
-        public IntPtr RefsWindow = IntPtr.Zero;
+        public IntPtr RefsWindow = IntPtr.Zero, Shown = IntPtr.Zero, Opened = IntPtr.Zero;
+        public bool Quick;
+
+        public bool Knew(string id)
+        {
+            foreach (Dictionary<string, AppMark> d in Marks.Values) foreach (AppMark m in d.Values) if (m.Id == id) return true;
+            return false;
+        }
+
+        public string Head, Body, ToldHead;
+        public readonly List<string> Typed = new List<string>();
         public int RefsThread;
         public int Next;
 
@@ -3732,9 +3886,14 @@ namespace MinGent
             {
                 string key = MarkKey(e);
                 int x = e.Rect.X - origin.X, y = e.Rect.Y - origin.Y, seen;
-                bool single = !e.Inside && count.TryGetValue(key, out seen) && seen == 1;
+                bool single = !e.Inside && count.TryGetValue(key, out seen) && seen == 1, own = single && e.Name.Length > 0;
+                if (!single && all != null)
+                {
+                    key += "\u0001" + x.ToString(CultureInfo.InvariantCulture) + "," + y.ToString(CultureInfo.InvariantCulture) + "\u0001" + Row(e, all);
+                    single = !now.ContainsKey(key);
+                }
                 AppMark m;
-                string id = single && before != null && before.TryGetValue(key, out m) && Math.Abs(m.X - x) <= 2 && Math.Abs(m.Y - y) <= 2
+                string id = single && before != null && before.TryGetValue(key, out m) && (own || Math.Abs(m.X - x) <= 2 && Math.Abs(m.Y - y) <= 2)
                     ? m.Id : "a" + (++Next).ToString(CultureInfo.InvariantCulture);
                 if (single)
                 {
@@ -3748,6 +3907,21 @@ namespace MinGent
             }
             Marks[window] = now;
             return ids;
+        }
+
+        static string Row(AppElement e, List<AppElement> all)
+        {
+            List<KeyValuePair<int, string>> l = new List<KeyValuePair<int, string>>();
+            int mid = e.Rect.Y + e.Rect.Height / 2;
+            foreach (AppElement x in all)
+            {
+                if (x == e || x.Name.Length == 0 || x.Rect.Height <= 0) continue;
+                if (Math.Abs(x.Rect.Y + x.Rect.Height / 2 - mid) <= Math.Max(4, Math.Min(x.Rect.Height, e.Rect.Height) / 2)) l.Add(new KeyValuePair<int, string>(x.Rect.X, x.Name.Length > 40 ? x.Name.Substring(0, 40) : x.Name));
+            }
+            l.Sort(delegate(KeyValuePair<int, string> p, KeyValuePair<int, string> q) { int c = p.Key.CompareTo(q.Key); return c != 0 ? c : string.CompareOrdinal(p.Value, q.Value); });
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < l.Count && i < 8; i++) sb.Append(l[i].Value).Append('\u0002');
+            return sb.ToString();
         }
 
         static string MarkKey(AppElement e) { return e.Role.ToString(CultureInfo.InvariantCulture) + "\u0001" + e.Name; }
@@ -3765,7 +3939,7 @@ namespace MinGent
         static readonly Dictionary<AgentSession, AppSession> states = new Dictionary<AgentSession, AppSession>();
         public bool Blind;
 
-        protected string Spot { get { return Blind ? "x/y in the window from app_read" : "x/y from app_screenshot"; } }
+        protected string Spot { get { return Blind ? "x/y in the window" : "x/y in the last picture"; } }
         protected string Px(string axis) { return Blind ? axis + " in the window, in pixels from its " + (axis == "X" ? "left" : "top") + " edge as app_read gives it" : axis + " position in the screenshot"; }
 
         protected static AppSession State(ToolContext ctx)
@@ -3888,12 +4062,12 @@ namespace MinGent
             if (w == null || !w.Granted || w.Tier == AppTier.Full) return null;
             if (act == "look" || act == "scroll" || act == "hover") return null;
             string kind = AppControl.Kind(w.Process, w.Class);
-            return "'" + w.Process + "' is " + kind + " the user opened, so you may only look at it: app_read" + (vision ? ", app_screenshot" : "") + ", app_scroll and app_hover. " +
-                   (kind == "a web browser" ? "To open pages, click or type on the web, use Mingent's own browser (browser_navigate)." :
+            return "'" + w.Process + "' is " + kind + " the user opened, so you may only look at it, scroll and hover. " +
+                   (kind == "a web browser" ? "To open pages, click or type on the web, use Mingent's own browser." :
                     kind == "a terminal" ? "Run commands with run_command instead." :
                     kind == "File Explorer" ? "Work with files through your file tools instead." :
                     "Change files with your file tools and run commands with run_command instead.") +
-                   (AppControl.AlwaysLook(w.Process) ? "" : AppControl.Unlocked ? " The user has switched on " + AppControl.Switch + ": ask again with app_access to click and type in it." : AppControl.LockedNote);
+                   (AppControl.AlwaysLook(w.Process) ? "" : AppControl.Unlocked ? " The user has switched on " + AppControl.Switch + ": ask again to click and type in it." : AppControl.LockedNote);
         }
 
         protected static string Restricted(ToolContext ctx, AppWindow w, bool ask)
@@ -3968,7 +4142,7 @@ namespace MinGent
         static string GrantCheck(ToolContext ctx, AppWindow w, bool acting, bool tainted)
         {
             AppGrant g = GrantFor(ctx, w);
-            if (g == null) return "The user has not allowed '" + w.Process + "' in this chat. Ask for it with app_access first.";
+            if (g == null) return "The user has not allowed '" + w.Process + "' in this chat. Name it in app first, and Mingent asks them.";
             if (!acting || !tainted || g.SawWeb) return null;
             PermissionAsk a = new PermissionAsk();
             a.Kind = "app";
@@ -3986,7 +4160,7 @@ namespace MinGent
 
         protected static void SideBySide(ToolContext ctx, AppWindow w)
         {
-            if (!AppHighlight.Arrange(w.Hwnd)) return;
+            if (!AppHighlight.Arrange(w.Hwnd, OwnWork(ctx, w))) return;
             ctx.Ct.Sleep(400);
             AppControl.Refresh(w);
         }
@@ -4059,6 +4233,7 @@ namespace MinGent
         {
             AppWindow w = Pick(ctx, a, out error);
             if (w != null) ctx.AppSeen = UseName(w);
+            if (w != null && !ctx.AppOwn && OwnWork(ctx, w) && !NetUse.Reaches(w.Pid, AppControl.ExePath(w.Pid))) ctx.AppOwn = true;
             return w;
         }
 
@@ -4085,12 +4260,12 @@ namespace MinGent
             AppWindow d = AppControl.BlockingDialog(w, all);
             if (d == null) return null;
             string id = d.Ref(all);
-            return "\"" + (w.Title.Length > 0 ? w.Title : w.Process) + "\" is waiting for its dialog \"" + d.Title + "\" (" + id + "), so it does not take clicks or keys now. Use that dialog first: app_read with window=\"" + id + "\" shows it; finish it or press Escape there to cancel it.";
+            return "\"" + (w.Title.Length > 0 ? w.Title : w.Process) + "\" is waiting for its dialog \"" + d.Title + "\" (" + id + "), so it does not take clicks or keys now. Use that dialog first: app=\"" + id + "\" shows it; finish it or press Escape there to cancel it.";
         }
 
         protected static string UnknownRef(string r)
         {
-            return r + " is not a known ref. Refs last until the window changes and don't carry over from an earlier request, so call app_read first and use the refs it gives.";
+            return r + " is not a known ref. Refs last until the window changes and don't carry over from an earlier request, so read the window first and use the refs it gives.";
         }
 
         protected static string ScreenPoint(ToolContext ctx, Dictionary<string, object> a, AppWindow w, AppSession st, string refKey, string xKey, string yKey, bool required, out Point p, out string what)
@@ -4104,8 +4279,8 @@ namespace MinGent
                 AppElement el;
                 if (!st.Refs.TryGetValue(r, out el)) return UnknownRef(r);
                 AppControl.Relocate(el);
-                if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return r + " has no position on screen (it may be hidden or scrolled away). " + (vision ? "Use app_screenshot and x/y instead." : "Scroll it into view and call app_read again, or use x/y.");
-                if (AppControl.OutOfView(el, w.Rect)) return r + " is out of view, scrolled away or outside the window, so its place on screen belongs to something else. Scroll it into view with app_scroll and call app_read again.";
+                if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return r + " has no position on screen (it may be hidden or scrolled away). " + (vision ? "Look at a picture and click by position instead." : "Scroll it into view and read the window again, or use x,y.");
+                if (AppControl.OutOfView(el, w.Rect)) return r + " is out of view, scrolled away or outside the window, so its place on screen belongs to something else. Scroll it into view first.";
                 Rectangle seen = Rectangle.Intersect(el.Rect, w.Rect);
                 if (seen.Width <= 0 || seen.Height <= 0) seen = el.Rect;
                 p = new Point(seen.X + seen.Width / 2, seen.Y + seen.Height / 2);
@@ -4116,7 +4291,7 @@ namespace MinGent
             {
                 int x = (int)Math.Round(D(a, xKey, -1)), y = (int)Math.Round(D(a, yKey, -1));
                 bool shot = st.ShotWindow == w.Hwnd && st.ShotScale > 0;
-                if (shot && !st.ShotOf.IsEmpty && st.ShotOf != w.Rect.Size) return "the window changed size since the last app_screenshot, so positions in that picture no longer match. Take a new app_screenshot and use positions from it.";
+                if (shot && !st.ShotOf.IsEmpty && st.ShotOf != w.Rect.Size) return "the window changed size since the last picture, so positions in it no longer match. Get a new picture and use positions from it.";
                 double scale = shot ? st.ShotScale : 1;
                 int limW = shot && st.ShotW > 0 ? st.ShotW : w.Rect.Width, limH = shot && st.ShotH > 0 ? st.ShotH : w.Rect.Height;
                 if (x < 0 || y < 0 || x >= limW || y >= limH) return xKey + "," + yKey + " must be inside the " + (shot ? "screenshot" : "window") + " (0-" + (limW - 1) + ", 0-" + (limH - 1) + ")";
@@ -4124,7 +4299,7 @@ namespace MinGent
                 what = "at " + x + "," + y;
                 return null;
             }
-            if (required) return "give " + refKey + " (a ref from app_read) or " + xKey + " and " + yKey + " (" + (vision ? "a position in app_screenshot" : "a position in the window, as app_read gives it") + ")." + Sent(a) + Lost(ctx, a, xKey, yKey);
+            if (required) return "give " + refKey + " or " + xKey + " and " + yKey + " (" + (vision ? "a position in the last picture" : "a position in the window") + ")." + Sent(a) + Lost(ctx, a, xKey, yKey);
             p = new Point(w.Rect.X + w.Rect.Width / 2, w.Rect.Y + w.Rect.Height / 2);
             what = "in the middle of the window";
             return null;
@@ -4139,8 +4314,8 @@ namespace MinGent
             List<AppWindow> all = All(ctx);
             AppWindow owner = null;
             foreach (AppWindow x in all) if (x.Hwnd == st.RefsWindow) owner = x;
-            if (owner == null) { error = "those refs came from a window that is gone now; call app_read again"; return null; }
-            if (S(a, "window") != null) { error = "those refs came from " + owner.Ref(all) + " (\"" + owner.Title + "\"), not from the window you named. Use window=\"" + owner.Ref(all) + "\", or call app_read on the window you mean first."; return null; }
+            if (owner == null) { error = "those refs came from a window that is gone now; read the window again"; return null; }
+            if (S(a, "window") != null) { error = "those refs came from " + owner.Ref(all) + " (\"" + owner.Title + "\"), not from the window you named. Use app=\"" + owner.Ref(all) + "\", or read the window you mean first."; return null; }
             return owner;
         }
 
@@ -4155,7 +4330,7 @@ namespace MinGent
             ask.Detail = w.Process;
             ask.Key = "paste:app:" + w.Process.ToLowerInvariant();
             ask.Reason = "Whatever is on your clipboard (it can hold passwords or private text) would go into this program, where the agent can read it.";
-            return ctx.Approve(ask) ? null : "The user did not allow pasting the clipboard. Type the text with app_type instead.";
+            return ctx.Approve(ask) ? null : "The user did not allow pasting the clipboard. Type the text instead.";
         }
 
         protected static ToolOutcome Denied(string g)
@@ -4175,6 +4350,8 @@ namespace MinGent
             AppControl.UnstickAfterOwnInput();
             string note;
             AppWindow now = Settle(ctx, w, ms, out note);
+            string left = Elsewhere(ctx, w);
+            if (left != null) note = note != null ? note + " " + left : left;
             if (first != null) note = first + "." + (note != null ? " " + note : "");
             if (now == null) return ToolOutcome.Ok(how + "." + (note != null ? " " + note : "") + " The program has no open windows now.", how);
             if (ctx.Cfg.SideBySide && AppHighlight.Unzoom(now.Hwnd))
@@ -4192,7 +4369,7 @@ namespace MinGent
         protected static AppWindow Settle(ToolContext ctx, AppWindow w, int ms, out string note)
         {
             note = null;
-            ctx.Ct.Sleep(ms);
+            ctx.Ct.Sleep(State(ctx).Quick ? Math.Min(ms, 120) : ms);
             for (int i = 0; i < 30 && !ctx.Ct.IsCancelled; i++)
             {
                 if (!AppControl.Exists(w.Hwnd) || AppControl.Enabled(w.Hwnd)) break;
@@ -4227,12 +4404,23 @@ namespace MinGent
             return chosen;
         }
 
+        static string Elsewhere(ToolContext ctx, AppWindow w)
+        {
+            AppSession st = State(ctx);
+            if (st.BeforeAll == null || st.BeforePid != w.Pid) return null;
+            string gone = AppControl.Exists(w.Hwnd) || w.Menu || AppControl.IsPopup(w.Class) ? null : "The window \"" + (w.Title.Length > 0 ? w.Title : w.Process) + "\" closed.";
+            List<AppWindow> all = All(ctx);
+            foreach (AppWindow x in all)
+                if (x.Pid != w.Pid && !x.Veiled && !x.Menu && x.Title.Length > 0 && !st.BeforeAll.Contains(x.Hwnd))
+                    return (gone != null ? gone + " " : "") + "Another program opened a window: " + x.Ref(all) + " \"" + x.Title + "\" (" + x.Process + ").";
+            return gone;
+        }
+
         static AppWindow Chosen(List<AppWindow> all, AppWindow w)
         {
             string e2;
-            if (!w.Granted) return AppControl.Pick(all, null, out e2) ?? Open(all);
             IntPtr fg = AppControl.Foreground();
-            foreach (AppWindow x in all) if (x.Hwnd == fg && x.Pid == w.Pid) return x;
+            foreach (AppWindow x in all) if (x.Hwnd == fg && x.Pid == w.Pid && !x.Veiled) return x;
             foreach (AppWindow x in all) if (x.Hwnd == w.Hwnd) return x;
             foreach (AppWindow x in all) if (x.Pid == w.Pid) return x;
             return AppControl.Pick(all, null, out e2) ?? Open(all);
@@ -4241,9 +4429,10 @@ namespace MinGent
         protected static void Remember(ToolContext ctx, AppWindow w)
         {
             AppSession st = State(ctx);
-            HashSet<IntPtr> had = new HashSet<IntPtr>();
-            foreach (AppWindow x in All(ctx)) if (x.Pid == w.Pid) had.Add(x.Hwnd);
+            HashSet<IntPtr> had = new HashSet<IntPtr>(), any = new HashSet<IntPtr>();
+            foreach (AppWindow x in All(ctx)) { any.Add(x.Hwnd); if (x.Pid == w.Pid) had.Add(x.Hwnd); }
             st.Before = had;
+            st.BeforeAll = any;
             st.BeforePid = w.Pid;
         }
 
@@ -4259,8 +4448,8 @@ namespace MinGent
                 fresh.Add(x.Ref(all) + (x.Title.Length > 0 ? " \"" + x.Title + "\"" : ""));
             }
             if (fresh.Count == 0) return null;
-            if (fresh.Count == 1 && popup) return "The program also opened a pop-up, " + fresh[0] + ", such as a drop-down, a palette or a tooltip, which is not part of the list below: read it with app_read window=\"" + fresh[0].Split(' ')[0] + "\".";
-            return "The program also opened " + (fresh.Count == 1 ? "another window, " + fresh[0] : fresh.Count + " other windows: " + string.Join(", ", fresh.ToArray())) + ". Read " + (fresh.Count == 1 ? "it" : "one") + " with app_read window=\"" + fresh[0].Split(' ')[0] + "\".";
+            if (fresh.Count == 1 && popup) return "The program also opened a pop-up, " + fresh[0] + ", such as a drop-down, a palette or a tooltip, which is not part of the list below: read it with app=\"" + fresh[0].Split(' ')[0] + "\".";
+            return "The program also opened " + (fresh.Count == 1 ? "another window, " + fresh[0] : fresh.Count + " other windows: " + string.Join(", ", fresh.ToArray())) + ". Read " + (fresh.Count == 1 ? "it" : "one") + " with app=\"" + fresh[0].Split(' ')[0] + "\".";
         }
 
         static AppWindow Open(List<AppWindow> all)
@@ -4306,8 +4495,8 @@ namespace MinGent
         {
             foreach (char c in text ?? "")
             {
-                if (c == '\t') return "the text has a Tab. In a terminal Tab completes the line, so press it with app_key instead.";
-                if ((c < ' ' && c != '\n' && c != '\r') || (c >= '\u007F' && c <= '\u009F')) return "the text has control characters, which a terminal treats as keys that can run commands. Type plain text and press keys with app_key.";
+                if (c == '\t') return "the text has a Tab. In a terminal Tab completes the line, so press it as a key instead.";
+                if ((c < ' ' && c != '\n' && c != '\r') || (c >= '\u007F' && c <= '\u009F')) return "the text has control characters, which a terminal treats as keys that can run commands. Type plain text and press keys as key steps.";
             }
             return null;
         }
@@ -4416,18 +4605,33 @@ namespace MinGent
             if (header != null) sb.Append(header).Append('\n');
             sb.Append("Terminal \"").Append(w.Title).Append("\" (").Append(w.Process).Append("), ").Append(place != null ? (at.Sure ? "connected to " : "maybe connected to ") + place : "on this PC").Append('\n');
             sb.Append("What it shows now, newest at the bottom:\n").Append(text.Length > 0 ? text : "(nothing yet)").Append('\n');
-            sb.Append("Type with app_type (enter=true runs the line) and press keys with app_key. Mingent checks the command line before Enter and before other special keys or clicks");
+            sb.Append("Type with enter=true to run a line. Mingent checks the command line before Enter and before other special keys or clicks");
             if (unsure) sb.Append("; the command line may hold text it hasn't checked, so the next Enter or special key asks the user (Ctrl+C clears the line)");
             sb.Append(".\n");
             return sb.ToString();
         }
 
-        public static string LongTexts(List<KeyValuePair<string, AppElement>> longs, bool whole)
+        static string Plain(string t) { return Regex.Replace(t ?? "", @"\s+", " ").Trim(); }
+
+        public static string LongTexts(List<KeyValuePair<string, AppElement>> longs, bool whole, List<string> typed)
         {
             if (longs == null || longs.Count == 0) return "";
-            if (!whole) return "app_read shows the whole text of " + (longs.Count == 1 ? longs[0].Key : longs.Count + " fields") + ", which is cut short above.\n";
             StringBuilder sb = new StringBuilder();
-            int room = 8000;
+            int room = whole ? 8000 : 1500;
+            if (!whole)
+            {
+                List<string> cut = new List<string>();
+                List<KeyValuePair<string, AppElement>> show = new List<KeyValuePair<string, AppElement>>();
+                int left = room;
+                foreach (KeyValuePair<string, AppElement> kv in longs)
+                {
+                    string t = Plain(kv.Value.Text);
+                    if (typed != null && typed.Exists(delegate(string x) { return Plain(x) == t; })) continue;
+                    if (kv.Value.Text.Length <= left) { show.Add(kv); left -= kv.Value.Text.Length; } else cut.Add(kv.Key);
+                }
+                if (cut.Count > 0) sb.Append("Reading the window again shows the whole text of ").Append(string.Join(", ", cut.ToArray())).Append(", which is cut short above.\n");
+                longs = show;
+            }
             foreach (KeyValuePair<string, AppElement> kv in longs)
             {
                 if (room <= 0) break;
@@ -4445,11 +4649,11 @@ namespace MinGent
         {
             string n = more.ToString("N0", CultureInfo.InvariantCulture);
             if (more > 0)
-                return away ? "(" + n + " more controls are out of view and not listed: scroll to bring them into view, or list them with app_read part=" + (part + 1) + ".)\n"
-                            : "(" + n + " more controls are not listed: app_read with part=" + (part + 1) + " lists them.)\n";
+                return away ? "(" + n + " more controls are out of view and not listed: scroll to bring them into view, or list them with part=" + (part + 1) + ".)\n"
+                            : "(" + n + " more controls are not listed: part=" + (part + 1) + " lists them, find goes straight to one.)\n";
             int parts = Math.Max(1, (count + ReadSize - 1) / ReadSize);
             if (part > parts) return "(There is no part " + part + ": all of this window's controls are in " + (parts == 1 ? "part 1" : "parts 1-" + parts) + ".)\n";
-            if (!whole && count > 0) return "(Some of this window's controls may be missing: it has more than Mingent reads at once." + (vision ? " app_screenshot shows the whole window." : "") + ")\n";
+            if (!whole && count > 0) return "(Some of this window's controls may be missing: it has more than Mingent reads at once." + (vision ? " A picture shows the whole window." : "") + ")\n";
             return "";
         }
 
@@ -4463,7 +4667,7 @@ namespace MinGent
         }
 
         public const int ReadSize = 300;
-        public static readonly string StuckNote = "(The program is not responding right now, so its controls can't be read. It is probably still busy with the last step. app_read waits up to " + BusyWait + " seconds for a busy program to answer, so call app_read to wait for it. Don't click or type in it until it answers.)\n";
+        public static readonly string StuckNote = "(The program is not responding right now, so its controls can't be read. It is probably still busy with the last step. Reading the window waits up to " + BusyWait + " seconds for a busy program to answer. Don't click or type in it until it answers.)\n";
         public const int BusyWait = 15;
 
         protected static string Read(ToolContext ctx, AppWindow w, AppSession st, string header)
@@ -4473,12 +4677,23 @@ namespace MinGent
 
         protected static string Read(ToolContext ctx, AppWindow w, AppSession st, string header, bool texts, int part)
         {
+            st.Body = null;
+            st.Shown = w.Hwnd;
+            if (st.Quick && !w.Terminal) return header ?? "";
+            string all = ReadAll(ctx, w, st, header, texts, part);
+            st.Head = header;
+            st.Body = string.IsNullOrEmpty(header) ? all : all.Substring(Math.Min(all.Length, header.Length + 1));
+            return all;
+        }
+
+        static string ReadAll(ToolContext ctx, AppWindow w, AppSession st, string header, bool texts, int part)
+        {
             if (w.Terminal)
             {
                 string tt = ReadTerminal(w, header);
                 if (tt != null) return tt;
             }
-            if (AppControl.Minimized(w)) return (header != null ? header + "\n" : "") + "Window \"" + w.Title + "\" (" + w.Process + ") is minimized now. app_read brings it back to read it; refs from the last read still work.\n";
+            if (AppControl.Minimized(w)) return (header != null ? header + "\n" : "") + "Window \"" + w.Title + "\" (" + w.Process + ") is minimized now. Reading it brings it back; refs from the last read still work.\n";
             AppControl.Refresh(w);
             bool whole = false, stuck = AppControl.Hung(w);
             bool blind = !ctx.Cfg.Vision;
@@ -4510,7 +4725,7 @@ namespace MinGent
             if (controls.Count == 0 && Environment.OSVersion.Platform == PlatformID.Win32NT && !AppControl.Exists(w.Hwnd))
             {
                 st.Refs.Clear();
-                return (header != null ? header + "\n" : "") + "The window \"" + w.Title + "\" (" + w.Process + ") has closed, for example a start-up screen that made way for the main window. Call app_read without window to see the program's windows now.\n";
+                return (header != null ? header + "\n" : "") + "The window \"" + w.Title + "\" (" + w.Process + ") has closed, for example a start-up screen that made way for the main window. The app tool without app shows the program's windows now.\n";
             }
             if (controls.Count > 0 || st.RefsWindow == w.Hwnd || !AppControl.Exists(st.RefsWindow))
             {
@@ -4531,10 +4746,29 @@ namespace MinGent
             Dictionary<AppElement, string> idOf = new Dictionary<AppElement, string>();
             for (int i = 0; i < controls.Count; i++) { st.Refs[ids[i]] = controls[i]; idOf[controls[i]] = ids[i]; }
             List<KeyValuePair<string, AppElement>> longs = new List<KeyValuePair<string, AppElement>>();
-            foreach (AppElement e in shown)
+            string columns = null;
+            List<string> heads = new List<string>();
+            foreach (AppElement h in els) if (AppControl.IsHeading(h) && h.Name.Trim().Length > 0) heads.Add(h.Name.Trim());
+            for (int si = 0; si < shown.Count; si++)
             {
+                AppElement e = shown[si];
+                if (AppControl.IsRow(e) && si + 1 < shown.Count && AppControl.IsCell(shown[si + 1]) && idOf.ContainsKey(shown[si + 1])) continue;
+                if (AppControl.IsCell(e) && idOf.ContainsKey(e))
+                {
+                    int end = AppControl.RowEnd(shown, si, idOf);
+                    if (end > si) { sb.Append(AppControl.DescribeRow(shown, si, end, idOf, heads)).Append('\n'); si = end; continue; }
+                }
                 string at = blind ? Where(e, w) : "";
                 string id;
+                if (!idOf.ContainsKey(e) && !blind && e.Name.Length > 0)
+                {
+                    if (AppControl.IsHeading(e)) { columns = columns == null ? "columns: " + e.Name : columns + " | " + e.Name; if (si + 1 < shown.Count && AppControl.IsHeading(shown[si + 1])) continue; sb.Append(columns).Append('\n'); columns = null; continue; }
+                    string said = e.Name.Trim().TrimEnd(':');
+                    if (said == w.Title.Trim() || si + 1 < shown.Count && shown[si + 1].Name.Trim().TrimEnd(':') == said || si + 2 < shown.Count && shown[si + 2].Name.Trim().TrimEnd(':') == said) continue;
+                    bool named = false;
+                    for (int back = si - 1; back >= 0 && back >= si - 3; back--) if (AppControl.Actionable(shown[back].Role) && shown[back].Name.Trim().TrimEnd(':') == said) named = true;
+                    if (named) continue;
+                }
                 if (idOf.TryGetValue(e, out id))
                 {
                     sb.Append(AppControl.Describe(e, id)).Append(at).Append('\n');
@@ -4546,10 +4780,9 @@ namespace MinGent
                 sb.Append(role != null && role != "text" ? role + ": " : "").Append(e.Name.Length > 200 ? e.Name.Substring(0, 200) + "..." : e.Name).Append(at).Append('\n');
             }
             sb.Append(PageNote(items.Count, part, more, away, whole, ctx.Cfg.Vision));
-            sb.Append(LongTexts(longs, texts));
-            if (blind && els.Count > 0) sb.Append("\"at x,y\" is the middle of each element, in pixels from the window's top-left corner, with its size after it; app_click, app_drag and app_scroll take such positions as x and y.\n");
-            if (els.Count == 0) sb.Append(blind ? "(this program does not expose its controls to accessibility tools, and the current model can't see pictures, so work it with keyboard shortcuts through app_key and app_type, or tell the user)\n" : "(this program does not expose its controls to accessibility tools; use app_screenshot and click by position)\n");
-            else sb.Append("Refs like a12 work with app_click and app_type until the window changes.\n");
+            sb.Append(LongTexts(longs, texts, st.Typed));
+            if (blind && els.Count > 0) sb.Append("\"at x,y\" is the middle of each element, in pixels from the window's top-left corner, with its size after it; click, drag and scroll take such positions as x,y.\n");
+            if (els.Count == 0) sb.Append(blind ? "(this program does not expose its controls to accessibility tools, and the current model can't see pictures, so work it with keyboard shortcuts and typing, or tell the user)\n" : "(this program does not expose its controls to accessibility tools; look at a picture and click by position)\n");
             string dialog = AppControl.FileDialogNote(w, st.Refs, ctx.Workspace);
             if (dialog != null)
             {
@@ -4592,9 +4825,9 @@ namespace MinGent
                     else if (x.Tier != AppTier.Full) sb.Append(", ").Append(TierNote(x.Tier));
                     sb.Append(")\n");
                 }
-                string head = allowed.Count > 0 ? "Already allowed in this chat (see app_read): " + string.Join(", ", allowed.ToArray()) + ".\n" : "";
+                string head = allowed.Count > 0 ? "Already allowed in this chat: " + string.Join(", ", allowed.ToArray()) + ".\n" : "";
                 if (sb.Length == 0) return ToolOutcome.Ok(head + "No other programs you could ask for are open. " + (AppControl.Unlocked ? "Programs for passwords, money and remote access and Windows' sign-in and security are never offered." : "Programs for passwords, money and remote access are never offered, and mail, chat and Windows' own tools only when the user switches on " + AppControl.Switch + "."), "No programs to ask for");
-                ToolOutcome lo = ToolOutcome.Ok(head + "Programs the user has open that you can ask to use:\n" + sb + "Ask with app_access app=\"<name>\" only when the task needs that program; Mingent asks the user first.", "Listed open programs");
+                ToolOutcome lo = ToolOutcome.Ok(head + "Programs the user has open that you can ask to use:\n" + sb + "Name one in app only when the task needs that program; Mingent asks the user first.", "Listed open programs");
                 lo.Untrusted = true;
                 return lo;
             }
@@ -4603,7 +4836,7 @@ namespace MinGent
             {
                 string proc = want.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? want.Substring(0, want.Length - 4) : want;
                 if (AppControl.TierFor(proc, "") == AppTier.Never) return ToolOutcome.Fail(AppControl.Refusal(want, proc));
-                return ToolOutcome.Fail("No open program matches \"" + want + "\". app_access without app lists the open ones; if it isn't there, it isn't running, and app_open starts it.");
+                return ToolOutcome.Fail("No open program matches \"" + want + "\". look=programs lists the open ones.");
             }
             return Use(ctx, hit, S(a, "reason"), "");
         }
@@ -4659,10 +4892,11 @@ namespace MinGent
             List<AppWindow> all = All(ctx);
             foreach (AppWindow w in all) if (w.Granted && string.Equals(AppControl.ExePath(w.Pid) ?? "", hit.Exe, StringComparison.OrdinalIgnoreCase)) mine.Add(w);
             if (mine.Count > 0 && ctx.Cfg.SideBySide && AppControl.Allowed(mine[0]) == null) SideBySide(ctx, mine[0]);
+            if (mine.Count > 0) State(ctx).Opened = mine[0].Hwnd;
             StringBuilder ws = new StringBuilder();
             foreach (AppWindow w in mine) ws.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\"\n");
             ToolOutcome o = ToolOutcome.Ok(first + "You may use " + hit.Name + " in this chat (" + TierNote(hit.Tier) + "). " +
-                (mine.Count > 0 ? "Its windows:\n" + ws + "Read one with app_read window=\"" + mine[0].Ref(all) + "\"." : "It has no window open right now; it shows up in app_read when it has one."),
+                (mine.Count > 0 ? "Its windows:\n" + ws + "Read one with app=\"" + mine[0].Ref(all) + "\"." : "It has no window open right now; it shows up when it has one."),
                 "Allowed: " + hit.Name);
             o.Untrusted = true;
             o.App = mine.Count > 0 ? UseName(mine[0]) : null;
@@ -4703,7 +4937,7 @@ namespace MinGent
 
         static string StillStarting(string name)
         {
-            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. Mingent hands you its windows as they show up, so look with app_read in a few seconds, and don't open " + name + " again.";
+            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. Mingent hands you its windows as they show up, so look again in a few seconds, and don't open " + name + " again.";
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
@@ -4724,7 +4958,7 @@ namespace MinGent
                     if (++n > 250) break;
                     sb.Append(x.Key).Append('\n');
                 }
-                return ToolOutcome.Ok("Programs in the Start menu of this PC that you can open" + (n > 250 ? " (the first 250; one that is not listed here can still be opened by its name)" : "") + ":\n" + sb + "Open one with app_open name=\"<name>\"." +
+                return ToolOutcome.Ok("Programs in the Start menu of this PC that you can open" + (n > 250 ? " (the first 250; one that is not listed here can still be opened by its name)" : "") + ":\n" + sb + "Open one by naming it in app." +
                                       (n > 250 ? "" : " Store apps are listed too, so a program that isn't here is most likely not installed: tell the user rather than looking for another way to start it."), "Listed the programs");
             }
             string wrong;
@@ -4735,7 +4969,8 @@ namespace MinGent
                 List<AppWindow> live = All(ctx), mine = live.FindAll(delegate(AppWindow w) { return !w.Veiled && !w.Terminal && AppControl.Is(AppControl.ExePath(w.Pid) ?? w.Process, w.Process, want, name, id); });
                 if (mine.Count > 0)
                 {
-                    ToolOutcome there = ToolOutcome.Ok(name + " is already open and you may use it, so Mingent did not start it a second time:\n" + Usable(mine, live) + "Read it with app_read window=\"" + mine[0].Ref(live) + "\".", name + " is already open");
+                    State(ctx).Opened = mine[0].Hwnd;
+                    ToolOutcome there = ToolOutcome.Ok(name + " is already open and you may use it, so Mingent did not start it a second time:\n" + Usable(mine, live) + "Read it with app=\"" + mine[0].Ref(live) + "\".", name + " is already open");
                     there.Untrusted = true;
                     there.App = UseName(mine[0]);
                     return there;
@@ -4757,7 +4992,7 @@ namespace MinGent
                 for (int i = 0; i < 20 && Usable(cur).Length == 0 && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(400); cur = All(ctx); }
                 string list = Usable(cur);
                 ToolOutcome again = ToolOutcome.Ok("Windows was asked to open " + name + " " + ago + " seconds ago, so Mingent doesn't open it a second time. " +
-                    (list.Length > 0 ? "Windows you may use now:\n" + list + "If none of them is " + name + ", it is still starting: look again with app_read in a few seconds." : StillStarting(name)),
+                    (list.Length > 0 ? "Windows you may use now:\n" + list + "If none of them is " + name + ", it is still starting: look again in a few seconds." : StillStarting(name)),
                     list.Length > 0 ? "Already opening " + name : name + " is still starting");
                 again.Untrusted = list.Length > 0;
                 return again;
@@ -4833,7 +5068,7 @@ namespace MinGent
                 ToolOutcome late = ToolOutcome.Ok("Windows was asked to open " + name + ", but no window of it has shown up for you yet. " +
                     (have.Length > 0 ? "Windows you may use now:\n" + have : "") + StillStarting(name) +
                     " If nothing comes within a few minutes, either it was already running and came to the front, which makes it the user's" +
-                    (Others ? " (ask for it with app_access)" : " (off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools)") +
+                    (Others ? " (name it in app to ask for it)" : " (off limits until they switch on \"Programs you opened yourself\" in Settings > Agent > Tools)") +
                     ", or it is a kind of program Mingent never hands to you: " + (AppControl.Unlocked ? "" : "browsers, mail, chat, ") + "password, money and remote-access programs and Windows' " + (AppControl.Unlocked ? "sign-in and security." : "own tools."), "Asked to open " + name);
                 late.Untrusted = have.Length > 0;
                 return late;
@@ -4861,9 +5096,10 @@ namespace MinGent
                 if (again.Count > 0) fresh = again;
             }
             if (ctx.Cfg.SideBySide && AppControl.Allowed(fresh[0]) == null) SideBySide(ctx, fresh[0]);
+            State(ctx).Opened = fresh[0].Hwnd;
             StringBuilder ws = new StringBuilder();
             foreach (AppWindow w in fresh) ws.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")\n");
-            ToolOutcome o = ToolOutcome.Ok("Opened " + name + ". Its window" + (fresh.Count == 1 ? "" : "s") + ":\n" + ws + "Read it with app_read window=\"" + fresh[0].Ref(all) + "\".", "Opened " + name);
+            ToolOutcome o = ToolOutcome.Ok("Opened " + name + ". Its window" + (fresh.Count == 1 ? "" : "s") + ":\n" + ws + "Read it with app=\"" + fresh[0].Ref(all) + "\".", "Opened " + name);
             o.Untrusted = true;
             string app = UseName(fresh[0]);
             foreach (AppWindow w in fresh) if (UseName(w) != app) app = null;
@@ -4884,7 +5120,7 @@ namespace MinGent
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT) return ToolOutcome.Fail("app control only works on Windows");
             List<AppWindow> all = All(ctx);
-            string none = "No program you may use is open. Open one with app_open" + (Others ? ", or ask for one the user has open with app_access." : ".");
+            string none = "No program you may use is open. Name one in app to open it" + (Others ? ", or to ask for one the user has open." : ".");
             if (all.Count == 0) return ToolOutcome.Ok(none, "Nothing to show");
             List<AppWindow> may = new List<AppWindow>();
             Dictionary<IntPtr, bool> refused = new Dictionary<IntPtr, bool>();
@@ -4919,7 +5155,7 @@ namespace MinGent
                 listed[e.Key.Hwnd] = true;
                 sb.Append("- ").Append(e.Key.Ref(all)).Append(" \"").Append(e.Key.Title).Append("\" (").Append(e.Key.Process).Append("): at ")
                   .Append((int)(e.Value.Left * k)).Append(",").Append((int)(e.Value.Top * k)).Append(", ").Append((int)(e.Value.Width * k)).Append("x").Append((int)(e.Value.Height * k));
-                if (blank.Contains(e.Key.Hwnd)) sb.Append(AppControl.Hung(e.Key) ? ", a blank box: the program is not responding, so it can't be pictured (app_read waits for it)" : ", a blank box: the window could not be pictured here (app_screenshot may still show it)");
+                if (blank.Contains(e.Key.Hwnd)) sb.Append(AppControl.Hung(e.Key) ? ", a blank box: the program is not responding, so it can't be pictured (reading it waits for it)" : ", a blank box: the window could not be pictured here (look=picture may still show it)");
                 sb.Append('\n');
             }
             foreach (AppWindow w in all)
@@ -4928,8 +5164,8 @@ namespace MinGent
                 string where = AppControl.Place(w);
                 sb.Append("- ").Append(w.Ref(all)).Append(" \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")").Append(where.Length > 0 ? ": " + where + ", not in the picture" : ": not in the picture").Append('\n');
             }
-            sb.Append(img != null ? "This picture is for finding your way. To act in a window, use app_read or app_screenshot with its window id: app_click positions come from those, not from this picture."
-                : "app_read and app_screenshot still work on a window that is minimized or on another screen.");
+            sb.Append(img != null ? "This picture is for finding your way. To act in a window, name it in app: positions to click come from its own picture, not from this one."
+                : "Reading and picturing a window still work when it is minimized or on another screen.");
             if (img == null)
             {
                 ToolOutcome t = ToolOutcome.Ok(sb.ToString(), "No window on the screen");
@@ -4952,8 +5188,8 @@ namespace MinGent
         {
             get
             {
-                return Obj("window", WindowArg(), false, "part", P("integer", "For a window with more controls than one read lists: 2 lists the next ones"), false,
-                           "wait", P("integer", "Seconds to wait before reading, up to 30, when the program is still loading or working on something (default 0)"), false);
+                return Obj("window", WindowArg(), false, "part", P("integer", "2 lists the next controls of a big window"), false,
+                           "wait", P("integer", "Seconds to wait first, up to 30, while the program is loading or working"), false);
             }
         }
         public override string Label(Dictionary<string, object> a) { string w = S(a, "window"); int p = I(a, "part", 1), s = BrowserReadTool.Pause(a); return (s > 0 ? "Wait " + s + " s, then read" : "Read") + " the app window" + (string.IsNullOrEmpty(w) ? "" : " " + w) + (p > 1 ? ", part " + p : ""); }
@@ -4999,14 +5235,14 @@ namespace MinGent
     class AppScreenshotTool : AppTool
     {
         public override string Name { get { return "app_screenshot"; } }
-        public override string Description { get { return "Take a screenshot of a window of a desktop program you started, to check how it looks. Positions in the image can be clicked with app_click x/y. When something in it is too small to read, call again with ref (a control from app_read, the easiest way) or zoom."; } }
+        public override string Description { get { return "Take a screenshot of a window of a desktop program you started. Positions in it can be clicked with app_click. When something is too small to read, call again with ref (the easiest way) or zoom."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
                 return Obj("window", WindowArg(), false,
-                           "ref", P("string", "A control ref from app_read, e.g. a12, to see that control enlarged. No screenshot is needed first."), false,
-                           "zoom", P("string", "An area of the last screenshot to see enlarged, as x,y,width,height in its pixels, such as \"400,300,500,250\". Clicks keep using positions from the full screenshot."), false);
+                           "ref", P("string", "A control from app_read, to see it enlarged"), false,
+                           "zoom", P("string", "An area of the last screenshot to see enlarged, like \"400,300,500,250\" (x, y, width, height)"), false);
             }
         }
         public override string Label(Dictionary<string, object> a) { return AppZoom.Asked(a) || !string.IsNullOrEmpty(S(a, "ref")) ? "Look closer at the app" : "Screenshot the app"; }
@@ -5031,20 +5267,20 @@ namespace MinGent
                 string rwhy;
                 w = RefWindow(ctx, a, w, rs, out rwhy, "ref");
                 if (w == null) return ToolOutcome.Fail(rwhy);
-                if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return ToolOutcome.Fail(r + " has no position on screen (it may be hidden or scrolled away). Use app_screenshot and zoom instead.");
+                if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return ToolOutcome.Fail(r + " has no position on screen (it may be hidden or scrolled away). Use zoom with an area of the picture instead.");
             }
             else if (AppZoom.Asked(a))
             {
                 string wrong = AppZoom.Parse(a["zoom"], out box);
                 if (wrong != null) return ToolOutcome.Fail(wrong);
                 AppSession last = State(ctx);
-                if (last.ShotWindow != w.Hwnd || last.ShotScale <= 0) return ToolOutcome.Fail("Take a full app_screenshot of this window first: zoom is an area of that picture.");
-                if (!last.ShotOf.IsEmpty && last.ShotOf != w.Rect.Size) return ToolOutcome.Fail("The window changed size since the last app_screenshot. Take a new full app_screenshot first: zoom is an area of that picture.");
+                if (last.ShotWindow != w.Hwnd || last.ShotScale <= 0) return ToolOutcome.Fail("Get a whole picture of this window first: zoom is an area of it.");
+                if (!last.ShotOf.IsEmpty && last.ShotOf != w.Rect.Size) return ToolOutcome.Fail("The window changed size since the last picture. Get a new whole one first: zoom is an area of it.");
                 wrong = AppZoom.Fit(box, last.ShotW, last.ShotH);
                 if (wrong != null) return ToolOutcome.Fail(wrong);
             }
             for (int i = 0; i < BusyWait * 4 && !ctx.Ct.IsCancelled && AppControl.Hung(w); i++) ctx.Ct.Sleep(250);
-            if (AppControl.Hung(w)) return ToolOutcome.Fail("the program has not responded for over " + BusyWait + " seconds, so its window can't be pictured now. It is probably still busy: call app_read to wait for it.");
+            if (AppControl.Hung(w)) return ToolOutcome.Fail("the program has not responded for over " + BusyWait + " seconds, so its window can't be pictured now. It is probably still busy: read the window to wait for it.");
             Bitmap shot = AppControl.Capture(w);
             if (shot == null) return ToolOutcome.Fail("the window did not respond to the screenshot (the program may be busy or frozen)");
             if (el != null)
@@ -5061,7 +5297,7 @@ namespace MinGent
                     (int)((el.Rect.X - w.Rect.X - pad) / fs.ShotScale), (int)((el.Rect.Y - w.Rect.Y - pad) / fs.ShotScale),
                     (int)Math.Ceiling((el.Rect.Width + pad * 2) / fs.ShotScale), (int)Math.Ceiling((el.Rect.Height + pad * 2) / fs.ShotScale) };
                 string off = AppZoom.Fit(box, fs.ShotW, fs.ShotH);
-                if (off != null) { shot.Dispose(); return ToolOutcome.Fail(r + " is outside the window's picture. Use app_screenshot and zoom instead."); }
+                if (off != null) { shot.Dispose(); return ToolOutcome.Fail(r + " is outside the window's picture. Use zoom with an area of the picture instead."); }
             }
             if (box != null)
             {
@@ -5073,7 +5309,7 @@ namespace MinGent
                         img = ImageTools.Encode(near, AppZoom.MaxSide);
                         string waiting = Waiting(ctx, w);
                         ToolOutcome z = ToolOutcome.Ok("Close-up of \"" + w.Title + "\" (" + w.Process + "): the area " + box[2] + "x" + box[3] + " at " + box[0] + "," + box[1] + " of the screenshot, shown " + times.ToString("0.#", CultureInfo.InvariantCulture) +
-                            " times as large. For app_click, keep using positions from the full screenshot: a point at px,py in this picture is at " + box[0] + " + px / " + times.ToString("0.###", CultureInfo.InvariantCulture) + ", " + box[1] + " + py / " + times.ToString("0.###", CultureInfo.InvariantCulture) + " there." +
+                            " times as large. For clicks keep using positions from the whole picture: a point at px,py in this picture is at " + box[0] + " + px / " + times.ToString("0.###", CultureInfo.InvariantCulture) + ", " + box[1] + " + py / " + times.ToString("0.###", CultureInfo.InvariantCulture) + " there." +
                             (waiting != null ? "\n" + waiting : ""), "Close-up");
                         z.Images = new List<ImageData>(new ImageData[] { img });
                         z.Untrusted = true;
@@ -5097,7 +5333,7 @@ namespace MinGent
                 st.ShotH = ih;
             }
             string wait = Waiting(ctx, w);
-            ToolOutcome o = ToolOutcome.Ok("Screenshot of \"" + w.Title + "\" (" + w.Process + "), " + iw + "x" + ih + " pixels. app_click x/y uses these pixel positions (0,0 is the window's top-left corner, including its title bar)." + (wait != null ? "\n" + wait : ""), iw + "x" + ih);
+            ToolOutcome o = ToolOutcome.Ok("Screenshot of \"" + w.Title + "\" (" + w.Process + "), " + iw + "x" + ih + " pixels; clicks at x,y use these pixels (0,0 is the window's top-left corner, with its title bar)." + (wait != null ? "\n" + wait : ""), iw + "x" + ih);
             o.Images = new List<ImageData>(new ImageData[] { img });
             o.Untrusted = true;
             o.App = UseName(w);
@@ -5206,8 +5442,7 @@ namespace MinGent
         {
             get
             {
-                return "Click in a desktop program you started: a control by its ref from app_read (e.g. a12), or a pixel position x,y " + (Blind ? "in the window, as app_read gives them" : "from app_screenshot") + ". " +
-                       "Optional: button right or middle, double=true (or clicks=3), modifiers such as \"ctrl\" or \"shift\" held during the click, hold_ms to press and hold. Returns the window's controls afterwards.";
+                return "Click in a desktop program you started: a control by its ref from app_read (like a12), or x and y in the last app_screenshot. Returns the window's controls afterwards.";
             }
         }
         public override Dictionary<string, object> Schema
@@ -5216,14 +5451,14 @@ namespace MinGent
             {
                 Dictionary<string, object> button = P("string", "left (default), right or middle");
                 button["enum"] = Json.A("left", "right", "middle");
-                return Obj("ref", P("string", "Control ref from app_read, e.g. a12"), false,
+                return Obj("ref", P("string", ""), false,
                            "x", P("integer", Px("X") + " (only when there is no ref)"), false,
                            "y", P("integer", Px("Y") + " (only when there is no ref)"), false,
                            "button", button, false,
-                           "double", P("boolean", "Double-click"), false,
-                           "clicks", P("integer", "Number of clicks (1-3)"), false,
-                           "modifiers", P("string", "Keys held during the click: ctrl, shift, alt, or combined like \"ctrl+shift\""), false,
-                           "hold_ms", P("integer", "Hold the button down this many milliseconds (up to 15000) before releasing"), false,
+                           "double", P("boolean", ""), false,
+                           "clicks", P("integer", "1-3"), false,
+                           "modifiers", P("string", "ctrl, shift, alt, or \"ctrl+shift\""), false,
+                           "hold_ms", P("integer", "Press and hold (up to 15000)"), false,
                            "window", WindowArg(), false);
             }
         }
@@ -5253,7 +5488,7 @@ namespace MinGent
                 w = RefWindow(ctx, a, w, st, out rwhy, "ref");
                 if (w == null) return ToolOutcome.Fail(rwhy);
             }
-            else if (a == null || !a.ContainsKey("x") || !a.ContainsKey("y")) return ToolOutcome.Fail("give ref (a ref from app_read) or x and y (" + (ctx.Cfg.Vision ? "a position in app_screenshot" : "a position in the window, as app_read gives it") + ")." + Sent(a) + Lost(ctx, a, "x", "y"));
+            else if (a == null || !a.ContainsKey("x") || !a.ContainsKey("y")) return ToolOutcome.Fail("give ref or x and y (" + (ctx.Cfg.Vision ? "a position in the last picture" : "a position in the window") + ")." + Sent(a) + Lost(ctx, a, "x", "y"));
             string waiting = Waiting(ctx, w);
             if (waiting != null) return ToolOutcome.Fail(waiting);
             if (el != null && AppControl.StillDisabled(el))
@@ -5261,8 +5496,8 @@ namespace MinGent
             bool leftOnly = mouse.Button == "left" && !mouse.Ctrl && !mouse.Shift && !mouse.Alt && mouse.HoldMs == 0;
             string g = Gate(ctx, w, true, false, leftOnly ? "click" : "click+");
             if (g != null) return Denied(g);
-            if (w.Terminal && mouse.Button != "left") return ToolOutcome.Fail("in a terminal, right and middle clicks paste the clipboard, so the agent can't use them. Type with app_type instead.");
-            if (w.Terminal && el != null && ClipboardGuard.PasteLabel(el.Name)) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so Mingent can check each command before it runs");
+            if (w.Terminal && mouse.Button != "left") return ToolOutcome.Fail("in a terminal, right and middle clicks paste the clipboard, so the agent can't use them. Type instead.");
+            if (w.Terminal && el != null && ClipboardGuard.PasteLabel(el.Name)) return ToolOutcome.Fail("in a terminal, type the text instead of pasting it, so Mingent can check each command before it runs");
             TerminalState term = AppControl.TerminalOf(w);
             if (term != null)
             {
@@ -5293,7 +5528,7 @@ namespace MinGent
                 if (f != null) return ToolOutcome.Fail(f);
                 string front = AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, mouse);
                 if (front != null) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "it was not clicked")).Brief("Covered, not clicked");
-                how = "Clicked " + r + (el.Name.Length > 0 ? " (" + el.Name + ")" : "");
+                how = "Clicked " + r + (AppControl.Called(el).Length > 0 ? " (" + AppControl.Called(el) + ")" : "");
                 picked = true;
             }
             else if (el != null && plain && AppControl.IsItem(el))
@@ -5303,7 +5538,7 @@ namespace MinGent
                 AppControl.RunTimed(delegate { try { target.Acc.accSelect(3, target.Child); selected = true; } catch { } }, 4000);
                 if (selected)
                 {
-                    how = "Selected " + r + (el.Name.Length > 0 ? " (" + el.Name + ")" : "") + " without a click, since " + unseen + ". To open it, press Enter with app_key";
+                    how = "Selected " + r + (AppControl.Called(el).Length > 0 ? " (" + AppControl.Called(el) + ")" : "") + " without a click, since " + unseen + ". To open it, press Enter";
                     picked = true;
                 }
             }
@@ -5311,27 +5546,27 @@ namespace MinGent
             {
                 int outcome = 0;
                 AppElement target = el;
-                AppControl.RunTimed(delegate
+                AppControl.RunUntil(delegate
                 {
                     try { target.Acc.accDoDefaultAction(target.Child); outcome = 1; }
                     catch { outcome = 2; }
-                }, 5000);
+                }, 5000, delegate { return AppControl.Exists(w.Hwnd) && !AppControl.Enabled(w.Hwnd); });
                 if (outcome == 2)
                 {
                     if (el.Rect.Width <= 0 || el.Rect.Height <= 0) return ToolOutcome.Fail(r + " has no place on screen now (it may be hidden or scrolled away), and the program didn't take the click another way. Read the window again.");
-                    if (AppControl.OutOfView(el, w.Rect)) return ToolOutcome.Fail(r + " is out of view, scrolled away or outside the window, and can't be clicked from where it is. Scroll it into view with app_scroll, read the window again and click its new ref.");
+                    if (AppControl.OutOfView(el, w.Rect)) return ToolOutcome.Fail(r + " is out of view, scrolled away or outside the window, and can't be clicked from where it is. Scroll it into view, then click its new ref.");
                     string f = AppControl.FocusWhenIdle(w, ctx.Ct);
                     if (f != null) return ToolOutcome.Fail(f);
                     string front = AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, mouse);
                     if (front != null) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "it was not clicked")).Brief("Covered, not clicked");
                 }
-                how = "Clicked " + r + (el.Name.Length > 0 ? " (" + el.Name + ")" : "");
-                if (outcome == 0) how += "; the program is still busy with the click";
+                how = "Clicked " + r + (AppControl.Called(el).Length > 0 ? " (" + AppControl.Called(el) + ")" : "");
+                if (outcome == 0 && AppControl.Exists(w.Hwnd) && AppControl.Enabled(w.Hwnd)) how += "; the program is still busy with the click";
             }
             else if (!picked)
             {
                 if (el != null && AppControl.OutOfView(el, w.Rect))
-                    return ToolOutcome.Fail(r + " is out of view, scrolled away or outside the window, so " + (mouse.Clicks >= 3 ? "a triple-click" : mouse.Clicks == 2 ? "a double-click" : mouse.Button == "right" ? "a right-click" : mouse.Button == "middle" ? "a middle-click" : "a click") + " at its place would land on something else. Scroll it into view with app_scroll, read the window again and click its new ref.");
+                    return ToolOutcome.Fail(r + " is out of view, scrolled away or outside the window, so " + (mouse.Clicks >= 3 ? "a triple-click" : mouse.Clicks == 2 ? "a double-click" : mouse.Button == "right" ? "a right-click" : mouse.Button == "middle" ? "a middle-click" : "a click") + " at its place would land on something else. Scroll it into view, then click its new ref.");
                 string f = AppControl.FocusWhenIdle(w, ctx.Ct);
                 if (f != null) return ToolOutcome.Fail(f);
                 Point pt;
@@ -5355,16 +5590,72 @@ namespace MinGent
         {
             get
             {
-                return Obj("text", P("string", "Text to type"), true,
-                           "ref", P("string", "Field ref from app_read, e.g. a7"), false,
-                           "clear", P("boolean", "With a ref: true replaces all the text in the field, false adds to the end of it (default: true for a one-line field, false for a larger text area)"), false,
-                           "enter", P("boolean", "Press Enter after typing"), false,
-                           "description", P("string", "In a terminal, when this runs a command: a few plain words saying what it does, shown to the user when Mingent asks first, e.g. \"Restart the web server\""), false,
+                return Obj("text", P("string", ""), true,
+                           "ref", P("string", "Field from app_read"), false,
+                           "clear", P("boolean", "With a ref: replace what is in the field (default for a one-line field) or add to its end"), false,
+                           "enter", P("boolean", "Press Enter afterwards"), false,
+                           "description", P("string", "In a terminal, when this runs a command: a few plain words saying what it does, shown to the user when Mingent asks first"), false,
                            "window", WindowArg(), false);
             }
         }
         public override string Label(Dictionary<string, object> a) { string r = (S(a, "ref") ?? "").Trim(); return r.Length == 0 ? "Type into the app" : "Type into " + r + " in the app"; }
         public override bool Untrusted { get { return true; } }
+
+        static List<string> Offered(ToolContext ctx, AppWindow w, HashSet<IntPtr> before, HashSet<string> had)
+        {
+            List<string> names = new List<string>();
+            bool whole;
+            foreach (AppWindow x in All(ctx))
+            {
+                if (x.Pid != w.Pid || before.Contains(x.Hwnd)) continue;
+                foreach (AppElement e in AppControl.Elements(x, 800, ctx.Ct, out whole)) if (AppControl.IsItem(e) && e.Name.Trim().Length > 0) names.Add(e.Name.Trim());
+                if (names.Count > 0) return names;
+            }
+            foreach (AppElement e in AppControl.Elements(w, 1200, ctx.Ct, out whole)) if (AppControl.IsItem(e) && e.Name.Trim().Length > 0 && !had.Contains(e.Name + "@" + e.Rect.X + "," + e.Rect.Y)) names.Add(e.Name.Trim());
+            return names;
+        }
+
+        ToolOutcome Choose(ToolContext ctx, AppWindow w, AppSession st, AppElement el, string r, string text)
+        {
+            string who = r + (el.Name.Length > 0 ? " (" + el.Name + ")" : "");
+            string f = AppControl.FocusWhenIdle(w, ctx.Ct);
+            if (f != null) return ToolOutcome.Fail(f);
+            HashSet<IntPtr> before = new HashSet<IntPtr>();
+            foreach (AppWindow x in All(ctx)) before.Add(x.Hwnd);
+            HashSet<string> had = new HashSet<string>();
+            bool whole;
+            foreach (AppElement e in AppControl.Elements(w, 1200, ctx.Ct, out whole)) if (AppControl.IsItem(e)) had.Add(e.Name + "@" + e.Rect.X + "," + e.Rect.Y);
+            AppControl.Relocate(el);
+            if (el.Rect.Width <= 0 || el.Rect.Height <= 0 || AppControl.OutOfView(el, w.Rect)) return ToolOutcome.Fail(who + " is out of view. Scroll it into view, then choose with its new ref.");
+            string front = AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, false, false);
+            if (front != null) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "nothing was chosen")).Brief("Covered, nothing chosen");
+            List<string> names = new List<string>();
+            for (int i = 0; i < 6 && names.Count == 0 && ctx.Ct.Sleep(250); i++)
+            {
+                if (i == 3) AppControl.Tap(0x73, 1);
+                names = Offered(ctx, w, before, had);
+            }
+            if (names.Count == 0)
+            {
+                string typed = AppControl.Type(w, text, ctx.Ct);
+                if (typed != null) return ToolOutcome.Fail(typed);
+                AppControl.Tap(0x0D, 1);
+                return After(ctx, w, 400, "Typed \"" + text + "\" in the list " + who + " and pressed Enter; check that it took it");
+            }
+            int at = ComboPick.Best(names, text);
+            if (at < 0)
+            {
+                AppControl.Tap(0x1B, 1);
+                List<string> some = names.Count > 40 ? names.GetRange(0, 40) : names;
+                return ToolOutcome.Fail("no option of " + who + " matches \"" + text + "\". It has: " + string.Join(" | ", some.ToArray()) + (names.Count > 40 ? " | and " + (names.Count - 40) + " more" : "") + ".");
+            }
+            AppControl.Tap(0x24, 1);
+            ctx.Ct.Sleep(60);
+            AppControl.Tap(0x28, at);
+            ctx.Ct.Sleep(60);
+            AppControl.Tap(0x0D, 1);
+            return After(ctx, w, 400, "Chose \"" + names[at] + "\" in " + who);
+        }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
@@ -5410,6 +5701,7 @@ namespace MinGent
                     lock (tt) { tt.Clicked = true; tt.Lost("a click"); }
                 }
             }
+            if (el != null && AppControl.IsCombo(el) && !AppControl.EditableCombo(el) && !w.Terminal) return Choose(ctx, w, st, el, r, text);
             bool left = false;
             string popup = el != null ? ClosePopups(ctx, w, new Point(el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2), out left) : null;
             string f = AppControl.FocusWhenIdle(w, ctx.Ct);
@@ -5424,7 +5716,7 @@ namespace MinGent
                 bool inView = el.Rect.Width > 0 && el.Rect.Height > 0 && !AppControl.OutOfView(el, w.Rect);
                 string front = inView ? AppControl.Click(w, el.Rect.X + el.Rect.Width / 2, el.Rect.Y + el.Rect.Height / 2, false, false) : null;
                 if (front != null && !focused) return ToolOutcome.Fail(AppControl.NotDone(front.Replace("that spot", r), "nothing was typed")).Brief("Covered, nothing typed");
-                if (!inView && !focused) return ToolOutcome.Fail(r + " is out of view and did not take the keyboard focus, so nothing was typed. Scroll it into view with app_scroll, read the window again and type with its new ref.");
+                if (!inView && !focused) return ToolOutcome.Fail(r + " is out of view and did not take the keyboard focus, so nothing was typed. Scroll it into view, then type with its new ref.");
                 Thread.Sleep(80);
                 if (AppControl.IsTextField(el) && AppControl.IsFileDialog(w))
                 {
@@ -5452,6 +5744,12 @@ namespace MinGent
             if (w.Terminal) return TerminalType(ctx, w, text, B(a, "enter", false), S(a, "description"));
             string terr = AppControl.Type(w, text, ctx.Ct);
             if (terr != null) return ToolOutcome.Fail(terr);
+            if (text.Length > 100)
+            {
+                List<string> typed = State(ctx).Typed;
+                if (typed.Count > 3) typed.RemoveAt(0);
+                typed.Add(text);
+            }
             if (B(a, "enter", false))
             {
                 string d = AppControl.NewDialog(w);
@@ -5463,13 +5761,31 @@ namespace MinGent
             AppWindow now = Settle(ctx, w, 400, out note);
             string first = popup ?? LeftNote(ctx, w, left);
             if (first != null) note = first + "." + (note != null ? " " + note : "");
-            if (AppControl.EditableCombo(el) && !B(a, "enter", false)) note = "A box like this may only take the new value once Tab or Enter is pressed (app_key), and some take only one of the two: check that it did." + (note != null ? " " + note : "");
+            if (AppControl.EditableCombo(el) && !B(a, "enter", false)) note = "A box like this may only take the new value once Tab or Enter is pressed, and some take only one of the two: check that it did." + (note != null ? " " + note : "");
             string summary = "Typed " + text.Length + " characters" + where + (B(a, "enter", false) ? " and pressed Enter" : "");
             if (now == null) return ToolOutcome.Ok(summary + ". The program has no open windows now.", summary);
             ToolOutcome o = ToolOutcome.Ok(Read(ctx, now, st, summary + "." + (note != null ? " " + note : "")), summary);
             o.Untrusted = true;
             o.App = UseName(now);
             return o;
+        }
+    }
+
+    static class ComboPick
+    {
+        static string Plain(string s) { return Regex.Replace((s ?? "").Replace("&", "").Replace('\u2019', '\'').ToLowerInvariant(), @"\s+", " ").Trim(); }
+
+        public static int Best(List<string> names, string text)
+        {
+            string q = Plain(text);
+            if (q.Length == 0) return -1;
+            for (int way = 0; way < 3; way++)
+                for (int i = 0; i < names.Count; i++)
+                {
+                    string n = Plain(names[i]);
+                    if (way == 0 ? n == q : way == 1 ? n.StartsWith(q, StringComparison.Ordinal) : n.IndexOf(q, StringComparison.Ordinal) >= 0) return i;
+                }
+            return -1;
         }
     }
 
@@ -5481,20 +5797,17 @@ namespace MinGent
         {
             get
             {
-                return "Press keys in a desktop program you started, like a person at the keyboard. Any key works: Enter, Tab, Escape, Backspace, Delete, Insert, Space, arrows, PageUp/PageDown, Home, End, " +
-                       "F1-F24, Numpad keys, ContextMenu, Alt (menu bar) or a single character, with Ctrl+, Shift+ and Alt+ for shortcuts (Ctrl+S, Ctrl+Shift+Z, Alt+F4). Keys joined with + go down together (Shift+W, W+D). " +
-                       "Several keys separated by spaces are pressed in order (\"Tab Tab Enter\"); repeat presses the whole sequence again. hold_ms keeps the keys held down that long, for games and anything else that reacts to a held key. " +
-                       "To type words or a command, use app_type, not one key per letter; in a game, first open its chat or command box with the game's key for it, often T or /.";
+                return "Press keys in a desktop program you started. Any key works: Enter, Tab, Escape, Backspace, arrows, PageDown, Home, F1-F24, Numpad keys, ContextMenu, Alt (menu bar) or a character, with Ctrl+, Shift+ and Alt+ for shortcuts (Ctrl+S, Alt+F4). Keys joined with + go down together (W+D), keys separated by spaces one after the other (\"Tab Tab Enter\"). To type words use app_type; in a game first open its chat or command box with the game's key for it, often T or /.";
             }
         }
         public override Dictionary<string, object> Schema
         {
             get
             {
-                return Obj("key", P("string", "Key, shortcut or space-separated sequence"), true,
-                           "repeat", P("integer", "How many times to press it (default 1)"), false,
-                           "hold_ms", P("integer", "Hold the keys down this many milliseconds before letting go (at most 10000)"), false,
-                           "description", P("string", "In a terminal, when Enter runs the command on the line: a few plain words saying what it does, shown to the user when Mingent asks first"), false,
+                return Obj("key", P("string", ""), true,
+                           "repeat", P("integer", "Press the whole sequence this many times"), false,
+                           "hold_ms", P("integer", "Hold the keys down this long, for games (at most 10000)"), false,
+                           "description", P("string", "In a terminal, when Enter runs the command on the line: a few plain words saying what it does"), false,
                            "window", WindowArg(), false);
             }
         }
@@ -5526,7 +5839,7 @@ namespace MinGent
             if (waiting != null) return ToolOutcome.Fail(waiting);
             string g = Gate(ctx, w, true, escOnly);
             if (g != null) return Denied(g);
-            if (paste && w.Terminal) return ToolOutcome.Fail("in a terminal, type the text with app_type instead of pasting it, so Mingent can check each command before it runs");
+            if (paste && w.Terminal) return ToolOutcome.Fail("in a terminal, type the text instead of pasting it, so Mingent can check each command before it runs");
             if (paste)
             {
                 string pg = PasteGate(ctx, w);
@@ -5560,8 +5873,7 @@ namespace MinGent
         {
             get
             {
-                return "Turn the mouse wheel in a desktop program you started: up, down, left or right. To scroll a particular list, document or panel, give its ref from app_read or " + Spot + " " +
-                       "(default: the middle of the window). notches is how far (default 5; one notch is usually 3 lines).";
+                return "Turn the mouse wheel in a desktop program you started, in the middle of the window or at a list, document or panel (ref from app_read, or x and y in app_screenshot).";
             }
         }
         public override Dictionary<string, object> Schema
@@ -5571,8 +5883,8 @@ namespace MinGent
                 Dictionary<string, object> d = P("string", "up, down, left or right");
                 d["enum"] = Json.A("up", "down", "left", "right");
                 return Obj("direction", d, true,
-                           "notches", P("integer", "How far: mouse-wheel notches, 1-50 (default 5)"), false,
-                           "ref", P("string", "Ref of the list or panel to scroll, from app_read"), false,
+                           "notches", P("integer", "1-50 (default 5; one is about 3 lines)"), false,
+                           "ref", P("string", ""), false,
                            "x", P("integer", Px("X") + ", to scroll at"), false,
                            "y", P("integer", Px("Y") + ", to scroll at"), false,
                            "window", WindowArg(), false);
@@ -5619,20 +5931,18 @@ namespace MinGent
         {
             get
             {
-                return "Move the mouse over a control (ref from app_read) or a position (" + Spot + ") in a desktop program you started, without clicking - to show a tooltip or open a hover menu. " +
-                       "For games: dx/dy move the mouse by that much from wherever it is, like a hand moving a real mouse, which is how 3D games turn the view, so use dx/dy to look around in them. " +
-                       (Blind ? "In other programs use ref or x/y." : "How far the view turns depends on the game; try about 100 first and check with app_screenshot. In other programs use ref or x/y, because dx/dy don't match screenshot pixels.");
+                return "Move the mouse over a control (ref) or a position (x and y in app_screenshot) in a desktop program you started, to show a tooltip or open a hover menu. dx and dy are for games: they move the mouse by that much from where it is, which turns the view in 3D games. How far depends on the game: try about 100 and check with app_screenshot.";
             }
         }
         public override Dictionary<string, object> Schema
         {
             get
             {
-                return Obj("ref", P("string", "Control ref from app_read, e.g. a12"), false,
+                return Obj("ref", P("string", ""), false,
                            "x", P("integer", Px("X") + " (only when there is no ref)"), false,
                            "y", P("integer", Px("Y") + " (only when there is no ref)"), false,
-                           "dx", P("integer", "For games, instead of ref or x/y: move the mouse right by this much, or left if negative (-5000 to 5000)"), false,
-                           "dy", P("integer", "For games, instead of ref or x/y: move the mouse down by this much, or up if negative (-5000 to 5000)"), false,
+                           "dx", P("integer", "Right, or left if negative (-5000 to 5000)"), false,
+                           "dy", P("integer", "Down, or up if negative"), false,
                            "window", WindowArg(), false);
             }
         }
@@ -5660,7 +5970,7 @@ namespace MinGent
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             double rx = By(a, "dx"), ry = By(a, "dy");
-            if (Math.Abs(rx) > 5000 || Math.Abs(ry) > 5000) return ToolOutcome.Fail("dx and dy must be between -5000 and 5000; to move further, call app_hover again");
+            if (Math.Abs(rx) > 5000 || Math.Abs(ry) > 5000) return ToolOutcome.Fail("dx and dy must be between -5000 and 5000; to move further, hover again");
             int dx = (int)Math.Round(rx), dy = (int)Math.Round(ry);
             bool by = dx != 0 || dy != 0;
             bool to = Given(a, "ref") || Given(a, "x") || Given(a, "y");
@@ -5703,20 +6013,19 @@ namespace MinGent
         {
             get
             {
-                return "Drag with the left mouse button in a desktop program you started: from a ref (or x/y) to another ref (or to_x/to_y). Positions are " + (Blind ? "pixels in the window, as app_read gives them," : "from app_screenshot") + " and stay inside the window. " +
-                       "Use it for sliders, moving items, resizing panes, drawing or selecting text.";
+                return "Drag with the left mouse button in a desktop program you started, from a ref (or x and y) to another ref (or to_x and to_y): sliders, moving items, resizing panes, drawing, selecting text.";
             }
         }
         public override Dictionary<string, object> Schema
         {
             get
             {
-                return Obj("ref", P("string", "Where to start: control ref from app_read"), false,
-                           "x", P("integer", "Where to start: x in the " + (Blind ? "window" : "screenshot")), false,
-                           "y", P("integer", "Where to start: y in the " + (Blind ? "window" : "screenshot")), false,
-                           "to_ref", P("string", "Where to drop: control ref from app_read"), false,
-                           "to_x", P("integer", "Where to drop: x in the " + (Blind ? "window" : "screenshot")), false,
-                           "to_y", P("integer", "Where to drop: y in the " + (Blind ? "window" : "screenshot")), false,
+                return Obj("ref", P("string", ""), false,
+                           "x", P("integer", "" + (Blind ? "window" : "screenshot")), false,
+                           "y", P("integer", "" + (Blind ? "window" : "screenshot")), false,
+                           "to_ref", P("string", ""), false,
+                           "to_x", P("integer", "" + (Blind ? "window" : "screenshot")), false,
+                           "to_y", P("integer", "" + (Blind ? "window" : "screenshot")), false,
                            "window", WindowArg(), false);
             }
         }

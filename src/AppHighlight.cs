@@ -138,9 +138,9 @@ namespace MinGent
             return both.Left <= work.Left + slack && both.Right >= work.Right - slack && Math.Min(pad.Height, app.Height) >= work.Height - UI.S(160);
         }
 
-        public static bool Arrange(IntPtr app)
+        public static bool Arrange(IntPtr app, bool asBuilt)
         {
-            return OnUi(app, delegate { return ArrangeNow(app); });
+            return OnUi(app, delegate { return ArrangeNow(app, asBuilt); });
         }
 
         public static bool Unzoom(IntPtr app)
@@ -149,7 +149,7 @@ namespace MinGent
             {
                 if (!placed.Contains(app) || !IsZoomed(app)) return false;
                 seen.Remove(app);
-                return ArrangeNow(app);
+                return ArrangeNow(app, false);
             });
         }
 
@@ -178,7 +178,7 @@ namespace MinGent
             return moved;
         }
 
-        static bool ArrangeNow(IntPtr app)
+        static bool ArrangeNow(IntPtr app, bool asBuilt)
         {
             seen.RemoveAll(delegate (IntPtr h) { return !IsWindow(h); });
             if (seen.Contains(app)) return false;
@@ -214,7 +214,7 @@ namespace MinGent
             putBounds = main.Bounds;
             restorePending = true;
             if (IsZoomed(app)) ShowWindow(app, 4);
-            bool sizable = (GetWindowLong(app, -16) & 0x40000) != 0;
+            bool sizable = !asBuilt && (GetWindowLong(app, -16) & 0x40000) != 0;
             Place(app, padLeft ? right : left, sizable);
             Rectangle padAt, appAt;
             if (Uneven(work, padLeft, Visible(app).Width, Math.Max(UI.S(420), main.MinimumSize.Width), out padAt, out appAt))

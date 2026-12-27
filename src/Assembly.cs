@@ -13,6 +13,8 @@ namespace MinGent.Workspace
         public Mesh Mesh;
         public bool Ghost;
         public int Tint;
+        public string From, Bought, Kin;
+        public bool Printed { get { return !Ghost && From == null && Bought == null; } }
         MeshIndex index;
 
         public static readonly int[] Tints = { 0x35A867, 0xE0A042, 0x5B8DEF, 0xA57BDB, 0x35B3B0, 0xD9708A, 0xB59B6A, 0x7F8FA6 };
@@ -57,6 +59,34 @@ namespace MinGent.Workspace
             return r;
         }
 
+        public static List<PartBody> Copies(List<PartBody> bodies)
+        {
+            List<PartBody> r = new List<PartBody>();
+            foreach (PartBody b in bodies)
+            {
+                List<Mesh> l = b.Printed ? Stock.Split(b.Mesh) : null;
+                bool alike = l != null && l.Count > 1 && l.Count <= 40;
+                if (alike)
+                {
+                    Vec3 s = l[0].Bounds.Size;
+                    double[] first = { s.X, s.Y, s.Z };
+                    double v = Math.Abs(l[0].Volume);
+                    Array.Sort(first);
+                    foreach (Mesh m in l)
+                    {
+                        Vec3 z = m.Bounds.Size;
+                        double[] d = { z.X, z.Y, z.Z };
+                        Array.Sort(d);
+                        for (int k = 0; k < 3; k++) alike &= Math.Abs(d[k] - first[k]) < 0.02 * first[k] + 0.05;
+                        alike &= m.Volume > 0 && Math.Abs(m.Volume - v) < 0.02 * v;
+                    }
+                }
+                if (!alike) { r.Add(b); continue; }
+                for (int i = 0; i < l.Count; i++) r.Add(new PartBody { Name = b.Name + " " + (i + 1).ToString(CultureInfo.InvariantCulture), Kin = b.Name, Solid = Solid.FromMesh(l[i]), Mesh = l[i], Tint = b.Tint });
+            }
+            return r;
+        }
+
         internal static double Overlap(Solid a, Solid b, out Vec3 at)
         {
             at = new Vec3(0, 0, 0);
@@ -72,17 +102,28 @@ namespace MinGent.Workspace
             return Math.Max(0, m.Volume);
         }
 
-        public static string Report(List<PartBody> bodies, List<string> names, Plate plate)
+        public static string Report(List<PartBody> bodies, List<string> names, Plate plate, List<string> faults)
         {
             StringBuilder s = new StringBuilder("Parts:\n");
             foreach (string n in names)
-                if (!bodies.Exists(delegate(PartBody b) { return b.Name == n; })) s.Append("- ").Append(n).Append(": nothing left of it, it is cut away completely\n");
+                if (!bodies.Exists(delegate(PartBody b) { return b.Name == n || b.Kin == n; })) s.Append("- ").Append(n).Append(": nothing left of it, it is cut away completely\n");
+            int made = bodies.FindAll(delegate(PartBody b) { return b.From != null; }).Count;
             foreach (PartBody b in bodies)
             {
+                if (b.Bought != null && !b.Ghost || b.From != null && made > 14) continue;
+                if (b.From != null && !b.Ghost)
+                {
+                    Box3 at = b.Mesh.Bounds;
+                    int many = b.Mesh.Parts;
+                    s.Append("- ").Append(b.Name).Append(many > 1 ? " (" + many + " pieces)" : "").Append(": x ").Append(ModelCheck.Mm(at.Min.X)).Append(" to ").Append(ModelCheck.Mm(at.Max.X)).Append(", y ").Append(ModelCheck.Mm(at.Min.Y)).Append(" to ").Append(ModelCheck.Mm(at.Max.Y)).Append(", z ").Append(ModelCheck.Mm(at.Min.Z)).Append(" to ").Append(ModelCheck.Mm(at.Max.Z)).Append('\n');
+                    continue;
+                }
                 Box3 x = b.Mesh.Bounds;
                 Vec3 sz = x.Size;
                 double v = b.Mesh.Volume;
-                s.Append("- ").Append(b.Name).Append(": ").Append(ModelCheck.Mm(sz.X)).Append(" x ").Append(ModelCheck.Mm(sz.Y)).Append(" x ").Append(ModelCheck.Mm(sz.Z))
+                List<PartBody> kin = b.Kin == null ? null : bodies.FindAll(delegate(PartBody o) { return o.Kin == b.Kin; });
+                if (kin != null && kin[0] != b) continue;
+                s.Append("- ").Append(kin != null ? b.Kin + " (" + kin.Count + " alike; this is the first)" : b.Name).Append(": ").Append(ModelCheck.Mm(sz.X)).Append(" x ").Append(ModelCheck.Mm(sz.Y)).Append(" x ").Append(ModelCheck.Mm(sz.Z))
                  .Append(" mm, ").Append(Cubic(v)).Append(", x ").Append(ModelCheck.Mm(x.Min.X)).Append(" to ").Append(ModelCheck.Mm(x.Max.X))
                  .Append(", y ").Append(ModelCheck.Mm(x.Min.Y)).Append(" to ").Append(ModelCheck.Mm(x.Max.Y))
                  .Append(", z ").Append(ModelCheck.Mm(x.Min.Z)).Append(" to ").Append(ModelCheck.Mm(x.Max.Z));
@@ -96,11 +137,18 @@ namespace MinGent.Workspace
                 for (int j = i + 1; j < bodies.Count; j++)
                 {
                     PartBody a = bodies[i], b = bodies[j];
-                    if (!a.Mesh.Bounds.Overlaps(b.Mesh.Bounds, far)) continue;
+                    if (!a.Mesh.Bounds.Overlaps(b.Mesh.Bounds, far) || a.Bought != null && !a.Ghost || b.Bought != null && !b.Ghost) continue;
+                    bool cut = (a.From != null || b.From != null) && !a.Ghost && !b.Ghost;
                     Vec3 pa, pb, at;
                     double over = a.Mesh.Bounds.Overlaps(b.Mesh.Bounds, 0) ? Overlap(a.Solid, b.Solid, out at) : Zero(out at);
                     if (over > 8 && plate != null && !a.Ghost && !b.Ghost)
                         plate.Faults.Add(a.Name + " and " + b.Name + " run into each other by " + Cubic(over) + " near " + ModelCheck.P(at) + ", so they can't be put together: leave 0.2 to 0.4 mm of room");
+                    if (cut)
+                    {
+                        if (over > 8) faults.Add(a.Name + " and " + b.Name + " run into each other by " + Cubic(over) + " near " + ModelCheck.P(at) + ": shorten one of them or cut a notch");
+                        else if (over < 0.01) { double gap = TriDist.Min(a.Index, b.Index, out pa, out pb); if (gap > 0.05 && gap < 4) pairs.Add(new KeyValuePair<double, string>(gap, a.Name + " and " + b.Name + " are " + ModelCheck.Mm(gap) + " mm apart at the closest, near " + ModelCheck.P(pa))); }
+                        continue;
+                    }
                     if (over > 0.01) { pairs.Add(new KeyValuePair<double, string>(-over, a.Name + " and " + b.Name + " overlap by " + Cubic(over) + " near " + ModelCheck.P(at))); continue; }
                     double d = TriDist.Min(a.Index, b.Index, out pa, out pb);
                     if (d > far) continue;
@@ -108,7 +156,7 @@ namespace MinGent.Workspace
                 }
             if (pairs.Count == 0) return s.ToString().TrimEnd();
             pairs.Sort(delegate(KeyValuePair<double, string> p, KeyValuePair<double, string> q) { return p.Key.CompareTo(q.Key); });
-            s.Append("How they fit (an overlap is fine inside one printed piece; parts printed separately need a gap, about 0.2 mm for a snug fit and 0.3 to 0.4 mm to move freely):\n");
+            s.Append(plate == null && made > 0 ? "How they fit:\n" : "How they fit (an overlap is fine inside one printed piece; parts printed separately need a gap, about 0.2 mm for a snug fit and 0.3 to 0.4 mm to move freely):\n");
             for (int i = 0; i < pairs.Count && i < 14; i++) s.Append("- ").Append(pairs[i].Value).Append('\n');
             if (pairs.Count > 14) s.Append("- and ").Append(pairs.Count - 14).Append(" more pairs\n");
             return s.ToString().TrimEnd();
@@ -302,6 +350,7 @@ namespace MinGent.Workspace
         }
 
         public List<string> Names { get { return items.ConvertAll(delegate(Item i) { return i.Body.Name; }); } }
+        public double Tall { get { double t = 0; foreach (Item i in items) t = Math.Max(t, i.Flat.Bounds.Size.Z); return t; } }
         public Mesh All;
 
         const double Gap = 8, Wide = 240;
@@ -311,7 +360,7 @@ namespace MinGent.Workspace
             Plate p = new Plate();
             foreach (PartBody b in bodies)
             {
-                if (b.Ghost) continue;
+                if (!b.Printed) continue;
                 double[] bed, over;
                 Item i = new Item { Body = b, Down = ModelCheck.BestDown(b.Index, out bed, out over) };
                 Item twin = p.items.Find(delegate(Item other)
@@ -567,6 +616,11 @@ namespace MinGent.Workspace
                 PartBody b = bodies.Find(delegate(PartBody x) { return string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase); });
                 if (b == null)
                 {
+                    List<PartBody> kin = bodies.FindAll(delegate(PartBody x) { return string.Equals(x.Kin, n, StringComparison.OrdinalIgnoreCase); });
+                    if (kin.Count > 0) { foreach (PartBody k in kin) if (!go.Contains(k)) go.Add(k); continue; }
+                }
+                if (b == null)
+                {
                     List<string> known = bodies.FindAll(delegate(PartBody x) { return x.Name != "the rest"; }).ConvertAll(delegate(PartBody x) { return x.Name; });
                     Problem = "there is no part named \"" + n + "\"" + (known.Count == 0 ? "; wrap it in part(\"" + n + "\") { ... }" : "; the parts are " + string.Join(", ", known.ToArray()));
                     return;
@@ -680,7 +734,7 @@ namespace MinGent.Workspace
             {
                 int from = r.Vertices.Count;
                 r.Vertices.AddRange(b.Mesh.Vertices);
-                foreach (int[] t in b.Mesh.Triangles) r.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from });
+                foreach (int[] t in b.Mesh.Triangles) { r.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from }); r.Colors.Add(b.Ghost ? unchecked((int)0xffa9b0ba) : 0); }
             }
             return r;
         }

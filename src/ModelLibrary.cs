@@ -1302,6 +1302,7 @@ namespace MinGent
         public long Downloads, Likes, Weights;
         public DateTime Modified, Created;
         public bool Gated, Official, Verified, GoodSize, Vision, Thinking, TemplateKnown, Tools;
+        public int Least;
         public string BaseModel = "", Pipeline = "", MadeBy = "";
         public double Trend, Score;
         public List<string> Tags = new List<string>();
@@ -1617,7 +1618,14 @@ namespace MinGent
                     foreach (object f in files)
                     {
                         string name = System.IO.Path.GetFileName(Json.Str(f, "rfilename") ?? "");
-                        if (ModelTraits.IsProjectorName(name) && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) { h.Vision = true; break; }
+                        if (!name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (ModelTraits.IsProjectorName(name)) h.Vision = true;
+                        else
+                        {
+                            Match q = Small.Match(name);
+                            int bits = q.Success ? q.Groups[4].Value[0] - '0' : 16;
+                            if (h.Least == 0 || bits < h.Least) h.Least = bits;
+                        }
                     }
                 h.Weights = Json.Long(o, "gguf", "total");
                 string template = Json.Str(o, "gguf", "chat_template");
@@ -1723,6 +1731,7 @@ namespace MinGent
 
         static double Months(DateTime since) { return since <= DateTime.MinValue ? 0 : Math.Max(0, (DateTime.UtcNow - since).TotalDays / 30.4); }
 
+        static readonly Regex Special = new Regex(@"(^|[-_. ])(image|ocr|embed|embedding|embeddings|rerank|reranker|guard|reward|caption|captioner|translate|tts|asr|upsampler)([-_. ]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Raw = new Regex(@"(^|[-_. ])(base|pretrain(ed)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         static string Bare(string id) { string n = Wrapping.Replace(id.Substring(id.IndexOf('/') + 1), ""); return n.Length > 0 ? n : id; }
@@ -1732,10 +1741,14 @@ namespace MinGent
             return !h.Gated && !Altered.IsMatch(h.Id) && (TrustedPublishers.Contains(h.Author) || string.Equals(h.Author, maker, StringComparison.OrdinalIgnoreCase));
         }
 
+        static readonly Regex Small = new Regex(@"(^|[-._])(ud-)?(i?q|mxfp|nvfp)([4-8])([-_.]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static int Place(HubRepo r, string maker) { return string.Equals(r.Author, maker, StringComparison.OrdinalIgnoreCase) ? 1 : Rank(r); }
+
         static HubRepo Better(HubRepo a, HubRepo b, string maker)
         {
             if (a == null || b == null) return a ?? b;
-            int x = string.Equals(a.Author, maker, StringComparison.OrdinalIgnoreCase) ? 1 : Rank(a), y = string.Equals(b.Author, maker, StringComparison.OrdinalIgnoreCase) ? 1 : Rank(b);
+            int x = Place(a, maker), y = Place(b, maker);
             return y < x || (y == x && b.Downloads > a.Downloads) ? b : a;
         }
 
@@ -1772,22 +1785,38 @@ namespace MinGent
             return b > 0 && double.TryParse(t.Substring(0, b), NumberStyles.Float, CultureInfo.InvariantCulture, out n) ? n : h.Weights / 1e9;
         }
 
+        static double GbPerBillion(int bits) { return bits >= 16 ? 2.05 : bits == 8 ? 1.08 : bits > 0 ? 0.62 : 0; }
+
         static void Complete(Family f, double most, CancelToken ct)
         {
+            long budget, fitsLimit, limit;
+            bool ramPool;
+            Pool(out budget, out fitsLimit, out limit, out ramPool);
+            double room = Usable(ramPool) * (ramPool ? 0.6 : 1.0) / 1e9;
             if (f.Points <= 0 && !Lab(f.Org, ct)) return;
             string err;
             string range = f.Points > 0 && Billions(new HubRepo { Id = f.Org + "/" + f.Name }) <= 0 ? "min:0,max:" + Math.Ceiling(most).ToString("0", CultureInfo.InvariantCulture) + "B" : null;
             List<object> arr = Query(f.Name, range, "downloads", 40, false, ct, out err);
-            if (arr != null) foreach (HubRepo h in Parse(arr, 40)) if (Same(h, f) && Packs(h, f.Org)) f.Best = Better(f.Best, h, f.Org);
-            if (f.Best == null || (ct != null && ct.IsCancelled)) return;
-            HttpResult r = Http.Get(Api + "/api/models/" + f.Best.Id + "?x=1" + Fields + "&expand[]=siblings&expand[]=gguf", null, 15000, ct);
-            List<HubRepo> one = r.Ok && r.Json != null ? Parse(new List<object> { r.Json }, 1) : new List<HubRepo>();
-            if (one.Count > 0) f.Best = one[0];
+            List<HubRepo> packs = new List<HubRepo>();
+            if (f.Best != null) packs.Add(f.Best);
+            if (arr != null) foreach (HubRepo h in Parse(arr, 40)) if (Same(h, f) && Packs(h, f.Org) && (f.Best == null || !string.Equals(h.Id, f.Best.Id, StringComparison.OrdinalIgnoreCase))) packs.Add(h);
+            if (packs.Count == 0) return;
+            packs.Sort(delegate(HubRepo a, HubRepo b) { int x = Place(a, f.Org), y = Place(b, f.Org); return x != y ? x.CompareTo(y) : b.Downloads.CompareTo(a.Downloads); });
+            f.Best = packs[0];
+            for (int i = 0; i < Math.Min(3, packs.Count); i++)
+            {
+                if (ct != null && ct.IsCancelled) return;
+                HttpResult r = Http.Get(Api + "/api/models/" + packs[i].Id + "?x=1" + Fields + "&expand[]=siblings&expand[]=gguf", null, 15000, ct);
+                List<HubRepo> one = r.Ok && r.Json != null ? Parse(new List<object> { r.Json }, 1) : new List<HubRepo>();
+                if (one.Count == 0) continue;
+                if (i == 0 || one[0].Least > 0 && one[0].Least < f.Best.Least) f.Best = one[0];
+                if (f.Best.Least > 0 && f.Best.Least < 8) break;
+            }
             f.Best.MadeBy = f.Org;
             f.Best.Verified = true;
             f.Best.Score = f.Points;
             double size = Billions(f.Best);
-            f.Good = size <= most && (f.Points > 0 ? size > 0 : Months(f.Best.Created) <= 15);
+            f.Good = size <= most && (f.Points > 0 ? size > 0 : Months(f.Best.Created) <= 15) && GbPerBillion(f.Best.Least) * size < room;
         }
 
         static string PopularFile { get { return System.IO.Path.Combine(Program.DataDir ?? System.IO.Path.GetTempPath(), "Popular models.json"); } }
@@ -1872,7 +1901,7 @@ namespace MinGent
             foreach (Family f in all.Values)
             {
                 double months = f.Born == DateTime.MaxValue ? 6 : Months(f.Born);
-                if (months > 15 || Altered.IsMatch(f.Name) || Raw.IsMatch(f.Name)) continue;
+                if (months > 15 || Altered.IsMatch(f.Name) || Raw.IsMatch(f.Name) || Special.IsMatch(f.Name)) continue;
                 f.Score = f.Trend * Math.Pow(0.5, months / 4);
                 order.Add(f);
             }
@@ -2279,6 +2308,8 @@ namespace MinGent
             return 0;
         }
 
+        static bool Plain(string quant) { return Regex.IsMatch(quant ?? "", @"^Q[45]_[01]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); }
+
         static HubVariant Largest(List<HubVariant> vs, int minClass, int maxClass, long max)
         {
             HubVariant best = null;
@@ -2286,8 +2317,8 @@ namespace MinGent
             {
                 int c = QuantClass(v.Quant);
                 long m = Mem(v);
-                if (c < minClass || c > maxClass || v.TotalBytes <= 0 || m > max) continue;
-                if (best == null || m > Mem(best)) best = v;
+                if (c < minClass || c > maxClass || v.TotalBytes <= 0 || m > max || best != null && Plain(v.Quant) && !Plain(best.Quant)) continue;
+                if (best == null || m > Mem(best) || Plain(best.Quant) && !Plain(v.Quant)) best = v;
             }
             return best;
         }
@@ -2337,9 +2368,10 @@ namespace MinGent
                     foreach (HubVariant v in vs)
                     {
                         if (QuantClass(v.Quant) != t || v.TotalBytes <= 0) continue;
+                        if (best != null && Plain(v.Quant) && !Plain(best.Quant)) continue;
                         long m = Mem(v);
                         if (m + Overhead(m) + shape.KvBytes(ctx, bytesPerElem) > usable) continue;
-                        if (best == null || m > Mem(best)) best = v;
+                        if (best == null || m > Mem(best) || Plain(best.Quant) && !Plain(v.Quant)) best = v;
                     }
                     if (best != null)
                     {

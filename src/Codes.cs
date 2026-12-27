@@ -674,6 +674,8 @@ namespace MinGent.Workspace
 
         public static QrCode Qr(string text, char level = 'M') { return QrCode.Encode(text, level); }
 
+        public static QrCode Qr(string text, string level) { return QrCode.Encode(text, string.IsNullOrEmpty(level) ? 'M' : char.ToUpperInvariant(level[0])); }
+
         public static string WiFi(string ssid, string password, string security = "WPA", bool hidden = false)
         {
             Func<string, string> esc = delegate(string s) { StringBuilder sb = new StringBuilder(); foreach (char c in s ?? "") { if ("\\;,:\"".IndexOf(c) >= 0) sb.Append('\\'); sb.Append(c); } return sb.ToString(); };

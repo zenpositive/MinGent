@@ -116,8 +116,8 @@ namespace MinGent
         }
 
         static readonly string[] ModelExts = { ".stl", ".3mf", ".step", ".stp", ".obj", ".glb", ".gltf" };
-        static readonly Regex Picture = new Regex(@"!\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
-        static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(((?:[^()\n]|\([^()\n]*\))+)\)", RegexOptions.CultureInvariant);
+        static readonly Regex Picture = new Regex(@"!\[(?:[^\[\]]|\[[^\]]*\])*\]\((" + Markdown.Address + @")\)", RegexOptions.CultureInvariant);
+        static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\((" + Markdown.Address + @")\)", RegexOptions.CultureInvariant);
         static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|plate|strength|move\d*|section-.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static bool IsModel(string path) { return Array.IndexOf(ModelExts, (System.IO.Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()) >= 0; }
@@ -266,6 +266,7 @@ namespace MinGent
                 else if (Attachments.NotText(f)) rest[2].Add(f);
                 else if (made.Contains(f)) plain.Add(f);
             }
+            if (pick.Exists(delegate(string x) { return !ToolKit.IsImagePath(x) && !IsModel(x); })) rest[1].Clear();
             foreach (List<string> r in rest) pick.AddRange(r);
             foreach (string f in all) if (Ext(f) == ".scad" && !Has(pick, f) && pick.Exists(delegate(string x) { return IsModel(x) && Same(Stem(x), Stem(f)); })) pick.Add(f);
             int put = pick.FindIndex(Whole);
@@ -349,7 +350,7 @@ namespace MinGent
             return sb.ToString().TrimEnd();
         }
 
-        static readonly Regex Alone = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?(!?\[(?:[^\[\]]|\[[^\]]*\])*\]\((?<url>(?:[^()\n]|\([^()\n]*\))+)\))(?:\*\*|__|\*|_)?\s*[.:]?\s*$", RegexOptions.CultureInvariant);
+        static readonly Regex Alone = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?(!?\[(?:[^\[\]]|\[[^\]]*\])*\]\((?<url>" + Markdown.Address + @")\))(?:\*\*|__|\*|_)?\s*[.:]?\s*$", RegexOptions.CultureInvariant);
 
         static readonly Regex Row = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)", RegexOptions.CultureInvariant);
 

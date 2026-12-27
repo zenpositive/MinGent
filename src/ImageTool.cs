@@ -16,7 +16,7 @@ namespace MinGent
         const int Many = 400;
 
         public override string Name { get { return "image"; } }
-        public override string Description { get { return "Look at, edit, repair or convert pictures on the user's PC, or read their text: light and colour, cutting out people and things with hair, new backgrounds with real shadows, taking things out, enlarging, scanning a photographed page into a clean picture or PDF, marking up screenshots, covering private details, crop, text, icon sets. All of it runs on this PC. For anything beyond a plain crop, resize or conversion send brief first (what the picture is for): it returns how good retouchers go about it and every change there is. Without changes and output it shows the picture and measures it (light, colour cast, tilt, noise, sharpness, faces); a whole folder comes as one numbered sheet. changes run in order, like [\"straighten\", \"auto\", \"on background: exposure -0.4\", \"remove 62% 40% 12% 50%\", \"crop 4:5\"]; places are X Y WIDTH HEIGHT in pixels or percent. The plain ones: resize W H, fit W H, cover W H, crop X Y W H, rotate DEG, flip h|v, trim, pad PX COLOR, grayscale, cutout, background COLOR, text X Y SIZE COLOR TEXT, paste FILE X Y. Reads PNG, JPEG, GIF, BMP, TIFF, ICO and, through Windows, WebP, HEIC, AVIF, JPEG XL and camera RAW. The output's extension picks the format (.png .jpg .webp .pdf .ico .bmp .gif .tif .heic .jxl)."; } }
+        public override string Description { get { return "Look at, edit, repair or convert pictures, or read their text: light and colour, cutting out people and things with hair, new backgrounds with real shadows, taking things out, enlarging, scanning a photographed page into a clean picture or PDF, marking up screenshots, covering private details, crop, text, icon sets. For anything beyond a plain crop, resize or conversion send brief first: it returns how good retouchers go about it and every change there is. Without changes and output it shows the picture and measures it (light, colour cast, tilt, noise, sharpness, faces); a whole folder comes as one numbered sheet. changes run in order, like [\"straighten\", \"auto\", \"on background: exposure -0.4\", \"remove 62% 40% 12% 50%\", \"crop 4:5\"]; places are X Y WIDTH HEIGHT in pixels or percent. The plain ones: resize W H, fit W H, cover W H, crop X Y W H, rotate DEG, flip h|v, trim, pad PX COLOR, grayscale, cutout, background COLOR, text X Y SIZE COLOR TEXT, paste FILE X Y. The output's extension picks the format (.png .jpg .webp .pdf .ico .bmp .gif .tif .heic .jxl); it also reads AVIF and camera RAW."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -30,17 +30,17 @@ namespace MinGent
                 more["items"] = Json.O("type", "string");
                 return Obj("path", P("string", "The picture, several with a pattern (photos\\*.jpg), one out of a recording (clip.mp4@0:12.5), or new:WIDTHxHEIGHT:COLOR for a blank one"), false,
                            "paths", more, false,
-                           "brief", P("string", "What the picture is for and what should become of it, in a sentence. Returns the guide"), false,
+                           "brief", P("string", "What the picture is for and what should become of it, in a sentence"), false,
                            "changes", ops, false,
-                           "output", P("string", "Where to save. For several pictures a folder, or folder\\*.webp for another format, or one .pdf. Leave out to only look"), false,
-                           "quality", P("integer", "1-100 for JPEG, WebP, HEIC (default 90)"), false,
-                           "max_kb", P("integer", "The file may not be bigger than this; quality first, then size gives way"), false,
-                           "keep_location", P("boolean", "Keep the place a photo was taken in the file. Without it only date, camera and copyright stay"), false,
+                           "output", P("string", "For several pictures a folder, or folder\\*.webp, or one .pdf. Leave out to only look"), false,
+                           "quality", P("integer", "1-100 (default 90)"), false,
+                           "max_kb", P("integer", "Quality first, then size gives way"), false,
+                           "keep_location", P("boolean", "Keep the place a photo was taken in the file"), false,
                            "icon_sizes", icons, false,
-                           "icon_set", P("string", "Make a square picture into all icon files an app or site needs, in the output folder: windows, web, iphone, android, mac, or several with commas"), false,
-                           "read_text", P("boolean", "Read the picture's text with Windows text recognition"), false,
-                           "text", P("string", "For a PDF of a scan: what is written on it, line by line, if you read it better than Windows does. It is laid under the picture so that it can be searched. Two spaces between columns; a line with --- between pages"), false,
-                           "language", P("string", "Text recognition language like en or fi (default: the user's)"), false);
+                           "icon_set", P("string", "A square picture as all icon files an app or site needs: windows, web, iphone, android, mac, or several with commas"), false,
+                           "read_text", P("boolean", "With Windows text recognition"), false,
+                           "text", P("string", "For the PDF of a scan: what is written on it, line by line, if you read it better than Windows does, so that it can be searched. Two spaces between columns, --- between pages"), false,
+                           "language", P("string", "Text recognition: like en or fi"), false);
             }
         }
 

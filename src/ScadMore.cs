@@ -159,7 +159,7 @@ namespace MinGent.Workspace
             double auto = Math.Min(depth, l / 4), all = bv is double ? (double)bv : bv == null || Truthy(bv) ? auto : 0;
             double b1 = a.ContainsKey("bevel1") ? a["bevel1"] is double ? (double)a["bevel1"] : Truthy(a["bevel1"]) ? auto : 0 : all, b2 = a.ContainsKey("bevel2") ? a["bevel2"] is double ? (double)a["bevel2"] : Truthy(a["bevel2"]) ? auto : 0 : all;
             Solid s = ThreadedRod(d, l, pitch, starts, left, inside, depth, crest, flank, b1, b2, a.ContainsKey("slop") ? Num(a, "slop", 0.2) : Slop(local), local, c.Line);
-            return One(Place(s, new Vec3(d, d, l), a, new Vec3(0, 0, 0), c.Line));
+            return One(Place(s, new Vec3(d, d, l), a, new Vec3(0, 0, 0), c.Line, Frame.Round(d / 2, d / 2, l)));
         }
 
         List<Geom> GearModule(string n, SCall c, ScadEnv env, ScadEnv local)
@@ -240,7 +240,7 @@ namespace MinGent.Workspace
                 }
                 else s = gear.Extrude(thick, true, twist * thick, Math.Max(3, (int)Math.Ceiling(Math.Abs(twist * thick) / 3)));
             }
-            return One(Place(s, new Vec3(2 * outer, 2 * outer, thick), a, new Vec3(0, 0, 0), c.Line));
+            return One(Place(s, new Vec3(2 * outer, 2 * outer, thick), a, new Vec3(0, 0, 0), c.Line, Frame.Round(outer, outer, thick)));
         }
 
         Solid SweepOf(Shape2D shape, List<Vec3> path, Dictionary<string, object> a, bool upright, int line, string n)
@@ -338,7 +338,7 @@ namespace MinGent.Workspace
                             if (s.InsertD <= 0) throw new ScadException("insert_hole knows M2 to M8", c.Line);
                             if (double.IsNaN(l)) l = s.InsertL + 1;
                             Solid hole = Solid.UnionAll(new List<Solid> { Solid.Cylinder(l + 0.05, s.InsertD / 2, s.InsertD / 2, false, fr).Translate(0, 0, -l), Solid.Cylinder(0.55, s.InsertD / 2, s.InsertD / 2 + 0.55, false, fr).Translate(0, 0, -0.5) });
-                            return One(Place(hole.Translate(0, 0, l / 2), new Vec3(s.InsertD, s.InsertD, l), a, new Vec3(0, 0, 0), c.Line));
+                            return One(Place(hole.Translate(0, 0, l / 2), new Vec3(s.InsertD, s.InsertD, l), a, new Vec3(0, 0, 0), c.Line, Frame.Round(s.InsertD / 2, s.InsertD / 2, l)));
                         }
                         if (double.IsNaN(l)) l = n == "screw" ? s.D * 4 : 20;
                         if (n == "screw")
@@ -370,7 +370,7 @@ namespace MinGent.Workspace
                             double deep = cb is double ? (double)cb : cb != null && !Truthy(cb) ? 0 : k + 0.2;
                             if (deep > 0) parts.Add(Solid.Cylinder(deep + 0.05, (w + play) / 2, (w + play) / 2, false, fr).Translate(0, 0, -deep));
                         }
-                        return One(Place(Solid.UnionAll(parts).Translate(0, 0, l / 2), new Vec3(hd, hd, l), a, new Vec3(0, 0, 0), c.Line));
+                        return One(Place(Solid.UnionAll(parts).Translate(0, 0, l / 2), new Vec3(hd, hd, l), a, new Vec3(0, 0, 0), c.Line, Frame.Round(hd / 2, hd / 2, l)));
                     }
                 case "spur_gear": case "spur_gear2d": case "ring_gear": case "ring_gear2d": case "rack": case "rack2d": case "bevel_gear":
                     return GearModule(n, c, env, local);

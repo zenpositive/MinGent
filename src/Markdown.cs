@@ -32,6 +32,8 @@ namespace MinGent
         public bool Open;
         public List<List<string>> Rows;
         public List<char> Align;
+        public TableState State;
+        public int[] From;
     }
 
     static class Markdown
@@ -141,7 +143,7 @@ namespace MinGent
                     foreach (string c in Cells(lines[i + 1]))
                     {
                         string t = c.Trim();
-                        b.Align.Add(t.StartsWith(":") && t.EndsWith(":") ? 'c' : t.EndsWith(":") ? 'r' : 'l');
+                        b.Align.Add(t.StartsWith(":") && t.EndsWith(":") ? 'c' : t.EndsWith(":") ? 'r' : t.StartsWith(":") ? 'L' : 'l');
                     }
                     i += 2;
                     while (i < lines.Length && lines[i].Trim().Length > 0 && lines[i].IndexOf('|') >= 0)
@@ -506,13 +508,7 @@ namespace MinGent
                     int close = FindClose(s, i);
                     if (close > i && close + 1 < s.Length && s[close + 1] == '(')
                     {
-                        int paren = -1, nest = 1;
-                        for (int j = close + 2; j < s.Length; j++)
-                        {
-                            if (s[j] == '\n') break;
-                            if (s[j] == '(') nest++;
-                            else if (s[j] == ')' && --nest == 0) { paren = j; break; }
-                        }
+                        int paren = LinkEnd(s, close + 2);
                         if (paren > close)
                         {
                             string label = s.Substring(i + 1, close - i - 1);
@@ -604,6 +600,22 @@ namespace MinGent
             return runs;
         }
 
+        public const string Address = @"(?:\s*<[^<>\n]*>(?:\s+(?:""[^""\n]*""|'[^'\n]*'))?\s*|(?:[^()\n]|\([^()\n]*\))+|[^\n]*?\.\w{1,5})";
+        static readonly Regex Target = new Regex(@"\G" + Address + @"\)", RegexOptions.CultureInvariant);
+
+        static int LinkEnd(string s, int from)
+        {
+            int nest = 1;
+            if (s.IndexOf('<', from, Math.Min(4, s.Length - from)) < 0)
+                for (int j = from; j < s.Length && s[j] != '\n'; j++)
+                {
+                    if (s[j] == '(') nest++;
+                    else if (s[j] == ')' && --nest == 0) return j;
+                }
+            Match m = Target.Match(s, from);
+            return m.Success ? m.Index + m.Length - 1 : -1;
+        }
+
         static int FindClose(string s, int open)
         {
             int depth = 0;
@@ -627,7 +639,7 @@ namespace MinGent
 
     class ChatFonts : IDisposable
     {
-        public Font Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi;
+        public Font Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi, Chart;
         public string CopyWord = "Copy", CopiedWord = "Copied";
         public float PointSize;
         readonly Dictionary<Font, Dictionary<string, int>> widths = new Dictionary<Font, Dictionary<string, int>>();
@@ -668,6 +680,7 @@ namespace MinGent
             Tiny = new Font(family, size * 0.86f);
             Title = Fonts.Semibold(size * 1.067f);
             Semi = Fonts.Semibold(size);
+            Chart = Fonts.Semibold(size * 1.2f);
             StatusH = Status.Height;
             StepH = Step.Height;
             LineH = (int)Math.Ceiling(Body.GetHeight() * 1.18f);
@@ -722,7 +735,7 @@ namespace MinGent
         public void Dispose()
         {
             if (maths != null) maths.Dispose();
-            foreach (Font f in new Font[] { Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi }) if (f != null) f.Dispose();
+            foreach (Font f in new Font[] { Body, Bold, Italic, BoldItalic, Mono, Small, SmallBold, H1, H2, H3, MonoSmall, Status, Step, Time, Tiny, Title, Semi, Chart }) if (f != null) f.Dispose();
         }
     }
 
@@ -740,8 +753,11 @@ namespace MinGent
         public DrawOp Copy() { return (DrawOp)MemberwiseClone(); }
         public bool NoSelect;
         public MBox Box;
+        public GraphCard Card;
+        public TableState Sort;
+        public RowSlide Slide;
         public int Base;
-        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KMath = 10, KBar = 11, KSeg = 12, KDot = 13, KPicture = 14;
+        public const int KText = 0, KCodeSpan = 1, KCodeBlock = 2, KLine = 3, KCheck = 4, KCopy = 5, KQuoteBar = 6, KTableBorder = 7, KStrike = 8, KMath = 10, KBar = 11, KSeg = 12, KDot = 13, KPicture = 14, KGraph = 40, KSort = 41;
         public const int RFore = 0, RDim = 1, RLink = 2, RCodeFore = 3, RAccent = 4, RError = 5, RAdded = 6, RRemoved = 7, RSyntax = 100;
     }
 
@@ -751,6 +767,7 @@ namespace MinGent
         public int Height;
         public int Hidden;
         public List<string> CodeBlocks = new List<string>();
+        public List<TableState> Tables = new List<TableState>();
     }
 
     sealed class Arrivals
@@ -832,6 +849,7 @@ namespace MinGent
                 {
                     if (b.Kind == MdKind.Item && prev == MdKind.Item) y += b.Level == last.Level && b.Task < 0 && last.Task < 0 && Numbered(b) != Numbered(last) ? gap : UI.S(3);
                     else if (b.Kind == MdKind.Heading) y += gap + UI.S(4);
+                    else if (b.Kind == MdKind.Table && prev == MdKind.Table) y += gap + UI.S(16);
                     else y += gap;
                 }
                 first = false;
@@ -907,20 +925,21 @@ namespace MinGent
                     case MdKind.Code:
                         {
                             bool charted = string.Equals(b.Lang, Charts.Lang, StringComparison.OrdinalIgnoreCase) && width >= UI.S(220);
-                            ChartSpec chart = charted ? Charts.Parse(b.Code) : null;
-                            if (chart != null) y = Charts.Layout(g, chart, b.Code, width, y, f, L);
+                            GraphCard chart = charted ? Charts.Card(b.Code) : null;
+                            if (chart != null && chart.G != null) y = Charts.Layout(g, chart, b.Code, width, y, f, th, L);
                             else if (charted && b.Open && (b.Code.Trim().Length == 0 || b.Code.TrimStart()[0] == '{')) y = Charts.Pending(g, b.Code, width, y, f, L);
                             else y = CodeBlock(g, b, width, y, f, th, L);
                             break;
                         }
                     case MdKind.Table:
+                        TableOrder.Arrange(b);
                         y = Table(g, b, width, y, f, L);
                         break;
                     case MdKind.Math:
                         y = MathBlock(g, b, width, y, f, th, L, dim ? DrawOp.RDim : DrawOp.RFore);
                         break;
                     case MdKind.Picture:
-                        y = Pictures(g, b, width, y, f, L, dim);
+                        y = Pictures(g, b, width, y, f, th, L, dim);
                         break;
                 }
             }
@@ -930,7 +949,7 @@ namespace MinGent
 
         public static Func<string, string> ResolvePicture;
 
-        static int Pictures(Graphics g, MdBlock b, int width, int y, ChatFonts f, MdLayout L, bool dim)
+        static int Pictures(Graphics g, MdBlock b, int width, int y, ChatFonts f, Theme th, MdLayout L, bool dim)
         {
             int gap = UI.S(8), maxH = UI.S(460);
             bool first = true;
@@ -946,6 +965,9 @@ namespace MinGent
                 Size size = full != null ? ChatPictures.Measure(full) : Size.Empty;
                 if (!first) y += gap;
                 first = false;
+                string spec = size.IsEmpty || width < UI.S(220) ? null : ChatPictures.Spec(full);
+                GraphCard card = spec == null ? null : Charts.Card(spec);
+                if (card != null && card.G != null) { y = Charts.Layout(g, card, spec, width, y, f, th, L); continue; }
                 if (size.IsEmpty)
                 {
                     y = Flow(g, group, 0, width, y, f, L.Ops, null, dim ? DrawOp.RDim : DrawOp.RFore, 3);
@@ -1536,6 +1558,68 @@ namespace MinGent
             return y;
         }
 
+        public static int Rows(Graphics g, MdBlock b, int width, int y, ChatFonts f, MdLayout L) { return Table(g, b, width, y, f, L); }
+
+        static int LinesAt(int[] words, int space, int room)
+        {
+            int n = 1, x = 0;
+            foreach (int w in words) { if (x > 0 && x + space + w > room) { n++; x = w; } else x += (x > 0 ? space : 0) + w; }
+            return n;
+        }
+
+        static int[] Narrow(Graphics g, List<List<MdRun>[]> cells, ChatFonts f, int[] natural, int[] least, Func<int, int> around, int excess, List<char> aligns)
+        {
+            int rows = cells.Count, cols = natural.Length, space = f.Width(g, "a a", f.For(0)) - f.Width(g, "aa", f.For(0));
+            int[] w = (int[])natural.Clone();
+            int[][][] words = new int[rows][][];
+            int[][] lines = new int[rows][];
+            for (int r = 0; r < rows; r++)
+            {
+                words[r] = new int[cols][];
+                lines[r] = new int[cols];
+                for (int c = 0; c < cols; c++)
+                {
+                    List<int> l = new List<int>();
+                    foreach (MdRun run in cells[r][c])
+                        if ((run.Style & (MdRun.Code | MdRun.Math)) != 0) l.Add(f.Width(g, run.Text, f.For(run.Style)) + UI.S(8));
+                        else foreach (string part in run.Text.Split(' ')) if (part.Length > 0) l.Add(f.Width(g, part, f.For(run.Style)));
+                    words[r][c] = l.ToArray();
+                    lines[r][c] = LinesAt(words[r][c], space, w[c] - around(c));
+                }
+            }
+            int step = Math.Max(2, excess / 80);
+            int[] now = new int[rows], best = new int[rows];
+            while (excess > 0)
+            {
+                int pick = -1, by = 0;
+                double cheapest = double.MaxValue;
+                for (int c = 0; c < cols; c++)
+                {
+                    int d = Math.Min(step, Math.Min(excess, w[c] - least[c]));
+                    if (d <= 0) continue;
+                    double cost = 0;
+                    for (int r = 0; r < rows; r++)
+                    {
+                        now[r] = LinesAt(words[r][c], space, w[c] - d - around(c));
+                        int was = 1, high = now[r];
+                        for (int k = 0; k < cols; k++) { was = Math.Max(was, lines[r][k]); if (k != c) high = Math.Max(high, lines[r][k]); }
+                        cost += high - was + (now[r] - lines[r][c]) * (aligns != null && c < aligns.Count && aligns[c] == 'r' && r > 0 ? .9 : .15);
+                    }
+                    cost += .02 * (natural[c] - w[c] + d) / Math.Max(1, natural[c] - least[c]);
+                    if (cost >= cheapest) continue;
+                    cheapest = cost;
+                    pick = c;
+                    by = d;
+                    now.CopyTo(best, 0);
+                }
+                if (pick < 0) break;
+                w[pick] -= by;
+                excess -= by;
+                for (int r = 0; r < rows; r++) lines[r][pick] = best[r];
+            }
+            return w;
+        }
+
         static int Table(Graphics g, MdBlock b, int width, int y, ChatFonts f, MdLayout L)
         {
             int cols = 0;
@@ -1577,7 +1661,9 @@ namespace MinGent
                 }
                 cells.Add(row);
             }
-            int half = UI.S(11), total = 0;
+            int half = UI.S(11), total = 0, longest = 0;
+            foreach (int w in word) longest += w + UI.S(3);
+            if (cols > 1 && longest + (cols - 1) * 2 * half > width) half = Math.Max(UI.S(5), Math.Min(half, (width - longest) / (2 * (cols - 1))));
             Func<int, int> lead = delegate(int c) { return c == 0 ? 0 : half; }, around = delegate(int c) { return (c == 0 ? 0 : half) + (c == cols - 1 ? 0 : half); };
             int[] minW = new int[cols];
             int minTotal = 0;
@@ -1592,6 +1678,7 @@ namespace MinGent
                 for (int c = 0; c < cols; c++) minW[c] = Math.Max(Math.Min(natural[c], UI.S(36)), (int)((long)minW[c] * width / minTotal));
             int[] colW = new int[cols];
             if (total <= width) for (int c = 0; c < cols; c++) colW[c] = natural[c];
+            else if (minTotal <= width && cells.Count <= 400) colW = Narrow(g, cells, f, natural, minW, around, total - width, b.Align);
             else
             {
                 int flexible = 0;
@@ -1605,9 +1692,14 @@ namespace MinGent
             }
             int tableW = 0;
             foreach (int w in colW) tableW += w;
-            int top = bare ? 1 : 0;
+            int top = bare ? 1 : 0, y0 = y, table = L.Tables.Count;
+            TableState state = b.State;
+            bool sorts = state != null && state.Sorts && !bare && cols <= 60;
+            if (sorts) L.Tables.Add(state);
+            Dictionary<int, int> tops = new Dictionary<int, int>();
             for (int ri = top; ri < cells.Count; ri++)
             {
+                int firstOp = L.Ops.Count, own = ri > 0 && b.From != null && ri - 1 < b.From.Length ? b.From[ri - 1] : -1;
                 int x = 0, above = ri == top ? 0 : UI.S(6), below = ri == cells.Count - 1 ? 0 : UI.S(6);
                 int rowBottom = y;
                 for (int c = 0; c < cols; c++)
@@ -1616,15 +1708,36 @@ namespace MinGent
                     int before = L.Ops.Count, left = x + lead(c), room = colW[c] - around(c);
                     int end = Flow(g, runs, left, room, y + above, f, L.Ops, null, DrawOp.RFore, (byte)(c > 0 ? 6 : ri == 0 ? 3 : 2));
                     rowBottom = Math.Max(rowBottom, end + below);
-                    char align = b.Align != null && c < b.Align.Count ? b.Align[c] : 'l';
+                    char align = b.Align != null && c < b.Align.Count ? char.ToLowerInvariant(b.Align[c]) : 'l';
                     if (align != 'l')
                     {
-                        int used = 0;
-                        for (int k = before; k < L.Ops.Count; k++) used = Math.Max(used, L.Ops[k].R.Right - left);
-                        int shift = align == 'r' ? room - used : (room - used) / 2;
-                        if (shift > 0) for (int k = before; k < L.Ops.Count; k++) L.Ops[k].R.X += shift;
+                        for (int k = before; k < L.Ops.Count; )
+                        {
+                            int to = k, used = 0, low = L.Ops[k].R.Y + Math.Max(4, L.Ops[k].R.Height / 2);
+                            while (to < L.Ops.Count && L.Ops[to].R.Y < low) { used = Math.Max(used, L.Ops[to].R.Right - left); low = Math.Max(low, L.Ops[to].R.Y + L.Ops[to].R.Height / 2); to++; }
+                            int shift = align == 'r' ? room - used : (room - used) / 2;
+                            for (; k < to; k++) if (shift > 0) L.Ops[k].R.X += shift;
+                        }
+                    }
+                    if (sorts && ri == 0)
+                    {
+                        int from = int.MaxValue, to = left;
+                        for (int k = before; k < L.Ops.Count; k++) { from = Math.Min(from, L.Ops[k].R.X); to = Math.Max(to, L.Ops[k].R.Right); }
+                        if (from == int.MaxValue) from = to = left;
+                        int mark = UI.S(12);
+                        L.Ops.Insert(before, new DrawOp { Kind = DrawOp.KSort, NoSelect = true, Sort = state, Tag = TableOrder.Tag | table << 6 | c, Base = align == 'r' && c > 0 ? from - mark - UI.S(4) : to + UI.S(4), R = new Rectangle(x, y, colW[c], f.LineH) });
                     }
                     x += colW[c];
+                }
+                if (own >= 0 && state != null)
+                {
+                    tops[own] = y - y0;
+                    int was;
+                    if (Motion.Now - state.Born < RowSlide.Length && state.Before.TryGetValue(own, out was) && was != y - y0)
+                    {
+                        RowSlide slide = new RowSlide { From = was - (y - y0), Born = state.Born };
+                        for (int k = firstOp; k < L.Ops.Count; k++) L.Ops[k].Slide = slide;
+                    }
                 }
                 if (ri < cells.Count - 1)
                 {
@@ -1636,6 +1749,7 @@ namespace MinGent
                 }
                 y = rowBottom + 1;
             }
+            if (state != null) state.Tops = tops;
             return y;
         }
 
@@ -1827,7 +1941,7 @@ namespace MinGent
             for (int k = 0; k < L.Ops.Count; k++)
             {
                 DrawOp op = L.Ops[k];
-                Rectangle r = new Rectangle(op.R.X + ox, op.R.Y + oy, op.R.Width, op.R.Height);
+                Rectangle r = new Rectangle(op.R.X + ox, op.R.Y + oy + (op.Slide != null ? op.Slide.Now : 0), op.R.Width, op.R.Height);
                 int first = chars, inkTop = r.Top, inkBottom = r.Bottom;
                 if (Arriving != null) chars += Arrivals.Count(op);
                 if (op.Kind == DrawOp.KMath && op.Box != null)
@@ -1904,38 +2018,27 @@ namespace MinGent
                             Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6), heat, Down != null ? Down(op.Tag) : 0);
                             Rectangle ic = new Rectangle(r.X + UI.S(4), r.Y, UI.S(16), r.Height);
                             int kind = Charts.CopyKind(op.Tag);
-                            Glyphs.Draw(copied ? "check" : kind == 1 ? "image" : kind == 2 ? "table" : "copy", g, ic, ink);
+                            Glyphs.Draw(copied ? "check" : kind == 1 ? "image" : kind == 3 ? op.Text == "Chart" ? "chart" : "table" : kind == 4 ? op.Text == "Fewer rows" ? "up" : "down" : "copy", g, ic, ink);
                             TextRenderer.DrawText(g, copied ? f.CopiedWord : op.Text ?? f.CopyWord, f.Small, new Rectangle(r.X + UI.S(22), r.Y, r.Width - UI.S(22), r.Height), ink,
                                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
+                            break;
+                        }
+                    case DrawOp.KSort:
+                        {
+                            int c = op.Tag & 63;
+                            bool on = op.Sort.Col == c;
+                            float heat = Heat != null ? Heat(op.Tag) : hoverCopy == op.Tag ? 1 : 0;
+                            if (!on && heat < 0.02f) break;
+                            int s = UI.S(12);
+                            Glyphs.Draw((on ? op.Sort.Down : op.Sort.First(c)) ? "down" : "up", g, new Rectangle(op.Base + ox, r.Y + (r.Height - s) / 2, s, s), on ? Theme.Blend(th.ChromeDim, th.Fore, Math.Max(.5f, heat)) : Theme.Blend(th.Back, th.ChromeDim, heat));
                             break;
                         }
                     case DrawOp.KLine:
                         using (Pen p = new Pen(th.Border)) g.DrawLine(p, r.X, r.Y, r.Right, r.Y);
                         break;
-                    case DrawOp.KBar:
-                        using (SolidBrush fill = new SolidBrush(op.Fill.IsEmpty ? Charts.Shade(th, op.Tag) : op.Fill)) g.FillRectangle(fill, r);
+                    case DrawOp.KGraph:
+                        op.Card.Paint(g, r, f, th, Charts.Tongue, op.Base == 1);
                         break;
-                    case DrawOp.KSeg:
-                    case DrawOp.KDot:
-                        {
-                            SmoothingMode was = g.SmoothingMode;
-                            g.SmoothingMode = SmoothingMode.AntiAlias;
-                            Color shade = op.Fill.IsEmpty ? Charts.Shade(th, op.Tag) : op.Fill;
-                            if (op.Kind == DrawOp.KDot)
-                            {
-                                using (SolidBrush fill = new SolidBrush(shade)) g.FillEllipse(fill, r);
-                            }
-                            else
-                            {
-                                using (Pen stroke = new Pen(shade, UI.S(2)))
-                                {
-                                    stroke.StartCap = stroke.EndCap = LineCap.Round;
-                                    g.DrawLine(stroke, r.X, op.Role == 1 ? r.Bottom : r.Y, r.Right, op.Role == 1 ? r.Y : r.Bottom);
-                                }
-                            }
-                            g.SmoothingMode = was;
-                            break;
-                        }
                     case DrawOp.KQuoteBar:
                         using (SolidBrush b = new SolidBrush(th.Border)) g.FillRectangle(b, r);
                         break;
@@ -1964,7 +2067,7 @@ namespace MinGent
             for (int i = L.Ops.Count - 1; i >= 0; i--)
             {
                 DrawOp op = L.Ops[i];
-                if ((op.Link != null || op.Kind == DrawOp.KCopy) && op.R.Contains(p)) return op;
+                if ((op.Link != null || op.Kind == DrawOp.KCopy || op.Kind == DrawOp.KSort) && op.R.Contains(p)) return op;
             }
             return null;
         }
@@ -1977,6 +2080,7 @@ namespace MinGent
             public long Length;
             public Size Size;
             public Bitmap Full, Shown;
+            public string Chart;
             public Color Accent;
             public int Used;
         }
@@ -1995,7 +2099,7 @@ namespace MinGent
             if (e != null) Drop(path, e);
             Bitmap bmp = Load(path);
             if (bmp == null) return null;
-            e = new Entry { Written = fi.LastWriteTimeUtc, Length = fi.Length, Size = bmp.Size, Full = bmp, Used = ++clock };
+            e = new Entry { Written = fi.LastWriteTimeUtc, Length = fi.Length, Size = bmp.Size, Full = bmp, Chart = GraphFile.Spec(path), Used = ++clock };
             cache[path] = e;
             Trim();
             return e;
@@ -2047,6 +2151,12 @@ namespace MinGent
                 if (oldest == null) break;
                 Drop(oldest, cache[oldest]);
             }
+        }
+
+        public static string Spec(string path)
+        {
+            Entry e = Find(path);
+            return e == null ? null : e.Chart;
         }
 
         public static Size Measure(string path)

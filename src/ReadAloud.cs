@@ -1195,6 +1195,78 @@ namespace MinGent
             return r.Result();
         }
 
+        static bool Paired(string t)
+        {
+            int stars = 0, ticks = 0, round = 0, square = 0;
+            for (int i = 0; i < t.Length; i++)
+            {
+                char c = t[i];
+                if (c == '`') ticks++;
+                else if (c == '*' && i + 1 < t.Length && t[i + 1] == '*') { stars++; i++; }
+                else if (c == '(') round++;
+                else if (c == ')') round--;
+                else if (c == '[') square++;
+                else if (c == ']') square--;
+            }
+            return stars % 2 == 0 && ticks % 2 == 0 && square == 0 && round <= 0;
+        }
+
+        public static int Ready(string t, int from, out bool over)
+        {
+            int best = from, pos = from;
+            string fence = null, math = null;
+            bool held = false, inside = false;
+            over = false;
+            while (pos < t.Length)
+            {
+                int nl = t.IndexOf('\n', pos), next = nl < 0 ? t.Length : nl + 1;
+                string line = t.Substring(pos, (nl < 0 ? t.Length : nl) - pos), tt = line.Trim();
+                if (fence != null)
+                {
+                    if (nl >= 0 && tt.Length >= fence.Length && tt.TrimEnd(fence[0]).Length == 0) fence = null;
+                    pos = next;
+                    continue;
+                }
+                if (math != null)
+                {
+                    if (nl >= 0 && tt.EndsWith(math, StringComparison.Ordinal)) math = null;
+                    pos = next;
+                    continue;
+                }
+                if (tt.Length == 0) { inside = false; pos = next; continue; }
+                if (nl < 0 && (tt.Length < 12 && !inside || "!<`~|$\\[>".IndexOf(tt[0]) >= 0)) break;
+                Match f = Fence.Match(line);
+                if (f.Success) { fence = f.Groups[1].Value; held = true; inside = false; pos = next; continue; }
+                if (tt.StartsWith("$$", StringComparison.Ordinal) || tt.StartsWith("\\[", StringComparison.Ordinal))
+                {
+                    string end = tt[0] == '$' ? "$$" : "\\]";
+                    if (tt.IndexOf(end, 2, StringComparison.Ordinal) < 0) math = end;
+                    held = true;
+                    inside = false;
+                    pos = next;
+                    continue;
+                }
+                if (tt.IndexOf('|') >= 0 || ImageLine.IsMatch(line)) { held = true; inside = false; pos = next; continue; }
+                if (nl >= 0 && !inside && Sources.IsMatch(line)) { over = true; return pos; }
+                string q = Quote.Replace(line, "");
+                bool alone = Heading.IsMatch(q) || BoldLine.IsMatch(q) || Bullet.IsMatch(q);
+                if (alone || !inside)
+                {
+                    if (!held && Paired(t.Substring(best, pos - best))) best = pos;
+                    held = false;
+                }
+                if (!alone)
+                    foreach (Match m in Sentence.Matches(line))
+                    {
+                        int at = pos + m.Index + m.Length;
+                        if (Paired(t.Substring(best, at - best))) best = at;
+                    }
+                inside = !alone;
+                pos = next;
+            }
+            return best;
+        }
+
         public static List<string> Chunks(string markdown) { return Chunks(markdown, false); }
 
         public static List<string> Chunks(string markdown, bool small) { return Chunks(markdown, small, ""); }
@@ -1766,9 +1838,22 @@ namespace MinGent
         static object Get(object o, string name) { return o.GetType().InvokeMember(name, BindingFlags.GetProperty, null, o, null); }
         static void Set(object o, string name, object v) { o.GetType().InvokeMember(name, BindingFlags.SetProperty, null, o, new object[] { v }); }
 
-        public static string[] Names()
+        static readonly object listing = new object();
+
+        public static void Warm()
         {
-            if (names != null) return names;
+            if (names != null) return;
+            Thread t = new Thread(delegate () { Names(); });
+            t.SetApartmentState(ApartmentState.STA);
+            t.IsBackground = true;
+            t.Name = "Windows voices";
+            t.Start();
+        }
+
+        public static string[] Names() { if (names == null) lock (listing) if (names == null) names = List(); return names; }
+
+        static string[] List()
+        {
             List<string> l = new List<string>();
             object v = null;
             try
@@ -1792,8 +1877,7 @@ namespace MinGent
             }
             catch { }
             finally { if (v != null) try { Marshal.ReleaseComObject(v); } catch { } }
-            names = l.ToArray();
-            return names;
+            return l.ToArray();
         }
 
         static bool Matches(object token, string lang)
@@ -1853,7 +1937,7 @@ namespace MinGent
             }
         }
 
-        public static string Speak(List<string> parts, string voice, string lang, Func<bool> live, Func<bool> soft)
+        public static string Speak(List<string> parts, string voice, string lang, double pace, Func<bool> live, Func<bool> soft)
         {
             object v = null;
             try
@@ -1861,6 +1945,7 @@ namespace MinGent
                 v = Create();
                 if (v == null) return "Windows has no speech voices on this PC.";
                 Pick(v, voice, lang);
+                if (pace != 1) Set(v, "Rate", (int)Math.Round(10 * Math.Log(pace) / Math.Log(3)));
                 bool low = false;
                 foreach (string p in parts)
                 {
@@ -1910,6 +1995,7 @@ namespace MinGent
         static object owner;
         static PcmStream stream;
         static string model = VoiceModels.Default, voice = "", key = "";
+        static double pace = 1;
 
         public static event Action Changed;
         public static event Action<string> Problem;
@@ -1955,6 +2041,7 @@ namespace MinGent
                 model = string.IsNullOrEmpty(s.Speech) ? VoiceModels.Default : s.Speech;
                 voice = s.SpeechVoice ?? "";
                 key = s.KeyOpenRouter ?? "";
+                pace = Pace.Of(s.SpeechPace);
                 told = false;
             }
             LocalVoice.Choose(s.Speech);
@@ -1972,10 +2059,14 @@ namespace MinGent
         {
             bool was;
             CancelToken old;
-            lock (gate) { old = making; making = new CancelToken(); generation++; was = speaking; speaking = false; parts.Clear(); owner = null; Monitor.PulseAll(gate); }
+            lock (gate) { stops++; old = making; making = new CancelToken(); generation++; was = speaking; speaking = false; parts.Clear(); owner = null; Monitor.PulseAll(gate); }
             old.Cancel();
             if (was) Raise();
         }
+
+        static int stops;
+
+        public static int Stops { get { lock (gate) return stops; } }
 
         public static void Stop(object who)
         {
@@ -2135,7 +2226,7 @@ namespace MinGent
                         if (s != null) { s.Drain(live); lock (gate) stream = null; s.Dispose(); s = null; }
                         lock (gate) feeling = p.Mood;
                         windows = true;
-                        try { err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, live, Softened); }
+                        try { err = WindowsVoice.Speak(new List<string> { p.Text }, p.Voice, p.Lang, pace, live, Softened); }
                         finally { windows = false; }
                         Next(gen, p);
                         continue;
@@ -2152,7 +2243,7 @@ namespace MinGent
                     }
                     if (p.Clip.Error != null) { err = p.Clip.Error; break; }
                     if (s == null) { s = new PcmStream(); lock (gate) { stream = s; s.Soften(soft); } }
-                    err = s.Write(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, live, p.About, p.Mood);
+                    err = s.Write(Pace.Change(Neat(p.Clip, p.Last, p.Text.Length > 0 && ",;:\u2013\u2014".IndexOf(p.Text[p.Text.Length - 1]) >= 0 ? 90 : 200), p.Clip.Rate, p.Clip.Channels, pace), p.Clip.Rate, p.Clip.Channels, live, p.About, p.Mood);
                     Next(gen, p);
                 }
             }
@@ -2202,11 +2293,11 @@ namespace MinGent
             double speed = LocalVoice.Speed, ready = 0, busy = -(DateTime.UtcNow - madeAt).TotalSeconds, lead = 0;
             foreach (Part p in parts)
             {
-                if (p.State == 2) { if (p.Clip.Pcm != null && p.Clip.Rate > 0) ready += p.Clip.Pcm.Length / (double)p.Clip.Rate; continue; }
+                if (p.State == 2) { if (p.Clip.Pcm != null && p.Clip.Rate > 0) ready += p.Clip.Pcm.Length / (double)p.Clip.Rate / pace; continue; }
                 double secs = p.Text.Length / 14.0;
                 busy += secs / speed;
                 lead = Math.Max(lead, busy - ready);
-                ready += secs;
+                ready += secs / pace;
             }
             return lead;
         }

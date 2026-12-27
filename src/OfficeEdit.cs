@@ -625,7 +625,7 @@ namespace MinGent
         static readonly string[] Exts = { ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm" };
 
         public override string Name { get { return "office"; } }
-        public override string Description { get { return "Read and change existing Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) in place, keeping their styles, layouts, formatting and everything you don't touch. Without edits it lists the content with anchors: numbered paragraphs (\u00b6) and tables in Word, cells with formulas in Excel, slides with shape ids in PowerPoint. Edits run in order and are saved together; if one fails nothing is saved. Ops (each edit is an object with op): replace {find, with, all} works in every file and keeps the text's formatting. Word: insert {after or before: text in a paragraph or its \u00b6 number, or at: start/end, text: lines (# heading, - bullet, 1. numbered, **bold**, *italic*), style}; delete {find or paragraph, through}; table {table: number or text in it, set: [[row, col, text]], add_rows: [[...]], after_row or before_row, delete_rows: [n]}; format {find: words, or paragraph, through, bold, italic, underline, strike, color, highlight, size, font, align, style, before, after, line, indent, keep_next, page_break}; picture {path, after or before, width in cm, align, caption, alt, or replace: picture number}; header and footer {text with {page} and {pages}, align}; comment {find, text: the person who gets the file reads it, so write it as the user would say it to them, polite and with what is asked for instead}; delete_comments {id}; accept_changes and reject_changes. With track: true the changes to a Word file's text are tracked changes that somebody accepts or refuses in Word: use it for contracts and for other people's texts. Excel: set {sheet, cells: {\"B4\": 12.5, \"C4\": \"=B4*2\"}} or {sheet, range: \"B4\", values: [[...]]}; insert_rows {sheet, before: row, rows: [[...]], col} moves everything below and updates formulas, charts, tables and merges, and ranges ending right above grow to include the new rows (use it to add rows above a total); append_rows {sheet, rows}; new rows take the styles of the row next to them, and a null value keeps that row's formula; delete_rows {sheet, rows: \"5-8\"}; chart {sheet, data: \"A1:C6\" (labels in the first column, names in the first row), type: bar/column/hbar/stacked/line/area/pie/donut/scatter, title, at: \"F2\", to}; add_sheet {name, rows}. PowerPoint: text {slide, shape: id, name, title, subtitle or body (or find: text in it), text: lines, indent 2 spaces per level}; duplicate_slide {slide, to}; delete_slide {slide}; move_slide {slide, to}; notes {slide, text}; add_slide {layout: a layout name of this deck, title, text, to}; picture {slide, path, x, y, width, height in cm, or shape: replace this shape or picture and fill its place, alt}; place {slide, shape, x, y, width, height in cm}; format {slide, shape, find, bold, italic, underline, color, size, font, align, fill}; delete_shape {slide, shape}. Word and PowerPoint charts: chart_data {slide, chart: number, labels, series: [{name, values}], title} replaces a native chart's data. Excel recalculates formulas when the file is opened. To make a new file, write Markdown with write_file, or design it with the design tool. After a change to Word or PowerPoint the changed pages are shown to you."; } }
+        public override string Description { get { return "Read and change existing Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) in place, keeping styles, layouts and everything you don't touch. Without edits it lists the content with anchors (numbered paragraphs and tables, cells with formulas, slides with shape ids) and the edits this kind of file takes, so read first. Edits run in order and are saved together; if one fails nothing is saved. {\"op\": \"replace\", \"find\", \"with\", \"all\"} works everywhere. Formulas are worked out and checked, and what changed is shown to you. guide: \"excel\" says how to make a good workbook (formulas, formats, conditions, lists, charts) with write_file: call it before you make one that is more than a plain table. For a new Word file or slides use design or write_file."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -633,7 +633,8 @@ namespace MinGent
             {
                 Dictionary<string, object> edits = P("array", "Changes to make, in order; leave out to read the file");
                 edits["items"] = Json.O("type", "object");
-                return Obj("path", P("string", "The .docx, .xlsx or .pptx file"), true,
+                return Obj("path", P("string", "The .docx, .xlsx or .pptx file"), false,
+                           "guide", P("string", "excel, word or powerpoint: how to do it and every option, without a file"), false,
                            "edits", edits, false,
                            "output", P("string", "Save the changed file here instead of over the original"), false,
                            "track", P("boolean", "Word: make text changes as tracked changes"), false,
@@ -673,6 +674,12 @@ namespace MinGent
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             ToolOutcome fail;
+            object asked;
+            if (string.IsNullOrEmpty(S(a, "path")) && a != null && a.TryGetValue("guide", out asked) && asked != null)
+            {
+                string text = OfficeGuide.Of(asked is bool ? "excel" : asked as string);
+                return text == null ? ToolOutcome.Fail("guide is excel, word or powerpoint") : ToolOutcome.Ok(text, "");
+            }
             string input = Input(ctx, S(a, "path"), out fail);
             if (input == null) return fail;
             string ext = Path.GetExtension(input).ToLowerInvariant();
@@ -693,10 +700,9 @@ namespace MinGent
                 {
                     string text;
                     if (kind == "word") { WordEdit w = new WordEdit(pkg); text = w.Inspect(Math.Max(1, I(a, "from", 1)), null) + w.Review(); }
-                    else if (kind == "excel") text = new BookEdit(pkg).Inspect(S(a, "sheet"), S(a, "range"), null);
+                    else if (kind == "excel") text = Looked(pkg, S(a, "sheet"), S(a, "range"));
                     else text = new DeckEdit(pkg).Inspect(null);
-                    ToolOutcome r = ToolOutcome.Ok(text, "");
-                    return r;
+                    return ToolOutcome.Ok(text + OfficeGuide.Once(ctx, kind), "");
                 }
                 catch (OfficeException e) { return ToolOutcome.Fail(e.Message); }
                 catch (XmlException e) { return ToolOutcome.Fail(Path.GetFileName(input) + " is damaged: " + e.Message); }
@@ -719,8 +725,9 @@ namespace MinGent
             byte[] outBytes;
             List<string> texts = new List<string>();
             List<int> places = new List<int>();
-            try { outBytes = Edit(pkg, kind, edits, said, out after, texts, places, B(a, "track", false)); }
-            catch (OfficeException e) { return ToolOutcome.Fail(e.Message); }
+            List<string> touched = new List<string>();
+            try { outBytes = Edit(pkg, kind, edits, said, out after, kind == "excel" ? touched : texts, places, B(a, "track", false)); }
+            catch (OfficeException e) { return ToolOutcome.Fail(e.Message + OfficeGuide.Once(ctx, kind)); }
             catch (XmlException e) { return ToolOutcome.Fail(Path.GetFileName(input) + " is damaged: " + e.Message); }
             try { File.WriteAllBytes(outFull, outBytes); }
             catch (IOException ex) { return ToolOutcome.Fail("could not save " + Path.GetFileName(outFull) + " (" + ex.Message.TrimEnd('.') + "). If it is open in Word, Excel or PowerPoint, close it there and try again."); }
@@ -736,10 +743,60 @@ namespace MinGent
                 pics = OfficePages.Pictures(ctx, outFull, kind == "powerpoint" ? (Predicate<int>)delegate(int i) { return places.Contains(i); } : null, kind == "word" ? texts : null, 3, out which, out count);
                 if (pics != null) sb.Append(OfficePages.Say(which, count, kind == "powerpoint"));
             }
+            else
+            {
+                string say;
+                pics = SheetShots.For(ctx, outBytes, new HashSet<string>(touched, StringComparer.OrdinalIgnoreCase), 2, out say);
+                sb.Append(say);
+            }
             ToolOutcome o = ToolOutcome.Ok(sb.ToString(), said.Count == 1 ? said[0] : said.Count + " changes");
             o.Images = pics;
             o.Paths = new List<string> { outFull };
             return o;
+        }
+
+        static string Turned(byte[] old, OfficePackage now, BookEdit book)
+        {
+            if (book.Moved || old.Length > 12 * 1024 * 1024) return "";
+            SheetBook a = new SheetBook(new OfficePackage(old)), b = new SheetBook(now);
+            List<string> l = new List<string>();
+            int more = 0;
+            foreach (SheetGrid g in b.Calc.Sheets)
+            {
+                SheetGrid h = a.Calc.Sheet(g.Name);
+                HashSet<int> rows;
+                book.Rows.TryGetValue(g.Name, out rows);
+                if (h == null) continue;
+                List<long> keys = new List<long>(g.Cells.Keys);
+                keys.Sort();
+                foreach (long k in keys)
+                {
+                    SheetCell c = g.Cells[k], was;
+                    if (c.Formula == null || rows != null && rows.Contains((int)(k >> 20)) || !h.Cells.TryGetValue(k, out was) || was.Value == null || c.Value == null || was.Formula == null) continue;
+                    if (c.Value is double && was.Value is double ? Math.Abs((double)c.Value - (double)was.Value) <= Math.Abs((double)was.Value) * 1e-9 : c.Value.Equals(was.Value) || c.Value.ToString() == was.Value.ToString()) continue;
+                    if (l.Count >= 8) { more++; continue; }
+                    string code = c.Style < b.Formats.Count ? b.Formats[c.Style] : "General", color;
+                    l.Add((b.Calc.Sheets.Count > 1 ? g.Name + "!" : "") + BookEdit.Name((int)(k & 0xFFFFF), (int)(k >> 20)) + " " + CellFormat.Show(was.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim() + " \u2192 " + CellFormat.Show(c.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim());
+                }
+            }
+            return l.Count == 0 ? "" : "Results that changed: " + string.Join(", ", l.ToArray()) + (more > 0 ? " and " + more + " more" : "") + "\n";
+        }
+
+        static string Looked(OfficePackage pkg, string sheet, string range)
+        {
+            string check = "";
+            SheetBook b = new SheetBook(pkg);
+            long cells = 0;
+            foreach (SheetGrid g in b.Calc.Sheets) cells += g.Cells.Count;
+            if (cells < 400000 && b.Formulas)
+            {
+                bool missing = b.Missing;
+                b.Calc.All();
+                b.Trust();
+                check = SheetCheck.Say(SheetCheck.Look(b));
+                if (missing) b.Keep();
+            }
+            return new BookEdit(pkg).Inspect(sheet, range, null) + check;
         }
 
         internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after) { return Edit(pkg, kind, edits, said, out after, null, null, false); }
@@ -749,22 +806,31 @@ namespace MinGent
             WordEdit word = kind == "word" ? new WordEdit(pkg) : null;
             BookEdit book = kind == "excel" ? new BookEdit(pkg) : null;
             DeckEdit deck = kind == "powerpoint" ? new DeckEdit(pkg) : null;
+            byte[] old = book == null ? null : pkg.Save();
             if (word != null) { word.Track = track; string me = DocXml.Author(); if (!string.IsNullOrEmpty(me)) word.Author = me; }
+            List<Dictionary<string, object>> charts = new List<Dictionary<string, object>>();
             for (int i = 0; i < edits.Count; i++)
             {
                 Dictionary<string, object> e = edits[i];
                 string op = OfficeArgs.Str(e, "op").Trim().ToLowerInvariant().Replace('-', '_').Replace(' ', '_');
+                if (book != null && (op == "chart" || op == "add_chart")) { charts.Add(e); continue; }
                 try { said.Add(Apply(op, e, word, book, deck)); }
                 catch (OfficeException ex) { throw new OfficeException("edit " + (i + 1) + " (" + op + "): " + ex.Message + (edits.Count > 1 ? ". Nothing was saved." : "")); }
             }
             if (word != null) word.Done();
-            if (book != null) book.Finish();
+            string checkedBook = "";
+            if (book != null)
+                checkedBook = SheetMaker.Settle(pkg, book, false, charts, delegate(Dictionary<string, object> e, string ok, OfficeException ex)
+                {
+                    if (ex != null) throw new OfficeException("edit " + (edits.IndexOf(e) + 1) + " (chart): " + ex.Message + (edits.Count > 1 ? ". Nothing was saved." : ""));
+                    said.Add(ok);
+                });
             byte[] outBytes = pkg.Save();
             OfficePackage check = new OfficePackage(outBytes);
             foreach (string part in check.Parts)
                 if (part.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || part.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)) check.Xml(part);
             if (word != null) after = word.Inspect(1, new HashSet<XmlElement>(word.Touched)) + (track ? word.Review() : "");
-            else if (book != null) after = new BookEdit(check).Inspect(null, null, book.Touched);
+            else if (book != null) { after = book.Rows.Count == 0 ? checkedBook : new BookEdit(check).Inspect(null, null, new HashSet<string>(book.Rows.Keys, StringComparer.OrdinalIgnoreCase), book.Rows) + Turned(old, check, book) + checkedBook; if (texts != null) { book.Changed.UnionWith(book.Touched); texts.AddRange(book.Changed); } }
             else { DeckEdit now = new DeckEdit(check); after = now.Inspect(deck.Touched); if (places != null) places.AddRange(now.Places(deck.Touched)); }
             if (word != null && texts != null) foreach (XmlElement t in word.Touched) if (texts.Count < 12 && t.InnerText.Trim().Length > 3) texts.Add(t.InnerText);
             return outBytes;
@@ -815,8 +881,18 @@ namespace MinGent
                     case "delete_rows": return book.DeleteRows(e);
                     case "chart": case "add_chart": return book.Chart(e);
                     case "add_sheet": return book.AddSheet(e);
+                    case "format": case "style": return book.Style(e);
+                    case "size": case "sizes": case "column_width": case "resize": return book.Size(e);
+                    case "merge": return book.Merge(e, false);
+                    case "unmerge": case "split": return book.Merge(e, true);
+                    case "view": case "freeze": case "sheet": return book.View(e);
+                    case "condition": case "conditional_format": case "conditional": return book.Condition(e);
+                    case "choices": case "validation": case "dropdown": return book.Choices(e);
+                    case "name": case "name_cell": case "define_name": return book.CellName(e);
+                    case "print": case "page": return book.Print(e);
+                    case "inputs": return book.Inputs(e);
                 }
-                throw new OfficeException("Excel files take replace, set, insert_rows, append_rows, delete_rows, chart and add_sheet");
+                throw new OfficeException("Excel files take replace, set, insert_rows, append_rows, delete_rows, add_sheet, format, size, merge, unmerge, view, condition, choices, name, inputs, print and chart");
             }
             switch (op)
             {

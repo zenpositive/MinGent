@@ -20,6 +20,9 @@ namespace MinGent
         public const string PartMaker = "You design things that are made on a 3D printer, and people buy them because they work well and look good.";
         public const string PartIdea = "First go through how it is used: what it holds or touches, how that goes in and comes out, what pulls and pushes on it, and what keeps it from falling out, tipping over, slipping or filling with water. Then think of three quite different basic shapes that do this, at most one of them the usual one. Choose the one that does the job best and that people would like to own. Keep all that to yourself: your answer describes only the chosen one, in at most 150 words, so that a modeller can build it: how it does its job, the main form and how it is made (revolved, swept, lofted, one bent ribbon, a shell), the main sizes in mm, which side lies on the printer, and the one detail people will remember. One piece if it can be done, otherwise as few as possible. No boards and posts, no box on a box, no discs on a pole. If it is a plain technical part, describe the simplest sound shape instead.";
 
+        public const string ShopMaker = "You design things that people build at home from boards, sheets, bought hardware and printed parts, and they do it because the result works well and looks good.";
+        public const string ShopIdea = "First go through how it is used: what it holds or touches, how that goes in and comes out, what pulls and pushes on it, and what keeps it from tipping over, leaning sideways, sagging or rotting. Then think of three quite different ways to build it, at most one of them the usual one. Choose the one that works best, that can be built with the tools the request names (otherwise a saw, a drill and a screwdriver), and that people would like to have around. Keep all that to yourself: your answer describes only the chosen one, in at most 170 words, so that a modeller can build it: how it does its job, every part with its material and main sizes in mm, how the parts are joined, and the one detail people will remember. As few parts and as few different materials as possible, in sizes that shops sell.";
+
         public const string Part = "You design things that are made on a 3D printer, and people buy them because they work well and look good. Someone else modelled a part. You see what was asked for, how the maker describes it, and pictures.";
         public const string PartAsk = "Judge it like a customer who likes the idea and has the printed thing in hand. What has to change before you would buy it? At most three points, the worst first, each with the place, what is wrong and the smallest change that puts it right. What counts, in this order:\n" +
             "1. It can't do its job. Go through how it is used: how things go in and come out, what keeps them there, what tips, slips, snags, blocks or collects water.\n" +
@@ -193,7 +196,7 @@ namespace MinGent
             req.Messages = new List<Msg> { q };
             string effort = ctx.Cfg.Effort;
             req.MaxTokens = Math.Max(6000, Math.Min(ctx.Cfg.MaxOutput, 24000));
-            req.Effort = quick ? ctx.Cfg.Model == null ? effort : EffortLevels.Nearest("low", ctx.Cfg.Model.ReasoningOptions) ?? effort : effort == "max" || effort == "xhigh" ? "high" : effort == "high" ? "medium" : effort;
+            req.Effort = quick ? ctx.Cfg.Model == null ? effort : EffortLevels.Nearest("low", ctx.Cfg.Model.ReasoningOptions) ?? effort : effort == "max" || effort == "xhigh" || effort == "high" ? "medium" : effort;
             req.ShowThinking = false;
             CancelToken stop = new CancelToken();
             if (ctx.Ct != null) ctx.Ct.Register(stop.Cancel);

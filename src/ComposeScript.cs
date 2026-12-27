@@ -1658,7 +1658,7 @@ $('.pick', main)?.addEventListener('click', e => { const b = e.target.closest('b
 const settle = r => { $$('small', offers).forEach(s => s.remove()); $$('input', offers).forEach(i => { delete i.dataset.now; }); r.dataset.now = ''; r.checked = true; const s = document.createElement('small'); s.textContent = '@{Your plan}'; $('.name', r.parentElement).append(s); same(); };
 offers.addEventListener('submit', e => { e.preventDefault(); const was = $('[data-now]', offers), now = $(':checked', offers); settle(now); tell(${put('You are on % now','now.value')}, () => settle(was)); });
 `}; },
-    tool(){ const ins=(groups[0]||{items:[]}).items, outs=(groups[1]||{items:[]}).items, a=outs[0]||{name:'',price:'0',note:''}, big=step(a.price,640,273);
+    tool(){ const at0=groups.findIndex(t=>/^(results?|totals?|outcomes?|answers?|you (get|pay|need)|sum|summary|in all|tulo(s|kset)|yhteens|maksettava|ergebnis|gesamt|resultat|resultado|risultato|r\u00e9sultat)/i.test(t.title||'')), ri=at0<0?groups.length-1:at0, every=groups.flatMap(t=>t.items), ins=groups.length>1?(ri?groups.slice(0,ri):groups.slice(1)).flatMap(t=>t.items):every.slice(0,-1), outs=groups.length>1?(ri?groups.slice(ri):groups.slice(0,1)).flatMap(t=>t.items):every.slice(-1), a=outs[0]||{name:'',price:'0',note:''}, big=step(a.price,640,273);
       const ctl=(i,k)=>{ const v=(i.price||'').trim(), o=v.split('/').map(x=>x.trim()).filter(Boolean), lab=`aria-label=""${esc(i.name)}""`, r=/^(-?[\d.,]+)\s*(\D*?)\s*\(\s*(-?[\d.,]+)\s*(?:to|-|\u2013)\s*(-?[\d.,]+)\s*\)$/.exec(v); if(/^(on|off)$/i.test(v)) return `<button type=""button"" class=""switch"" name=""i${k}"" role=""switch"" aria-checked=""${/on/i.test(v)}"" ${lab}></button>`; if(r) return `<output class=""num"">${esc(r[1]+(r[2]?' '+r[2]:''))}</output><input type=""range"" name=""i${k}"" value=""${figure(r[1])}"" min=""${figure(r[3])}"" max=""${figure(r[4])}"" step=""${/[.,]/.test(r[1])?.1:1}"" data-unit=""${esc(r[2])}"" ${lab}>`; if(o.length>1) return `<div class=""pick"" role=""group"" ${lab}>${o.map((x,j)=>`<button type=""button"" aria-pressed=""${o.some(y=>/\*$/.test(y))?/\*$/.test(x):!j}"">${esc(x.replace(/\*$/,''))}</button>`).join('')}</div>`; return `<label class=""input""><input name=""i${k}"" value=""${esc(v)}"" ${lab}${/^[\d\s.,]+$/.test(v)?' inputmode=""decimal""':''}></label>`; };
       return {html:side()+`  <main class=""main works"">
     ${top()}
@@ -2279,7 +2279,7 @@ turn();
   <Style x:Key='Small' TargetType='TextBlock'><Setter Property='Foreground' Value='{DynamicResource Soft}'/><Setter Property='FontSize' Value='13.5'/><Setter Property='TextTrimming' Value='CharacterEllipsis'/></Style>
   <Style TargetType='ButtonBase'><Setter Property='Cursor' Value='Hand'/></Style>
   <Style TargetType='Button'>
-    <Setter Property='Background' Value='{DynamicResource Press}'/><Setter Property='Foreground' Value='{DynamicResource OnPress}'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='Padding' Value='20,0,20,2'/><Setter Property='MinHeight' Value='46'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Ring}'/>
+    <Setter Property='AutomationProperties.Name' Value='{Binding ToolTip, RelativeSource={RelativeSource Self}}'/><Setter Property='Background' Value='{DynamicResource Press}'/><Setter Property='Foreground' Value='{DynamicResource OnPress}'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='Padding' Value='20,0,20,2'/><Setter Property='MinHeight' Value='46'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Ring}'/>
     <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
       <Grid x:Name='All' RenderTransformOrigin='.5,.5'><Grid.RenderTransform><ScaleTransform x:Name='Size'/></Grid.RenderTransform>
         <Border Background='{TemplateBinding Background}' CornerRadius='@R'/><Border x:Name='Wash' Background='{TemplateBinding Foreground}' CornerRadius='@R' Opacity='0'/>
@@ -2300,6 +2300,11 @@ turn();
     <Setter Property='Background' Value='{DynamicResource Field}'/><Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='CaretBrush' Value='{DynamicResource Ink}'/><Setter Property='SelectionBrush' Value='{DynamicResource Press}'/><Setter Property='MinHeight' Value='46'/><Setter Property='VerticalContentAlignment' Value='Center'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/>
     <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='TextBox'><Grid><Border Background='{TemplateBinding Background}' CornerRadius='@R'/><Border x:Name='Edge' BorderBrush='{DynamicResource Ink}' BorderThickness='2' CornerRadius='@R' Opacity='0'/><DockPanel Margin='14,0,14,2'><Path x:Name='Glass' Style='{StaticResource Icon}' Data='@SEARCH' Margin='0,0,10,0' Opacity='.6' Visibility='Collapsed'/><Grid><TextBlock x:Name='Hint' Foreground='{DynamicResource Soft}' VerticalAlignment='Center' IsHitTestVisible='False' Visibility='Collapsed' Text='{TemplateBinding Tag}'/><ScrollViewer x:Name='PART_ContentHost' Margin='-2,0' VerticalAlignment='{TemplateBinding VerticalContentAlignment}'/></Grid></DockPanel></Grid>
       <ControlTemplate.Triggers><Trigger Property='Text' Value=''><Setter TargetName='Hint' Property='Visibility' Value='Visible'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Edge' Property='Opacity' Value='1'/></Trigger><Trigger Property='Tag' Value='@{Search}'><Setter TargetName='Glass' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key='Count' TargetType='TextBox'>
+    <Setter Property='MinWidth' Value='96'/><Setter Property='MinHeight' Value='44'/><Setter Property='Background' Value='Transparent'/><Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='CaretBrush' Value='{DynamicResource Ink}'/><Setter Property='SelectionBrush' Value='{DynamicResource Press}'/><Setter Property='FontSize' Value='16'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='TextAlignment' Value='Center'/><Setter Property='VerticalContentAlignment' Value='Center'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+    <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='TextBox'><Grid Background='Transparent'><Border x:Name='Wash' Background='{DynamicResource Fill}' CornerRadius='@R' Margin='4,0' Opacity='0'/><ScrollViewer x:Name='PART_ContentHost' Margin='8,0' VerticalAlignment='Center' Focusable='False' HorizontalScrollBarVisibility='Hidden' VerticalScrollBarVisibility='Hidden'/></Grid>
+      <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Wash' Property='Opacity' Value='.6'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Wash' Property='Opacity' Value='1'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType='CheckBox'>
     <Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Ring}'/>
@@ -2561,7 +2566,7 @@ const LOOK=`    static class Look
                 else if (text != null) { if (kept) text.Text = had; text.LostKeyboardFocus += delegate { set(e.Name, text.Text); }; }
                 else if (slide != null) { double v; if (kept && double.TryParse(had, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) slide.Value = v; slide.ValueChanged += delegate { set(e.Name, slide.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)); }; }
                 else if (combo != null) { int n; if (kept && int.TryParse(had, out n) && n >= 0 && n < combo.Items.Count) combo.SelectedIndex = n; combo.SelectionChanged += delegate { set(e.Name, combo.SelectedIndex.ToString()); }; }
-                else if (panel != null && panel.Tag is string && panel.Children.Count == 3) { if (kept) { panel.Tag = had; ((TextBlock)panel.Children[1]).Text = had; } }
+                else if (Typed(panel) != null) { if (kept) { panel.Tag = had; Typed(panel).Text = had; } }
                 else if (panel != null && panel.Children.Count > 0 && panel.Children[0] is RadioButton)
                     foreach (RadioButton one2 in panel.Children) { RadioButton b = one2; if (kept) b.IsChecked = Equals(b.Content, had); b.Checked += delegate { set(e.Name, (string)b.Content); }; }
             }
@@ -2630,11 +2635,11 @@ const LOOK=`    static class Look
                 at.Children.Clear();
                 foreach (char c in text)
                 {
-                    if (!char.IsDigit(c)) { at.Children.Add(new TextBlock { Text = c.ToString(), LineHeight = high, LineStackingStrategy = LineStackingStrategy.BlockLineHeight }); continue; }
+                    if (!char.IsDigit(c)) { at.Children.Add(new FigureMark { Text = c.ToString(), LineHeight = high, LineStackingStrategy = LineStackingStrategy.BlockLineHeight }); continue; }
                     StackPanel tape = new StackPanel { RenderTransform = new TranslateTransform() };
                     for (int n = 0; n < 10; n++) tape.Children.Add(new TextBlock { Text = n.ToString(), LineHeight = high, Height = high, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, HorizontalAlignment = HorizontalAlignment.Left });
                     TextBlock sample = (TextBlock)tape.Children[0];
-                    Canvas window = new Canvas { ClipToBounds = true, Height = high };
+                    FigureReel window = new FigureReel { ClipToBounds = true, Height = high };
                     window.Loaded += delegate
                     {
                         System.Windows.Media.FormattedText all = new System.Windows.Media.FormattedText(""0123456789"", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(sample.FontFamily, sample.FontStyle, sample.FontWeight, sample.FontStretch), sample.FontSize, Brushes.Black, 1);
@@ -2646,6 +2651,8 @@ const LOOK=`    static class Look
                 }
             }
             int k = 0, digits = System.Text.RegularExpressions.Regex.Matches(text, @""\\d"").Count;
+            foreach (UIElement e in at.Children) { FigureReel first = e as FigureReel; if (first != null) { first.Says = text; break; } }
+            if (digits == 0 && at.Children.Count > 0) ((FigureMark)at.Children[0]).Says = text;
             foreach (UIElement e in at.Children)
             {
                 Canvas c = e as Canvas;
@@ -2692,7 +2699,7 @@ const LOOK=`    static class Look
             if (going == null)
             {
                 going = new DispatcherTimer();
-                Action hide = delegate { going.Stop(); toast.IsHitTestVisible = false; toast.BeginAnimation(UIElement.OpacityProperty, To(toast.Opacity, 0, 160)); };
+                Action hide = delegate { going.Stop(); toast.IsHitTestVisible = false; DoubleAnimation out0 = To(toast.Opacity, 0, 160); out0.Completed += delegate { if (!toast.IsHitTestVisible) toast.Visibility = Visibility.Hidden; }; toast.BeginAnimation(UIElement.OpacityProperty, out0); };
                 going.Tick += delegate { if (!toast.IsMouseOver) hide(); };
                 button.Click += delegate { hide(); if (back != null) back(); back = null; };
             }
@@ -2700,6 +2707,7 @@ const LOOK=`    static class Look
             going.Stop();
             going.Interval = TimeSpan.FromSeconds(undo == null ? 2.6 : 6);
             going.Start();
+            toast.Visibility = Visibility.Visible;
             toast.IsHitTestVisible = true;
             toast.BeginAnimation(UIElement.OpacityProperty, To(toast.Opacity, 1, 180));
             at.BeginAnimation(TranslateTransform.YProperty, To(20, 0, 340));
@@ -2733,8 +2741,43 @@ const LOOK=`    static class Look
             changed();
         }
 
+        static TextBox Typed(StackPanel p)
+        {
+            if (p != null && p.Tag is string) foreach (object c in p.Children) if (c is TextBox) return (TextBox)c;
+            return null;
+        }
+
+        static string Amount(string had, string typed)
+        {
+            string t = System.Text.RegularExpressions.Regex.Match(System.Text.RegularExpressions.Regex.Replace(typed, @""[\\s\\u00a0\\u202f']"", """"), @""\\d[\\d.,]*"").Value.TrimEnd('.', ',');
+            if (t.Length == 0 || t.Length > 15) return null;
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(had, @""\\d+(?:([.,])(\\d+))?"");
+            int cents = m.Groups[2].Length, mark = t.LastIndexOfAny(new[] { '.', ',' });
+            if (mark >= 0 && t.Length - mark == 4 && (cents == 0 || t.IndexOfAny(new[] { '.', ',' }) != mark)) mark = -1;
+            string whole = System.Text.RegularExpressions.Regex.Replace(mark < 0 ? t : t.Substring(0, mark), @""\\D"", """").TrimStart('0'), part = mark < 0 ? """" : System.Text.RegularExpressions.Regex.Replace(t.Substring(mark), @""\\D"", """");
+            string now = (whole.Length == 0 ? ""0"" : whole) + (cents == 0 ? """" : m.Groups[1].Value + part.PadRight(cents, '0').Substring(0, cents));
+            return had.Remove(m.Index, m.Length).Insert(m.Index, now);
+        }
+
         public static void Steps(FrameworkElement page, Action<string, string> changed)
         {
+            foreach (StackPanel one in Find<StackPanel>(page))
+            {
+                StackPanel at = one;
+                TextBox box = Typed(at);
+                if (box == null) continue;
+                Action settle = delegate { box.Text = (string)at.Tag; };
+                box.GotKeyboardFocus += delegate { box.Dispatcher.BeginInvoke(new Action(box.SelectAll), DispatcherPriority.Input); };
+                box.TextChanged += delegate
+                {
+                    string now = box.IsKeyboardFocused ? Amount((string)at.Tag, box.Text) : null;
+                    if (now == null || now == (string)at.Tag) return;
+                    at.Tag = now;
+                    changed(at.Name, now);
+                };
+                box.LostKeyboardFocus += delegate { settle(); };
+                box.KeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Enter) { settle(); box.SelectAll(); } };
+            }
             foreach (Button b in Find<Button>(page))
             {
                 if (!Equals(b.Tag, ""less"") && !Equals(b.Tag, ""more"")) continue;
@@ -2748,7 +2791,7 @@ const LOOK=`    static class Look
                     string text = Math.Max(0, v).ToString(""F"" + cents, System.Globalization.CultureInfo.InvariantCulture);
                     if (m.Groups[1].Value == "","") text = text.Replace('.', ',');
                     at.Tag = ((string)at.Tag).Remove(m.Index, m.Length).Insert(m.Index, text);
-                    ((TextBlock)at.Children[1]).Text = (string)at.Tag;
+                    Typed(at).Text = (string)at.Tag;
                     changed(at.Name, (string)at.Tag);
                 };
             }
@@ -3081,6 +3124,29 @@ const LOOK=`    static class Look
 
         const string Styles = @""@@STYLES@@"";
     }
+
+    sealed class FigureReel : Canvas
+    {
+        public string Says;
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new FigureVoice(this, delegate { return Says; }); }
+    }
+
+    sealed class FigureMark : TextBlock
+    {
+        public string Says;
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new FigureVoice(this, delegate { return Says; }); }
+    }
+
+    sealed class FigureVoice : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+    {
+        readonly Func<string> says;
+        public FigureVoice(FrameworkElement e, Func<string> s) : base(e) { says = s; }
+        protected override List<System.Windows.Automation.Peers.AutomationPeer> GetChildrenCore() { return null; }
+        protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() { return System.Windows.Automation.Peers.AutomationControlType.Text; }
+        protected override string GetNameCore() { return says() ?? """"; }
+        protected override bool IsControlElementCore() { return says() != null; }
+        protected override bool IsContentElementCore() { return says() != null; }
+    }
 @@CURVE@@}
 `;
 const CURVE=`
@@ -3222,7 +3288,8 @@ function program(at,skin,mate){
     if(/^(on|off)$/i.test(v)) return `<CheckBox x:Name='${id}' DockPanel.Dock='Right' VerticalAlignment='Center' IsChecked='${/on/i.test(v)?'True':'False'}'${nm}/>`;
     if(o.length>1&&o.length<5&&o.every(s=>s.length<18)){ const on=Math.max(0,o.findIndex(s=>/\*$/.test(s))); return pick(o.map(s=>s.replace(/\*$/,'')),on,id,"" DockPanel.Dock='Right' VerticalAlignment='Center'""); }
     if(o.length>1) return `<ComboBox x:Name='${id}' DockPanel.Dock='Right' Width='240' VerticalAlignment='Center' SelectedIndex='${Math.max(0,o.findIndex(s=>/\*$/.test(s)))}'>${o.map(s=>`<ComboBoxItem Content='${x(s.replace(/\*$/,''))}'/>`).join('')}</ComboBox>`;
-    if(/^-?\d+([.,]\d+)?(\s?\D{1,8})?$/.test(v)) return `<StackPanel x:Name='${id}' Tag='${x(v)}' DockPanel.Dock='Right' Orientation='Horizontal' VerticalAlignment='Center'><Button Style='{StaticResource Quiet}' Padding='0' Width='44' Tag='less' ToolTip='@{Less}'>${icon('minus')}</Button><TextBlock MinWidth='96' FontSize='16' FontWeight='SemiBold' TextAlignment='Center' VerticalAlignment='Center' Text='${x(v)}'/><Button Style='{StaticResource Quiet}' Padding='0' Width='44' Tag='more' ToolTip='@{More}'>${icon('plus')}</Button></StackPanel>`;
+    if(/^-?\d+([.,]\d+)?(\s?\D{1,8})?$/.test(v)&&/[.,]\d|[€$£¥]|\b(eur|usd|kr|sek|nok|dkk|chf|pln)\b/i.test(v)) return `<StackPanel x:Name='${id}' Tag='${x(v)}' DockPanel.Dock='Right' VerticalAlignment='Center'><TextBox Width='160' TextAlignment='Right' FontWeight='SemiBold' Text='${x(v)}'${nm}/></StackPanel>`;
+    if(/^-?\d+([.,]\d+)?(\s?\D{1,8})?$/.test(v)) return `<StackPanel x:Name='${id}' Tag='${x(v)}' DockPanel.Dock='Right' Orientation='Horizontal' VerticalAlignment='Center'><Button Style='{StaticResource Quiet}' Padding='0' Width='44' Tag='less' ToolTip='@{Less}' AutomationProperties.Name='${x(i.name)}: @{Less}'>${icon('minus')}</Button><TextBox Style='{StaticResource Count}' Text='${x(v)}'${nm}/><Button Style='{StaticResource Quiet}' Padding='0' Width='44' Tag='more' ToolTip='@{More}' AutomationProperties.Name='${x(i.name)}: @{More}'>${icon('plus')}</Button></StackPanel>`;
     if(!v&&/delete|remove|close|reset|clear/i.test(i.name)) return `<Button x:Name='${id}' DockPanel.Dock='Right' VerticalAlignment='Center' Style='{StaticResource Quiet}' Tag='gone' Content='${/clear/i.test(i.name)?'@{Clear}':/reset/i.test(i.name)?'@{Reset}':'@{Delete}'}'/>`;
     if(!v) return `<Button x:Name='${id}' DockPanel.Dock='Right' VerticalAlignment='Center' Style='{StaticResource Quiet}' Content='${/folder|file|where/i.test(i.name)?'@{Choose}':'@{Open}'}'/>`;
     return `<TextBox x:Name='${id}' DockPanel.Dock='Right' Width='280' VerticalAlignment='Center' Text='${x(v.replace(/^\[|\]$/g,''))}'${nm}/>`; };
@@ -3273,7 +3340,7 @@ ${watch?'':`    <Border DockPanel.Dock='Bottom' BorderBrush='{DynamicResource In
 ${groups.map((t,k)=>`    <Grid Margin='0,${k?46:34},0,0'><Grid.ColumnDefinitions><ColumnDefinition Width='${menu&&rail?150:200}'/><ColumnDefinition/></Grid.ColumnDefinitions>${title(t.title,24,"" Margin='0,14,16,0' VerticalAlignment='Top'"")}<StackPanel Grid.Column='1' MaxWidth='660' HorizontalAlignment='Stretch'>
 ${t.items.map(i=>`      <DockPanel MinHeight='62'>${control(i,own)}<StackPanel VerticalAlignment='Center' Margin='0,8,24,8'><TextBlock TextWrapping='Wrap' Text='${x(i.name)}'/>${i.note?`<TextBlock Style='{StaticResource Small}' TextWrapping='Wrap' Margin='0,2,0,0' Text='${x(i.note)}'/>`:''}</StackPanel></DockPanel>`).join('\n')}</StackPanel></Grid>`).join('\n')}
   </StackPanel></ScrollViewer>`; },
-    tool(){ const given=(groups.length>1?groups[0].items:all.slice(0,-1)), out=(groups.length>1?groups.slice(1).flatMap(t=>t.items):all.slice(-1)), a=out[0]||{name:'',price:'0',note:''}; at.given=[]; at.out=out;
+    tool(){ const at0=groups.findIndex(t=>/^(results?|totals?|outcomes?|answers?|you (get|pay|need)|sum|summary|in all|tulo(s|kset)|yhteens|maksettava|ergebnis|gesamt|resultat|resultado|risultato|r\u00e9sultat)/i.test(t.title||'')), ri=at0<0?groups.length-1:at0, given=groups.length>1?(ri?groups.slice(0,ri):groups.slice(1)).flatMap(t=>t.items):all.slice(0,-1), out=groups.length>1?(ri?groups.slice(ri):groups.slice(0,1)).flatMap(t=>t.items):all.slice(-1), a=out[0]||{name:'',price:'0',note:''}; at.given=[]; at.out=out;
       const row=i=>{ const v=(i.price||'').trim(), m=/^(-?\d[\d\s]*(?:[.,]\d+)?)\s*([^\d(]*?)\s*\((-?\d[\d\s]*(?:[.,]\d+)?)\s*(?:to|-|\u2013)\s*(\d[\d\s]*(?:[.,]\d+)?)\)$/.exec(v), id=own(i.name), num=s=>parseFloat(s.replace(/\s/g,'').replace(',','.')); at.given.push([i.name,id,m?'slide':/^(on|off)$/i.test(v)?'switch':v.split('/').length>1?'pick':'text',m?m[2]:'']);
         if(m){ const lo=num(m[3]), hi=num(m[4]), dot=/[.,]\d/.test(m[1])?.1:hi-lo>2000?100:hi-lo>200?10:1; return `<StackPanel Margin='0,0,0,26'><DockPanel><TextBlock x:Name='${id}Value' DockPanel.Dock='Right' FontSize='24' FontWeight='SemiBold'/><TextBlock VerticalAlignment='Center' Text='${x(i.name)}'/></DockPanel><Slider x:Name='${id}' Margin='0,8,0,0' Minimum='${lo}' Maximum='${hi}' Value='${num(m[1])}' SmallChange='${dot}' LargeChange='${dot*10}' TickFrequency='${dot}' IsSnapToTickEnabled='True' AutomationProperties.Name='${x(i.name)}'/></StackPanel>`; }
         return `<DockPanel MinHeight='62' Margin='0,0,0,10'>${control(i,()=>id)}<TextBlock VerticalAlignment='Center' Text='${x(i.name)}'/></DockPanel>`; };
@@ -3283,7 +3350,7 @@ ${t.items.map(i=>`      <DockPanel MinHeight='62'>${control(i,own)}<StackPanel V
       ${out.slice(1,6).map((i,k)=>`<Border BorderBrush='{DynamicResource StripLine}' BorderThickness='0,1,0,0' Margin='0,${k?0:34},0,0' Padding='0,16'><DockPanel><TextBlock x:Name='Out${k+2}' DockPanel.Dock='Right' FontWeight='SemiBold' Text='${x(i.price)}'/><TextBlock Text='${x(i.name)}'/></DockPanel></Border>`).join('')}</StackPanel></Border>
   </Grid>`; }
   };
-  const made=B[use](), side=made.strip||'', inner=made.body||made, [w,h]=sizes[use];
+  const made=B[use](), side=made.strip||'', inner=made.body||made, [w,h0]=sizes[use], h=use==='tool'?Math.max(520,Math.min(760,Math.round((Math.max(156+at.given.reduce((a,g)=>a+(g[2]==='slide'?100:72),0)+(spec.button?66:0),330+49*Math.max(0,at.out.length-1))+70)/20)*20)):h0;
   const brand=(size,o)=>title(spec.name,size,o), entries=(o,panel)=>`<ListBox x:Name='Menu' ItemContainerStyle='{StaticResource Entry}'${o}>${panel?`<ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation='Horizontal'/></ItemsPanelTemplate></ListBox.ItemsPanel>`:''}</ListBox>`;
   const over=side||use==='tool'?"" Tag='StripInk'"":'';
   const XMLNS=`xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'`;
@@ -3298,7 +3365,7 @@ ${t.items.map(i=>`      <DockPanel MinHeight='62'>${control(i,own)}<StackPanel V
   <StackPanel Orientation='Horizontal' HorizontalAlignment='Left' VerticalAlignment='Top' Height='60' Margin='32,26,0,0'>${brand(24,"" VerticalAlignment='Center' Margin='0,0,34,0'"")}${entries("" VerticalAlignment='Center'"",true)}</StackPanel>`:use==='focus'?`<Grid x:Name='Page'/>
   ${brand(24,"" HorizontalAlignment='Left' VerticalAlignment='Top' Margin='32,49,0,0'"")}`:`<Grid x:Name='Page'/>`}
   <StackPanel Grid.ColumnSpan='2' Orientation='Horizontal' HorizontalAlignment='Right' VerticalAlignment='Top'><Button x:Name='Min' Style='{StaticResource Caption}' Tag='M1 6.5H11' ToolTip='@{Minimize}'/><Button x:Name='Max' Style='{StaticResource Caption}' Tag='M1.5 1.5H10.5V10.5H1.5Z' ToolTip='@{Maximize}'/><Button x:Name='Shut' Style='{StaticResource Caption}' Tag='M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5' ToolTip='@{Close}'/></StackPanel>
-  <Border x:Name='Toast' Grid.ColumnSpan='2' HorizontalAlignment='Center' VerticalAlignment='Bottom' Margin='0,0,0,${use==='table'&&!watch?72:26}' Padding='22,0,6,0' Height='52' CornerRadius='${r+4}' Background='{DynamicResource Ink}' Opacity='0' IsHitTestVisible='False' TextElement.Foreground='{DynamicResource OnInk}'><Border.RenderTransform><TranslateTransform Y='20'/></Border.RenderTransform><StackPanel Orientation='Horizontal'><TextBlock x:Name='Said' FontWeight='SemiBold' VerticalAlignment='Center' Margin='0,0,16,0'/><Button x:Name='Undo' Content='@{Undo}' MinHeight='38' Padding='16,0' VerticalAlignment='Center' Background='{DynamicResource Wash}' Foreground='{DynamicResource OnInk}'/></StackPanel></Border>
+  <Border x:Name='Toast' Grid.ColumnSpan='2' HorizontalAlignment='Center' VerticalAlignment='Bottom' Margin='0,0,0,${use==='table'&&!watch?72:26}' Padding='22,0,6,0' Height='52' CornerRadius='${r+4}' Background='{DynamicResource Ink}' Opacity='0' IsHitTestVisible='False' Visibility='Hidden' TextElement.Foreground='{DynamicResource OnInk}'><Border.RenderTransform><TranslateTransform Y='20'/></Border.RenderTransform><StackPanel Orientation='Horizontal'><TextBlock x:Name='Said' FontWeight='SemiBold' VerticalAlignment='Center' Margin='0,0,16,0'/><Button x:Name='Undo' Content='@{Undo}' MinHeight='38' Padding='16,0' VerticalAlignment='Center' Background='{DynamicResource Wash}' Foreground='{DynamicResource OnInk}'/></StackPanel></Border>
 </Grid>`;
   const NAMES=['Ground','Raised','RaisedInk','Field','Ink','OnInk','Soft','Faint','Line','Fill','FillMore','Flat','OnFlat','Press','OnPress','Side','SideInk','Strip','StripInk','StripLine','Off','Wash','Good','Warn','Bad','OnBad'], arr=t=>NAMES.map(k=>`""${t[k]}""`).join(', ');
   const id=(String(spec.name).normalize('NFKD').replace(/[^A-Za-z0-9 ]/g,'').split(' ').filter(Boolean).map(s=>s[0].toUpperCase()+s.slice(1)).join('')||'Program').replace(/^(\d)/,'P$1');
@@ -3695,7 +3762,7 @@ ${deep(models).replace(/\n+$/,'\n')}${rows?'\n':''}        const string Sheet = 
         }
 
         const string View = @""<Window ${XMLNS}
-  Title='${x(spec.name)}' Width='${w}' Height='${h}' MinWidth='${Math.round(w*.66)}' MinHeight='${Math.round(h*.7)}' WindowStartupLocation='CenterScreen' Background='{DynamicResource Ground}' Foreground='{DynamicResource Ink}' FontFamily='Segoe UI Variable Text, Segoe UI' FontSize='16' UseLayoutRounding='True' TextOptions.TextFormattingMode='Ideal'>
+  Title='${x(spec.name)}' Width='${w}' Height='${h}' MinWidth='${Math.round(w*.66)}' MinHeight='${Math.round(h*(use==='tool'?.86:.7))}' WindowStartupLocation='CenterScreen' Background='{DynamicResource Ground}' Foreground='{DynamicResource Ink}' FontFamily='Segoe UI Variable Text, Segoe UI' FontSize='16' UseLayoutRounding='True' TextOptions.TextFormattingMode='Ideal'>
   ${body.replace(/""/g,'""""')}
 </Window>"";
     }

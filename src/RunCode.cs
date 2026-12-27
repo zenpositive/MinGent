@@ -30,7 +30,9 @@ namespace MinGent
             }
         }
 
-        public static string Wrap(string code, out bool script)
+        public static string Wrap(string code, out bool script) { return Wrap(code, null, null, out script); }
+
+        static string Wrap(string code, HashSet<string> inside, List<OldSharp.Moved> moved, out bool script)
         {
             script = !HasMain.IsMatch(code);
             string[] lines = code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -43,6 +45,7 @@ namespace MinGent
                 if (t.Length == 0 || t.StartsWith("//", StringComparison.Ordinal)) continue;
                 if (!LeadingUsing.IsMatch(lines[i])) break;
                 string u = Regex.Replace(t, @"^using\s+|;\s*$", "").Trim();
+                if (Regex.IsMatch(u, @"^static\s+System\.(?:Math|Console)$")) continue;
                 if (u.Contains("=") || u.StartsWith("static ", StringComparison.Ordinal)) verbatim.Add(t);
                 else if (!usings.Contains(u)) usings.Add(u);
                 lines[i] = "";
@@ -51,10 +54,11 @@ namespace MinGent
             foreach (string u in usings) sb.Append("using ").Append(u).Append(";\n");
             foreach (string v in verbatim) sb.Append(v).Append('\n');
             if (script) sb.Append("static class Script\n{\n[STAThread]\nstatic void Main(string[] args)\n{\n");
+            string body = OldSharp.Down(string.Join("\n", lines)), beside = script ? OldSharp.Outside(ref body, inside, moved) : "";
             sb.Append("#line 1 \"program.cs\"\n");
-            sb.Append(string.Join("\n", lines));
-            sb.Append("\n#line default\n");
-            if (script) sb.Append("}\n}\n");
+            sb.Append(body);
+            if (script) sb.Append("\n#line hidden\n}\n").Append(beside).Append("#line hidden\n}\n");
+            else sb.Append("\n#line default\n");
             return sb.ToString();
         }
 
@@ -113,11 +117,25 @@ static class MinGentRun
 
         public static string Build(string code, out string exe, out bool script, out string errors)
         {
+            HashSet<string> inside = new HashSet<string>();
+            string now = code;
+            for (int go = 0; ; go++)
+            {
+                List<OldSharp.Moved> moved = new List<OldSharp.Moved>();
+                string source = Wrap(now, inside, moved, out script), bad = Compile(code, source, out exe, out errors);
+                if (bad == null || errors == null || go == 3) return bad;
+                string mended = OldSharp.Mend(now, errors);
+                if (mended == null && !OldSharp.Inside(errors, moved, inside)) return bad;
+                now = mended ?? now;
+            }
+        }
+
+        static string Compile(string code, string source, out string exe, out string errors)
+        {
             exe = null;
             errors = null;
             string csc = Native.CSharpCompiler();
-            if (csc == null) { script = false; return "Windows' C# compiler (csc.exe in the .NET Framework 4 folder) was not found on this PC."; }
-            string source = Wrap(code, out script);
+            if (csc == null) return "Windows' C# compiler (csc.exe in the .NET Framework 4 folder) was not found on this PC.";
             string stamp;
             try { stamp = File.GetLastWriteTimeUtc(Exe).Ticks.ToString(CultureInfo.InvariantCulture); } catch (Exception) { stamp = "0"; }
             string hash;
@@ -184,7 +202,7 @@ static class MinGentRun
             string all = sb.ToString();
             List<string> hints = new List<string>();
             if (Regex.IsMatch(all, @"CS1056|CS1525|CS1002|CS1003|CS1513|CS1519|CS8|CS1061.*Deconstruct|CS1644|CS0246.*\(|\$""", RegexOptions.CultureInvariant))
-                hints.Add("Windows' compiler knows only C# 5: no $\"...\" strings, ?. or ??=, nameof, => bodies on methods or properties, out var, tuples, local functions, pattern matching or default literals.");
+                hints.Add("Windows' compiler knows C# 5. Mingent turns most newer code into it ($\"...\" strings, => bodies, functions beside the statements, out var, new()), but not tuples, pattern matching, switch expressions, records, ?. in long chains or [1, 2, 3] lists.");
             if (all.Contains("CS0246") || all.Contains("CS0103")) hints.Add("A name was not found: check the spelling and the using lines. Mingent's library is in namespace MinGent.Workspace (run_code with topic shows each part).");
             if (all.Contains("CS0161")) hints.Add("Every code path of a method that returns a value must return one.");
             foreach (string h in hints) all += h + "\n";
@@ -269,19 +287,19 @@ static class MinGentRun
         static readonly Regex ShowMark = new Regex("\u0001show:([^\r\n]+)\r?\n?");
 
         public override string Name { get { return "run_code"; } }
-        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: calculations, solving equations, optimisation, unit conversion, signal analysis, data analysis, statistics, charts, image editing, PDF work, text recognition, QR codes and barcodes, and file processing. Nothing needs installing: Windows' C# 5 compiler builds it, with Mingent's library in namespace MinGent.Workspace (Db and Table load CSV, Excel and JSON and query them with SQL; Stats; Chart; Picture; Pdf; Ocr; 3D with Solid, Shape2D and Scad; math with Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; QR codes and barcodes with Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine. Pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
+        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: whether a difference is real or luck (topic stats), solving equations, optimisation, simulations, unit conversion, signal analysis, image and PDF work, text recognition, QR codes and barcodes, file processing. Windows' C# compiler builds it, with Mingent's library in namespace MinGent.Workspace (Db and Table with SQL; Stats; Chart; Picture; Pdf; Ocr; Solid, Shape2D and Scad; Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine, and pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
 
         public override Dictionary<string, object> Schema
         {
             get
             {
-                Dictionary<string, object> topic = P("string", "Read the reference for one part of the library instead of running code");
+                Dictionary<string, object> topic = P("string", "Read the reference for one part of the library");
                 topic["enum"] = Json.A(WorkspaceDocs.Topics);
-                return Obj("code", P("string", "C# 5 source: statements, or a whole program with a static Main"), false,
+                return Obj("code", P("string", ""), false,
                            "topic", topic, false,
-                           "description", P("string", "A few plain words saying what the program does, shown to the user when Mingent asks before running it"), false,
-                           "about", P("string", "Only when the program starts other programs, deletes files or changes Windows settings: " + ToolContext.AboutHow), false,
-                           "timeout_seconds", P("integer", "Stop the program after this many seconds (default 300, max 1800)"), false);
+                           "description", P("string", "A few plain words saying what it does, shown to the user when Mingent asks"), false,
+                           "about", P("string", "Only when it downloads, installs, deletes, publishes, starts other programs or changes settings: two to four plain sentences for the user: what this is and who makes it, what will be different on their PC, how it can be undone, what you aren't sure of. No ratings" + ToolContext.AboutHow), false,
+                           "timeout_seconds", P("integer", "Default 300, max 1800"), false);
             }
         }
 
@@ -355,6 +373,13 @@ static class MinGentRun
                     o.Text += "\nPictures the program saved (shown below): " + string.Join(", ", names.ToArray()) + (shown.Count > o.Images.Count ? " (the first " + o.Images.Count + " are shown)" : "");
                 }
                 else o.Text += "\nPictures the program saved: " + string.Join(", ", names.ToArray()) + " (the current model can't see pictures).";
+                for (int i = 0, k = 0; i < shown.Count && k < 4; i++)
+                {
+                    string check = GraphFile.Check(shown[i]);
+                    if (check == null) continue;
+                    o.Text += "\n" + names[i] + ": " + check.TrimEnd();
+                    k++;
+                }
             }
             if (script && Regex.IsMatch(o.Text, @"Unhandled exception: .*\n\s+at line \d+")) o.Text += "\nLine numbers count from the first line of the code you sent.";
             return o;
@@ -420,6 +445,12 @@ Stats.Count, Sum, Mean, Min, Max, Median, Percentile(x, p 0-100), Variance, Vari
 Stats.Linear(x, y) and Stats.Poly(x, y, degree) -> Fit: f.Slope, f.Intercept, f.Coefficients (c0 + c1 x + c2 x^2 ...), f.R2, f.Points, f.Predict(x), f.ToString().
 Stats.MovingAverage(x, window), Stats.Change(x) (relative change from the previous value), Stats.Histogram(x, bins) -> Table(from, to, count), Stats.Describe(table) -> Table of count, mean, std, min, p25, median, p75, max for every number column.
 Stats.Solve(double[,] a, double[] b) solves a linear system.
+Real or chance? Each gives an Outcome: .P, .Difference, .Low, .High, .Real, and ToString() says it in words:
+  Stats.Compare(""Old"", a, ""New"", b) two groups (Welch and rank test), Stats.Groups(names, listOfArrays) three or more, Stats.Paired(before, after) the same cases twice,
+  Stats.Shares(""A"", hitsA, totalA, ""B"", hitsB, totalB) two percentages (A/B test), Stats.Needed(shareNow, shareThen) how many cases that takes, Stats.Counts(double[,]) a table of counts,
+  Stats.Related(x, y) a connection, Stats.Trend(values) a rise or fall, Stats.Interval(x) the 95 % range of the average.
+Stats.Forecast(values, steps[, season]) -> Forecast: .Values, .Low, .High (95 %), .Likely, .Likeliest (80 %), .Error (how far off it was on the past); it picks the method that did best on the past. season: 12 for months, 4 for quarters, 7 for days.
+Stats.Regress(y, names, x1, x2, ...) -> Table(influence, effect, from, to, p); Stats.Outliers(table, ""column"") -> the rows far off.
 Example:
 var t = Table.Load(""measurements.csv"");
 Fit f = Stats.Linear(t.Numbers(""temp""), t.Numbers(""sales""));
@@ -427,22 +458,29 @@ Console.WriteLine(f);
 Console.WriteLine(""at 25 degrees: "" + f.Predict(25).ToString(""0.0""));
 Stats.Describe(t).Print();";
 
-        const string Charts = @"Chart -> PNG (the first series gets Mingent's accent colour, like the chat charts, and the others colours that stand apart from it)
-var c = new Chart(""bar"", ""Title"");  types: bar, hbar, stacked, line, area, scatter, histogram, pie, donut, box
-c.Labels = string[] (categories for bar, hbar, stacked, line, area, pie, donut)
-c.Add(""Series name"", double[] values)   one series per call; bar charts group them, stacked stacks them
-c.Add(""Series name"", double[] x, double[] y)   numeric x for scatter, or line/area over numbers or dates turned into numbers
-c.Trend(1) adds a fitted line (degree 1 straight, 2 curve) to x-y series
-c.Series[i].Color = ""#D93025"" only when a colour means something (losses in red); the other series still get colours that stand apart
-c.Subtitle, c.XLabel, c.YLabel, c.Format (""0.0"", ""#,0"", ""%"" for 0-1 fractions), c.ShowValues, c.StartAtZero, c.Dark, c.Bins (histogram)
-c.Save(""chart.png"") (1200x700) or c.Save(""chart.png"", width, height); .jpg also works. Saved charts are shown to you.
+        const string Charts = @"The chart tool draws charts from files and numbers without any code. This is for charts that come out of a program: many at once, or numbers only the program knows.
+Chart -> .png, .svg or .jpg
+var c = new Chart(""bar"", ""The finding, as a sentence"");  types: bar (lies or stands, as it fits), column, row, stacked, share, line, area, scatter, histogram, box, dots, slope, heat, waterfall, pie, donut
+c.Labels = string[] (names, or dates like 2026-03)
+c.Add(""Series name"", double[] values)   one call per series
+c.Add(""Series name"", double[] x, double[] y)   numeric x for scatter, line or area
+c.Subtitle (what is counted, where, when), c.Unit (""€"", ""%"", ""kWh""), c.Source, c.XLabel, c.YLabel, c.XUnit, c.Format (""0.0"", ""#,0"", ""%"" for 0-1 fractions)
+c.Highlight = new[] { ""December"" } (one thing in colour, the rest grey), c.Sort = ""down"", c.Split = true (a small chart per series), c.OwnScales, c.Log, c.ShowValues, c.Bins, c.Decimals, c.Lowest, c.Highest, c.Language
+c.Note(""2026-03"", ""New shop opened""), c.Rule(20000, ""Goal""), c.Rule(""2026-03"", ""New price""), c.Band(""2025-12"", ""2026-02"", ""Winter""), c.Trend(1) (a fitted line; 2 for a curve)
+c.Series[i].Color = ""#D93025"" only when a colour means something; c.Series[i].Points (names of scatter points), c.Series[i].Sizes
+c.Accent, c.Background, c.Font, c.Dark to match a design
+c.Save(""chart.png"") takes the height it needs; c.Save(""chart.png"", width, height) for a fixed size. Mingent shows you every saved chart with a check of it.
 Chart.From(table, ""bar"", ""labelColumn"", ""valueColumn1"", ""valueColumn2"") builds one from a Table (number columns if you name none).
-histogram: c.Add(""Height (cm)"", values) with raw values; box: one series per group of raw values; pie/donut: one series, Labels for the slices.
+histogram: c.Add(""Height"", values) with raw values; box: one series per group of raw values; pie/donut: one series, Labels for the parts.
 Example:
-var t = Db.Run(""select product, sum(qty) as units from sales group by product order by units desc limit 10"", ""sales.csv"");
-var c = Chart.From(t, ""hbar"", ""product"", ""units"");
-c.Title = ""Top 10 products by units sold"";
-c.Save(""top-products.png"");";
+foreach (string shop in shops)
+{
+    Table t = db.Query(""select month, revenue from m where shop = ? order by month"", shop);
+    var c = Chart.From(t, ""line"", ""month"", ""revenue"");
+    c.Title = shop + "": "" + (Stats.Change(t.Numbers(""revenue"")).Last() > 0 ? ""still growing"" : ""down in the last month"");
+    c.Unit = ""€"";
+    c.Save(shop + "".png"");
+}";
 
         const string Images = @"For single pictures the image tool does all of this and more (light, cut-outs, icons, WebP, a size limit) and shows the result. This is for what it can't do, or for drawing and counting.
 Picture (reads PNG, JPEG, GIF, BMP, TIFF, ICO, and through Windows also WebP, HEIC, AVIF, JPEG XL and camera RAW)

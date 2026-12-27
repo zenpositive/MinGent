@@ -18,15 +18,11 @@ namespace MinGent
         {
             get
             {
-                return "Look into recordings, and cut, animate and mix them into a film (.mp4), a GIF, a still picture (.jpg, .png) or sound (.m4a, .mp3, .wav). For a film with a purpose look at the recordings first, then call design with kind video and a brief that says what is in them, and plan with its guide. A plain job (cut, join, turn, make smaller, convert, a GIF, the sound alone, subtitles on a recording) needs neither: send clips right away, and the rest of the recording stays as it is.\n" +
-                    "path or paths, without clips: what is in recordings, photos or a whole folder of them. Frames, where the shots change, every sentence with its time, pauses, loudness, the beat of music.\n" +
-                    "clips and output: the film. Times look like 1:23 or 83.5. Clips play one after the other, each one of:\n" +
-                    "- a recording: {path, from, to}, or {path, said: \"first words ... last words\"} to cut by what is said. Also speed (0.5 slow, 2 fast), zoom (1.3, or [1, 1.2] for a slow move) with focus ([x, y] in percent; faces are found by themselves), turn (90, 180 or 270 clockwise), mirror, crop ([left, top, width, height] in percent, or bars for black bars), fit (cover fills the film's shape, blur shows all of the recording over a blurred copy of it, contain shows all of it on black), look (auto, or {light, contrast, colour, warmth} from -1 to 1), volume, mute, fade_in, fade_out, clean (takes noise out), lead and lag (seconds its sound starts before or lasts after its picture), text and line on it, name and line for who is speaking (a small name tag), page (your own see-through page on top of it), over: [{path or image, said or at, seconds}] (other pictures while it goes on speaking; sync: true for a second camera of the same moment, lined up by the sound).\n" +
-                    "  It can also have hide (faces, or [{at: \"0:04\", box: [left, top, width, height]}] in percent for a number plate or a name: blurred and followed), retouch (what the image tool does to a photo, the same over the whole clip so that nothing flickers: [\"auto\", \"shadows 30\", \"denoise 45\", \"sharpen 40\", \"remove 72% 8% 12% 10%\"], or {at: \"0:04\", changes: [...]} with the moment the box was measured at. remove takes out what stands still in the scene, like a sign, a cable or a stain on the wall, also when the camera moves), steady (calms a shaky recording), follow (faces, or such a box: the picture stays with it, for an upright film), zooms ([{at, seconds, zoom, focus}]: closer to one place and back, for screen recordings; at 0 begins close, and one that lasts to the end stays close), backwards, hold (seconds its last picture stands still), key (green or blue: the screen behind the person goes; beside something in a corner the person is cut to size without crop) with behind (picture, recording or colour), sound (another recording of the same moment, like from a microphone; it is lined up by itself), bleep ([\"word\"], *** in the captions), disguise (a lower voice nobody recognises), beside ([{path, from, place}]: another recording at the same time. place left, right, above or below shares the picture, a corner like \"bottom right\" lays it small on top, with size and shape: circle. sync: true lines two cameras up by their sound).\n" +
-                    "- your own scene: {page: \"scene.html\", seconds}, an HTML page you design and animate yourself, with recordings inside it if you like. Or {page: \"app.html\", script: \"tour.js\", seconds}: a page or web app that exists, used by your script.\n" +
-                    "- a photograph: {photo: \"hands kneading bread dough\"} finds and chooses a free one, or {image: file}, also inside over. One picture of a recording can go through the image tool first (path recording.mp4@0:12.5): for a thumbnail, a freeze frame or a still between two clips.\n" +
-                    "- a ready scene for ordinary things: {image or photo, text}, {text}, {number, text}, {items}, {values}, {image, spots}, {image, second}. {frames: folder, fps}: a folder of pictures as a timelapse.\n" +
-                    "Every clip can have say (words a voice speaks; {say} alone with .mp3 or .m4a as output is a spoken text) and enter (cut, fade, dip, up, side).\n" +
+                return "Look into recordings, and cut, animate and mix them into a film (.mp4), a GIF, a still picture (.jpg, .png) or sound (.m4a, .mp3, .wav).\n" +
+                    "path or paths, without clips: what is in recordings, photos or a whole folder of them: frames, where the shots change, every sentence with its time, pauses, loudness, the beat of music.\n" +
+                    "clips and output: the film. Clips play one after the other: {path, from, to} of a recording (times like 1:23 or 83.5), {path, said: \"first words ... last words\"} to cut by what is said, {image: file}, {photo: \"hands kneading bread dough\"} for a free one, {page: \"scene.html\", seconds} for a page you animate yourself. Each takes speed, turn, crop, zoom, volume, mute, fade_in, fade_out, look: \"auto\", text, say (words a voice speaks) and enter (cut, fade, dip, up, side).\n" +
+                    "It can do far more: hide faces and number plates, steady, repair light and noise, take things out, follow somebody, go closer in screen recordings, lay other pictures over a voice, join two cameras, replace a green screen, bleep words, ready scenes with text, numbers and lists. guide: true says how all of that is written.\n" +
+                    "A plain job (cut, join, turn, make smaller, convert, a GIF, the sound alone, subtitles) goes right away, and the rest of the recording stays as it is. For a film with a purpose look at the recordings first, then call design with kind video and a brief that says what is in them, and plan with its guide.\n" +
                     "A film with scenes or words comes back as a storyboard first. After that send only output, draft: false and what is different; single clips as {clip: 3, ...what changes}, or {clip: 3, remove: true}.";
             }
         }
@@ -35,33 +31,34 @@ namespace MinGent
         {
             get
             {
-                Dictionary<string, object> clips = P("array", "What plays, in order"), sounds = P("array", "Recorded sounds at moments: {name or find or path, at, clip (then at counts from its start), volume}. name: " + FilmSounds.Names + ". find: plain English for any other sound, like \"espresso machine\" or \"cafe ambience\""), paths = P("array", "Without clips: several recordings or photos to look at together"), times = P("array", "Without clips: moments to see as pictures"), colours = P("array", "Two or three colours as hex for the ready scenes; otherwise they come from the pictures");
+                Dictionary<string, object> clips = P("array", "What plays, in order"), sounds = P("array", "Real recorded sounds: {name or find or path, at, clip, volume}, like {name: \"door\", at: 2} or {find: \"espresso machine\", clip: 3}"), paths = P("array", "Without clips: several recordings or photos to look at together"), times = P("array", "Without clips: moments to see as pictures"), colours = P("array", "Two or three colours as hex for the ready scenes; otherwise they come from the pictures");
                 clips["items"] = Json.O("type", "object");
                 sounds["items"] = Json.O("type", "object");
                 paths["items"] = Json.O("type", "string");
                 times["items"] = Json.O("type", "string");
                 colours["items"] = Json.O("type", "string");
                 return Obj("clips", clips, false,
-                           "output", P("string", "The file to make: .mp4, .gif, .jpg or .png (the picture at from), or .m4a, .mp3, .wav for sound only (default video.mp4)"), false,
-                           "max_mb", P("number", "The file may have at most this many megabytes, for mail, Discord or WhatsApp. The picture gets only as small as it must"), false,
-                           "music", P("object", "Music under the film: {find: \"calm piano\"} for free music, or {path}; also from, volume. Its level is set by itself, quiet under speech (volume 1 is right). Clips without a fixed length change on its beat"), false,
+                           "output", P("string", "The file to make (default video.mp4). .jpg or .png is the picture at from; .m4a, .mp3 or .wav the sound alone"), false,
+                           "max_mb", P("number", "At most this many megabytes, for mail, Discord or WhatsApp"), false,
+                           "music", P("object", "{find: \"calm piano\"} for free music, or {path}; also from, volume. Its level is set by itself, quiet under speech"), false,
                            "sounds", sounds, false,
-                           "captions", P("string", "auto: what is said appears as captions. file: as an .srt file beside the film. Or the path of an .srt file; for another language write one with the times of the sentences"), false,
-                           "logo", P("object", "A logo in a corner through the whole film: {path, place (default top right), size in percent of the width}"), false,
+                           "captions", P("string", "auto: what is said appears as captions. file: as an .srt file beside the film. Or the path of an .srt file"), false,
+                           "logo", P("object", "In a corner through the whole film: {path, place, size in percent of the width}"), false,
                            "cut_pauses", P("boolean", "Cut long pauses out of the speech"), false,
-                           "voice", P("string", "Who speaks say, in a few English words (an older woman; a young man). It is chosen within what the user picked under Settings > Voice. A clip with say can have its own"), false,
-                           "tone", P("string", "How it is said, a director's word to the speaker: calm and close; quick and cheerful; dry, a little amused. A clip with say can have its own"), false,
-                           "size", P("string", "1080p, 720p, 480p, 4k, vertical (1080x1920), square, 4:5 or WxH (default: like the first recording)"), false,
-                           "fps", P("number", "Frames per second (default: like the first recording, otherwise 30)"), false,
+                           "voice", P("string", "Who speaks say, in a few English words: an older woman; a young man"), false,
+                           "tone", P("string", "How it is said: calm and close; quick and cheerful; dry, a little amused"), false,
+                           "size", P("string", "1080p, 720p, 480p, 4k, vertical, square, 4:5 or WxH (default: like the first recording)"), false,
+                           "fps", P("number", "Default: like the first recording, otherwise 30"), false,
                            "fonts", P("string", "Typefaces for the ready scenes and captions, like \"Archivo 800, Archivo 400 600\""), false,
                            "colours", colours, false,
-                           "spelling", P("object", "For captions: words the speech recognition writes wrongly or the user spells differently, {\"center\": \"centre\", \"Garret\": \"Gareth\"}"), false,
+                           "spelling", P("object", "For captions, words the speech recognition writes wrongly: {\"Garret\": \"Gareth\"}"), false,
                            "draft", P("boolean", "true: only the storyboard. false: film it"), false,
-                           "path", P("string", "Without clips: a video or sound file to look into, a photo, or a folder of photos and videos"), false,
+                           "path", P("string", "Without clips: a recording, a photo, or a folder of them, to look into"), false,
                            "paths", paths, false,
                            "times", times, false,
                            "from", P("string", "Without clips: look only from here"), false,
-                           "to", P("string", "Without clips: look only up to here"), false);
+                           "to", P("string", "Without clips: and up to here"), false,
+                           "guide", P("boolean", "Everything a clip can have, and how it is written"), false);
             }
         }
 
@@ -89,6 +86,7 @@ namespace MinGent
         public override string Label(Dictionary<string, object> a)
         {
             if (Making(a)) return "Make " + ReadFileTool.Short(S(a, "output") ?? "video.mp4");
+            if (B(a, "guide", false)) return "Read how films are cut";
             List<string> l = Strings(a, "paths");
             return "Look at " + (l.Count > 1 ? l.Count + " recordings" : ReadFileTool.Short(l.Count == 1 ? l[0] : S(a, "path")));
         }
@@ -219,6 +217,7 @@ namespace MinGent
         {
             try
             {
+                if (!Making(a) && B(a, "guide", false) && !Has(a, "path") && !Has(a, "paths")) return ToolOutcome.Ok(FilmGuide.Ways(ctx), "");
                 if (!Making(a)) return Look(ctx, a);
                 if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
                 string err, output = AgentPaths.Resolve(S(a, "output") ?? "video.mp4", ctx.Workspace, out err);

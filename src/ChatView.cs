@@ -16,6 +16,8 @@ namespace MinGent
         public ChatKind Kind;
         public string Text = "";
         public bool Streaming;
+        public int SaidTo;
+        public string SaidOf;
         public bool Expanded, Clipped;
         public int Cut;
         public int Version;
@@ -44,7 +46,7 @@ namespace MinGent
         public Dictionary<string, string> Shots;
         public int TrayH;
         public string ContextLabel;
-        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front;
+        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front, Pinned;
         public double Speed, FirstToken;
         public int Cached = -1;
         public string Phase = "", CurrentTask = "", Note, LastDoing, Say, Said;
@@ -713,7 +715,7 @@ namespace MinGent
                 bool said = it.Kind == ChatKind.Assistant && !it.Draft && it.Text.Trim().Length > 0;
                 if (said && !it.Surfaced && (Substantial(it.Text) || Asks(i, e))) it.Surfaced = true;
                 if (said && Answer(i, e) && (it.Surfaced || !act.Running)) continue;
-                bool pinned = (it.Kind == ChatKind.Question && it.Decision >= 0 && (it.Question == null || !it.Question.Wait)) || (it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e));
+                bool pinned = it.Pinned || (it.Kind == ChatKind.Question && it.Decision >= 0 && (it.Question == null || !it.Question.Wait)) || (it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e));
                 bool member = it.Kind == ChatKind.Tool || it.Kind == ChatKind.Thinking || it.Kind == ChatKind.Assistant || (it.Kind == ChatKind.Permission && it.Decision >= 0) ||
                               (it.Kind == ChatKind.Question && it.Decision >= 0) || pinned || (it.Kind == ChatKind.Notice && it.Draft);
                 if (!member) continue;
@@ -973,7 +975,9 @@ namespace MinGent
                     {
                         string text = it.Text;
                         if (text.Trim().Length == 0 && it.Streaming) { it.Md = new MdLayout(); it.Md.Height = f.LineH; it.H = f.LineH; break; }
+                        Charts.Fresh = (it.Streaming || it.Arrives != null) && Motion.Allowed(this);
                         it.Md = MdRenderer.Layout(g, Markdown.Parse(text), w, f, th, false);
+                        Charts.Fresh = false;
                         Arrive(it);
                         it.H = it.Md.Height + (it.Streaming ? UI.S(4) : UI.S(2));
                         if (it.Group == null && !it.Streaming) it.H += ActionRowH;
@@ -2152,17 +2156,14 @@ namespace MinGent
 
         void CopyChart(ChatItem it, int block, bool image)
         {
-            ChartSpec spec = Charts.Parse(it.Md.CodeBlocks[block]);
-            if (spec == null) return;
+            GraphCard card = Charts.Card(it.Md.CodeBlocks[block]);
+            if (card.G == null) return;
             try
             {
                 DataObject d = new DataObject();
                 if (image)
                 {
-                    int width = 0;
-                    foreach (DrawOp op in it.Md.Ops) if (op.Kind == DrawOp.KCodeBlock && op.Tag == block) width = op.R.Width;
-                    if (width <= 0) return;
-                    using (Bitmap bm = Charts.Picture(spec, it.Md.CodeBlocks[block], width, fonts, th))
+                    using (Bitmap bm = Charts.Picture(card.G, th))
                     using (System.IO.MemoryStream png = new System.IO.MemoryStream())
                     {
                         bm.Save(png, System.Drawing.Imaging.ImageFormat.Png);
@@ -2173,8 +2174,8 @@ namespace MinGent
                     return;
                 }
                 CultureInfo here = Program.Regional;
-                d.SetText(Charts.Tsv(spec, here), TextDataFormat.UnicodeText);
-                d.SetText(HtmlClip(Charts.Html(spec, here)), TextDataFormat.Html);
+                d.SetText(Charts.Tsv(card.G, here), TextDataFormat.UnicodeText);
+                d.SetText(HtmlClip(Charts.Html(card.G, here)), TextDataFormat.Html);
                 Clipboard.SetDataObject(d, true);
             }
             catch { }
@@ -2305,7 +2306,7 @@ namespace MinGent
                 DrawOp op = MdRenderer.Hit(it.Md, mp);
                 if (op != null)
                 {
-                    if (op.Kind == DrawOp.KCopy) h.Copy = op.Tag;
+                    if (op.Kind == DrawOp.KCopy || op.Kind == DrawOp.KSort) h.Copy = op.Tag;
                     else { h.Link = op.Link; h.LinkText = op.Text; if (op.Kind == DrawOp.KPicture) h.Pic = op.Text; }
                 }
             }
@@ -2327,7 +2328,29 @@ namespace MinGent
             }
             Warm();
             Pan(h);
+            OverChart(h);
             if (changed) Invalidate();
+        }
+
+        GraphCard overChart;
+
+        void OverChart(Hit h)
+        {
+            GraphCard card = null;
+            GraphZone zone = null;
+            Point p = PointToClient(Cursor.Position);
+            if (h.Item >= 0 && h.Item < Items.Count && h.Copy < 0 && !selecting && Items[h.Item].Md != null && Items[h.Item].MdOy >= 0)
+            {
+                ChatItem it = Items[h.Item];
+                Point at = new Point(p.X - ItemX(it) - it.MdOx, p.Y + scrollY - it.Top - it.MdOy);
+                foreach (DrawOp op in it.Md.Ops)
+                    if (op.Kind == DrawOp.KGraph && op.Base == 0 && op.R.Contains(at)) { card = op.Card; zone = card.Find(new Point(at.X - op.R.X, at.Y - op.R.Y)); }
+            }
+            if (card == overChart && (card == null || card.Over == zone)) return;
+            if (overChart != null) overChart.Over = null;
+            overChart = card;
+            if (card != null) card.Over = zone;
+            Invalidate();
         }
 
         void Pan(Hit h)
@@ -2677,9 +2700,33 @@ namespace MinGent
             if (h.Item < 0 || h.Item >= Items.Count) return;
             ChatItem it = Items[h.Item];
             Clicked = it;
+            if (h.Copy >= 0 && it.Md != null && Charts.CopyKind(h.Copy) == 5)
+            {
+                int which = Charts.BlockOf(h.Copy) >> 6;
+                if (which >= it.Md.Tables.Count) return;
+                bool move = Motion.Allowed(this), was = stick;
+                it.Md.Tables[which].Click(h.Copy & 63, move);
+                stick = false;
+                Changed(it);
+                stick = was;
+                RefreshHover();
+                if (move) Motion.Run(this, (int)RowSlide.Length + 20, Curve.Flat, delegate { if (!IsDisposed) InvalidateItem(it); }, delegate { if (!IsDisposed) InvalidateItem(it); });
+                return;
+            }
             if (h.Copy >= 0 && it.Md != null && Charts.BlockOf(h.Copy) < it.Md.CodeBlocks.Count)
             {
                 int block = Charts.BlockOf(h.Copy), kind = Charts.CopyKind(h.Copy);
+                if (kind >= 3)
+                {
+                    GraphCard c = Charts.Card(it.Md.CodeBlocks[block]);
+                    if (kind == 3) c.Table = !c.Table; else c.All = !c.All;
+                    bool was = stick;
+                    stick = false;
+                    Changed(it);
+                    stick = was;
+                    RefreshHover();
+                    return;
+                }
                 if (kind == 0) SetClipboard(it.Md.CodeBlocks[block]);
                 else CopyChart(it, block, kind == 1);
                 copiedItem = h.Item;

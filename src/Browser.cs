@@ -343,6 +343,12 @@ namespace MinGent
         }
     }
 
+    sealed class WebGround : Panel
+    {
+        public Func<bool> Shows;
+        public bool Live { get { return Shows != null && Shows(); } }
+    }
+
     partial class BrowserPane : Control, IBrowserBridge
     {
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
@@ -377,7 +383,7 @@ namespace MinGent
         readonly FlatButton bNoticeOpen = new FlatButton("Open in your browser", null, false);
         readonly FlatButton bNoticeClose = new FlatButton("", "x", false);
         readonly InputBox address = new InputBox("Search or type an address");
-        readonly Panel host = new Panel();
+        readonly WebGround host = new WebGround();
         readonly ThemedTip tip = new ThemedTip();
         Theme th = Theme.Light(Color.SteelBlue);
 
@@ -425,12 +431,14 @@ namespace MinGent
         string notice;
         public volatile bool CaptchaMode, AgentCanSee;
 
-        string SeeAfterScroll { get { return AgentCanSee ? "Use browser_read to see new content, or browser_screenshot to see the screen." : "Use browser_read to see new content."; } }
+        string SeeAfterScroll { get { return ""; } }
         ICoreWebView2Settings mainSettings;
         int menuOff;
 
         public int SnapshotChars = 20000;
-        public event EventHandler ShowRequested, CloseRequested;
+        public event EventHandler ShowRequested, CloseRequested, UnseenRequested;
+        [ThreadStatic] public static bool OutOfSight;
+        public bool Unshown;
         public event Action<string> TitleChanged;
 
         public BrowserPane()
@@ -440,6 +448,7 @@ namespace MinGent
             Font = UI.Font;
             host.BackColor = Color.White;
             host.Paint += PaintHost;
+            host.Shows = delegate { return ready && failure == null && !unseen && !resting; };
             host.Resize += delegate { ResizeView(); };
             Controls.AddRange(new Control[] { bBack, bFwd, bReload, address, bExternal, bMore, bClose, bNoticeOpen, bNoticeClose, host, drawer });
             bNoticeOpen.Visible = bNoticeClose.Visible = false;
@@ -572,6 +581,9 @@ namespace MinGent
             if (ctl == null) return;
             Color c = pageBase ? Color.White : th.Back;
             try { WvColor col = new WvColor(); col.A = 255; col.R = c.R; col.G = c.G; col.B = c.B; ctl.SetDefaultBackgroundColor(col); } catch { }
+            ICoreWebView2_13 v = wv as ICoreWebView2_13;
+            ICoreWebView2Profile look;
+            try { if (v != null && v.Profile(out look) >= 0 && look != null) look.SetPreferredColorScheme(th.HighContrast ? 0 : th.Dark ? 2 : 1); } catch (Exception) { }
         }
 
         int cornerRoom = UI.S(10);
@@ -655,9 +667,9 @@ namespace MinGent
 
         void PaintHost(object sender, PaintEventArgs e)
         {
-            if (ready && failure == null && !unseen) return;
             Graphics g = e.Graphics;
             using (SolidBrush b = new SolidBrush(th.Back)) g.FillRectangle(b, host.ClientRectangle);
+            if (ready && failure == null && !unseen) return;
             string head = "", msg;
             if (missing || !Available)
             {
@@ -833,6 +845,7 @@ namespace MinGent
             HookConsole();
             HookCast();
             HookFrames();
+            HookCalls();
             long tok;
             WvNavStarting ns = new WvNavStarting(OnNavStarting);
             WvNavCompleted nc = new WvNavCompleted(OnNavCompleted);
@@ -1386,6 +1399,7 @@ namespace MinGent
 
         void ArmEvents(CancelToken ct)
         {
+            WatchCalls();
             pageNote = null;
             pageNeedsUser = false;
             Download stale;
@@ -2031,7 +2045,7 @@ namespace MinGent
         string PrepOnce(SiteFrame f, string r, bool scroll, CancelToken ct, out Dictionary<string, object> info)
         {
             info = null;
-            string gone = r + " is no longer on the page (it changed or was reloaded). Call browser_read to get fresh refs.";
+            string gone = r + " is no longer on the page: it changed or was reloaded. Use the new ref.";
             if (f.Nav != navStarts) return gone;
             FramePlace place;
             if (scroll) PlaceOf(f, true, false, 0, 0, ct, out place);
@@ -2269,9 +2283,10 @@ namespace MinGent
             if (wiping) return "the browser's data is being wiped right now; try again in a moment";
             try
             {
+                bool quiet = OutOfSight;
                 BeginInvoke(new Action(delegate
                 {
-                    ShowForAgent();
+                    if (quiet) WorkUnseen(); else ShowForAgent();
                     if (failure != null && !missing) failure = null;
                     CreateView();
                 }));
@@ -2291,20 +2306,28 @@ namespace MinGent
 
         void Reveal()
         {
-            try { BeginInvoke(new Action(ShowForAgent)); }
+            try { BeginInvoke(new Action(OutOfSight ? (Action)WorkUnseen : ShowForAgent)); }
             catch { }
+        }
+
+        void WorkUnseen()
+        {
+            if (Visible || UnseenRequested == null) return;
+            UnseenRequested(this, EventArgs.Empty);
+            if (Visible) Unshown = true;
         }
 
         void ShowForAgent()
         {
-            if (Visible || ShowRequested == null) return;
+            if (Visible && !Unshown || ShowRequested == null) return;
+            Unshown = false;
             ShowRequested(this, EventArgs.Empty);
             if (Visible) { agentOpened = true; userTouched = false; }
         }
 
         volatile bool agentOpened, userTouched;
 
-        public bool UserIsUsing { get { return userTouched && Visible; } }
+        public bool UserIsUsing { get { return userTouched && Visible && !Unshown; } }
 
         public void MarkUserOpened()
         {
@@ -2326,7 +2349,7 @@ namespace MinGent
             {
                 Invoke(new Action(delegate
                 {
-                    if (!Visible) { res = "The browser pane is already closed."; return; }
+                    if (!Visible || Unshown) { res = "The browser pane is already closed."; return; }
                     bool blank = currentUrl.Length == 0 || currentUrl.Equals("about:blank", StringComparison.OrdinalIgnoreCase);
                     if (!userAsked && !blank)
                     {
@@ -2402,7 +2425,15 @@ namespace MinGent
                 if (state as string == "complete") break;
                 Thread.Sleep(150);
             }
-            ct.Sleep(250);
+            if (navStarts == startCount) ct.Sleep(40); else Still(ct);
+            if (Web.IsGoogleLink(currentUrl) && !userDialogOpen && !ct.IsCancelled && (DateTime.UtcNow - begin).TotalMilliseconds < timeoutMs)
+            {
+                int now = navStarts;
+                string more;
+                DateTime until2 = DateTime.UtcNow.AddMilliseconds(2500);
+                while (navStarts == now && !loading && Web.IsGoogleLink(currentUrl) && DateTime.UtcNow < until2 && !ct.IsCancelled && !userDialogOpen) Thread.Sleep(40);
+                if (navStarts != now || loading) { string err2 = WaitNavigation(now, 0, timeoutMs, ct, out more); if (more.Length > 0) note = more; return err2; }
+            }
             return null;
         }
 
@@ -2450,14 +2481,18 @@ namespace MinGent
 
         string Snap(CancelToken ct, out string text) { return Snap(ct, 1, out text); }
 
+        public const int ReadsMost = 60000;
+        public string PageHead, PageBody;
+        public bool PageCut, WithLinks, Brisk;
+
         string Snap(CancelToken ct, int part, out string text)
         {
             text = null;
             object v;
             int size = Math.Max(4000, Math.Min(40000, SnapshotChars));
             part = Math.Max(1, Math.Min(MaxParts, part));
-            int max = size * part;
-            string err = Js("(" + BrowserScripts.Snapshot + ")(" + max.ToString(CultureInfo.InvariantCulture) + ", " + lastRef.ToString(CultureInfo.InvariantCulture) + ", true)", ct, out v);
+            int max = Math.Max(ReadsMost, size * part);
+            string err = Js("(" + BrowserScripts.Snapshot + ")(" + max.ToString(CultureInfo.InvariantCulture) + ", " + lastRef.ToString(CultureInfo.InvariantCulture) + ", true, false, " + (WithLinks ? "true" : "false") + ")", ct, out v);
             if (err != null) return err;
             if (!(v is Dictionary<string, object>)) return "could not read the page";
             lastRef = Math.Max(lastRef, Json.Int(v, "last"));
@@ -2468,7 +2503,7 @@ namespace MinGent
             string title = Clip(Json.Str(v, "title") ?? "", 200), url = Json.Str(v, "url") ?? currentUrl;
             if (url.Length > 2000) url = url.Substring(0, 2000) + "...";
             sb.Append("Page: ").Append(title.Length > 0 ? title : "(no title)").Append('\n');
-            sb.Append("URL: ").Append(url).Append('\n');
+            sb.Append("URL: ").Append(WithLinks ? url : PageTrim.Brief(url)).Append('\n');
             double screens = Json.Num(v, "screens");
             if (screens > 1.2) sb.Append("Scrolled ").Append(Json.Int(v, "scroll")).Append("% down a page about ").Append(Math.Round(screens).ToString(CultureInfo.InvariantCulture)).Append(" screens long\n");
             lastTitle = title;
@@ -2515,22 +2550,35 @@ namespace MinGent
                            (!CaptchaMode ? "When you get to the point where the form needs it, ask the user to solve it with ask_user; Mingent leaves CAPTCHAs to the user."
                             : AgentCanSee ? "CAPTCHA mode is on, so when the form needs it you may try it yourself: take browser_screenshot (Mingent adds a zoomed copy of the CAPTCHA)" + (box.Length == 0 && typed ? ", then type the characters it shows into its answer box with browser_type." : ", then do what it asks with browser_click or browser_drag by position.") + " If it does not let you through, ask the user."
                             : "CAPTCHA mode is on, but this model can't see pictures, so ask the user to solve it with ask_user when the form needs it.");
-            if (Json.Bool(v, "modal")) sb.Append("Note: a dialog is open on top of the page. Deal with it first: answer or close it, and to a question about cookies, turn down the optional ones.\n");
-            if (Json.Int(v, "xframes") > 0 && pageText.IndexOf(": its content cannot be read here]", StringComparison.Ordinal) >= 0) sb.Append("Note: parts of this page are frames from other sites, which can't be read as text here").Append(AgentCanSee ? "; browser_screenshot shows them.\n" : ".\n");
+            if (Json.Bool(v, "modal")) sb.Append(Consent.IsMatch(Above(pageText)) ? "Note: a question about cookies is open on top of the page. Turn down the optional ones first.\n" : "Note: a dialog is open on top of the page; answer or close it first.\n");
+            if (Json.Int(v, "xframes") > 0 && pageText.IndexOf(": its content cannot be read here]", StringComparison.Ordinal) >= 0) sb.Append("Note: parts of this page are frames from other sites, which can't be read as text here").Append(AgentCanSee ? "; a picture shows them.\n" : ".\n");
             sb.Append('\n');
             string body = pdfText ?? pageText;
+            PageHead = sb.ToString();
+            PageBody = body;
+            PageCut = pdfText == null && Json.Bool(v, "cut");
             bool more = pdfText != null ? pdfText.Length > size * part : Json.Bool(v, "cut") || pageText.Length > size * part, past;
             string shown = Part(body, size, part, out past);
             if (part > 1 && !past) sb.Append("(part ").Append(part).Append(" of the page's text)\n");
             if (past) sb.Append("(the page's text ended before part ").Append(part).Append("; it has ").Append(Math.Max(1, (body.Length + size - 1) / size)).Append(body.Length > size ? " parts" : " part").Append(")\n");
             else sb.Append(shown.Trim().Length > 0 ? shown.TrimEnd() : "(the page shows no text)");
             sb.Append('\n');
-            if (more && part < MaxParts) sb.Append("(the page continues: browser_read with part=").Append(part + 1).Append(" reads the next part)\n");
+            if (more && part < MaxParts) sb.Append("(the page continues: part=").Append(part + 1).Append(" reads the next part)\n");
             else if (more) sb.Append("(the page continues past what Mingent reads; use web_fetch for the rest)\n");
             int refs = Json.Int(v, "refs");
-            if (refs > 0) sb.Append("Refs like e12 identify elements for browser_click and browser_type until the page changes.\n");
+            if (refs > 0) sb.Append("Refs like e12 name the links, buttons and fields.\n");
             text = sb.ToString();
             return null;
+        }
+
+        static readonly Regex Consent = new Regex(@"cookie|ev\u00e4ste|consent|kakor|informasjonskaps|datenschutz|\bGDPR\b|we value your privacy|respect your privacy", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Above(string text)
+        {
+            int a = text.IndexOf("[on top of the page]", StringComparison.Ordinal);
+            if (a < 0) return "";
+            int b = text.IndexOf("[end of what is on top of the page]", a, StringComparison.Ordinal);
+            return b < 0 ? text.Substring(a, Math.Min(4000, text.Length - a)) : text.Substring(a, b - a);
         }
 
         static string HostLabel(string url)
@@ -2619,7 +2667,7 @@ namespace MinGent
         {
             info = null;
             string r = NormRef(refId);
-            if (!Regex.IsMatch(r, "^e\\d{1,9}$")) return "\"" + refId + "\" is not an element ref. Use a ref like e12 from browser_read.";
+            if (!Regex.IsMatch(r, "^e\\d{1,9}$")) return "\"" + refId + "\" is not an element ref. Use one from the page, like e12.";
             SiteFrame site = FrameOfRef(r);
             if (site != null) return PrepIn(site, r, scroll, ct, out info);
             object v;
@@ -2627,7 +2675,7 @@ namespace MinGent
             if (err != null) return err;
             info = v as Dictionary<string, object>;
             if (info == null) return "could not find " + r + " on the page";
-            if (Json.Str(info, "err") == "stale") return r + " is no longer on the page (it changed or was reloaded). Call browser_read to get fresh refs.";
+            if (Json.Str(info, "err") == "stale") return r + " is no longer on the page: it changed or was reloaded. Use the new ref.";
             return null;
         }
 
@@ -2862,12 +2910,121 @@ namespace MinGent
             return last.Length == 1 ? TypeChar(last, ct) : CdpCall("Input.insertText", Json.O("text", last), ct, out res);
         }
 
+        public string Pulse(CancelToken ct)
+        {
+            object v;
+            return Js("(" + BrowserScripts.Pulse + ")()", ct, out v) == null ? v as string : null;
+        }
+
+        void Still(CancelToken ct)
+        {
+            DateTime from = DateTime.UtcNow, still = from;
+            string last = null;
+            while (!ct.IsCancelled && !userDialogOpen && !loading && (DateTime.UtcNow - from).TotalMilliseconds < (Waits(from.AddSeconds(-6)) ? 6000 : 1600))
+            {
+                string p = Pulse(ct);
+                if (p != last) { last = p; still = DateTime.UtcNow; }
+                else if ((DateTime.UtcNow - still).TotalMilliseconds >= 230 && !Waits(from.AddSeconds(-6))) return;
+                Thread.Sleep(75);
+            }
+        }
+
+        sealed class Call { public DateTime At; public string Place; }
+        readonly Dictionary<string, Call> calls = new Dictionary<string, Call>();
+        readonly HashSet<string> listeners = new HashSet<string>(StringComparer.Ordinal);
+        readonly List<object> callHold = new List<object>();
+        volatile bool callsOn;
+
+        void HookCalls()
+        {
+            callHold.Clear();
+            callsOn = false;
+            lock (calls) calls.Clear();
+            foreach (string name in new[] { "Network.requestWillBeSent", "Network.loadingFinished", "Network.loadingFailed" })
+            {
+                try
+                {
+                    IntPtr p;
+                    if (wv.GetDevToolsProtocolEventReceiver(name, out p) < 0 || p == IntPtr.Zero) continue;
+                    ICoreWebView2DevToolsProtocolEventReceiver r;
+                    try { r = (ICoreWebView2DevToolsProtocolEventReceiver)Marshal.GetObjectForIUnknown(p); }
+                    finally { Marshal.Release(p); }
+                    bool starts = name == "Network.requestWillBeSent";
+                    WvCdpEvent h = new WvCdpEvent(delegate(string json) { OnCall(starts, json); });
+                    long tok;
+                    if (r.add_DevToolsProtocolEventReceived(h, out tok) >= 0) callHold.AddRange(new object[] { r, h });
+                }
+                catch (Exception) { }
+            }
+        }
+
+        void WatchCalls()
+        {
+            if (callsOn || callHold.Count == 0) return;
+            callsOn = true;
+            try { BeginInvoke(new Action(delegate { Fire("Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0,\"maxPostDataSize\":0}"); })); }
+            catch (Exception) { callsOn = false; }
+        }
+
+        void OnCall(bool starts, string json)
+        {
+            if (json == null) return;
+            Match id = CallId.Match(json);
+            if (!id.Success) return;
+            if (!starts) { lock (calls) { Call c; if (calls.TryGetValue(id.Groups[1].Value, out c)) { if ((DateTime.UtcNow - c.At).TotalSeconds > 8) listeners.Add(c.Place); calls.Remove(id.Groups[1].Value); } } return; }
+            string kind = CallKind.Match(json).Groups[1].Value;
+            if (kind != "XHR" && kind != "Fetch") return;
+            object p = Json.TryParse(json);
+            string url = Json.Str(p, "request", "url") ?? "", host = HostOf(url);
+            if (host.Length == 0 || AdHost.IsMatch(host) || Counter.IsMatch(url)) return;
+            lock (calls)
+            {
+                if (calls.Count > 400) calls.Clear();
+                calls[id.Groups[1].Value] = new Call { At = DateTime.UtcNow, Place = PageTrim.Place(url) };
+            }
+        }
+
+        static readonly Regex CallId = new Regex("\"requestId\":\"([^\"]+)\"", RegexOptions.CultureInvariant), CallKind = new Regex("\"type\":\"(XHR|Fetch)\"", RegexOptions.CultureInvariant);
+        static readonly Regex Counter = new Regex(@"google-analytics|analytics\.google|googletagmanager|/collect\b|/beacon|/telemetry|/metrics|/track(ing)?\b|/events?\b|/log(s|ging)?\b|sentry|hotjar|clarity\.ms|segment\.(io|com)|mixpanel|amplitude|newrelic|nr-data|datadog|facebook\.com/tr|bat\.bing|matomo|piwik|giosg|cookiebot|onetrust", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        bool Waits(DateTime since)
+        {
+            DateTime now = DateTime.UtcNow;
+            lock (calls)
+                foreach (Call c in calls.Values)
+                    if (c.At >= since && (now - c.At).TotalSeconds < 9 && !listeners.Contains(c.Place)) return true;
+            return false;
+        }
+
+        void Calm(int startCount, string before, CancelToken ct)
+        {
+            DateTime from = DateTime.UtcNow, still = from;
+            string last = Pulse(ct);
+            bool changed = false;
+            while (navStarts == startCount && !loading && !ct.IsCancelled && !userDialogOpen && !HasDownload)
+            {
+                Thread.Sleep(80);
+                string p = Pulse(ct);
+                DateTime now = DateTime.UtcNow;
+                if (p != last) { last = p; still = now; changed = true; }
+                bool moved = currentUrl != before;
+                bool waits = Waits(from);
+                if ((now - still).TotalMilliseconds > (changed ? 350 : moved ? 2200 : 800) && !waits || (now - from).TotalMilliseconds > (waits ? 9000 : moved ? 4500 : 3000)) return;
+            }
+        }
+
         string AfterAction(int startCount, string before, CancelToken ct, string done, out string summary)
         {
             summary = null;
             string note;
-            string err = WaitNavigation(startCount, 700, 20000, ct, out note);
+            if (!Brisk) Calm(startCount, before, ct);
+            string err = WaitNavigation(startCount, Brisk ? 150 : 60, 20000, ct, out note);
             if (err != null) return err;
+            if (Brisk && navStarts == startCount && !userDialogOpen && currentUrl == before && !HasDownload)
+            {
+                summary = done + TakeEvents();
+                return null;
+            }
             return Report(before, done, note, true, ct, out summary);
         }
 
@@ -2876,7 +3033,7 @@ namespace MinGent
             summary = null;
             if (userDialogOpen)
             {
-                summary = done + TakeEvents() + " The page is now waiting for the user to answer: \"" + userDialogText + "\". Wait for the user, then call browser_read.";
+                summary = done + TakeEvents() + " The page is now waiting for the user to answer: \"" + userDialogText + "\". Wait for the user, then read the page.";
                 return null;
             }
             string happened = TakeEvents();
@@ -2885,7 +3042,7 @@ namespace MinGent
             if (err != null) return err;
             if (settle) snap = SettleChallenge(ct, snap);
             string now = currentUrl;
-            string changed = now != before && now.Length > 0 ? " The browser is now at " + now + note + "." : note.Length > 0 ? note.Trim() : "";
+            string changed = now != before && now.Length > 0 ? " The browser is now at " + PageTrim.Brief(now) + note + "." : note.Length > 0 ? note.Trim() : "";
             string dl = "";
             string dn, du;
             long db;
@@ -2896,7 +3053,18 @@ namespace MinGent
 
         public void AllowFolder(string folder) { allowedFolder = folder; }
 
-        public Func<BrowserPane> BackstageWanted;
+        public Func<BrowserPane> BackstageWanted, SearcherWanted;
+
+        public IBrowserBridge Aside
+        {
+            get
+            {
+                Func<BrowserPane> f = SearcherWanted;
+                BrowserPane b = null;
+                try { if (f != null) b = f(); } catch (Exception) { }
+                return b ?? this;
+            }
+        }
 
         public BrowserPane Backstage
         {
@@ -3046,6 +3214,14 @@ namespace MinGent
 
         public string OpenSearch(string url, CancelToken ct, out string html, out string finalUrl)
         {
+            bool was = OutOfSight;
+            OutOfSight = true;
+            try { return OpenUnseen(url, ct, out html, out finalUrl); }
+            finally { OutOfSight = was; }
+        }
+
+        string OpenUnseen(string url, CancelToken ct, out string html, out string finalUrl)
+        {
             html = null;
             finalUrl = null;
             string err = Ensure(ct);
@@ -3058,6 +3234,7 @@ namespace MinGent
                 {
                     ArmEvents(ct);
                     int start = navStarts;
+                    double since = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
                     string ignored;
                     err = Ui(delegate (Pending p)
                     {
@@ -3066,8 +3243,11 @@ namespace MinGent
                         p.Ok(null);
                     }, 8000, ct, out ignored);
                     if (err != null) return err;
-                    string note;
-                    err = WaitNavigation(start, 3000, 25000, ct, out note);
+                    if (!HitsThere(since, start, ct))
+                    {
+                        string note;
+                        err = WaitNavigation(start, 3000, 9000, ct, out note);
+                    }
                     TakeEvents();
                     if (err != null) return err;
                     if (userDialogOpen) return "the page is waiting for the user to answer a question";
@@ -3079,6 +3259,54 @@ namespace MinGent
                     return null;
                 }
                 finally { Busy(false); }
+            }
+        }
+
+        bool HitsThere(double since, int start, CancelToken ct)
+        {
+            DateTime until = DateTime.UtcNow.AddSeconds(9);
+            int was = -1, same = 0;
+            while (DateTime.UtcNow < until && !ct.IsCancelled && !userDialogOpen)
+            {
+                Thread.Sleep(50);
+                object v;
+                if (Js("(" + BrowserScripts.Hits + ")()", ct, out v) != null) continue;
+                string[] p = (v as string ?? "").Split(' ');
+                double origin;
+                int n;
+                if (p.Length < 3 || !double.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out origin) || !int.TryParse(p[2], out n)) continue;
+                if (origin < since - 120) { if (navStarts != start && !loading) return false; continue; }
+                if (n >= 4 && n == was) { if (++same >= 2) return true; } else same = 0;
+                was = n;
+                if (p[1] == "complete" && n == 0) return false;
+            }
+            return false;
+        }
+
+        public bool CanType(CancelToken ct)
+        {
+            if (Ensure(ct) != null) return false;
+            lock (opLock)
+            {
+                object v;
+                return FocusedDeep(ct, out v) == null && !Json.Bool(v, "none") && (Json.Bool(v, "frame") || Json.Bool(v, "editable"));
+            }
+        }
+
+        public string PageNow(CancelToken ct, out string html, out string finalUrl)
+        {
+            html = null;
+            finalUrl = null;
+            string err = Ensure(ct);
+            if (err != null) return err;
+            lock (opLock)
+            {
+                object v;
+                err = Js("(" + BrowserScripts.PageHtml + ")()", ct, out v);
+                if (err != null) return err;
+                html = Json.Str(v, "html") ?? "";
+                finalUrl = Json.Str(v, "url") ?? currentUrl;
+                return null;
             }
         }
 
@@ -3388,14 +3616,43 @@ namespace MinGent
 
         public string TextRef(string text, CancelToken ct, out string refId, out int places)
         {
-            refId = "";
-            places = 0;
+            object v;
+            string err = Seek(BrowserScripts.Find, text, ct, out refId, out places, out v);
+            return err ?? (refId.Length > 0 ? null : "the page shows no \"" + Clip(text ?? "", 80) + "\" right now. Give the words as the page's text has them, or a ref.");
+        }
+
+        public string FieldRef(string text, CancelToken ct, out string refId, out int places)
+        {
+            object v;
+            string err = Seek(BrowserScripts.Field, text, ct, out refId, out places, out v);
+            if (err != null || refId.Length > 0) return err;
+            List<string> names = new List<string>();
+            foreach (object o in Json.List(v, "fields") ?? new List<object>()) if (o is string && ((string)o).Length > 0) names.Add((string)o);
+            if (string.IsNullOrEmpty(text)) return names.Count == 0 ? "no field is active, and the page shows no text field to type into." : "no field is active, so say which one, like {\"type\": \"...\", \"field\": \"" + names[0].Replace("\"", "'") + "\"}. The page's text fields: " + string.Join(", ", names.ToArray()) + ".";
+            return "the page has no field called \"" + Clip(text ?? "", 80) + "\" right now." + (names.Count > 0 ? " Its fields: " + string.Join(", ", names.ToArray()) + "." : "");
+        }
+
+        public string ShowRef(string refId, CancelToken ct)
+        {
             string err = Ensure(ct);
             if (err != null) return err;
             lock (opLock)
             {
-                string call = "(" + BrowserScripts.Find + ")(" + Json.Quote(text ?? "") + ", ";
-                object v;
+                Dictionary<string, object> info;
+                return Prep(refId, true, ct, out info);
+            }
+        }
+
+        string Seek(string script, string text, CancelToken ct, out string refId, out int places, out object v)
+        {
+            refId = "";
+            places = 0;
+            v = null;
+            string err = Ensure(ct);
+            if (err != null) return err;
+            lock (opLock)
+            {
+                string call = "(" + script + ")(" + Json.Quote(text ?? "") + ", ";
                 err = Js(call + lastRef.ToString(CultureInfo.InvariantCulture) + ")", ct, out v);
                 if (err != null) return err;
                 SiteFrame owner = null;
@@ -3414,7 +3671,7 @@ namespace MinGent
                     }
                 }
                 string found = Json.Str(v, "ref");
-                if (found == null) return "the page shows no \"" + Clip(text ?? "", 80) + "\" right now. Give the words as browser_read shows them, or a ref.";
+                if (found == null) return null;
                 lastRef = Math.Max(lastRef, Json.Int(v, "last"));
                 if (owner != null) lock (refFrames) refFrames[found] = owner;
                 refId = found;
@@ -3469,7 +3726,7 @@ namespace MinGent
                     double w = Json.Num(info, "w"), h = Json.Num(info, "h");
                     bool plain = mouse.Button == "left" && mouse.Clicks == 1 && mouse.HoldMs == 0 && mouse.CdpModifiers == 0;
                     if (plain && Json.Bool(info, "drop"))
-                        return "Not clicked: " + r + (name.Length > 0 ? " (" + Clip(name, 60) + ")" : "") + " is a drop-down list, and its options open outside the page, where you can't see or pick them. Pick one with browser_type: ref " + r + " and the option's text.";
+                        return "Not clicked: " + r + (name.Length > 0 ? " (" + Clip(name, 60) + ")" : "") + " is a drop-down list, and its options open outside the page, where you can't see or pick them. Pick one with a type step: ref " + r + " and the option's text.";
                     bool captcha = Json.Bool(info, "captcha") || Json.Bool(info, "inCaptcha");
                     if (w < 1 || h < 1 || !Json.Bool(info, "inView"))
                     {
@@ -3477,7 +3734,7 @@ namespace MinGent
                         object v;
                         err = JsIn(FrameOfRef(r), "(" + BrowserScripts.Click + ")(" + Json.Quote(r) + ")", ct, out v);
                         if (err != null) return err;
-                        if (v as string == "stale") return r + " is no longer on the page. Call browser_read to get fresh refs.";
+                        if (v as string == "stale") return r + " is no longer on the page. Use the new ref.";
                     }
                     else
                     {
@@ -3495,9 +3752,9 @@ namespace MinGent
 
         string ShotCheck(double x, double y)
         {
-            if (shotScale <= 0) return "take a browser_screenshot first: x and y are pixel positions in that screenshot";
-            if (shotNav != navStarts) return "the page changed since the last screenshot. Take a new browser_screenshot, then use positions from it";
-            if (shotResized) return "the browser view changed size since the last screenshot (the console under the page opened or closed, or the window was resized). Take a new browser_screenshot, then use positions from it";
+            if (shotScale <= 0) return "look at a picture of the page first (look=picture): positions are pixels in it";
+            if (shotNav != navStarts) return "the page changed since the last picture. Get a new one (look=picture), then use positions from it";
+            if (shotResized) return "the browser view changed size since the last screenshot (the console under the page opened or closed, or the window was resized). Get a new picture (look=picture), then use positions from it";
             if (x < 0 || y < 0 || x > shotW || y > shotH) return "that position is outside the screenshot, which is " + shotW + " x " + shotH + " pixels";
             return null;
         }
@@ -3907,7 +4164,7 @@ namespace MinGent
                             err = JsIn(dragIn, "(" + BrowserScripts.DragDrop + ")(" + Json.Quote(NormRef(fromRef)) + "," + target + "," + bx.ToString("0.##", CultureInfo.InvariantCulture) + "," + by.ToString("0.##", CultureInfo.InvariantCulture) + ")", ct, out v);
                             if (err != null) return err;
                             string de = Json.Str(v, "err");
-                            if (de == "stale") return (Json.Str(v, "which") ?? "that ref") + " is no longer on the page. Call browser_read to get fresh refs.";
+                            if (de == "stale") return (Json.Str(v, "which") ?? "that ref") + " is no longer on the page. Use the new ref.";
                             if (de == "none") return "there is nothing at the drop position";
                             string how = Json.Bool(v, "dropped") || Json.Bool(v, "changed") ? "The page took the drop." : Json.Bool(v, "accepted") ? "The target accepted the drag; read the page to check that the drop did something." : "The target did not accept the drop.";
                             return AfterAction(start, before, ct, "Dragged " + from + " to " + to + " (drag and drop). " + how, out summary);
@@ -4021,7 +4278,7 @@ namespace MinGent
                             return "no option of " + r + " matches \"" + text + "\". The options are: " + string.Join(" | ", names.ToArray());
                         }
                         if (se == "disabled") return "the option \"" + Clip(Json.Str(v, "text"), 60) + "\" of " + r + " is disabled";
-                        if (se == "stale") return r + " is no longer on the page. Call browser_read to get fresh refs.";
+                        if (se == "stale") return r + " is no longer on the page. Use the new ref.";
                         return AfterAction(start, before, ct, "Selected \"" + (Json.Str(v, "text") ?? text) + "\" in " + r + ".", out summary);
                     }
                     string ftype = Json.Str(info, "type") ?? "";
@@ -4030,7 +4287,7 @@ namespace MinGent
                         err = JsIn(FrameOfRef(r), "(" + BrowserScripts.SetField + ")(" + Json.Quote(r) + "," + Json.Quote(text) + ")", ct, out v);
                         if (err != null) return err;
                         string fe = Json.Str(v, "err");
-                        if (fe == "stale") return r + " is no longer on the page. Call browser_read to get fresh refs.";
+                        if (fe == "stale") return r + " is no longer on the page. Use the new ref.";
                         if (fe == "format") return "\"" + Clip(text, 40) + "\" doesn't fit " + r + ", a " + ftype + " field: give it as " + Json.Str(v, "want") + ".";
                         if (fe == null)
                         {
@@ -4046,7 +4303,7 @@ namespace MinGent
                     if (!Json.Bool(info, "editable"))
                     {
                         string tag = Json.Str(info, "tag") ?? "";
-                        if (tag != "DIV" && tag != "SPAN" && tag != "CANVAS") return r + " is not a text field (it is a " + Clip(tag.ToLowerInvariant(), 30) + "). Click it instead, or pick a field from browser_read.";
+                        if (tag != "DIV" && tag != "SPAN" && tag != "CANVAS") return r + " is not a text field (it is a " + Clip(tag.ToLowerInvariant(), 30) + "). Click it instead, or pick a field.";
                     }
                     if (Json.Bool(info, "inView") && Json.Num(info, "w") >= 1 && (Json.Str(info, "covered") ?? "").Length == 0)
                     {
@@ -4056,8 +4313,8 @@ namespace MinGent
                     }
                     err = JsIn(FrameOfRef(r), "(" + BrowserScripts.Focus + ")(" + Json.Quote(r) + "," + (clear ? "true" : "false") + ")", ct, out v);
                     if (err != null) return err;
-                    if (Json.Str(v, "err") == "stale") return r + " is no longer on the page. Call browser_read to get fresh refs.";
-                    if (!Json.Bool(v, "ok") && Json.Bool(info, "sensitive")) return "the cursor did not land in " + r + " (the page moved it elsewhere), so nothing was typed. Call browser_read and try again.";
+                    if (Json.Str(v, "err") == "stale") return r + " is no longer on the page. Use the new ref.";
+                    if (!Json.Bool(v, "ok") && Json.Bool(info, "sensitive")) return "the cursor did not land in " + r + " (the page moved it elsewhere), so nothing was typed. Read the page and try again.";
                     if (!Json.Bool(info, "sensitive") && !string.IsNullOrEmpty(text))
                     {
                         object fv;
@@ -4066,7 +4323,7 @@ namespace MinGent
                             string fk = Json.Str(fv, "kind") ?? "";
                             bool fs = Json.Bool(fv, "sensitive") || Json.Bool(fv, "frame");
                             FrameKind.Inside(fv, ref fk, ref fs);
-                            if (fs) return "the click on " + r + " put the cursor in " + (Json.Bool(fv, "frame") ? "a field inside a frame from another site" : fk.Length > 0 ? (fk.StartsWith("a ", StringComparison.Ordinal) ? fk : "a " + fk + " field") : "a sensitive field") + ", so nothing was typed. Type into that field by its own ref from browser_read, so Mingent can ask the user first.";
+                            if (fs) return "the click on " + r + " put the cursor in " + (Json.Bool(fv, "frame") ? "a field inside a frame from another site" : fk.Length > 0 ? (fk.StartsWith("a ", StringComparison.Ordinal) ? fk : "a " + fk + " field") : "a sensitive field") + ", so nothing was typed. Type into that field by its own ref, so Mingent can ask the user first.";
                         }
                     }
                     if (!string.IsNullOrEmpty(text))
@@ -4247,7 +4504,7 @@ namespace MinGent
                     int start = navStarts;
                     string r = string.IsNullOrEmpty(refId) ? "" : NormRef(refId);
                     SiteFrame site = FrameOfRef(r);
-                    if (site != null && site.Nav != navStarts) return r + " is no longer on the page (it changed or was reloaded). Call browser_read to get fresh refs.";
+                    if (site != null && site.Nav != navStarts) return r + " is no longer on the page: it changed or was reloaded. Use the new ref.";
                     object v;
                     err = JsIn(site, "(" + BrowserScripts.FileField + ")(" + Json.Quote(r) + "," + field.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")", ct, out v);
                     if (err != null) return err;
@@ -4258,9 +4515,9 @@ namespace MinGent
                     object res;
                     string session = site != null ? site.Session : null;
                     err = CdpIn(session, "Runtime.evaluate", Json.O("expression", "globalThis.__jpUpload", "contextId", site != null ? site.World : worldId, "returnByValue", false, "silent", true), ct, out res);
-                    if (err != null) return "the page changed while the file was being given to it; call browser_read and try again";
+                    if (err != null) return "the page changed while the file was being given to it; read the page and try again";
                     string handle = Json.Str(res, "result", "objectId");
-                    if (string.IsNullOrEmpty(handle)) return "the file field is no longer on the page. Call browser_read and try again.";
+                    if (string.IsNullOrEmpty(handle)) return "the file field is no longer on the page. Read the page and try again.";
                     List<object> list = new List<object>();
                     foreach (string f in files) list.Add(f);
                     err = CdpIn(session, "DOM.setFileInputFiles", Json.O("files", list, "objectId", handle), ct, out res);
@@ -4860,8 +5117,8 @@ namespace MinGent
             if (err != "the browser did not respond in time") return null;
             try { BeginInvoke(new Action(delegate { Fire("Runtime.terminateExecution", "{}"); })); } catch { return null; }
             err = CdpCall("Runtime.evaluate", Json.O("expression", "0", "returnByValue", true, "silent", true), 3000, own, out res);
-            return err == null ? "The page stayed busy running script, probably a loop that never ends, so Mingent stopped that script. The page may need a reload (browser_navigate)."
-                               : "The page is not responding: a script in it never finishes. Reload it with browser_navigate.";
+            return err == null ? "The page stayed busy running script, probably a loop that never ends, so Mingent stopped that script. The page may need a reload."
+                               : "The page is not responding: a script in it never finishes. Reload it.";
         }
 
         public static string RunReport(string value, bool failed, List<ConsoleEntry> during)
@@ -4919,14 +5176,14 @@ namespace MinGent
 
         public static string NotThisWay(string r)
         {
-            return r + " is a file field. Clicking it opens a window that only the user can use, and nothing can be typed into it. To give it a file, call browser_upload with this ref and the file's path.";
+            return r + " is a file field. Clicking it opens a window that only the user can use, and nothing can be typed into it. To give it a file, use an upload step with the file's path and into this ref.";
         }
 
         public static string Problem(string code, string r, object v)
         {
             switch (code)
             {
-                case "stale": return r + " is no longer on the page. Call browser_read to get fresh refs.";
+                case "stale": return r + " is no longer on the page. Use the new ref.";
                 case "disabled": return "the file field is switched off on this page right now, so it takes no file";
                 case "nofield":
                     {
@@ -4938,7 +5195,7 @@ namespace MinGent
                            ". Some pages only make their file field at the moment their button is clicked, and that can't be filled in from here. Ask the user to choose the file in the browser pane.";
                 case "many":
                     {
-                        StringBuilder sb = new StringBuilder("this page has several file fields and it is not clear which one you mean. Call browser_upload again with field set to one of these numbers:");
+                        StringBuilder sb = new StringBuilder("this page has several file fields and it is not clear which one you mean. Repeat the upload step with field set to one of these numbers:");
                         List<object> fields = Json.List(v, "fields");
                         if (fields != null)
                             foreach (object f in fields)

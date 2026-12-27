@@ -543,6 +543,7 @@ namespace MinGent
     class OneOf : Control
     {
         readonly Control[] all;
+        int at;
 
         public OneOf(params Control[] controls)
         {
@@ -552,7 +553,16 @@ namespace MinGent
             foreach (Control c in all) { c.Visible = c == all[0]; Controls.Add(c); }
         }
 
-        public void Pick(int i) { for (int k = 0; k < all.Length; k++) all[k].Visible = k == i; }
+        public void Pick(int i)
+        {
+            if (i == at) return;
+            Control was = all[at], now = all[at = i];
+            now.Bounds = ClientRectangle;
+            now.Visible = true;
+            ThemedCombo a = was as ThemedCombo, b = now as ThemedCombo;
+            if (a != null && b != null) b.TakeOver(a);
+            was.Visible = false;
+        }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -729,11 +739,20 @@ namespace MinGent
 
         public void SetTheme(Theme t) { th = t; Invalidate(true); }
 
+        Drum said;
+
+        static readonly System.Text.RegularExpressions.Regex Figures = new System.Text.RegularExpressions.Regex("[0-9]+");
+
+        float Block(object t) { return Block((string)t, TextWidth(Width)); }
+
         public void SetNote(string text)
         {
-            if (note == (text ?? "")) return;
-            note = text ?? "";
-            Invalidate();
+            text = text ?? "";
+            if (note == text) return;
+            if (said == null) { said = new Drum(this, Invalidate); said.Turn(note, 1, false); }
+            bool counting = Figures.Replace(note, "0") == Figures.Replace(text, "0");
+            note = text;
+            said.Turn(note, 1, !counting);
             Card c = Parent as Card;
             if (c != null && MeasureHeight(Width) != Height) c.Grow();
         }
@@ -790,10 +809,12 @@ namespace MinGent
 
         int TitleH(int tw) { return Text.Length > 0 ? Fonts.Height(Text, Font, tw) : 0; }
 
-        int TextBlock(int tw)
+        int TextBlock(int tw) { return Block(note, tw); }
+
+        int Block(string t, int tw)
         {
             int h = TitleH(tw);
-            if (note.Length > 0) h += (h > 0 ? UI.S(2) : 0) + Fonts.Height(note, Fonts.Note, tw);
+            if (t.Length > 0) h += (h > 0 ? UI.S(2) : 0) + Fonts.Height(t, Fonts.Note, tw);
             return h;
         }
 
@@ -826,12 +847,24 @@ namespace MinGent
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Card);
             int tw = TextWidth(Width);
-            int tb = TextBlock(tw);
+            bool still = said == null || said.Still;
+            int tb = still ? TextBlock(tw) : (int)Math.Round(said.Size(Block, false));
             int y = stacked ? PadY : (Height - tb) / 2;
-            int h1 = TitleH(tw);
+            int h1 = TitleH(tw), at = y + h1 + (h1 > 0 ? UI.S(2) : 0);
             if (h1 > 0) Fonts.Draw(g, Text, Font, new Rectangle(PadX, y, tw, h1), Enabled ? th.Fore : th.MenuDisabled);
-            if (note.Length > 0)
-                Fonts.Draw(g, note, Fonts.Note, new Rectangle(PadX, y + h1 + (h1 > 0 ? UI.S(2) : 0), tw, Height), th.ChromeDim);
+            if (still) { if (note.Length > 0) Fonts.Draw(g, note, Fonts.Note, new Rectangle(PadX, at, tw, Height), th.ChromeDim); return; }
+            Color ground = Parent != null ? Parent.BackColor : th.Card;
+            said.Paint(delegate(object o, float d)
+            {
+                float a = 1 - 2 * Math.Abs(d);
+                if (a > 0 && ((string)o).Length > 0) Fonts.Draw(g, (string)o, Fonts.Note, new Rectangle(PadX, at + (int)Math.Round(d * UI.S(8)), tw, Height), Theme.Blend(ground, th.ChromeDim, a));
+            });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && said != null) said.Dispose();
+            base.Dispose(disposing);
         }
     }
 
@@ -1580,6 +1613,7 @@ namespace MinGent
         Theme th;
         int sel = -1;
         readonly Glows glow;
+        readonly Drum drum;
         ChoicePopup popup;
         int closedTick = Environment.TickCount - 100000;
         public bool NotesBelow;
@@ -1605,10 +1639,15 @@ namespace MinGent
                     items.Add(c);
                 }
             if (selected >= 0 && selected < items.Count) sel = selected;
+            drum = new Drum(this, Invalidate);
+            drum.Turn(SelectedText, 1, false);
         }
+
+        public void TakeOver(ThemedCombo from) { drum.Take(from.drum); drum.Turn(SelectedText, 1, true); }
 
         public void SetItems(string[] list, int selected)
         {
+            string had = SelectedText;
             items.Clear();
             foreach (string name in list)
             {
@@ -1617,7 +1656,7 @@ namespace MinGent
                 items.Add(c);
             }
             sel = selected >= 0 && selected < items.Count ? selected : -1;
-            Invalidate();
+            if (SelectedText != had) drum.Turn(SelectedText, 1, true);
         }
 
         public void SetNote(int i, string note) { if (i >= 0 && i < items.Count) items[i].Note = note ?? ""; }
@@ -1630,8 +1669,9 @@ namespace MinGent
             {
                 int v = value >= 0 && value < items.Count ? value : -1;
                 if (v == sel) return;
+                int way = v - sel;
                 sel = v;
-                Invalidate();
+                drum.Turn(SelectedText, way, true);
                 AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
                 if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
             }
@@ -1757,14 +1797,26 @@ namespace MinGent
             Relief.Fill(g, new Rectangle(0, 0, Width, Height), rad, fill, fill, th.HighContrast || !th.Dark ? line : Color.Empty, th.Shine);
             int arrowW = UI.S(34);
             Rectangle tr = new Rectangle(UI.S(12), 0, Math.Max(1, Width - UI.S(12) - arrowW), Height);
-            TextRenderer.DrawText(g, SelectedText, Font, tr, Enabled ? th.Fore : th.MenuDisabled, Fonts.Line);
+            Color ink = Enabled ? th.Fore : th.MenuDisabled;
+            if (drum.Still) TextRenderer.DrawText(g, SelectedText, Font, tr, ink, Fonts.Line);
+            else
+            {
+                Rectangle inner = new Rectangle(tr.X, UI.S(2), tr.Width, Height - UI.S(4));
+                g.SetClip(inner);
+                drum.Paint(delegate(object o, float d)
+                {
+                    TextRenderer.DrawText(g, (string)o, Font, new Rectangle(tr.X, (int)Math.Round(d * (Font.Height + UI.S(4))), tr.Width, Height), Theme.Blend(fill, ink, 1 - Math.Abs(d)), Fonts.Line | TextFormatFlags.PreserveGraphicsClipping);
+                });
+                Drum.Edges(g, inner, (inner.Height - Font.Height) / 2, fill);
+                g.ResetClip();
+            }
             Glyphs.Chevron(g, new Rectangle(Width - arrowW, 0, arrowW - UI.S(6), Height), Enabled ? th.ChromeDim : th.MenuDisabled, UI.S(4), open);
             if (Focused && ShowFocusCues && !open) Glyphs.Ring(g, th.Accent, new Rectangle(0, 0, Width, Height), rad, Glyphs.FocusWidth);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) glow.Dispose();
+            if (disposing) { glow.Dispose(); drum.Dispose(); }
             if (disposing && popup != null)
             {
                 ChoicePopup p = popup;

@@ -769,7 +769,7 @@ namespace MinGent
                     if (f.Busy) Glyphs.Spinner(g, mid, th.ChromeDim, phase); else Glyphs.Draw(Attachments.Glyph(f.Tile), g, mid, th.ChromeDim);
                     return;
                 }
-                bool page = Page(f) || (f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || OfficePages.Shows(f.Name)) && s.Height > s.Width, fills = page || f.Model;
+                bool page = Page(f) || SheetViewer.Shows(f.Name) || (f.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || OfficePages.Shows(f.Name)) && s.Height > s.Width, fills = page || f.Model;
                 double k = page ? r.Width / (double)s.Width : f.Model ? Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height) * (big ? 1 : 0.94) : Math.Min(f.Video ? 9 : 1, Math.Min(r.Width / (double)s.Width, r.Height / (double)s.Height));
                 Size want = new Size(Math.Max(1, (int)Math.Round(s.Width * k)), Math.Max(1, (int)Math.Round(s.Height * k)));
                 Image pic = ChatPictures.Get(f.Shot, want, th.Accent);

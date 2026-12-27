@@ -8,7 +8,9 @@ namespace MinGent
 {
     class OfficeChartSpec
     {
-        public string Type = "bar", Title = "", Format;
+        public string Type = "bar", Title = "", Note = "", Format;
+        public readonly List<KeyValuePair<double, string>> Goals = new List<KeyValuePair<double, string>>();
+        public int Guess;
         public List<string> Labels = new List<string>();
         public List<string> Names = new List<string>();
         public List<double[]> Values = new List<double[]>();
@@ -27,6 +29,42 @@ namespace MinGent
             object o = Json.TryParse(json ?? "");
             if (!(o is Dictionary<string, object>)) { problem = "the chart block is not JSON"; return null; }
             return From((Dictionary<string, object>)o, out problem);
+        }
+
+        public static OfficeChartSpec Of(Graph g)
+        {
+            string t = g.Kind == "column" ? "bar" : g.Kind == "row" ? "hbar" : g.Kind;
+            if (Array.IndexOf(new[] { "bar", "hbar", "stacked", "line", "area", "pie", "donut", "scatter" }, t) < 0 || g.Split || g.Log || g.Bands.Count > 0 || g.Notes.Count > 0 || g.Trend > 0 || g.Forecast.Length > 0 || g.Count > 200) return null;
+            foreach (GraphSeries s in g.Series) if (s.Low != null || s.High != null || s.Size != null || s.Points != null) return null;
+            foreach (GraphRule r in g.Rules) if (double.IsNaN(r.Value) || t == "hbar" || t == "pie" || t == "donut" || t == "scatter") return null;
+            Graph o = g.Copy();
+            o.Order();
+            if (t == "bar" && o.Series.Count == 1) { int longest = 0; foreach (string l in o.Labels) longest = Math.Max(longest, l.Length); if (g.Kind != "column" && longest * o.Labels.Count > 90 && !GraphTime.InOrder(o.Labels, o.Language)) t = "hbar"; }
+            if (t == "hbar" && o.Rules.Count > 0) return null;
+            OfficeChartSpec c = new OfficeChartSpec { Type = t, Title = g.Title, Note = g.Note.Length > 0 && g.Source.Length > 0 ? g.Note + " (" + g.Source + ")" : g.Note.Length > 0 ? g.Note : g.Source };
+            foreach (string l in o.Labels) c.Labels.Add(l);
+            foreach (GraphSeries s in o.Series) { c.Names.Add(s.Name); c.Values.Add(s.Y); c.Xs.Add(s.X); c.Colors.Add(s.Color.IsEmpty ? null : System.Drawing.ColorTranslator.ToHtml(s.Color)); }
+            foreach (System.Drawing.Color s in g.Slices) c.Slices.Add(s.IsEmpty ? null : System.Drawing.ColorTranslator.ToHtml(s));
+            foreach (string m in g.Mark) { int at = o.Labels.FindIndex(delegate(string l) { return string.Equals(l, m, StringComparison.OrdinalIgnoreCase); }); if (at >= 0) c.Marked.Add(at); }
+            GraphTime time = GraphTime.Read(o.Labels, GraphWords.Detect(g, "en"));
+            if (c.Marked.Count == 0 && g.Mark.Count == 0 && g.Title.Length > 0 && o.Series.Count == 1 && o.Labels.Count > 2 && g.Slices.Count == 0 && (t == "bar" || t == "hbar"))
+            {
+                System.Globalization.CultureInfo own = GraphWords.Culture(GraphWords.Detect(g, "en"));
+                for (int i = 0; i < o.Labels.Count; i++)
+                    if (o.Labels[i].Length > 1 && !System.Text.RegularExpressions.Regex.IsMatch(o.Labels[i], @"^\d{1,2}$") && GraphPlan.Said(g.Title, o.Labels[i]) || time != null && time.Step == 'm' && o.Labels.Count <= 12 && GraphPlan.Said(g.Title, own.DateTimeFormat.GetMonthName(time.At[i].Month))) c.Marked.Add(i);
+                if (c.Marked.Count > Math.Max(1, o.Labels.Count / 3)) c.Marked.Clear();
+            }
+            if (time != null && !time.Bare && t != "hbar") { System.Globalization.CultureInfo own = GraphWords.Culture(GraphWords.Detect(g, "en")); for (int i = 0; i < c.Labels.Count; i++) c.Labels[i] = time.Name(i, own, i == 0 || time.At[i].Year != time.At[i - 1].Year); }
+            foreach (GraphRule r in g.Rules) c.Goals.Add(new KeyValuePair<double, string>(r.Value, r.Name));
+            int dec = 0;
+            double most = 0;
+            foreach (double[] v in c.Values) foreach (double x in v) if (!double.IsNaN(x)) most = Math.Max(most, Math.Abs(x));
+            foreach (double[] v in c.Values) foreach (double x in v) while (dec < (most >= 1000 ? 0 : most >= 100 ? 1 : 2) && !double.IsNaN(x) && Math.Abs(Math.Round(x, dec) - x) > 1e-9) dec++;
+            string n = "#,##0" + (dec > 0 ? "." + new string('0', dec) : ""), u = g.Unit.Trim();
+            bool front = u.Length > 0 && u.Length <= 3 && "$\u20AC\u00A3\u00A5".IndexOf(u[0]) >= 0 && g.Unit[0] != ' ' && (g.Language.Length == 0 || g.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase));
+            c.Format = g.Format == "%" ? "0%" : u.Length == 0 ? n : front ? "\"" + u + "\"" + n : n + "\"" + (u == "%" ? "" : "\u00a0") + u.Replace("\"", "") + "\"";
+            c.Show = c.Values.Count == 1 && c.Labels.Count <= 12;
+            return c;
         }
 
         public static OfficeChartSpec From(Dictionary<string, object> o, out string problem)
@@ -60,7 +98,16 @@ namespace MinGent
             int n = 0;
             foreach (double[] v in c.Values) n = Math.Max(n, v.Length);
             if (n == 0) { problem = "the chart has no values"; return null; }
-            foreach (object x in Json.List(o, "mark") ?? (Json.Get(o, "mark") == null ? new List<object>() : new List<object> { Json.Get(o, "mark") }))
+            c.Note = Json.Str(o, "note") ?? "";
+            c.Guess = OfficeArgs.Int(o, "guess", 0);
+            foreach (object x in OfficeArgs.List(o, "goals") ?? OfficeArgs.List(o, "goal") ?? new List<object>())
+            {
+                double at = Graph.Number(x is Dictionary<string, object> ? Json.Get(x, "at") ?? Json.Get(x, "value") : x);
+                if (!double.IsNaN(at)) c.Goals.Add(new KeyValuePair<double, string>(at, x is Dictionary<string, object> ? Json.Str(x, "name") ?? "" : ""));
+            }
+            if (c.Goals.Count > 0 && (c.Type == "hbar" || c.Round || c.Scatter)) c.Goals.Clear();
+            object marked = Json.Get(o, "mark") ?? Json.Get(o, "highlight");
+            foreach (object x in marked as List<object> ?? (marked == null ? new List<object>() : new List<object> { marked }))
             {
                 int at = x is double ? (int)(double)x : c.Labels.IndexOf(x as string);
                 if (at >= 0) c.Marked.Add(at);
@@ -72,7 +119,12 @@ namespace MinGent
                 foreach (double[] v in c.Values) foreach (double x in v) while (after < 2 && !double.IsNaN(x) && Math.Abs(Math.Round(x, after) - x) > 1e-9) after++;
                 c.Format = "#,##0" + (after == 0 ? "" : "." + new string('0', after)) + "\"" + unit.Replace("\"", "") + "\"";
             }
-            else if (string.IsNullOrEmpty(c.Format)) foreach (double[] v in c.Values) foreach (double x in v) if (Math.Abs(x) >= 1000 && Math.Abs(x - Math.Round(x)) < 1e-9) c.Format = "#,##0";
+            else if (string.IsNullOrEmpty(c.Format))
+            {
+                bool whole = true, wide = false;
+                foreach (double[] v in c.Values) foreach (double x in v) { if (double.IsNaN(x)) continue; if (Math.Abs(x) > 500) wide = true; if (Math.Abs(x) < 1000 && Math.Abs(x - Math.Round(x)) > 1e-9) whole = false; }
+                if (whole && wide) c.Format = "#,##0";
+            }
             if (!c.Scatter) while (c.Labels.Count < n) c.Labels.Add((c.Labels.Count + 1).ToString(CultureInfo.InvariantCulture));
             if (c.Round && c.Values.Count > 1) { c.Values.RemoveRange(1, c.Values.Count - 1); c.Names.RemoveRange(1, c.Names.Count - 1); c.Xs.RemoveRange(1, c.Xs.Count - 1); c.Colors.Clear(); }
             return c;
@@ -225,10 +277,7 @@ namespace MinGent
                 own[i] = Workspace.ChartColors.Parse(i < c.Colors.Count ? c.Colors[i] : null);
                 if (!own[i].IsEmpty) taken.Add(own[i]);
             }
-            string[] pal = accent == null ? Palette : extra;
-            System.Drawing.Color[] set = new System.Drawing.Color[pal.Length];
-            for (int i = 0; i < pal.Length; i++) set[i] = Workspace.ChartColors.Parse("#" + pal[i]);
-            System.Drawing.Color[] auto = Workspace.ChartColors.Order(accent == null ? System.Drawing.Color.Empty : Workspace.ChartColors.Parse("#" + accent), set, taken);
+            System.Drawing.Color[] auto = GraphColors.Pick(Workspace.ChartColors.Parse("#" + (accent ?? "2B59C3")), System.Drawing.Color.White, Math.Max(1, own.Length - taken.Count), taken, false);
             string[] r = new string[own.Length];
             int k = 0;
             for (int i = 0; i < own.Length; i++)
@@ -260,6 +309,7 @@ namespace MinGent
             public int LabelCol = -1, FirstRow, LastRow;
             public int[] ValueCols, XCols;
             public int NameRow = -1;
+            public bool Across;
         }
 
         public static Source Embedded(OfficeChartSpec c)
@@ -285,6 +335,7 @@ namespace MinGent
 
         static string Ref(Source s, int col, int r0, int r1)
         {
+            if (s.Across) return Quote(s.Sheet) + "!$" + Col(r0) + "$" + (col + 1) + (r1 > r0 ? ":$" + Col(r1) + "$" + (col + 1) : "");
             return Quote(s.Sheet) + "!$" + Col(col) + "$" + (r0 + 1) + (r1 > r0 ? ":$" + Col(col) + "$" + (r1 + 1) : "");
         }
 
@@ -375,6 +426,7 @@ namespace MinGent
             foreach (double[] own in c.Values) if (own != null) foreach (double v in own) if (!double.IsNaN(v)) most = Math.Max(most, Math.Abs(v));
             if (fmt.IndexOf('%') >= 0) most *= 100;
             string rough = System.Text.RegularExpressions.Regex.Replace(fmt, @"0\.0+", most >= 5 ? "0" : most >= .5 ? "0.0" : "0.00");
+            string labels = System.Text.RegularExpressions.Regex.Replace(fmt, @"0\.0+", delegate(System.Text.RegularExpressions.Match m) { return most >= 1000 ? "0" : most >= 100 && m.Length > 3 ? "0.0" : m.Value; });
             bool stacked = t == "stacked", bar = t == "bar" || t == "column" || t == "hbar" || stacked || t == "histogram", line = t == "line", area = t == "area";
             if (!bar && !line && !area && !c.Round && !c.Scatter) { t = "bar"; bar = true; }
             int pts = c.Points, series = c.Values.Count, size = k.Size, thick = Math.Max(22225, Math.Min(47625, (int)(size * .16 * 127)));
@@ -385,6 +437,7 @@ namespace MinGent
                 foreach (double[] v in c.Values) if (p < v.Length && !double.IsNaN(v[p])) { sum += v[p]; if (!stacked) { low = Math.Min(low, v[p]); high = Math.Max(high, v[p]); } }
                 if (stacked) { low = Math.Min(low, sum); high = Math.Max(high, sum); }
             }
+            foreach (KeyValuePair<double, string> goal in c.Goals) { low = Math.Min(low, goal.Key); high = Math.Max(high, goal.Key); }
             if (low > high) { low = 0; high = 1; }
             if (bar || area || low > 0 && low < (high - low) * .6) low = Math.Min(0, low);
             if (high < 0) high = bar || area ? 0 : high;
@@ -400,10 +453,11 @@ namespace MinGent
             bool key = series > 1 && !ends || t == "donut", bare = bar && !stacked && c.Show;
             StringBuilder sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<c:chartSpace xmlns:c=\"").Append(C).Append("\" xmlns:a=\"").Append(A).Append("\" xmlns:r=\"").Append(R).Append("\"><c:date1904 val=\"0\"/><c:roundedCorners val=\"0\"/><c:chart>");
-            if (c.Title.Length > 0) sb.Append("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz=\"").Append(size + 300).Append("\" b=\"1\"/></a:pPr><a:r><a:rPr lang=\"").Append(k.Lang).Append("\" sz=\"").Append(size + 300).Append("\" b=\"1\">").Append(string.Format(solid, strong)).Append("</a:rPr><a:t>").Append(Esc(c.Title)).Append("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
+            if (c.Title.Length > 0) sb.Append("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr" + (k.Width > 0 ? " algn=\"l\"" : "") + "><a:defRPr sz=\"").Append(size + 300).Append("\" b=\"1\"/></a:pPr><a:r><a:rPr lang=\"").Append(k.Lang).Append("\" sz=\"").Append(size + 300).Append("\" b=\"1\">").Append(string.Format(solid, strong)).Append("</a:rPr><a:t>").Append(Esc(c.Title)).Append("</a:t></a:r></a:p>").Append(c.Note.Length == 0 ? "" : "<a:p><a:pPr" + (k.Width > 0 ? " algn=\"l\"" : "") + "><a:defRPr sz=\"" + size + "\" b=\"0\"/></a:pPr><a:r><a:rPr lang=\"" + k.Lang + "\" sz=\"" + size + "\" b=\"0\">" + string.Format(solid, k.Ink) + "</a:rPr><a:t>" + Esc(c.Note) + "</a:t></a:r></a:p>").Append("</c:rich></c:tx>" + (k.Width > 0 ? "<c:layout><c:manualLayout><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"0.012\"/><c:y val=\"0.02\"/></c:manualLayout></c:layout>" : "") + "<c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
             else sb.Append("<c:autoTitleDeleted val=\"1\"/>");
             double left = 0, top = 0, wide = 0, deep = 0;
-            if (k.Width > 0 && !c.Round && !c.Scatter && c.Title.Length == 0)
+            double said = c.Title.Length == 0 || k.Width <= 0 ? 0 : (size / 100.0 + 3) * 1.25 * Math.Max(1, Math.Min(3, Math.Ceiling(Wide(c.Title, size / 100.0 + 3) / (k.Width * .8)))) + pt * 1.1 + (c.Note.Length == 0 ? 0 : pt * 1.25 * Math.Max(1, Math.Min(3, Math.Ceiling(Wide(c.Note, pt) / (k.Width * .8)))));
+            if (k.Width > 0 && !c.Round && !c.Scatter)
             {
                 double ticks = 0, names = 0;
                 for (double v = from; v <= to + step / 2; v += step) ticks = Math.Max(ticks, Wide(OfficeNumber.Show(v, fmt), pt));
@@ -413,7 +467,7 @@ namespace MinGent
                 if (ends) foreach (string n in c.Names) right = Math.Max(right, Wide(n, pt) + pt * 1.4);
                 else if (t == "hbar" && bare) right = Wide(OfficeNumber.Show(high, fmt), pt) + pt;
                 right = Math.Min(right, k.Width * .35);
-                top = key ? pt * 2.6 : bare && t != "hbar" ? pt * 1.8 : pt * .7;
+                top = said + (key ? pt * 2.6 : bare && t != "hbar" ? pt * 1.8 : pt * .7);
                 double foot = t == "hbar" ? bare ? 0 : pt * 2 : pt * 2;
                 wide = k.Width - left - right;
                 deep = k.Height - top - foot;
@@ -446,7 +500,8 @@ namespace MinGent
                 {
                     bool few = pts <= 8 && !ends;
                     sb.Append("<c:spPr><a:ln w=\"").Append(thick).Append("\" cap=\"rnd\">").Append(paint).Append("<a:round/></a:ln></c:spPr><c:marker>").Append(few ? "<c:symbol val=\"circle\"/><c:size val=\"6\"/>" + dot : "<c:symbol val=\"none\"/>").Append("</c:marker>");
-                    if (ends) sb.Append("<c:dPt><c:idx val=\"").Append(pts - 1).Append("\"/><c:marker><c:symbol val=\"circle\"/><c:size val=\"8\"/>").Append(dot).Append("</c:marker><c:bubble3D val=\"0\"/><c:spPr><a:ln w=\"" + thick + "\" cap=\"rnd\">").Append(paint).Append("<a:round/></a:ln></c:spPr></c:dPt>");
+                    for (int p = Math.Max(1, pts - c.Guess); p < pts - (ends ? 1 : 0); p++) sb.Append("<c:dPt><c:idx val=\"").Append(p).Append("\"/><c:marker><c:symbol val=\"none\"/></c:marker><c:bubble3D val=\"0\"/><c:spPr><a:ln w=\"" + thick + "\" cap=\"rnd\">").Append(paint).Append("<a:prstDash val=\"sysDash\"/><a:round/></a:ln></c:spPr></c:dPt>");
+                    if (ends) sb.Append("<c:dPt><c:idx val=\"").Append(pts - 1).Append("\"/><c:marker><c:symbol val=\"circle\"/><c:size val=\"8\"/>").Append(dot).Append("</c:marker><c:bubble3D val=\"0\"/><c:spPr><a:ln w=\"" + thick + "\" cap=\"rnd\">").Append(paint).Append(c.Guess > 0 ? "<a:prstDash val=\"sysDash\"/>" : "").Append("<a:round/></a:ln></c:spPr></c:dPt>");
                 }
                 else if (!c.Round) sb.Append("<c:spPr>").Append(paint).Append("</c:spPr>");
                 if (bar) sb.Append("<c:invertIfNegative val=\"0\"/>");
@@ -464,7 +519,7 @@ namespace MinGent
                     else sb.Append("<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, "FFFFFF", size, true)).Append(Show(false, false, false, true)).Append("<c:showLeaderLines val=\"0\"/></c:dLbls>");
                 }
                 else if (ends) sb.Append("<c:dLbls><c:dLbl><c:idx val=\"").Append(pts - 1).Append("\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, color, size, true)).Append("<c:dLblPos val=\"r\"/>").Append(Show(series == 1 && c.Names[i].StartsWith("Series ", StringComparison.Ordinal), series > 1 || !c.Names[i].StartsWith("Series ", StringComparison.Ordinal), false, false)).Append("</c:dLbl>").Append(Show(false, false, false, false)).Append("</c:dLbls>");
-                else if (bare) sb.Append("<c:dLbls><c:numFmt formatCode=\"").Append(Esc(fmt)).Append("\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, strong, size, true)).Append("<c:dLblPos val=\"outEnd\"/>").Append(Show(true, false, false, false)).Append("</c:dLbls>");
+                else if (bare) sb.Append("<c:dLbls><c:numFmt formatCode=\"").Append(Esc(labels)).Append("\" sourceLinked=\"0\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, strong, size, true)).Append("<c:dLblPos val=\"outEnd\"/>").Append(Show(true, false, false, false)).Append("</c:dLbls>");
                 if (c.Scatter)
                 {
                     int xc = src.XCols != null ? src.XCols[i] : -1;
@@ -487,6 +542,23 @@ namespace MinGent
             else
             {
                 sb.Append("<c:axId val=\"50010\"/><c:axId val=\"50020\"/>").Append(bar ? "</c:barChart>" : line ? "</c:lineChart>" : area ? "</c:areaChart>" : "</c:scatterChart>");
+                if (c.Goals.Count > 0 && t != "hbar" && !c.Scatter)
+                {
+                    sb.Append("<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>");
+                    for (int g = 0; g < c.Goals.Count; g++)
+                    {
+                        string tone = string.Format(solid, k.Ink);
+                        sb.Append("<c:ser><c:idx val=\"").Append(series + g).Append("\"/><c:order val=\"").Append(series + g).Append("\"/><c:tx><c:v>").Append(Esc(c.Goals[g].Value.Length > 0 ? c.Goals[g].Value : "Goal")).Append("</c:v></c:tx><c:spPr><a:ln w=\"15875\" cap=\"flat\">").Append(tone).Append("<a:prstDash val=\"dash\"/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>");
+                        int free = 0;
+                        double least = double.MaxValue;
+                        for (int p = 0; p < pts && bar; p++) { double tall = double.MinValue; foreach (double[] v in c.Values) if (p < v.Length && !double.IsNaN(v[p])) tall = Math.Max(tall, v[p]); if (tall < least) { least = tall; free = p; } }
+                        if (c.Goals[g].Value.Length > 0) sb.Append("<c:dLbls><c:dLbl><c:idx val=\"").Append(free).Append("\"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, k.Ink, size, false)).Append("<c:dLblPos val=\"t\"/>").Append(Show(false, true, false, false)).Append("</c:dLbl>").Append(Show(false, false, false, false)).Append("</c:dLbls>");
+                        sb.Append("<c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val=\"").Append(pts).Append("\"/>");
+                        for (int p = 0; p < pts; p++) sb.Append("<c:pt idx=\"").Append(p).Append("\"><c:v>").Append(N(c.Goals[g].Key)).Append("</c:v></c:pt>");
+                        sb.Append("</c:numLit></c:val><c:smooth val=\"0\"/></c:ser>");
+                    }
+                    sb.Append("<c:marker val=\"1\"/><c:axId val=\"50010\"/><c:axId val=\"50020\"/></c:lineChart>");
+                }
                 string grid = "<c:majorGridlines><c:spPr><a:ln w=\"9525\">" + string.Format(solid, k.Grid) + "</a:ln></c:spPr></c:majorGridlines>", axis = "<c:spPr><a:ln w=\"9525\">" + string.Format(solid, k.Axis) + "</a:ln></c:spPr>", none = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>";
                 const string Ticks = "<c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"";
                 if (c.Scatter)
@@ -503,7 +575,9 @@ namespace MinGent
                 }
             }
             sb.Append("<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:plotArea>");
-            if (key) sb.Append("<c:legend><c:legendPos val=\"").Append(c.Round ? "r" : "t").Append("\"/>").Append(wide > 20 ? "<c:layout><c:manualLayout><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"" + share(Math.Max(0, left - pt * .4), k.Width) + "\"/><c:y val=\"0\"/></c:manualLayout></c:layout>" : "").Append("<c:overlay val=\"0\"/>").Append(Text(k, strong, size, false)).Append("</c:legend>");
+            string silent = "";
+            for (int g = 0; g < c.Goals.Count; g++) silent += "<c:legendEntry><c:idx val=\"" + (series + g) + "\"/><c:delete val=\"1\"/></c:legendEntry>";
+            if (key) sb.Append("<c:legend><c:legendPos val=\"").Append(c.Round ? "r" : "t").Append("\"/>").Append(silent).Append(wide > 20 ? "<c:layout><c:manualLayout><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"" + share(Math.Max(0, left - pt * .4), k.Width) + "\"/><c:y val=\"" + share(said, k.Height) + "\"/></c:manualLayout></c:layout>" : "").Append("<c:overlay val=\"0\"/>").Append(Text(k, strong, size, false)).Append("</c:legend>");
             sb.Append("<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>").Append(Text(k, k.Ink, size, false));
             if (external) sb.Append("<c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData>");
             return sb.Append("</c:chartSpace>").ToString();
@@ -608,7 +682,7 @@ namespace MinGent
             foreach (XmlElement s in sers)
             {
                 List<string> name = Cache(OfficeXml.Child(s, C, "tx"));
-                List<string> vals = Cache(OfficeXml.Child(s, C, scatter ? "yVal" : "val"));
+                List<string> vals = Cache(OfficeXml.Child(s, C, scatter ? "yVal" : "val")).ConvertAll<string>(delegate(string x) { double q; return double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out q) ? q.ToString("0.####", CultureInfo.InvariantCulture) : x; });
                 sb.Append("; ").Append(name.Count > 0 && name[0].Length > 0 ? name[0] : "series").Append(": ").Append(OfficeXml.Short(string.Join(", ", vals.ToArray()), 160));
             }
             return sb.ToString();

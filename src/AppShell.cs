@@ -273,7 +273,7 @@ namespace MinGent
             Point o = f.PointToClient(PointToScreen(Point.Empty));
             int left = Center.Left, from = Center.Right, wide = Center.Width, w = Width, h = Height;
             Rectangle area = new Rectangle(o.X, o.Y, w, h);
-            Bitmap before = Stage.Grab(f, area);
+            Bitmap before = Stage.Grab(f, area, true);
             cover.Top.Add(before, area.X, area.Y);
             if (!cover.Show()) { before.Dispose(); InOneGo(change); return; }
             cover.Settled();

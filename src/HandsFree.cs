@@ -354,7 +354,37 @@ namespace MinGent
     {
         static readonly Regex Clean = new Regex(@"[^\p{L}\p{N}' ]+", RegexOptions.CultureInvariant);
         static readonly Regex Spaces = new Regex(@"\s+", RegexOptions.CultureInvariant);
-        static readonly HashSet<string> Hanging = new HashSet<string>(("and but or so because then um uh erm er like the a an to of with for if that which my your our is are was were i we you it's also plus").Split(' '));
+        static readonly Dictionary<string, HashSet<string>> Hanging = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+        static Talk()
+        {
+            foreach (string l in new[] {
+                "en and but or so because then um uh erm er like the a an to of with for if that which my your our is are was were i we you it's also plus",
+                "fi ja tai mutta ett\u00E4 koska kun jos eli niin vaikka sek\u00E4 sitten niinku tota se ne joka mik\u00E4 on ett\u00E4s eik\u00E4",
+                "de und oder aber weil dass wenn mit f\u00FCr der die das den dem ein eine einen dann also von zu im am ich wir",
+                "fr et ou mais parce que si avec pour le la les un une des du de donc alors qui je il sur dans",
+                "es y o pero porque que si con para el la los las un una de del entonces en mi",
+                "it e o ma perch\u00E9 che se con per il lo la gli un una di del quindi in",
+                "pt e ou mas porque que se com para o a os as um uma de do da ent\u00E3o em",
+                "sv och eller men att f\u00F6r med om den det en ett som s\u00E5 av till jag vi",
+                "nl en of maar omdat dat als met voor de het een van dus ik we",
+                "pl i lub ale bo \u017Ce je\u015Bli z dla w na wi\u0119c \u017Ceby kt\u00F3ry" })
+            {
+                string[] w = l.Split(' ');
+                HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 1; i < w.Length; i++) set.Add(w[i]);
+                Hanging[w[0]] = set;
+            }
+        }
+
+        static readonly HashSet<string> Nods = new HashSet<string>((
+            "yeah|yes|yep|yup|ok|okay|right|mm hmm|mm hm|mhm|uh huh|aha|ahaa|ah|oh|i see|got it|sure|cool|nice|good|great|wow|perfect|alright|all right|yeah yeah|ok ok|okay okay|yes yes|exactly|true|fine|interesting|"
+            + "joo|juu|jep|jees|niin|aivan|aijaa|ai jaa|okei|selv\u00E4|hyv\u00E4|kyll\u00E4|just joo|no niin|vai niin|kiva|hienoa|joo joo|"
+            + "ja|genau|ach so|achso|alles klar|gut|stimmt|klar|jaja|ja ja|richtig|verstehe|oui|ouais|d'accord|bien|tr\u00E8s bien|ah bon|je vois|exactement|voil\u00E0|super|"
+            + "s\u00ED|si|vale|claro|ya|de acuerdo|muy bien|exacto|entiendo|s\u00EC|va bene|certo|esatto|capito|bene|giusto|sim|t\u00E1|t\u00E1 bom|entendi|beleza|isso|"
+            + "jo|precis|okej|just det|bra|jag f\u00F6rst\u00E5r|precies|ok\u00E9|goed|klopt|tak|jasne|dobrze|rozumiem|no tak").Split('|'), StringComparer.Ordinal);
+
+        public static bool Nod(string text) { return Nods.Contains(Plain(text)); }
         static readonly HashSet<string> StopWords = new HashSet<string>(new[] { "stop", "stop it", "stop that", "stop now", "stop working", "cancel", "cancel that", "cancel it" });
         static readonly HashSet<string> OffWords = new HashSet<string>(new[] { "stop listening", "stop voice mode", "end voice mode", "exit voice mode", "turn off voice mode", "voice mode off", "stop hands free", "turn off hands free", "hands free off", "end hands free", "exit hands free" });
         static readonly HashSet<string> NoiseWords = new HashSet<string>(new[] { "", "you", "thanks for watching", "thank you for watching", "subtitles by the amara org community", "uh", "um", "hmm", "mm", "mhm" });
@@ -372,7 +402,7 @@ namespace MinGent
             return Spaces.Replace(t, " ").Trim();
         }
 
-        public static bool Unfinished(string text)
+        public static bool Unfinished(string text, string lang)
         {
             string t = (text ?? "").TrimEnd();
             if (t.Length == 0) return false;
@@ -381,7 +411,8 @@ namespace MinGent
             string p = Plain(t);
             int sp = p.LastIndexOf(' ');
             string word = sp >= 0 ? p.Substring(sp + 1) : p;
-            return Hanging.Contains(word);
+            HashSet<string> set;
+            return Hanging["en"].Contains(word) && (lang == "en" || !Hanging.ContainsKey(lang ?? "")) || Hanging.TryGetValue(lang ?? "", out set) && set.Contains(word);
         }
 
         public static bool Noise(string text) { return NoiseWords.Contains(Plain(text)); }

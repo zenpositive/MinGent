@@ -1023,6 +1023,29 @@ namespace MinGent.Workspace
             return new Solid(r);
         }
 
+        public Solid Tagged(int part, bool over)
+        {
+            if (over || mine == 0 && apart == null) return Tagged(part);
+            if (apart == null) return this;
+            Solid r;
+            if (shell != null) r = new Solid(shell.Marked(part));
+            else
+            {
+                List<CsgPolygon> l = new List<CsgPolygon>(Polys.Count);
+                foreach (CsgPolygon p in Polys) l.Add(p.Part != 0 ? p : new CsgPolygon(p.V, p.P, p.Color) { Part = part });
+                r = new Solid(l);
+            }
+            r.apart = new Dictionary<int, List<Solid>>();
+            foreach (KeyValuePair<int, List<Solid>> kv in apart)
+            {
+                int id = kv.Key == 0 ? part : kv.Key;
+                List<Solid> l;
+                if (!r.apart.TryGetValue(id, out l)) r.apart[id] = l = new List<Solid>();
+                l.AddRange(kv.Value);
+            }
+            return r;
+        }
+
         public Solid Tagged(int part)
         {
             if (shell != null) return new Solid(shell.Painted(int.MinValue, part)) { mine = part };
@@ -1209,6 +1232,7 @@ namespace MinGent.Workspace
         public List<Vec3> Vertices = new List<Vec3>();
         public List<int[]> Triangles = new List<int[]>();
         public List<int> Colors = new List<int>();
+        public readonly List<KeyValuePair<int, string>> Named = new List<KeyValuePair<int, string>>();
         public int Side;
 
         sealed class Welder
@@ -2104,6 +2128,7 @@ namespace MinGent.Workspace
             if (mesh != null)
             {
                 int baseIndex = m.Vertices.Count, paint = 0, at;
+                m.Named.Add(new KeyValuePair<int, string>(baseIndex, obj.GetAttribute("name")));
                 if (int.TryParse(obj.GetAttribute("pindex"), out at))
                 {
                     XmlNodeList bases = doc.SelectNodes("//m:resources/m:basematerials[@id='" + obj.GetAttribute("pid") + "']/m:base", ns);

@@ -37,6 +37,7 @@ namespace MinGent.Workspace
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)] public static extern int sqlite3_bind_text16(IntPtr stmt, int i, string v, int bytes, IntPtr destructor);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_bind_null(IntPtr stmt, int i);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern IntPtr sqlite3_errmsg16(IntPtr db);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern IntPtr sqlite3_sql(IntPtr stmt);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_changes(IntPtr db);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)] public static extern int sqlite3_create_function16(IntPtr db, string name, int args, int rep, IntPtr app, Func func, Func step, Final final);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_value_type(IntPtr v);
@@ -61,6 +62,8 @@ namespace MinGent.Workspace
         public string[] Columns;
         public List<object[]> Rows = new List<object[]>();
         public string Name = "";
+        internal readonly List<string> Notes = new List<string>();
+        internal int Offset = -1;
 
         public Table(params string[] columns) { Columns = columns ?? new string[0]; }
 
@@ -237,6 +240,19 @@ namespace MinGent.Workspace
             Functions.Register(db);
         }
 
+        internal readonly Dictionary<string, List<string>> notes = new Dictionary<string, List<string>>();
+        internal readonly Dictionary<string, int> offsets = new Dictionary<string, int>();
+
+        internal Table Whole(string name)
+        {
+            Table t = Query("select * from " + Name(name) + " limit 200000");
+            List<string> l;
+            int at;
+            if (notes.TryGetValue(name, out l)) t.Notes.AddRange(l);
+            if (offsets.TryGetValue(name, out at)) t.Offset = at;
+            return t;
+        }
+
         public static Db Open() { return new Db(null); }
 
         public static Db Open(string path) { return new Db(path); }
@@ -261,23 +277,61 @@ namespace MinGent.Workspace
 
         public Table Query(string sql, params object[] args)
         {
-            Table last = null;
+            List<Table> all = new List<Table>();
+            All(sql, args, all);
+            return all.Count > 0 ? all[all.Count - 1] : new Table();
+        }
+
+        internal static List<string> Statements(string sql)
+        {
+            List<string> l = new List<string>();
+            if (Regex.IsMatch(sql, @"\bcreate\s+(?:temp(?:orary)?\s+)?trigger\b", RegexOptions.IgnoreCase)) { l.Add(sql); return l; }
+            int from = 0;
+            for (int i = 0; i <= sql.Length; i++)
+            {
+                if (i == sql.Length || sql[i] == ';')
+                {
+                    string s = sql.Substring(from, i - from).Trim();
+                    if (Regex.Replace(s, @"--[^\n]*|/\*.*?\*/", "", RegexOptions.Singleline).Trim().Length > 0) l.Add(s);
+                    from = i + 1;
+                    continue;
+                }
+                char c = sql[i], end = c == '[' ? ']' : c;
+                if (c == '\'' || c == '"' || c == '`' || c == '[') { int k = sql.IndexOf(end, i + 1); i = k < 0 ? sql.Length - 1 : k; }
+                else if (c == '-' && i + 1 < sql.Length && sql[i + 1] == '-') { int k = sql.IndexOf('\n', i); i = k < 0 ? sql.Length - 1 : k; }
+                else if (c == '/' && i + 1 < sql.Length && sql[i + 1] == '*') { int k = sql.IndexOf("*/", i + 2, StringComparison.Ordinal); i = k < 0 ? sql.Length - 1 : k + 1; }
+            }
+            return l;
+        }
+
+        internal int All(string sql, object[] args, List<Table> into)
+        {
+            int silent = 0;
             Each(sql, args, delegate(IntPtr st)
             {
                 int n = Sqlite.sqlite3_column_count(st);
-                if (n == 0) { while (Step(st) == Sqlite.Row) { } return; }
+                if (n == 0) { while (Step(st) == Sqlite.Row) { } silent++; return; }
                 string[] cols = new string[n];
                 for (int i = 0; i < n; i++) cols[i] = Marshal.PtrToStringUni(Sqlite.sqlite3_column_name16(st, i)) ?? ("column" + (i + 1));
                 Table t = new Table(cols);
+                t.Name = Said(Sqlite.sqlite3_sql(st));
                 while (Step(st) == Sqlite.Row)
                 {
                     object[] r = new object[n];
                     for (int i = 0; i < n; i++) r[i] = Column(st, i);
                     t.Rows.Add(r);
                 }
-                last = t;
+                into.Add(t);
             });
-            return last ?? new Table();
+            return silent;
+        }
+
+        static string Said(IntPtr p)
+        {
+            if (p == IntPtr.Zero) return "";
+            List<byte> b = new List<byte>();
+            for (int i = 0; b.Count < 4000; i++) { byte x = Marshal.ReadByte(p, i); if (x == 0) break; b.Add(x); }
+            return Regex.Replace(Encoding.UTF8.GetString(b.ToArray()), @"\s+", " ").Trim().TrimEnd(';');
         }
 
         public object Scalar(string sql, params object[] args)
@@ -323,6 +377,8 @@ namespace MinGent.Workspace
             {
                 string tn = tables.Count == 1 ? baseName : baseName + "_" + Values.SqlName(tables[i].Name);
                 Import(tables[i], tn);
+                notes[tn] = tables[i].Notes;
+                offsets[tn] = tables[i].Offset;
                 made.Add(tn);
             }
             return made;
@@ -331,6 +387,7 @@ namespace MinGent.Workspace
         public void Import(Table t, string name)
         {
             string[] types = Values.ColumnTypes(t);
+            foreach (string c in t.Columns) if (Taken.Contains(c)) clash.Add(c);
             StringBuilder sb = new StringBuilder("create table ").Append(Name(name)).Append(" (");
             for (int i = 0; i < t.Columns.Length; i++) sb.Append(i > 0 ? ", " : "").Append(Name(t.Columns[i])).Append(' ').Append(types[i]);
             sb.Append(')');
@@ -403,10 +460,27 @@ namespace MinGent.Workspace
             finally { h.Free(); }
         }
 
+        static readonly HashSet<string> Taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "order", "group", "index", "table", "check", "default", "transaction", "values", "set", "limit", "references", "unique", "primary", "to", "from", "case", "in", "on", "select", "where", "union", "join", "add", "not", "create", "drop" };
+        readonly HashSet<string> clash = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Regex Word = new Regex(@"'(?:[^']|'')*'|""(?:[^""]|"""")*""|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/|\b[A-Za-z]+\b(?=(\s*(?:[,)=<>!+\-*/|;%]|$)|\s+(?:as|is|in|like|between|desc|asc|and|or|from|not|collate|then|else|end|when|glob|having|order|limit|group|union|where)\b)?)", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+        internal string Named(string sql)
+        {
+            if (clash.Count == 0) return sql;
+            string before = "";
+            return Word.Replace(sql, delegate(Match m)
+            {
+                string w = m.Value, was = before;
+                if (!char.IsLetter(w[0])) { before = "x"; return w; }
+                before = w.ToLowerInvariant();
+                return m.Groups[1].Success && clash.Contains(w) && !(before == "not" || before == "case" || before == "from" && was != "select" && was != "by") ? "\"" + w + "\"" : w;
+            });
+        }
+
         void Each(string sql, object[] args, Action<IntPtr> use)
         {
             if (db == IntPtr.Zero) throw new ObjectDisposedException("Db");
-            byte[] b = Encoding.UTF8.GetBytes(sql + "\0");
+            byte[] b = Encoding.UTF8.GetBytes(Named(sql) + "\0");
             GCHandle h = GCHandle.Alloc(b, GCHandleType.Pinned);
             try
             {
@@ -477,7 +551,8 @@ namespace MinGent.Workspace
             Scalar(db, "degrees", 1, delegate(double[] a) { return a[0] * 180 / Math.PI; });
             Scalar(db, "radians", 1, delegate(double[] a) { return a[0] * Math.PI / 180; });
             Aggregate(db, "median", 1, delegate(List<double[]> v) { return Stats.Median(Col(v, 0)); });
-            Aggregate(db, "percentile", 2, delegate(List<double[]> v) { return v.Count == 0 ? double.NaN : Stats.Percentile(Col(v, 0), v[0][1]); });
+            Aggregate(db, "median", 2, delegate(List<double[]> v) { return Stats.Median(Col(v, 0)); });
+            Aggregate(db, "percentile", 2, delegate(List<double[]> v) { return v.Count == 0 ? double.NaN : Stats.Percentile(Col(v, 0), v[0][1] > 0 && v[0][1] < 1 ? v[0][1] * 100 : v[0][1]); });
             Aggregate(db, "stdev", 1, delegate(List<double[]> v) { return Stats.StdDev(Col(v, 0)); });
             Aggregate(db, "stddev", 1, delegate(List<double[]> v) { return Stats.StdDev(Col(v, 0)); });
             Aggregate(db, "stdev_pop", 1, delegate(List<double[]> v) { return Stats.StdDevPop(Col(v, 0)); });
@@ -664,7 +739,7 @@ namespace MinGent.Workspace
             return l;
         }
 
-        static string ReadText(string path)
+        internal static string ReadText(string path)
         {
             byte[] b = File.ReadAllBytes(path);
             if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return Encoding.Unicode.GetString(b, 2, b.Length - 2);
@@ -702,6 +777,13 @@ namespace MinGent.Workspace
         {
             while (grid.Count > 0 && grid[grid.Count - 1].TrueForAll(delegate(string s) { return string.IsNullOrEmpty(s) || s.Trim().Length == 0; })) grid.RemoveAt(grid.Count - 1);
             int width = 0;
+            List<string> skipped = new List<string>();
+            int top = HeadRow(grid, decimalComma);
+            if (top > 0)
+            {
+                for (int i = 0; i < top; i++) { string s = string.Join(" ", grid[i].FindAll(delegate(string x) { return !string.IsNullOrEmpty(x) && x.Trim().Length > 0; }).ToArray()).Trim(); if (s.Length > 0) skipped.Add(s); }
+                grid.RemoveRange(0, top);
+            }
             foreach (List<string> r in grid) width = Math.Max(width, r.Count);
             if (grid.Count == 0 || width == 0) return new Table();
             bool header = true;
@@ -726,15 +808,105 @@ namespace MinGent.Workspace
                 for (int c = 0; c < width; c++) { string s = c < grid[r].Count ? grid[r][c] : null; row[c] = string.IsNullOrEmpty(s) || s.Trim().Length == 0 ? null : s; }
                 t.Rows.Add(row);
             }
+            if (skipped.Count > 0) { string s = string.Join(" / ", skipped.ToArray()); t.Notes.Add("The table starts below other text, which was left out: " + (s.Length > 160 ? s.Substring(0, 159) + "\u2026" : s)); }
+            int blank = t.Rows.RemoveAll(delegate(object[] r) { return Array.TrueForAll(r, delegate(object o) { return o == null; }); });
+            t.Offset = blank > 0 ? -1 : top + (header ? 1 : 0);
+            if (blank > 0 && blank < 1000) t.Notes.Add(blank + (blank == 1 ? " empty row was" : " empty rows were") + " left out.");
             Type(t, decimalComma);
             return t;
+        }
+
+        static int HeadRow(List<List<string>> grid, bool decimalComma)
+        {
+            int look = Math.Min(20, grid.Count);
+            int[] filled = new int[look], words = new int[look];
+            Dictionary<int, int> usual = new Dictionary<int, int>();
+            for (int i = 0; i < Math.Min(80, grid.Count); i++)
+            {
+                int n = 0, w = 0;
+                double d;
+                foreach (string s in grid[i]) if (!string.IsNullOrEmpty(s) && s.Trim().Length > 0) { n++; if (!TryNumber(s, decimalComma, out d)) w++; }
+                if (i < look) { filled[i] = n; words[i] = w; }
+                if (n > 1) { int k; usual.TryGetValue(n, out k); usual[n] = k + 1; }
+            }
+            int wide = 0, best = 0;
+            foreach (KeyValuePair<int, int> kv in usual) if (kv.Value > best || kv.Value == best && kv.Key > wide) { best = kv.Value; wide = kv.Key; }
+            if (wide < 2 || grid.Count < 3) return 0;
+            for (int i = 0; i < look - 1; i++)
+            {
+                if (filled[i] < Math.Max(2, wide * 0.6)) continue;
+                if (i == 0 || words[i] * 2 < filled[i]) return i == 0 ? 0 : i;
+                return i;
+            }
+            return 0;
+        }
+
+        static readonly Regex Nothing = new Regex(@"^(n/?a|n\.a\.|nan|null|none|nil|-+|\u2013|\u2014|\?+|#n/a|#value!|#div/0!|#ref!|\.|unknown|missing|puuttuu|ei tiedossa|k\.? ?a\.?|unbekannt)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static readonly Regex MonthOf = new Regex(@"^(?:(?<m>\d{1,2})[/.\-](?<y>(?:19|20)\d{2})|(?<y>(?:19|20)\d{2})[/.\-](?<m>\d{1,2})|(?<y>(?:19|20)\d{2})M(?<m>\d{2})|(?<w>\p{L}{3,}\.?)[ \-/]?['\u2019]?(?<y>(?:19|20)?\d{2}))$", RegexOptions.CultureInvariant);
+
+        static string Month(string s)
+        {
+            Match m = MonthOf.Match(s);
+            if (!m.Success) return null;
+            int mo = 0, y = int.Parse(m.Groups["y"].Value, CultureInfo.InvariantCulture);
+            if (m.Groups["w"].Success)
+            {
+                string w = m.Groups["w"].Value.TrimEnd('.');
+                foreach (string lang in new[] { "en", "fi", "de", "sv", "fr", "es", CultureInfo.CurrentCulture.Name })
+                {
+                    List<string> l = new List<string> { m.Groups["w"].Value.TrimEnd('.') + " 2001" };
+                    GraphTime g = GraphTime.Read(l, lang);
+                    if (g != null && g.Step == 'm') { mo = g.At[0].Month; break; }
+                }
+                if (mo == 0 || w.Length < 3) return null;
+            }
+            else mo = int.Parse(m.Groups["m"].Value, CultureInfo.InvariantCulture);
+            if (mo < 1 || mo > 12) return null;
+            if (y < 100) y += y > 60 ? 1900 : 2000;
+            return y.ToString("0000", CultureInfo.InvariantCulture) + "-" + mo.ToString("00", CultureInfo.InvariantCulture);
+        }
+
+        static bool Months(Table t, int c)
+        {
+            Dictionary<string, string> said = new Dictionary<string, string>();
+            string like = null;
+            foreach (object[] r in t.Rows)
+            {
+                if (r[c] == null) continue;
+                string s = r[c] as string, m;
+                if (s == null) return false;
+                s = s.Trim();
+                if (said.ContainsKey(s)) continue;
+                if (said.Count > 1200 || (m = Month(s)) == null) return false;
+                said[s] = m;
+                if (like == null && s != m) like = s;
+            }
+            if (said.Count < 2) return false;
+            HashSet<string> each = new HashSet<string>(said.Values);
+            if (each.Count < said.Count) return false;
+            if (like == null) return true;
+            foreach (object[] r in t.Rows) if (r[c] != null) r[c] = said[((string)r[c]).Trim()];
+            t.Notes.Add(t.Columns[c] + ": months are written like " + said[like] + " here (the file has " + like + "), so they sort and go into charts as they are.");
+            return true;
         }
 
         static void Type(Table t, bool decimalComma)
         {
             for (int c = 0; c < t.Columns.Length; c++)
             {
+                if (Months(t, c)) continue;
                 bool any = false, allNum = true, allInt = true, allDate = true, dayFirst = false, monthFirst = false;
+                int hollow = 0, full = 0;
+                string mark = null;
+                foreach (object[] r in t.Rows) { string s = r[c] as string; if (s == null) continue; full++; if (Nothing.IsMatch(s.Trim())) { hollow++; mark = mark ?? s.Trim(); } }
+                if (hollow > 0 && hollow < full)
+                {
+                    bool other = true;
+                    double q;
+                    foreach (object[] r in t.Rows) { string s = r[c] as string; if (s != null && !Nothing.IsMatch(s.Trim()) && !TryNumber(s, decimalComma, out q) && !Iso.IsMatch(s.Trim()) && !Dotted.IsMatch(s.Trim()) && !Slashed.IsMatch(s.Trim())) { other = false; break; } }
+                    if (other) { foreach (object[] r in t.Rows) if (r[c] is string && Nothing.IsMatch(((string)r[c]).Trim())) r[c] = null; t.Notes.Add(t.Columns[c] + ": \"" + mark + "\" was read as empty in " + hollow + (hollow == 1 ? " row." : " rows.")); }
+                }
                 foreach (object[] r in t.Rows)
                 {
                     string s = r[c] as string;
