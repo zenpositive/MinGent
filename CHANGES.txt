@@ -1,6 +1,24 @@
 Mingent - what changed
 ======================
 
+Version 2.2.0
+- Mingent cleans up after itself. The overviews it makes to look at films and
+  photos stayed in Windows' Temp folder for good, several MB for each look.
+  They are gone right after use now, and what older versions left there is
+  removed when Mingent starts. What it has heard in your recordings is kept in
+  Mingent's own folder.
+- Closing Mingent while one of its menus was open could end in a Windows error
+  message. It closes quietly now.
+- When the address of a video leads to an error page, the browser goes back to
+  the page from before, or closes if it was closed. It stayed on the error page.
+- Videos on pages that only call themselves by the name of the site, such as
+  TikTok, get the name of the video.
+- Sounds and music for films are picked by what fits best. Recordings that need
+  no credit came first even when nobody had asked for free ones, and others were
+  not searched at all.
+- Texts for websites, slides and documents state facts. The copy editor takes
+  out little stories and build-ups to a punchline.
+
 Version 2.1.0
 - Films are made from moving pictures. The agent finds videos on the web, looks
   at every shot, and cuts them together with your own recordings, music and

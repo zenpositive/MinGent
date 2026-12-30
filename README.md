@@ -24,7 +24,7 @@ Mingent downloads open models and runs them on your PC with llama.cpp, offline i
 
 ## Security
 
-Mingent uses no packages. Many agents bring hundreds of them, and an attacker only needs to get into one. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
+Mingent uses no packages, so there are none to hijack. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
 
 In Manual mode it asks before it runs a command or opens a website. In Auto mode it still asks before it installs software, unless you switch that off. The settings show every internet address it connects to, and there is an offline mode and a button that erases everything it stored.
 
