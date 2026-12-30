@@ -851,6 +851,8 @@ namespace MinGent
             }
         }
 
+        static bool Has(List<string> l, string path) { return l.Exists(delegate(string p) { return Same(p.Trim().Replace('/', '\\'), path.Trim().Replace('/', '\\')); }); }
+
         static List<string> Asked(Dictionary<string, object> a)
         {
             List<string> l = new List<string>();
@@ -858,10 +860,10 @@ namespace MinGent
             if (a != null && a.TryGetValue("paths", out v) && v != null)
             {
                 List<object> many = v as List<object> ?? (v is string ? Json.TryParse((string)v) as List<object> ?? new List<object> { v } : new List<object>());
-                foreach (object o in many) if (o is string && ((string)o).Trim().Length > 0) l.Add((string)o);
+                foreach (object o in many) if (o is string && ((string)o).Trim().Length > 0 && !Has(l, (string)o)) l.Add((string)o);
             }
             string one = S(a, "path");
-            if (!string.IsNullOrEmpty(one) && !l.Contains(one)) l.Insert(0, one);
+            if (!string.IsNullOrEmpty(one) && !Has(l, one)) l.Insert(0, one);
             return l;
         }
 
@@ -2494,8 +2496,11 @@ namespace MinGent
             }
             if (ctx.Ui == null) return Web.CheckAnswer.Skipped;
             IBrowserBridge br = ctx.Browser;
+            BrowserPane pane = br as BrowserPane;
+            bool open = pane != null && pane.Showing;
+            string before = br.CurrentUrl ?? "";
             CancelToken ct = ctx.Ct;
-            if (br.CurrentUrl != page) br.OpenSearch(page, ct, out html, out final);
+            if (before != page) br.OpenSearch(page, ct, out html, out final);
             UserQuestion uq = new UserQuestion();
             uq.Patience = 45000;
             uq.Wait = true;
@@ -2510,8 +2515,9 @@ namespace MinGent
             ctx.Ui.Phase("Waiting for you to solve Google's CAPTCHA");
             UserAnswer a = ctx.Ui.AskUser(uq, ct);
             if (a == null || a.Cancelled || ct.IsCancelled) return Web.CheckAnswer.Stopped;
-            if (a.Choice == 1) return Web.CheckAnswer.Skipped;
             if (a.Choice < 0 && !a.Auto) return Web.CheckAnswer.Wrote;
+            if (before != page) WatchVideoTool.Back(ctx, pane, open, before, true);
+            if (a.Choice == 1) return Web.CheckAnswer.Skipped;
             ctx.Ui.Phase("");
             return Web.CheckAnswer.Cleared;
         }
@@ -4000,7 +4006,7 @@ namespace MinGent
                     w.Error = "HTTP " + r.Status + (!htmlBody ? ": " + told : told.Length > 0 && told.Length < 220 ? ": " + told : w.Title.Length > 0 ? " (" + w.Title + ")" : "");
                     w.Block = BlockCheck.Classify(r.Status, w.Headers, errBody);
                 }
-                else w.Error = r.Error ?? wex.Message;
+                else { w.Error = r.Error ?? wex.Message; if (wex.Status == WebExceptionStatus.Timeout) w.Block = "silent"; }
             }
             catch (Exception ex) { w.Error = ex.Message; }
             finally { if (ct != null && abort != null) ct.Unregister(abort); }
@@ -5378,14 +5384,14 @@ namespace MinGent
             return o != null && !o.Error && !o.Denied ? o : null;
         }
 
-        static void Back(ToolContext ctx, BrowserPane pane, bool open, string before)
+        internal static void Back(ToolContext ctx, BrowserPane pane, bool open, string before, bool asked)
         {
             if (pane == null || ctx.Ct.IsCancelled) return;
             try
             {
                 string said;
                 if (open && before.Length > 0 && before != "about:blank") pane.Navigate(before, ctx.Ct, out said);
-                else pane.CloseForAgent(false);
+                else pane.CloseForAgent(asked);
             }
             catch (Exception) { }
         }
@@ -5411,7 +5417,7 @@ namespace MinGent
                 if (opened.Error)
                 {
                     ToolOutcome other = pane == null || !pane.Failed ? Elsewhere(ctx, a, src) : null;
-                    Back(ctx, pane, open, before);
+                    Back(ctx, pane, open, before, false);
                     return other ?? opened;
                 }
             }
@@ -5435,7 +5441,7 @@ namespace MinGent
             {
                 bool lost = went && pane != null && pane.Failed;
                 ToolOutcome other = lost ? null : Elsewhere(ctx, a, src);
-                if (lost) Back(ctx, pane, open, before);
+                if (lost) Back(ctx, pane, open, before, false);
                 return other ?? ToolOutcome.Fail(err + (lost ? " The address gave an error page, so the browser is back where it was." : ""));
             }
             bool close = times.Count > 0;

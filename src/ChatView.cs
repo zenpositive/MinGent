@@ -52,7 +52,7 @@ namespace MinGent
         public Dictionary<string, string> Shots;
         public int TrayH;
         public string ContextLabel;
-        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front, Pinned;
+        public bool Queued, MidRun, Running, Stopped, SpeedGuess, Draft, Surfaced, Whole, Spoken, Front, Pinned, Part;
         public double Speed, FirstToken;
         public int Cached = -1;
         public string Phase = "", CurrentTask = "", Note, LastDoing, Say, Said, After;
@@ -713,7 +713,8 @@ namespace MinGent
                 while (a < k)
                 {
                     int b = a + 1;
-                    while (b < k && !SegmentStart(b)) b++;
+                    bool line = StepsLine(Items[a]);
+                    while (b < k && !SegmentStart(b) && !(line && StepsLine(Items[b]))) { line |= StepsLine(Items[b]); b++; }
                     carry = GroupTurn(a, b, carry);
                     a = b;
                 }
@@ -724,7 +725,18 @@ namespace MinGent
                 if (it.Kind == ChatKind.Activity && it.Label.Length == 0) it.Hidden = (it.Members == null || it.Members.Count == 0) && !it.Running;
                 if (it.Under != null && (it.Under.Hidden || !KidsShown(it.Under))) it.Hidden = true;
             }
+            bool more = false;
+            for (int i = n - 1; i >= 0; i--)
+            {
+                ChatItem it = Items[i];
+                if (it.Kind == ChatKind.User && !it.MidRun) more = false;
+                if (!StepsLine(it) || it.Hidden) continue;
+                it.Part = more;
+                more = true;
+            }
         }
+
+        static bool StepsLine(ChatItem it) { return it.Kind == ChatKind.Activity && it.Label.Length == 0; }
 
         bool SegmentStart(int i)
         {
@@ -748,7 +760,7 @@ namespace MinGent
                 if (Replaced(i, e)) { it.Hidden = true; continue; }
                 bool said = it.Kind == ChatKind.Assistant && !it.Draft && it.Text.Trim().Length > 0, asks = it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e) && !StatusWords.StatusOnly(it.Text);
                 if (said && !it.Surfaced && (Substantial(it.Text) || asks)) it.Surfaced = true;
-                if (said && Answer(i, e) && (it.Surfaced || !act.Running)) continue;
+                if (said && !it.Pinned && Answer(i, e) && (it.Surfaced || !act.Running)) continue;
                 bool pinned = it.Pinned || (it.Kind == ChatKind.Question && it.Decision >= 0 && (it.Question == null || !it.Question.Wait)) || asks;
                 bool member = it.Kind == ChatKind.Tool || it.Kind == ChatKind.Thinking || it.Kind == ChatKind.Assistant || (it.Kind == ChatKind.Permission && it.Decision >= 0) ||
                               (it.Kind == ChatKind.Question && it.Decision >= 0) || pinned || (it.Kind == ChatKind.Notice && it.Draft);
@@ -789,6 +801,20 @@ namespace MinGent
             return System.Text.RegularExpressions.Regex.Matches(t, @"[.!?](\s|$)").Count >= 3;
         }
 
+        static bool Big(string text)
+        {
+            int rows = 0;
+            foreach (string line in (text ?? "").Split('\n')) rows += (line.Trim().Length + 89) / 90;
+            return rows >= 5;
+        }
+
+        public bool Apart(ChatItem line)
+        {
+            for (int i = Items.Count - 1; i >= 0 && Items[i] != line; i--)
+                if (Items[i].Kind == ChatKind.Assistant && Items[i].Under == null && (Items[i].Pinned || Asks(i, Items.Count)) && Big(Items[i].Text)) return true;
+            return false;
+        }
+
         bool Asks(int i, int e)
         {
             for (int j = i + 1; j < e; j++)
@@ -802,8 +828,7 @@ namespace MinGent
 
         public static bool AskCard(ChatItem n)
         {
-            if (n.Kind != ChatKind.Tool || n.CallId == null) return false;
-            return n.CallId.EndsWith("#ask_user", StringComparison.Ordinal) || n.CallId.EndsWith("#" + PlanMode.Tool, StringComparison.Ordinal);
+            return n.Kind == ChatKind.Tool && (n.Icon == "ask" || n.Icon == "map");
         }
 
         bool Answer(int i, int e)

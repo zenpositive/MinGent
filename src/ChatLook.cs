@@ -87,6 +87,7 @@ namespace MinGent
 
         Mood Resting(ChatItem it)
         {
+            if (it.Part && !it.Stopped) return Mood.Smug;
             if (it.Rest >= 0) return (Mood)it.Rest;
             string text = null;
             bool failed = false;
@@ -139,7 +140,7 @@ namespace MinGent
             if (it.Label.Length > 0) return it.Label;
             if (!it.Running)
             {
-                string t = Phrases.Get(Lang, it.Stopped ? Phrases.Stopped : Phrases.Finished);
+                string t = it.Part && !it.Stopped ? Phrases.Get(Lang, Phrases.WorkedFor, Secs(Math.Max(1, it.Seconds))) : Phrases.Get(Lang, it.Stopped ? Phrases.Stopped : Phrases.Finished);
                 return char.ToUpper(t[0]) + t.Substring(1);
             }
             string step;
@@ -150,7 +151,7 @@ namespace MinGent
         string LineTime(ChatItem it)
         {
             double s = it.Seconds + (it.Running ? (DateTime.UtcNow - it.Started).TotalSeconds : 0);
-            return s >= 1 ? Secs(s) : "";
+            return s >= 1 && !(it.Part && !it.Running && !it.Stopped) ? Secs(s) : "";
         }
 
         List<string> Marks(ChatItem a)
@@ -170,6 +171,14 @@ namespace MinGent
 
         Rectangle MarkAt(int fromRight, int x, int y, int w) { return new Rectangle(x + w - UI.S(18) - fromRight * MarkStep, y, UI.S(18), LineRow); }
 
+        int LineWide(Graphics g, ChatItem it, string label, int time, int marks, out int shown, out int now)
+        {
+            int w = ContentW - IndentOf(it) - Seat, full = Wide(g, label, fonts.Status) + UI.S(2), slots = Math.Max(0, Math.Min(5, (w - full - time - UI.S(60)) / MarkStep));
+            now = it.Running && slots > 0 ? 1 : 0;
+            shown = Math.Min(marks, slots - now);
+            return Math.Max(UI.S(20), Math.Min(full, w - (shown + now) * MarkStep - (time > 0 ? time + UI.S(10) : 0) - UI.S(26)));
+        }
+
         void PaintActivity(Graphics g, ChatItem it, int idx, int x, int y, int w)
         {
             bool can = it.Members != null && it.Members.Count > 0, hot = can && hoverItem == idx;
@@ -177,9 +186,7 @@ namespace MinGent
             PaintFace(g, it, new Rectangle(x, y + (h - seat) / 2, seat, seat));
             List<string> marks = Marks(it);
             string label = it.Said ?? LineText(it), time = LineTime(it);
-            int tx = x + Seat, tw = Wide(g, time, fonts.Time), full = Wide(g, label, fonts.Status) + UI.S(2);
-            int slots = Math.Max(0, Math.Min(5, (w - Seat - full - tw - UI.S(60)) / MarkStep)), now = it.Running && slots > 0 ? 1 : 0, shown = Math.Min(marks.Count, slots - now);
-            int lw = Math.Max(UI.S(20), Math.Min(full, w - Seat - (shown + now) * MarkStep - (tw > 0 ? tw + UI.S(10) : 0) - UI.S(26)));
+            int tx = x + Seat, tw = Wide(g, time, fonts.Time), now, shown, lw = LineWide(g, it, label, tw, marks.Count, out shown, out now);
             TextRenderer.DrawText(g, label, fonts.Status, new Rectangle(tx, y, lw, h), it.Running || it.Expanded || hot || LastLine(it) ? th.Fore : Theme.Blend(th.ChromeDim, th.Fore, 0.6), OneLine);
             int ex = tx + lw;
             if (tw > 0)

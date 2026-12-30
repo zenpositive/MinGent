@@ -130,8 +130,9 @@ namespace MinGent
             if (low.IndexOf("<body", StringComparison.Ordinal) < 0 || (low.IndexOf("<style", StringComparison.Ordinal) < 0 && low.IndexOf("stylesheet", StringComparison.Ordinal) < 0 && low.IndexOf("tailwind", StringComparison.Ordinal) < 0)) return null;
             bool known = Known(ctx);
             bool made = Regex.IsMatch(low, @"localstorage|<dialog|contenteditable|draggable|<input|<textarea|<select") && Regex.IsMatch(low, @"addeventlistener|onclick|onsubmit");
-            string kind = Regex.IsMatch(low, @"class=.(slide|deck)\b") ? "slides" : Regex.IsMatch(low, @"class=.sheet\b") ? "sheet" : low.IndexOf("@page", StringComparison.Ordinal) >= 0 ? "document" : made ? "app" : "page";
-            if (known || kind == "document" && Said(ctx, PaperGuide.Title + "\n")) return null;
+            bool paper = low.IndexOf("@page", StringComparison.Ordinal) >= 0, slides = Regex.Matches(low, @"class=.(?:[\w-]+ )*slide\b").Count > 1;
+            if (known || paper && !slides && Said(ctx, PaperGuide.Title + "\n")) return null;
+            string kind = slides ? "slides" : Regex.IsMatch(low, @"class=.sheet\b") ? "sheet" : paper ? "document" : made ? "app" : "page";
             return "You haven't read the design guide in this chat, so here it is. Keep what is good in the page, put the rest right with it, and check the page with design before you answer.\n\n" + For(ctx, kind);
         }
 

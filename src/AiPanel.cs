@@ -3969,7 +3969,7 @@ namespace MinGent
                 curAssistant.Text = Moods.Clean(curAssistant.Raw, true);
             }
             else curAssistant.Text += d;
-            if (replyFirst) ReplyFirst(curAssistant);
+            if (replyFirst && replySteps == 0) ReplyFirst(curAssistant);
             chat.Changed(curAssistant);
             if (Voiced) SayMore(curAssistant, false);
         }
@@ -4030,6 +4030,7 @@ namespace MinGent
                 curAssistant.FirstToken = m.FirstToken;
                 curAssistant.Cached = m.Cached;
                 curAssistant.SpeedGuess = m.SpeedGuess;
+                if (replyFirst && !whole) ReplyFirst(curAssistant);
                 if (text.Trim().Length == 0) chat.Items.Remove(curAssistant);
                 else { KeepPictures(curAssistant); if (curAssistant.SaidTo > 0) { if (Voiced) SayMore(curAssistant, true); } else if (whole || curAssistant.Front) SpeakItem(curAssistant); else SayStep(curAssistant); }
                 chat.Changed(curAssistant);
@@ -4048,7 +4049,7 @@ namespace MinGent
                 a.Whole = whole;
                 KeepPictures(a);
                 chat.Add(a);
-                if (replyFirst) ReplyFirst(a);
+                if (replyFirst && (replySteps == 0 || !whole)) ReplyFirst(a);
                 if (whole || a.Front) SpeakItem(a); else SayStep(a);
             }
             curAssistant = null;
@@ -4140,18 +4141,7 @@ namespace MinGent
             }
             if (running && curActivity != null && curActivity.Label.Length == 0)
             {
-                if (!StillWorking(curActivity)) StopActivity(curActivity, false);
-                ChatItem next = new ChatItem();
-                next.Kind = ChatKind.Activity;
-                next.Turn = curTurn;
-                next.RunId = liveRun;
-                next.Started = DateTime.UtcNow;
-                next.Running = true;
-                next.Expanded = curActivity.Expanded;
-                next.Phase = "Reading your message";
-                next.CurrentTask = curActivity.CurrentTask;
-                chat.Add(next);
-                curActivity = next;
+                NextLine("Reading your message", null);
                 replyFirst = true;
                 replySteps = 0;
             }
@@ -4159,10 +4149,38 @@ namespace MinGent
             chat.ScrollToEnd();
         }
 
+        void NextLine(string phase, string doing)
+        {
+            ChatItem was = curActivity, next = new ChatItem();
+            next.Kind = ChatKind.Activity;
+            next.Turn = curTurn;
+            next.RunId = liveRun;
+            next.Started = DateTime.UtcNow;
+            next.Running = true;
+            next.Expanded = was.Expanded;
+            next.Phase = phase;
+            next.LastDoing = doing;
+            next.DoingSeq = ++statusSeq;
+            next.CurrentTask = was.CurrentTask;
+            curActivity = next;
+            chat.Add(next);
+            chat.Settle(next);
+            if (!StillWorking(was)) StopActivity(was, false);
+            chat.ScrollToEnd();
+        }
+
+        void Answered(UserQuestion q, UserAnswer a, DateTime asked)
+        {
+            if (!running || curActivity == null) return;
+            curActivity.Started += DateTime.UtcNow - asked;
+            if (q.Wait || a == null || a.Cancelled || q.Number < q.Of || cancel != null && cancel.IsCancelled) return;
+            if (chat.Apart(curActivity)) NextLine("", ChatView.AfterAnswer);
+        }
+
         static bool StillWorking(ChatItem activity)
         {
             if (activity.Members != null)
-                foreach (ChatItem m in activity.Members) if (m.Kind == ChatKind.Tool && m.Status == 0) return true;
+                foreach (ChatItem m in activity.Members) if (m.Kind == ChatKind.Tool && m.Status == 0 && !ChatView.AskCard(m)) return true;
             return false;
         }
 
@@ -4350,6 +4368,7 @@ namespace MinGent
             plan.Pinned = true;
             plan.Text = text;
             chat.Add(plan);
+            if (running && curActivity != null && chat.Apart(curActivity)) NextLine("", "Starting on the plan");
             chat.ScrollToEnd();
         }
 
@@ -4370,11 +4389,13 @@ namespace MinGent
             it.Question = q;
             it.Turn = curTurn;
             it.RunId = liveRun;
+            DateTime asked = DateTime.UtcNow;
             it.Answered = delegate (UserAnswer a)
             {
                 ReadAloud.Drop(it);
                 composer.Prompt = null;
                 if (q.PlanApproval) PlanAnswered(q, a);
+                Answered(q, a, asked);
                 answered(a);
             };
             chat.Add(it);
@@ -5628,8 +5649,8 @@ namespace MinGent
             ChatItem open = null;
             foreach (ChatItem it in items)
             {
-                if (it.Kind == ChatKind.User) { if (open != null) open.Stopped = true; open = null; }
-                else if (it.Kind == ChatKind.Activity && it.Label.Length == 0) open = it;
+                if (it.Kind == ChatKind.User && !it.MidRun) { if (open != null) open.Stopped = true; open = null; }
+                else if (it.Kind == ChatKind.Activity && it.Label.Length == 0) { if (open != null) open.Stopped = false; open = it; }
                 else if (it.Kind == ChatKind.Footer || it.Kind == ChatKind.Assistant && (it.Text ?? "").Trim().Length > 0) open = null;
             }
             if (open != null) open.Stopped = true;

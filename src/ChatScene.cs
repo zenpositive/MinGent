@@ -482,7 +482,7 @@ namespace MinGent
             int h = RollH, x = ItemX(a) + Seat, y = a.Top - scrollY + (LineRow - h) / 2, up = (int)Math.Round(h * 0.9);
             using (Graphics g = CreateGraphics())
             {
-                int room = ContentW - Seat, w0 = was == null ? 0 : Math.Min(room, Wide(g, was, fonts.Status) + UI.S(2)), w1 = Math.Min(room, Wide(g, now, fonts.Status) + UI.S(2)), tw = Wide(g, time, fonts.Time), gap = UI.S(10);
+                int marks = Marks(a).Count, n, m, tw = Wide(g, time, fonts.Time), w0 = was == null ? 0 : LineWide(g, a, was, tw, marks, out n, out m), w1 = LineWide(g, a, now, tw, marks, out n, out m), room = ContentW - IndentOf(a) - Seat, gap = UI.S(10);
                 Color ink = th.Fore;
                 Rectangle patch = new Rectangle(x, y, Math.Min(room, Math.Max(w0, w1) + gap + tw + UI.S(4)), h);
                 Small(a, patch, delegate(Layer body)
@@ -526,12 +526,24 @@ namespace MinGent
             });
         }
 
+        bool Folds()
+        {
+            foreach (KeyValuePair<ChatItem, Seen> k in seen) if (k.Value.Open && k.Key.Decision >= 0 && !k.Key.Hidden) return true;
+            return false;
+        }
+
+        public void Settle(ChatItem line)
+        {
+            line.Said = LineText(line);
+            line.SaidAt = Environment.TickCount;
+        }
+
         void Turn(ChatItem a)
         {
             if (a.Kind != ChatKind.Activity || a.Hidden || a.Label.Length > 0) return;
             bool ends = !a.Running && a.Said != null && a.JoyTill == 0;
             if (!a.Running && !ends) return;
-            if (Quiet && a.Said != null) return;
+            if (Quiet && a.Said != null || stir && Folds()) return;
             string want = LineText(a);
             int now = Environment.TickCount;
             List<string> marks = Marks(a);
@@ -547,7 +559,7 @@ namespace MinGent
             if (!ends) return;
             a.Rest = -1;
             Mood rest = Resting(a);
-            bool glad = rest != Mood.Bored && rest != Mood.Sorry && rest != Mood.Waiting;
+            bool glad = !a.Part && rest != Mood.Bored && rest != Mood.Sorry && rest != Mood.Waiting;
             a.JoyTill = glad ? now + Joy : now - 1;
             if (a.JoyTill == 0) a.JoyTill = 1;
             if (!glad) return;

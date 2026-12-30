@@ -72,6 +72,7 @@ namespace MinGent
                     int even = l.FindAll(delegate(FreeSound s) { return s.Score > l[0].Score - 0.09; }).Count, step = (turn & 0x7fffffff) % even;
                     List<FreeSound> front = l.GetRange(0, even), first = front.GetRange(step, even - step);
                     first.AddRange(front.GetRange(0, step));
+                    foreach (FreeSound s in first) s.Score = l[0].Score;
                     first.AddRange(l.GetRange(even, l.Count - even));
                     l = first;
                     KeptSound mine = Known(l[0].Page + "#" + l[0].Title);
@@ -86,26 +87,35 @@ namespace MinGent
                 string kind = music ? "music" : "recording", why = null;
                 if (l.Count == 0) { trouble = "no " + kind + " was found for \"" + what + "\". Use plainer English words for " + (music ? "its style and instruments, like \"calm piano\"" : "what makes the sound, like \"paper tearing\"") + ", or give a file with path"; return null; }
                 Directory.CreateDirectory(Folder);
+                FreeSound pick = null;
+                string took = null;
+                double best = 0, size = 0;
                 for (int i = 0; i < l.Count && i < 5; i++)
                 {
                     FreeSound s = l[i];
-                    string key = s.Page + "#" + s.Title;
-                    KeptSound kept = Known(key);
+                    if (pick != null && s.Score <= best) break;
+                    KeptSound kept = pick == null ? Known(s.Page + "#" + s.Title) : null;
                     if (kept != null) return kept;
                     if (s.Url.Length == 0 && !Preview(s, ct)) { why = "it is no longer there"; continue; }
                     HttpResult r = Http.SendBytes(s.Url, "GET", Me, null, music ? 90000 : 40000, ct, music ? 26000000 : 9000000, true);
                     if (ct.IsCancelled) { trouble = "stopped"; return null; }
                     if (!r.Ok || r.Bytes == null || r.Bytes.Length < 800) { why = "it could not be downloaded"; continue; }
-                    string file = Hash(s.Url) + "." + s.Kind, full = Path.Combine(Folder, file);
+                    string full = Path.Combine(Folder, Hash(s.Url) + "." + s.Kind);
                     File.WriteAllBytes(full, r.Bytes);
-                    double len = 0;
+                    double len = 0, faint = 0;
                     bool lasting = Lasting.IsMatch(what);
-                    why = MediaThread.Run<string>(delegate { return Poor(full, music, lasting, out len); }, delegate { return ct.IsCancelled; });
-                    if (why != null) { try { File.Delete(full); } catch (IOException) { } continue; }
-                    string note = Json.Write(Json.O("what", what, "file", file, "title", s.Title, "by", s.By, "rights", s.Rights, "page", s.Page, "credit", s.Credit, "owed", s.Owed, "seconds", len));
-                    File.WriteAllText(Path.Combine(Folder, Hash(key) + ".json"), note, new UTF8Encoding(false));
-                    if (!sure) File.WriteAllText(Path.Combine(Folder, Hash(Asked(what, music)) + ".json"), note, new UTF8Encoding(false));
-                    return Known(key);
+                    string bad = MediaThread.Run<string>(delegate { return Poor(full, music, lasting, out len, out faint); }, delegate { return ct.IsCancelled; });
+                    double worth = s.Score - Math.Max(0, faint - 14) * (sure ? 0.02 : 0.12);
+                    if (bad != null || pick != null && worth <= best) { why = bad ?? why; Gone(full); continue; }
+                    if (took != null) Gone(took);
+                    pick = s; took = full; best = worth; size = len;
+                }
+                if (pick != null)
+                {
+                    string note = Json.Write(Json.O("what", what, "file", Path.GetFileName(took), "title", pick.Title, "by", pick.By, "rights", pick.Rights, "page", pick.Page, "credit", pick.Credit, "owed", pick.Owed, "seconds", size));
+                    foreach (string key in new[] { pick.Page + "#" + pick.Title, l[0].Page + "#" + l[0].Title, sure ? null : Asked(what, music) })
+                        if (key != null) File.WriteAllText(Path.Combine(Folder, Hash(key) + ".json"), note, new UTF8Encoding(false));
+                    return Known(pick.Page + "#" + pick.Title);
                 }
                 trouble = "the " + (music ? "music" : "recordings") + " found for \"" + what + "\" can't be used (" + why + "). Try other words, or give a file with path";
                 return null;
@@ -198,9 +208,11 @@ namespace MinGent
             return best;
         }
 
-        static string Poor(string file, bool music, bool lasting, out double seconds)
+        static void Gone(string file) { try { File.Delete(file); } catch (IOException) { } }
+
+        static string Poor(string file, bool music, bool lasting, out double seconds, out double faint)
         {
-            seconds = 0;
+            seconds = faint = 0;
             try
             {
                 float[] x = AudioSource.All(file, 0, -1, music ? 90 : 60);
@@ -208,6 +220,7 @@ namespace MinGent
                 if (seconds < (music ? 12 : 0.03)) return "it is too short";
                 LoudMeter m = LoudMeter.Of(x);
                 if (m.Peak < 0.01) return "it is silent";
+                faint = music ? -14 - m.Lufs : seconds > 7 ? -32 - m.Lufs : -22 - m.Top;
                 if (!music && !lasting && seconds > 1)
                 {
                     List<double> b = new List<double>(m.Blocks);

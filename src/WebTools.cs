@@ -456,8 +456,7 @@ namespace MinGent
             d.Ok = d.Drawn = true;
             Fill(d, html, links);
             if (d.Text.Length < 1500 && BlockCheck.LooksLikeChallenge(html)) { d.Ok = false; d.Block = "bot"; d.Why = (BlockCheck.HostOf(final) ?? "the site") + " showed a bot-protection page instead of the content"; return d; }
-            if (d.Text.Length < 200) d.Block = "js";
-            Keep(d);
+            if (d.Text.Length < 200) d.Block = "js"; else Keep(d);
             return d;
         }
 
@@ -486,10 +485,19 @@ namespace MinGent
             if (!WebFetchTool.Paned(ctx)) { d.Why = "only a browser can open it, and there is none here"; return d; }
             if (!TakePane(3, ctx.Ct)) { d.Why = "stopped"; return d; }
             string err;
-            try { err = WebShelf.Pane(ctx).OpenSearch(url, ctx.Ct, out html, out final); }
+            WebDoc got = null;
+            try
+            {
+                err = WebShelf.Pane(ctx).OpenSearch(url, ctx.Ct, out html, out final);
+                for (int i = 0; err == null && !string.IsNullOrEmpty(html); i++)
+                {
+                    got = Drawn(new WebDoc { Url = url }, html, final, links);
+                    if (got.Block != "js" || i == 6 || !ctx.Ct.Sleep(500) || WebShelf.Pane(ctx).PageNow(ctx.Ct, out html, out final) != null) break;
+                }
+            }
             finally { LeavePane(); }
-            if (err != null || string.IsNullOrEmpty(html)) { d.Why = err ?? "the page stayed empty"; return d; }
-            return Drawn(d, html, final, links);
+            if (got == null) { d.Why = err ?? "the page stayed empty"; return d; }
+            return got;
         }
 
         public static WebDoc Open(string url, CancelToken ct, bool local, bool links, int timeout, bool draw)
@@ -690,12 +698,12 @@ namespace MinGent
                 WebDoc full = WebShelf.FromPane(ctx, url, links);
                 return full.Ok && full.Text.Length > d.Text.Length * 0.8 ? full : d;
             }
-            if (known || !d.Ok && (d.Block == "limited" || d.Block == "refused" || d.Block == "bot"))
+            if (known || !d.Ok && (d.Block == "limited" || d.Block == "refused" || d.Block == "bot" || d.Block == "silent" || d.Status == 503))
             {
                 WebDoc live = Paned(ctx) && !WebShelf.Shut(url) ? WebShelf.FromPane(ctx, url, links) : null;
-                if (live != null && live.Ok && live.Text.Length > 200) { Refusers.Add(ShortHost(url)); return live; }
-                if (known) { Refusers.Drop(ShortHost(url)); return WebShelf.Open(url, ctx.Ct, false, links, 25000, true); }
-                return d;
+                if (live != null && live.Ok && (live.Text.Length > 200 || !known && d.Block == "silent")) { Refusers.Add(ShortHost(url)); return live; }
+                if (known) Refusers.Drop(ShortHost(url));
+                return known || d.Block == "silent" && !ctx.Ct.IsCancelled ? WebShelf.Open(url, ctx.Ct, false, links, 25000, true) : d;
             }
             if (!Missing(d)) return d;
             List<WebNear.Link> near = WebNear.Find(url, ctx.Ct);
@@ -774,7 +782,7 @@ namespace MinGent
             if (more.Length > 0) urls.RemoveRange(MostPages, urls.Count - MostPages);
             string[] refused = new string[urls.Count];
             for (int i = 0; i < urls.Count; i++) refused[i] = May(ctx, urls[i]);
-            WebDoc[] docs = Load(ctx, urls, refused, links, 20000, true);
+            WebDoc[] docs = Load(ctx, urls, refused, links, Paned(ctx) ? 6000 : 20000, true);
             List<Thread> more1 = new List<Thread>();
             for (int i = 0; i < docs.Length; i++)
             {
@@ -865,7 +873,7 @@ namespace MinGent
             }
             bool local = Net.IsLocal(url);
             string instead = null;
-            WebDoc d = ready ?? Further(ctx, url, Refusers.Contains(ShortHost(url)) ? null : Web.IsShort(url) ? WebShelf.Shortened(url, ctx.Ct, links, 25000) : WebShelf.Open(url, ctx.Ct, local, links, 25000, true), links, out instead);
+            WebDoc d = ready ?? Further(ctx, url, Refusers.Contains(ShortHost(url)) ? null : Web.IsShort(url) ? WebShelf.Shortened(url, ctx.Ct, links, 25000) : WebShelf.Open(url, ctx.Ct, local, links, local || !Paned(ctx) ? 25000 : 6000, true), links, out instead);
             if (ready != null) instead = ready.Instead;
             if (ready == null && d.Ok && d.Block == "js" && !d.Drawn && !local && QuietBrowser.Exe() == null && Paned(ctx))
             {
