@@ -167,6 +167,36 @@ namespace MinGent
         [PreserveSig] int GetPresentationAttribute(int stream, [In] ref Guid key, IntPtr value);
     }
 
+    [ComImport, Guid("bf94c121-5b05-4e6f-8000-ba598961414d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface MfTransform
+    {
+        [PreserveSig] int GetStreamLimits(IntPtr inputLeast, IntPtr inputMost, IntPtr outputLeast, IntPtr outputMost);
+        [PreserveSig] int GetStreamCount(IntPtr inputs, IntPtr outputs);
+        [PreserveSig] int GetStreamIDs(int inputs, IntPtr inputIds, int outputs, IntPtr outputIds);
+        [PreserveSig] int GetInputStreamInfo(int stream, IntPtr info);
+        [PreserveSig] int GetOutputStreamInfo(int stream, IntPtr info);
+        [PreserveSig] int GetAttributes(out MfAttributes attributes);
+    }
+
+    [ComImport, Guid("7b981cf0-560e-4116-9875-b099895f23d7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface MfSourceReaderEx
+    {
+        [PreserveSig] int GetStreamSelection(int stream, out int selected);
+        [PreserveSig] int SetStreamSelection(int stream, int selected);
+        [PreserveSig] int GetNativeMediaType(int stream, int index, out MfMediaType type);
+        [PreserveSig] int GetCurrentMediaType(int stream, out MfMediaType type);
+        [PreserveSig] int SetCurrentMediaType(int stream, IntPtr reserved, MfMediaType type);
+        [PreserveSig] int SetCurrentPosition([In] ref Guid format, IntPtr position);
+        [PreserveSig] int ReadSample(int stream, int flags, out int actual, out int streamFlags, out long timestamp, out MfSample sample);
+        [PreserveSig] int Flush(int stream);
+        [PreserveSig] int GetServiceForStream(int stream, [In] ref Guid service, [In] ref Guid iid, out IntPtr obj);
+        [PreserveSig] int GetPresentationAttribute(int stream, [In] ref Guid key, IntPtr value);
+        [PreserveSig] int SetNativeMediaType(int stream, MfMediaType type, out int flags);
+        [PreserveSig] int AddTransformForStream(int stream, MfTransform transform);
+        [PreserveSig] int RemoveAllTransformsForStream(int stream);
+        [PreserveSig] int GetTransformForStream(int stream, int index, out Guid kind, out MfTransform transform);
+    }
+
     [ComImport, Guid("3137f1cd-fe5e-4805-a5d8-fb477448cb3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface MfSinkWriter
     {
@@ -216,6 +246,8 @@ namespace MinGent
         public static Guid AvgBytes = new Guid("1aab75c8-cfef-451c-ab95-ac034b8e1731"), Duration = new Guid("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
         public static Guid VideoProcessing = new Guid("fb394f3d-ccf1-42ee-bbb3-f9b845d5681d"), AdvancedVideo = new Guid("0f81da2c-b537-4672-a8b2-a681b17307a3");
         public static Guid Hardware = new Guid("a634a91c-822b-41b9-a494-4de4643612b0"), NoThrottle = new Guid("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+        public static Guid Processors = new Guid("302ea3fc-aa5f-47f9-9f7a-c2188bb16302"), KeepRate = new Guid("2c0afa19-7a97-4d5a-9ee8-16d4fc518d8c");
+        public static Guid Nv12 = new Guid("3231564e-0000-0010-8000-00AA00389B71"), Primaries = new Guid("dbfbe4d7-0740-4ee0-8192-850ab0e21935"), Matrix = new Guid("3e23d450-2c75-4d25-a00e-b91670d12327");
         public static Guid Transfer = new Guid("5fb0fce9-be5c-4935-a811-ec838f8eed93"), Range = new Guid("c21b8ee5-b956-4071-8daf-325edf5cab11"), Deep = new Guid("30313050-0000-0010-8000-00AA00389B71");
         public static Guid Container = new Guid("150ff23f-4abc-478b-ac4f-e1916fba1cca"), Mpeg4 = new Guid("dc6cd05d-b9d0-40ef-bd35-fa622c1ab28a"), Mp3Container = new Guid("e438b912-83f1-4de6-9e3a-9ffbc6dd24d1");
 
@@ -371,6 +403,8 @@ namespace MinGent
         MfSample pending;
         long pendingTs, bestTs;
         readonly double shift;
+        long[] real;
+        int place = -1, late, run, far;
         bool ended;
         Bitmap frame;
         readonly Bitmap[] turns = new Bitmap[2];
@@ -431,6 +465,7 @@ namespace MinGent
             nativeRotation = turned = rotation;
             Told = start;
             shift = MediaShift.Video(path);
+            real = Mp4Cut.Uneven(path);
             if (Deep(path, need)) { Shape(); Mf.Seek(reader, start + (start > 0 ? shift : 0)); return; }
             foreach (bool tryAdvanced in new[] { true, false })
             {
@@ -451,6 +486,7 @@ namespace MinGent
                     Mf.Release(want);
                     if (hr < 0) { Mf.Release(r); if (advanced) continue; throw new MediaException("Windows can't turn the video in " + System.IO.Path.GetFileName(path) + " into pictures (" + Mf.Hex(hr) + "); it may need a codec extension"); }
                     reader = r;
+                    if (advanced) AsRecorded(r);
                     MfMediaType nt;
                     if (r.GetNativeMediaType(Mf.FirstVideo, 0, out nt) >= 0 && nt != null)
                     {
@@ -503,6 +539,20 @@ namespace MinGent
             finally { Mf.Release(t); }
         }
 
+        static void AsRecorded(MfSourceReader r)
+        {
+            MfSourceReaderEx x = r as MfSourceReaderEx;
+            for (int i = 0; x != null && i < 8; i++)
+            {
+                Guid kind;
+                MfTransform t;
+                MfAttributes a = null;
+                if (x.GetTransformForStream(Mf.FirstVideo, i, out kind, out t) < 0 || t == null) return;
+                try { if (kind == Mf.Processors && t.GetAttributes(out a) >= 0 && a != null) a.SetUINT32(ref Mf.KeepRate, 1); }
+                finally { Mf.Release(a); Mf.Release(t); }
+            }
+        }
+
         bool Next(out MfSample sample, out long ts)
         {
             sample = null; ts = 0;
@@ -513,9 +563,33 @@ namespace MinGent
                 if (hr < 0 || (flags & Mf.ReadError) != 0) { Mf.Release(sample); sample = null; ended = true; return false; }
                 if ((flags & Mf.TypeChanged) != 0) Shape();
                 if ((flags & Mf.EndOfStream) != 0) { ended = sample == null; if (sample == null) return false; }
-                if (sample != null) return true;
+                if (sample != null) { ts = Real(ts); return true; }
             }
             return false;
+        }
+
+        long Real(long ts)
+        {
+            if (real == null) return ts;
+            int near = Array.BinarySearch(real, ts);
+            if (near < 0) near = ~near;
+            if (near == real.Length || near > 0 && ts - real[near - 1] < real[near] - ts) near--;
+            bool exact = Math.Abs(real[near] - ts) < 2000;
+            if (place < 0)
+            {
+                if (!exact) { real = null; return ts; }
+                place = near;
+                run = far = 0;
+                return real[place];
+            }
+            place++;
+            int off = near - place;
+            if (exact && off == 0) run = far = 0;
+            else if (exact && Math.Abs(off) >= 8) far++;
+            else if (exact) { run = off == late ? run + 1 : 1; late = off; }
+            if (run == 6) { place = near; run = 0; }
+            if (place >= real.Length || far == 6) { real = null; return ts; }
+            return real[place];
         }
 
         void Jump(double seconds, long target)
@@ -525,6 +599,7 @@ namespace MinGent
                 Mf.Release(pending);
                 pending = null;
                 ended = false;
+                place = -1;
                 if (!Mf.Seek(reader, Math.Max(0.001, seconds + shift - back))) return;
                 MfSample s;
                 long ts;

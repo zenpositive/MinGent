@@ -463,15 +463,27 @@ namespace MinGent
 
         public void SkipNews() { lock (gate) newsMark = seq; }
 
-        public string News()
+        public string News(bool own, out string lines)
         {
             List<ConsoleEntry> errs = new List<ConsoleEntry>();
+            lines = null;
             lock (gate)
             {
                 foreach (ConsoleEntry e in list) if (e.Seq > newsMark && e.Kind == "error" && !Noise(e)) errs.Add(e);
                 newsMark = seq;
             }
             if (errs.Count == 0) return null;
+            if (own)
+            {
+                StringBuilder sb = new StringBuilder();
+                List<ConsoleEntry> thrown = errs.FindAll(delegate (ConsoleEntry e) { return e.Text.StartsWith("Uncaught", StringComparison.Ordinal); });
+                errs.RemoveAll(thrown.Contains);
+                errs.InsertRange(0, thrown);
+                for (int i = 0; i < Math.Min(3, errs.Count); i++) { string one = Line(errs[i]); sb.Append(i > 0 ? "\n" : "").Append(one.Length > 500 ? one.Substring(0, 500) + "\u2026" : one); }
+                if (errs.Count > 3) sb.Append("\n(").Append(errs.Count - 3).Append(" more: browser_console)");
+                lines = sb.ToString();
+                return null;
+            }
             return errs.Count == 1 ? "The page logged an error in its console. browser_console shows it."
                                    : "The page logged " + errs.Count.ToString(CultureInfo.InvariantCulture) + " errors in its console. browser_console shows them.";
         }
@@ -651,6 +663,8 @@ namespace MinGent
             }
             return "Not run" + w + ".";
         }
+
+        public static bool OnlyUnclear(string refusal) { return refusal != null && refusal.StartsWith("Not run: this code builds or hides", StringComparison.Ordinal); }
 
         public static string Refusal(string code, bool website)
         {

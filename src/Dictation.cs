@@ -56,7 +56,11 @@ namespace MinGent
             new SpeechModel("local/lfm3-audio-2b", "LFM3-Audio", "", "LiquidAI/LFM3-Audio-2B-GGUF",
                 new string[] { "LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf" },
                 new string[] { "9a773289bd321ed879cd3a76545f6aca506e403851a45fb315420aee45625be2", "2b6648b1fd48af16aa0877b0592b144d15070783673e038a379fdbc51d40e365" },
-                1099626016L + 303811840L)
+                1099626016L + 303811840L),
+            new SpeechModel("local/phonon-31m", "Phonon", "", "ggml-org/phonon-31m-en-GGUF",
+                new string[] { "phonon-31m-en-F32.gguf", "mmproj-phonon-31m-en-F32.gguf" },
+                new string[] { "14e42d66d95f2b3f8065f5767919346db0c81f6b62caf4148ca451c72ef91ae8", "3327c52c8e20b3f245159ef19bdc09e65c78fd00f9fa4bd74bc4664e488bcdc2" },
+                83838944L + 71564416L)
         };
 
         public static SpeechModel Voice(string id)
@@ -89,7 +93,28 @@ namespace MinGent
             "vi v\u00e0 l\u00e0 c\u1ee7a kh\u00f4ng c\u00f3 t\u00f4i cho \u0111\u01b0\u1ee3c n\u00e0y m\u1ed9t b\u1ea1n"
         };
 
-        public static string LanguageOf(string text)
+        static string[] likely;
+
+        public static string[] Homes
+        {
+            get
+            {
+                if (likely != null) return likely;
+                List<string> l = new List<string>();
+                try { l.Add(System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName); l.Add(System.Globalization.CultureInfo.InstalledUICulture.TwoLetterISOLanguageName); } catch (Exception) { }
+                try { foreach (System.Windows.Forms.InputLanguage i in System.Windows.Forms.InputLanguage.InstalledInputLanguages) l.Add(i.Culture.TwoLetterISOLanguageName); } catch (Exception) { }
+                l.Add("en");
+                return likely = l.ToArray();
+            }
+        }
+
+        public static string First { get { return Array.IndexOf(Fourteen, Chat) >= 0 ? Chat : Array.Find(Homes, delegate(string x) { return Array.IndexOf(Fourteen, x) >= 0; }) ?? "en"; } }
+
+        public static bool Likely(string lang) { return Array.IndexOf(Homes, lang) >= 0 || lang == Chat; }
+
+        public static volatile string Chat = "";
+
+        public static string ScriptOf(string text)
         {
             int kana = 0, han = 0, hangul = 0, arabic = 0, greek = 0, letters = 0;
             foreach (char c in text)
@@ -102,12 +127,17 @@ namespace MinGent
                 else if (c >= 0x0600 && c <= 0x06ff) arabic++;
                 else if (c >= 0x0370 && c <= 0x03ff) greek++;
             }
+            if (letters == 0) return null;
+            return kana * 10 > letters ? "ja" : han * 2 > letters ? "zh" : hangul * 2 > letters ? "ko" : arabic * 2 > letters ? "ar" : greek * 2 > letters ? "el" : null;
+        }
+
+        public static string LanguageOf(string text)
+        {
+            int letters = 0;
+            foreach (char c in text) if (char.IsLetter(c)) letters++;
             if (letters < 8) return null;
-            if (kana > 0.1 * letters) return "ja";
-            if (han > 0.5 * letters) return "zh";
-            if (hangul > 0.5 * letters) return "ko";
-            if (arabic > 0.5 * letters) return "ar";
-            if (greek > 0.5 * letters) return "el";
+            string script = ScriptOf(text);
+            if (script != null) return script;
             string[] words = text.ToLowerInvariant().Split(new[] { ' ', '\n', ',', '.', '!', '?', ';', ':', '"', '\u2019', '\'' }, StringSplitOptions.RemoveEmptyEntries);
             string best = null;
             int most = 0, next = 0;
@@ -148,7 +178,7 @@ namespace MinGent
         readonly StringBuilder log = new StringBuilder();
         Process proc;
         string key = "", modelId = "";
-        volatile string spoken = "";
+        volatile string spoken = "", strange = "";
         volatile int port, listenPort;
         int generation;
 
@@ -362,36 +392,34 @@ namespace MinGent
         {
             Process p;
             lock (gate) { p = proc; proc = null; port = 0; modelId = ""; }
-            spoken = "";
+            spoken = strange = "";
             if (p == null) return;
             try { if (!p.HasExited) p.Kill(); } catch { }
             try { p.WaitForExit(3000); } catch { }
             try { p.Dispose(); } catch { }
         }
 
-        public string Dictate(byte[] wav, CancelToken ct, out string text)
-        {
-            bool takes;
-            lock (gate) takes = modelId.StartsWith("qwen", StringComparison.Ordinal);
-            return Transcribe(wav, takes, ct, out text);
-        }
-
-        public string Transcribe(byte[] wav, CancelToken ct, out string text) { return Transcribe(wav, false, ct, out text); }
-
-        string Transcribe(byte[] wav, bool hint, CancelToken ct, out string text)
+        public string Transcribe(byte[] wav, CancelToken ct, out string text)
         {
             bool brief = wav.Length < 44 + 4 * 2 * MicCapture.Rate, asks;
             lock (gate) asks = modelId.StartsWith("cohere", StringComparison.Ordinal);
-            string err = Transcribe(wav, brief && asks ? spoken : "", hint, ct, out text);
-            if (err != null || brief || text == null) return err;
-            string l = SpeechModels.LanguageOf(text);
-            if (l != null) spoken = l;
+            string own = spoken.Length > 0 ? spoken : SpeechModels.First;
+            string err = Transcribe(wav, brief && asks ? own : "", ct, out text);
+            if (err != null || text == null) return err;
+            string l = SpeechModels.LanguageOf(text) ?? SpeechModels.ScriptOf(text);
+            if (l == null) return null;
+            if (asks && l != own && l != strange && !SpeechModels.Likely(l))
+            {
+                if (!brief) strange = l;
+                string again;
+                if (Transcribe(wav, own, ct, out again) == null && !string.IsNullOrEmpty(again) && again.Trim().Length > 0 && SpeechModels.ScriptOf(again) != l) text = again;
+                return null;
+            }
+            if (!brief) { spoken = l; strange = ""; }
             return null;
         }
 
-        public string Transcribe(byte[] wav, string language, CancelToken ct, out string text) { return Transcribe(wav, language, false, ct, out text); }
-
-        string Transcribe(byte[] wav, string language, bool hint, CancelToken ct, out string text)
+        public string Transcribe(byte[] wav, string language, CancelToken ct, out string text)
         {
             text = null;
             int pt;
@@ -403,8 +431,6 @@ namespace MinGent
             f["temperature"] = "0";
             f["max_tokens"] = "512";
             if (language.Length > 0) f["language"] = language;
-            string[] words = hint ? SpokenWords.Some(60, 700) : new string[0];
-            if (words.Length > 0) f["prompt"] = string.Join(", ", words);
             return SpeechHttp.Post("http://127.0.0.1:" + pt + "/v1/audio/transcriptions", k, f, wav, ct, out text);
         }
 
@@ -868,8 +894,9 @@ namespace MinGent
                 if (!stopping)
                 {
                     stopping = true;
-                    landing = Underway;
-                    if (Covers(rawId, rawTo)) Settle(raw);
+                    bool done = Covers(rawId, rawTo);
+                    landing = !done && Underway;
+                    if (done) Settle(raw);
                     else if (!landing) PushLive(true);
                 }
                 if (partialCt != null && !landing) partialCt.Cancel();
@@ -1171,7 +1198,6 @@ namespace MinGent
 
         public static void Apply(Settings s)
         {
-            SpokenWords.Apply(s);
             string m = s.Dictation == "local" || s.Dictation == "cloud" ? s.Dictation : "off";
             SpeechModel model = SpeechModels.Find(s.DictationModel);
             CancelToken ct = new CancelToken(), before;
@@ -1281,27 +1307,12 @@ namespace MinGent
                 string model = cm;
                 s = new DictationSession(delegate (byte[] wav, CancelToken ct, out string text)
                 {
-                    List<object> words = new List<object>(SpokenWords.Some(60, 700));
-                    if (deaf == model) words.Clear();
-                    bool azure = model.StartsWith("microsoft/", StringComparison.Ordinal), terms = words.Count > 0 && !azure;
-                    Dictionary<string, object> own = Json.O("profanityFilterMode", "None");
-                    if (azure && words.Count > 0) own["phraseList"] = Json.O("phrases", words);
                     Dictionary<string, object> body = Json.O(
                         "model", model,
                         "input_audio", Json.O("data", Convert.ToBase64String(wav), "format", "wav"),
                         "response_format", "json",
-                        "provider", Json.O("options", Json.O("azure", own)));
-                    if (terms) body["keyterms"] = words;
-                    string wrong = SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
-                    if (wrong != null && words.Count > 0 && !ct.IsCancelled && (terms || own.ContainsKey("phraseList")))
-                    {
-                        body.Remove("keyterms");
-                        own.Remove("phraseList");
-                        string again = SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
-                        if (again == null) deaf = model;
-                        wrong = again;
-                    }
-                    return wrong;
+                        "provider", Json.O("options", Json.O("azure", Json.O("profanityFilterMode", "None"))));
+                    return SpeechHttp.PostJson(ModelCatalog.OpenRouterBase + "/audio/transcriptions", key, body, ct, out text);
                 }, null, true);
             }
             else
@@ -1312,7 +1323,7 @@ namespace MinGent
                     if (!SpeechEngine.Installed(Model)) { err = problem ?? "The speech model is not downloaded. Check Settings > Voice."; return null; }
                     Revive();
                 }
-                s = new DictationSession(SpeechEngine.Instance.Dictate, delegate
+                s = new DictationSession(SpeechEngine.Instance.Transcribe, delegate
                 {
                     if (SpeechEngine.Instance.Ready) return null;
                     if (preparing) return "";
@@ -1322,7 +1333,6 @@ namespace MinGent
             return s;
         }
 
-        static volatile string deaf;
         static int borrowed;
         static bool lent;
 

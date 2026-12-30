@@ -536,8 +536,12 @@ namespace MinGent
             }
         }
 
+        float Flags { get { return g.Bands.Exists(delegate(GraphBand b) { return b.Name.Length > 0; }) ? pen.Line(Label) + 0.25f * Em : 0; } }
+
         void Bands(Func<int, float> X, float half, RectangleF plot)
         {
+            List<float[]> at = new List<float[]>();
+            List<string> names = new List<string>();
             foreach (GraphBand b in g.Bands)
             {
                 int i = g.Find(b.From), j = b.To.Length > 0 ? g.Find(b.To) : g.Labels.Count - 1;
@@ -546,8 +550,33 @@ namespace MinGent
                 GraphShape r = Bar(a, plot.Top, Math.Max(2, z - a), plot.Height, GraphColors.Mix(Look.Ink, Look.Ground, Look.Dark ? 0.9 : 0.945), -1, -1, -1);
                 Shapes.Remove(r);
                 Shapes.Insert(0, r);
-                if (b.Name.Length == 0) continue;
-                GraphShape t = T(Cut(b.Name, Label, Math.Max(6 * Em, z - a - 0.6f * Em)), Label, a + 0.4f * Em, plot.Top + 0.2f * Em, -1, Look.Soft);
+                at.Add(new[] { a, z });
+                names.Add(b.Name);
+            }
+            for (int k = 0; k < at.Count; k++)
+            {
+                if (names[k].Length == 0) continue;
+                float a = at[k][0], z = at[k][1], pad = 0.4f * Em, w = pen.Width(names[k], Label), top = plot.Top + 0.2f * Em, x = float.NaN;
+                List<float> tries = new List<float>();
+                if (w > z - a - 2 * pad && z - a > 0.5f * Em) tries.Add((a + z - w) / 2);
+                tries.Add(a + pad);
+                tries.Add(a - pad - w);
+                foreach (float q in tries)
+                {
+                    RectangleF r = new RectangleF(q, top, w, pen.Line(Label));
+                    bool clear = q > plot.Left - 0.5f && r.Right < plot.Right + 0.5f && !taken.Exists(delegate(RectangleF o) { return o.IntersectsWith(r); });
+                    for (int o = 0; o < at.Count && clear; o++) if (o != k && q < at[o][1] + 0.2f * Em && r.Right > at[o][0] - 0.2f * Em) clear = false;
+                    if (clear) { x = q; break; }
+                }
+                string said = names[k];
+                if (float.IsNaN(x))
+                {
+                    float next = plot.Right;
+                    foreach (float[] o in at) if (o[0] > a + 1) next = Math.Min(next, o[0]);
+                    x = a + pad;
+                    said = Cut(said, Label, Math.Max(6 * Em, next - a - 1.5f * pad));
+                }
+                GraphShape t = T(said, Label, x, top, -1, Look.Soft);
                 t.Halo = false;
                 taken.Add(Box(t));
             }
@@ -606,51 +635,140 @@ namespace MinGent
             return false;
         }
 
-        void Remarks(Func<int, int, PointF> at, RectangleF plot)
+        sealed class Remark { public List<string> Lines; public float W, H; }
+
+        int SeriesOf(GraphNote n) { return n.Series.Length > 0 ? g.Series.FindIndex(delegate(GraphSeries q) { return string.Equals(q.Name, n.Series, StringComparison.OrdinalIgnoreCase); }) : Math.Max(0, Array.IndexOf(markedSeries, true)); }
+
+        List<Remark> Shapings(string text, float width)
+        {
+            List<Remark> r = new List<Remark>();
+            float longest = 0;
+            foreach (string word in text.Split(' ')) longest = Math.Max(longest, pen.Width(word, Label));
+            foreach (float em in new[] { 15f, 11f, 8f, 6f, 4.5f })
+            {
+                float room = Math.Min(em * Em, width * 0.42f);
+                if (r.Count > 0 && (room < longest || Broken(text, Label, room).Count > 4)) break;
+                List<string> l = Wrap(text, Label, room, 4, true);
+                if (r.Count > 0 && l.Count == r[r.Count - 1].Lines.Count) continue;
+                Remark q = new Remark { Lines = l, H = l.Count * pen.Line(Label) };
+                foreach (string s in l) q.W = Math.Max(q.W, pen.Width(s, Label));
+                r.Add(q);
+            }
+            return r;
+        }
+
+        float Crown(Func<int, int, float> at, Func<float, float, double> tallest, Func<int, float> label, float high, float left, float right)
+        {
+            float most = 0;
+            foreach (GraphNote n in g.Notes)
+            {
+                int i = g.Find(n.At), s = SeriesOf(n);
+                if (n.Text.Length == 0 || i < 0 || s < 0) continue;
+                float least = float.MaxValue, x = at(i, s);
+                foreach (Remark q in Shapings(n.Text, right - left))
+                {
+                    float from = Math.Max(left, Math.Min(right - q.W, x - q.W / 2));
+                    least = Math.Min(least, Math.Max(0, q.H + 0.7f * Em + label(i) - (float)(1 - tallest(from, from + q.W)) * high));
+                }
+                if (least < float.MaxValue) most = Math.Max(most, least);
+            }
+            return Math.Min(most, high * 0.34f);
+        }
+
+        static float Lead(RectangleF r, RectangleF m, float cx, float em, out PointF a, out PointF b)
+        {
+            float l = Math.Max(r.Left, m.Left), q = Math.Min(r.Right, m.Right), t = Math.Max(r.Top, m.Top), u = Math.Min(r.Bottom, m.Bottom), cy = m.Top + m.Height / 2;
+            bool over = r.Bottom <= m.Top, under = r.Top >= m.Bottom, before = r.Right <= m.Left, after = r.Left >= m.Right;
+            if (q >= l && (over || under))
+            {
+                float x = q - l > 0.6f * em ? Math.Max(l + 0.3f * em, Math.Min(q - 0.3f * em, cx)) : (l + q) / 2;
+                a = new PointF(x, over ? r.Bottom : r.Top);
+                b = new PointF(x, over ? m.Top : m.Bottom);
+            }
+            else if (u >= t && (before || after))
+            {
+                float y = Math.Max(t, Math.Min(u, r.Top + r.Height / 2));
+                a = new PointF(before ? r.Right : r.Left, y);
+                b = new PointF(before ? m.Left : m.Right, y);
+            }
+            else if (!over && !under || !before && !after) a = b = new PointF(cx, cy);
+            else
+            {
+                a = new PointF(before ? r.Right : r.Left, over ? r.Bottom : r.Top);
+                b = new PointF(before ? m.Left : m.Right, over ? m.Top : m.Bottom);
+            }
+            return (float)Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+        }
+
+        void Remarks(RectangleF[,] body, RectangleF[,] whole, RectangleF[] pile, RectangleF plot, bool rows)
         {
             foreach (GraphNote n in g.Notes)
             {
                 if (n.Text.Length == 0) continue;
-                int i = g.Find(n.At), s = n.Series.Length > 0 ? g.Series.FindIndex(delegate(GraphSeries q) { return string.Equals(q.Name, n.Series, StringComparison.OrdinalIgnoreCase); }) : Math.Max(0, Array.IndexOf(markedSeries, true));
+                int i = g.Find(n.At), s = SeriesOf(n);
                 if (i < 0 || s < 0) { Told.Add("The note \"" + n.Text + "\" is at \"" + (i < 0 ? n.At : n.Series) + "\", which isn't in this chart."); continue; }
-                PointF p = at(i, s);
-                if (float.IsNaN(p.Y)) continue;
-                List<string> lines = Wrap(n.Text, Label, Math.Min(15 * Em, plot.Width * 0.42f), 4, true);
-                float w = 0, h = lines.Count * pen.Line(Label);
-                foreach (string l in lines) w = Math.Max(w, pen.Width(l, Label));
-                RectangleF best = RectangleF.Empty;
+                RectangleF bar = body[i, s], all = whole[i, s], best = RectangleF.Empty;
+                if (pile != null && n.Series.Length == 0) bar = all = pile[i];
+                else if (pile != null && !rows) all = pile[i];
+                if (float.IsNaN(bar.Y) || bar.Width <= 0 && !rows) continue;
+                bool dot = bar.Width < Em && bar.Height < Em;
+                RectangleF near = RectangleF.Inflate(all, 1.5f, 1.5f);
+                List<RectangleF> others = taken.FindAll(delegate(RectangleF t) { return !near.Contains(t); });
+                List<Remark> forms = Shapings(n.Text, plot.Width);
+                Remark form = forms[0];
+                PointF from = PointF.Empty, to = PointF.Empty;
+                bool ahead = all.Right > bar.Right + 1 || all.Left > bar.Left - 1;
+                float cx = !rows ? bar.Left + bar.Width / 2 : ahead ? all.Right - 0.3f * Em : all.Left + 0.3f * Em, cy = bar.Top + bar.Height / 2, long1 = 0;
                 double least = double.MaxValue;
-                foreach (float far in new[] { 1.1f, 2f, 3.2f, 4.6f, 6.2f })
-                    foreach (int dir in new[] { 0, 1, 2, 3, 4, 5, 6, 7 })
-                    {
-                        float d = far * Em;
-                        PointF c = dir == 0 ? new PointF(p.X - w / 2, p.Y - d - h) : dir == 1 ? new PointF(p.X + d * 0.5f, p.Y - d - h) : dir == 2 ? new PointF(p.X - w - d * 0.5f, p.Y - d - h) : dir == 3 ? new PointF(p.X + d, p.Y - h / 2) : dir == 4 ? new PointF(p.X - w - d, p.Y - h / 2) : dir == 5 ? new PointF(p.X - w / 2, p.Y + d) : dir == 6 ? new PointF(p.X + d * 0.5f, p.Y + d) : new PointF(p.X - w - d * 0.5f, p.Y + d);
-                        RectangleF r = new RectangleF(c.X, c.Y, w, h);
-                        if (r.Left < plot.Left) r.X = plot.Left;
-                        if (r.Right > plot.Right) r.X = plot.Right - w;
-                        double cost = Trouble(r) + far * 0.9 + dir * 0.12 + (r.Top < plot.Top - 0.2f * Em ? 40 : 0) + (r.Bottom > plot.Bottom ? 60 : 0) + (r.Contains(p) ? 30 : 0);
-                        if (cost < least) { least = cost; best = r; }
-                    }
-                bool over = best.Bottom <= p.Y, under = best.Top >= p.Y;
-                float ex = Math.Max(best.Left + 0.3f * Em, Math.Min(best.Right - 0.3f * Em, p.X)), ey = over ? best.Bottom + 0.1f * Em : under ? best.Top - 0.1f * Em : best.Top + h / 2;
-                if (!over && !under) ex = p.X < best.Left ? best.Left - 0.25f * Em : best.Right + 0.25f * Em;
-                double len = Math.Sqrt((ex - p.X) * (ex - p.X) + (ey - p.Y) * (ey - p.Y));
-                if (len > 1.3f * Em)
+                int side = 0;
+                bool bad = false;
+                foreach (Remark q in forms)
+                    foreach (float far in new[] { 0.45f, 1.3f, 2.4f, 3.8f, 5.4f, 7.2f })
+                        for (int way = 0; way < 8; way++)
+                        {
+                            float d = far * Em, x = way == 0 || way == 5 ? cx - q.W / 2 : way == 1 || way == 6 ? cx - 0.3f * Em : way == 2 || way == 7 ? cx + 0.3f * Em - q.W : way == 3 ? (rows ? all.Right : bar.Right) + d + 0.1f * Em : (rows ? all.Left : bar.Left) - d - 0.1f * Em - q.W;
+                            float y = way < 3 ? all.Top - d - q.H : way > 4 ? all.Bottom + d : dot || rows ? cy - q.H / 2 : bar.Top + 0.1f * Em, put = Math.Max(plot.Left, Math.Min(plot.Right - q.W, x));
+                            RectangleF r = new RectangleF(put, y, q.W, q.H);
+                            PointF a, b;
+                            float len = Lead(r, way == 3 || way == 4 ? rows ? all : bar : all, cx, Em, out a, out b);
+                            bool struck = len > 0.8f * Em && others.Exists(delegate(RectangleF t) { return Crosses(a, b, t); });
+                            double trouble = Trouble(r) + (struck ? 25 : 0) + (r.Top < plot.Top - 0.2f * Em ? 40 : 0) + (r.Bottom > plot.Bottom ? 60 : 0);
+                            double cost = trouble + far * 0.9 + way * 0.12 + (q.Lines.Count - forms[0].Lines.Count) * 0.8 + len / Em * 0.25 + (a.X != b.X && a.Y != b.Y ? 2.5 : 0) + (rows && way == (ahead ? 4 : 3) ? 3 : 0);
+                            if (len > 0.8f * Em) foreach (PointF[] l in drawn) for (int k = 1; k < l.Length; k++) if (Meet(a, b, l[k - 1], l[k])) { cost += 1.5; break; }
+                            if (cost >= least) continue;
+                            least = cost;
+                            best = r;
+                            form = q;
+                            from = a;
+                            to = b;
+                            long1 = len;
+                            bad = trouble >= 12;
+                            side = way == 1 || way == 3 || way == 6 ? -1 : way == 2 || way == 4 || way == 7 ? 1 : Math.Abs(put - x) < 0.5f * Em ? 0 : put < x ? 1 : -1;
+                        }
+                if (long1 > 0.8f * Em)
                 {
-                    float k = (float)((len - 0.5f * Em) / len);
-                    GraphShape line = Rule(ex, ey, ex + (p.X - ex) * k, ey + (p.Y - ey) * k, Look.Foot);
+                    float k0 = 0.12f * Em / long1, k1 = (dot ? 0.3f : 0.2f) * Em / long1;
+                    GraphShape line = Rule(from.X + (to.X - from.X) * k0, from.Y + (to.Y - from.Y) * k0, to.X - (to.X - from.X) * k1, to.Y - (to.Y - from.Y) * k1, Look.Foot);
                     line.Grow = GraphShape.After;
+                    drawn.Add(new[] { from, to });
                 }
-                int align = over || under ? (ex - best.Left < best.Width * 0.3f ? -1 : best.Right - ex < best.Width * 0.3f ? 1 : 0) : p.X < best.Left ? -1 : 1;
-                for (int k = 0; k < lines.Count; k++)
+                for (int k = 0; k < form.Lines.Count; k++)
                 {
-                    GraphShape t = T(lines[k], Label, align < 0 ? best.Left : align > 0 ? best.Right : best.Left + w / 2, best.Top + k * pen.Line(Label), align, Look.Ink);
-                    t.Halo = true;
+                    GraphShape t = T(form.Lines[k], Label, side < 0 ? best.Left : side > 0 ? best.Right : best.Left + best.Width / 2, best.Top + k * pen.Line(Label), side, Look.Ink);
+                    t.Halo = g.Kind != "area" || best.Bottom <= cy;
                     t.Grow = GraphShape.After;
                 }
                 taken.Add(best);
+                if (bad) Told.Add("The note \"" + n.Text + "\" finds no free place in the chart: make it shorter, or say it in the text.");
             }
         }
+
+        static bool Meet(PointF a, PointF b, PointF c, PointF d)
+        {
+            return Turn(a, b, c) * Turn(a, b, d) < 0 && Turn(c, d, a) * Turn(c, d, b) < 0;
+        }
+
+        static double Turn(PointF a, PointF b, PointF c) { return ((double)b.X - a.X) * (c.Y - a.Y) - ((double)b.Y - a.Y) * (c.X - a.X); }
 
         string LabelAt(int i) { return time != null ? time.Name(i, culture, true) : g.Labels[i]; }
 
@@ -722,16 +840,31 @@ namespace MinGent
                 under = 0.45f * Em + most * pen.Line(Label);
             }
             bool minus = min < 0, totals = stacked && !share && g.Values >= 0 && n <= 14;
-            float head = shown || totals ? pen.Line(Strong) + 0.35f * Em : axis ? 0.4f * Em + pen.Line(Label) * 0.5f : 0.3f * Em, tail = shown && minus ? pen.Line(Label) + 0.2f * Em : 0;
+            float head = shown || totals ? pen.Line(Strong) + 0.35f * Em : axis ? 0.4f * Em + pen.Line(Label) * 0.5f : 0.3f * Em, tail = shown && minus ? pen.Line(Label) + 0.2f * Em : 0, rim = Flags == 0 ? head * 0.8f : head * (shown || totals ? 1 : 0.8f) + Flags;
+            head += Flags;
             float high = free ? Math.Max(11 * Em, Math.Min(17 * Em, w * 0.36f)) : Math.Max(4 * Em, began + room - y - head - tail - under);
-            float t0 = y + head, t1 = t0 + high;
+            Func<int, int, float> Mid = delegate(int i, int s) { return m == 1 || stacked ? X(i) : X(i) - thin * m / 2 + thin * (s + 0.5f); };
+            float lift = Crown(Mid, delegate(float a, float b)
+            {
+                double top = 0;
+                for (int i = 0; i < n; i++) for (int s = 0; s < m; s++)
+                {
+                    float x = Mid(i, s), wing = Math.Max(thin / 2, shown ? pen.Width(brief ? num.Brief(g.Series[s].At(i)) : num.Full(g.Series[s].At(i)), Label) / 2 : 0);
+                    double v = stacked ? up[i] : g.Series[s].At(i);
+                    if (!double.IsNaN(v) && x + wing > a && x - wing < b) top = Math.Max(top, (Math.Max(0, v) - lo) / (hi - lo));
+                }
+                return top;
+            }, delegate { return 0; }, high, left, x1);
+            if (!free) high -= lift;
+            float t0 = y + head + lift, t1 = t0 + high;
             Func<double, float> Y = delegate(double v) { return (float)(t1 - (v - lo) / (hi - lo) * high); };
             Plot = new RectangleF(left, t0, x1 - left, high);
-            Bands(X, slot / 2, new RectangleF(left, t0 - head * 0.8f, x1 - left, high + head * 0.8f));
+            Bands(X, slot / 2, new RectangleF(left, t0 - rim, x1 - left, high + rim));
             if (axis) Grid(ticks, step, hi, Y, x0, x1, true);
             float zero = Y(Math.Max(lo, Math.Min(hi, 0)));
             int fore = g.Forecast.Length > 0 ? g.Find(g.Forecast) : -1;
-            PointF[,] tips = new PointF[n, m];
+            RectangleF[,] body = new RectangleF[n, m], whole = new RectangleF[n, m];
+            RectangleF[] pile = stacked ? new RectangleF[n] : null;
             float cut = Math.Max(1, Em * 0.09f);
             for (int i = 0; i < n; i++)
             {
@@ -742,7 +875,7 @@ namespace MinGent
                 for (int s = 0; s < m; s++)
                 {
                     double raw = g.Series[s].At(i), v = share ? Part(i, s, sums[i]) : raw;
-                    tips[i, s] = new PointF(X(i), float.NaN);
+                    body[i, s] = whole[i, s] = new RectangleF(X(i), float.NaN, 0, 0);
                     if (double.IsNaN(v)) continue;
                     double from = stacked ? v >= 0 ? pos : neg : 0;
                     if (stacked) { if (v >= 0) pos += v; else neg += v; }
@@ -758,7 +891,7 @@ namespace MinGent
                     r.Wait = i * Math.Min(30.0, 260.0 / n);
                     if (fore >= 0 && i >= fore) { r.Dash = true; r.Thick = Math.Max(1, Em * 0.1f); }
                     taken.Add(new RectangleF(bx, yt, bw, hh));
-                    tips[i, s] = new PointF(bx + bw / 2, v >= 0 ? yt : yt + hh);
+                    body[i, s] = whole[i, s] = new RectangleF(bx, yt, bw, hh);
                     z.Names.Add(g.Series[s].Name);
                     z.Values.Add(share ? num.Full(v) + "  (" + keep.Full(raw) + ")" : keep.Full(raw) + (stacked ? "" : Between(s, i)));
                     z.Colors.Add(tones[s]);
@@ -776,7 +909,7 @@ namespace MinGent
                         t.Wait = r.Wait;
                         t.At = i;
                         taken.Add(Box(t));
-                        tips[i, s] = new PointF(bx + bw / 2, v >= 0 ? t.Y : t.Y + t.H);
+                        whole[i, s] = RectangleF.Union(whole[i, s], Box(t));
                     }
                     else if (stacked && g.Values >= 0 && hh >= pen.Line(Label) * 1.15f)
                     {
@@ -790,8 +923,9 @@ namespace MinGent
                     double sum = pos + neg;
                     string say = keep.Full(sum);
                     if (pen.Width(say, Strong) > slot - 0.2f * Em) say = keep.Brief(sum);
-                    if (pen.Width(say, Strong) <= slot) { GraphShape t = T(say, Strong, X(i), Y(pos) - pen.Line(Strong) - 0.12f * Em, 0, Look.Ink); t.Grow = GraphShape.After; t.At = i; taken.Add(Box(t)); }
+                    if (pen.Width(say, Strong) <= slot) { GraphShape t = T(say, Strong, X(i), Y(pos) - pen.Line(Strong) - 0.12f * Em, 0, Look.Ink); t.Grow = GraphShape.After; t.At = i; taken.Add(Box(t)); pile[i] = Box(t); }
                 }
+                if (stacked) for (int s = 0; s < m; s++) if (!float.IsNaN(body[i, s].Y)) pile[i] = pile[i].Height > 0 ? RectangleF.Union(pile[i], body[i, s]) : body[i, s];
                 if (stacked) { z.Names.Reverse(); z.Values.Reverse(); z.Colors.Reverse(); if (!share && m > 1) { z.Names.Add(Word(3, lang)); z.Values.Add(keep.Full(pos + neg)); z.Colors.Add(Color.Empty); } }
                 if (z.Values.Count > 0) Zones.Add(z);
             }
@@ -802,7 +936,7 @@ namespace MinGent
             float ly = t1 + tail;
             if (dates != null) Write(dates, ly, left, x1);
             else for (int i = 0; i < n; i++) for (int k = 0; k < names1[i].Count; k++) { GraphShape t = T(names1[i][k], someAt && markedAt[i] ? Strong : Label, X(i), ly + 0.4f * Em + k * pen.Line(Label), 0, someAt && markedAt[i] ? Look.Ink : Look.Soft); t.At = i; }
-            Remarks(delegate(int i, int s) { return tips[i, s]; }, new RectangleF(left, t0 - head, x1 - left, high + head));
+            Remarks(body, whole, pile, new RectangleF(left, t0 - head - lift, x1 - left, high + head + lift), false);
             return ly + under;
         }
 
@@ -856,7 +990,8 @@ namespace MinGent
             if (ruling) y += line + 0.35f * Em;
             float y1 = y;
             Plot = new RectangleF(a, y, b - a, row * n);
-            PointF[,] tips = new PointF[n, m];
+            RectangleF[,] body = new RectangleF[n, m], whole = new RectangleF[n, m];
+            RectangleF[] pile = stacked ? new RectangleF[n] : null;
             float cut = Math.Max(1, Em * 0.09f);
             for (int i = 0; i < n; i++)
             {
@@ -876,7 +1011,7 @@ namespace MinGent
                 for (int s = 0; s < m; s++)
                 {
                     double raw = g.Series[s].At(i), v = share ? Part(i, s, sums[i]) : raw;
-                    tips[i, s] = new PointF(float.NaN, float.NaN);
+                    body[i, s] = whole[i, s] = new RectangleF(float.NaN, float.NaN, 0, 0);
                     if (double.IsNaN(v)) continue;
                     double from = stacked ? v >= 0 ? p : q : 0;
                     if (stacked) { if (v >= 0) p += v; else q += v; }
@@ -890,7 +1025,8 @@ namespace MinGent
                     r.Base = zero;
                     r.Wait = i * Math.Min(30.0, 260.0 / n);
                     taken.Add(new RectangleF(xl, yy, ww, hh));
-                    tips[i, s] = new PointF(v >= 0 ? xl + ww : xl, yy + hh / 2);
+                    body[i, s] = whole[i, s] = new RectangleF(xl, yy, ww, hh);
+                    if (stacked) pile[i] = pile[i].Height > 0 ? RectangleF.Union(pile[i], body[i, s]) : body[i, s];
                     z.Names.Add(g.Series[s].Name);
                     z.Values.Add(share ? Percent(v) + "  (" + num.Full(raw) + ")" : num.Full(raw) + (stacked ? "" : Between(s, i)));
                     z.Colors.Add(tones[s]);
@@ -912,9 +1048,10 @@ namespace MinGent
                         t.Wait = r.Wait;
                         t.At = i;
                         taken.Add(Box(t));
+                        whole[i, s] = RectangleF.Union(whole[i, s], Box(t));
                     }
                 }
-                if (stacked && shown) { GraphShape t = T(num.Full(p + q), Strong, X(Math.Max(0, p)) + 0.4f * Em, by + (thick - line) / 2, -1, Look.Ink); t.Grow = GraphShape.After; t.At = i; taken.Add(Box(t)); }
+                if (stacked && shown) { GraphShape t = T(num.Full(p + q), Strong, X(Math.Max(0, p)) + 0.4f * Em, by + (thick - line) / 2, -1, Look.Ink); t.Grow = GraphShape.After; t.At = i; taken.Add(Box(t)); pile[i] = pile[i].Height > 0 ? RectangleF.Union(pile[i], Box(t)) : Box(t); }
                 if (stacked && !share && m > 1) { z.Names.Add(Word(3, lang)); z.Values.Add(num.Full(p + q)); z.Colors.Add(Color.Empty); }
                 if (z.Values.Count > 0) Zones.Add(z);
             }
@@ -931,7 +1068,7 @@ namespace MinGent
                 GraphShape t = T(s, Strong, Math.Max(x0 + half, Math.Min(x1 - half, x)), top, 0, Look.Ink);
                 t.Grow = GraphShape.After;
             }
-            Remarks(delegate(int i, int s) { PointF p = tips[i, s]; return new PointF(p.X + (stacked ? 0 : pen.Width(say[i, s] ?? "", Strong) + 0.5f * Em), p.Y); }, new RectangleF(a, y1, x1 - a, row * n));
+            Remarks(body, whole, pile, new RectangleF(a, y1, x1 - a, row * n), true);
             return free ? y2 - (above ? 0.75f : 0.3f) * Em : y2;
         }
 
@@ -979,17 +1116,20 @@ namespace MinGent
                 ends[s] = end[s] < 0 ? double.NaN : v[end[s]];
             }
             amount = num.Alike(ends, m == 1 || log || num.Small || num.Unit.Length > 8);
+            bool[] early = new bool[m];
+            if (m > 1 && !stacked) for (int s = 0; s < m; s++) early[s] = end[s] >= 0 && (g.Xy ? Vx(s, end[s]) < xb - 0.03 * (xb - xa) : end[s] < n - 1);
             for (int s = 0; s < m; s++)
             {
                 tail[s] = m > 1 ? g.Series[s].Name : "";
                 if (g.Values < 0) amount[s] = "";
+                if (early[s]) continue;
                 wide = Math.Max(wide, pen.Width(tail[s], Strong) + (tail[s].Length > 0 && amount[s].Length > 0 ? 0.45f * Em : 0) + pen.Width(amount[s], Label));
             }
             if (named && wide > w * 0.32f)
             {
                 wide = 0;
-                for (int s = 0; s < m; s++) wide = Math.Max(wide, Math.Max(pen.Width(tail[s], Strong), pen.Width(amount[s], Label)));
-                if (wide > w * 0.3f) { key = true; wide = 0; for (int s = 0; s < m; s++) wide = Math.Max(wide, pen.Width(amount[s], Label)); }
+                for (int s = 0; s < m; s++) if (!early[s]) wide = Math.Max(wide, Math.Max(pen.Width(tail[s], Strong), pen.Width(amount[s], Label)));
+                if (wide > w * 0.3f) { key = true; wide = 0; for (int s = 0; s < m; s++) if (!early[s]) wide = Math.Max(wide, pen.Width(amount[s], Label)); }
                 else two = true;
             }
             if (m > 9 && !someSeries) { key = true; }
@@ -1037,12 +1177,32 @@ namespace MinGent
             }
             else if (g.Xy) { xstep = Nice(xb - xa, 6, false); under = 0.45f * Em + line + (g.XName.Length > 0 ? line : 0); }
             else under = 0.45f * Em + line;
-            float head = direct ? pen.Line(Strong) + 0.5f * Em : 0.4f * Em + line * 0.5f;
+            float head = direct ? pen.Line(Strong) + 0.5f * Em : 0.4f * Em + line * 0.5f, rim = g.Xy || Flags == 0 ? head * 0.6f : head * (direct ? 1 : 0.6f) + Flags;
+            if (!g.Xy) head += Flags;
             float high = free ? Math.Max(11 * Em, Math.Min(18 * Em, w * (direct ? 0.27f : 0.37f))) : Math.Max(4 * Em, began + room - y - head - under);
-            float t0 = y + head, t1 = t0 + high;
+            float lift = g.Xy ? 0 : Crown(delegate(int i, int s) { return Xi(i); }, delegate(float a, float b)
+            {
+                double top = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (Xi(i) < a - 0.3f * Em || Xi(i) > b + 0.3f * Em) continue;
+                    double all = 0;
+                    foreach (GraphSeries q in g.Series)
+                    {
+                        double v = q.At(i);
+                        if (double.IsNaN(v)) continue;
+                        all += v;
+                        if (stacked) v = all;
+                        top = Math.Max(top, log ? Math.Log(Math.Max(v, lo) / lo) / Math.Log(hi / lo) : (v - lo) / (hi - lo));
+                    }
+                }
+                return top;
+            }, delegate(int i) { return !direct && someAt && markedAt[i] ? pen.Line(Strong) + 0.2f * Em : 0; }, high, left, right);
+            if (!free) high -= lift;
+            float t0 = y + head + lift, t1 = t0 + high;
             Func<double, float> Y = delegate(double v) { return log ? (float)(t1 - Math.Log(Math.Max(v, lo) / lo) / Math.Log(hi / lo) * high) : (float)(t1 - (v - lo) / (hi - lo) * high); };
             Plot = new RectangleF(left, t0, right - left, high);
-            if (!g.Xy) Bands(Xi, 0, new RectangleF(left, t0 - head * 0.6f, right - left, high + head * 0.6f));
+            if (!g.Xy) Bands(Xi, 0, new RectangleF(left, t0 - rim, right - left, high + rim));
             if (log) foreach (double t in ticks) { Rule(x0, Y(t), right, Y(t), Look.Line); T(num.Brief(t, 3, num.Small), Label, x0, Y(t) - line - 0.06f * Em, -1, Look.Soft).Halo = true; }
             else if (!direct) Grid(ticks, step, hi, Y, x0, right, lo == 0);
             float stroke = Math.Max(1.6f, Em * 0.165f);
@@ -1052,6 +1212,8 @@ namespace MinGent
             for (int s = 0; s < m; s++) if (!order.Contains(s)) order.Add(s);
             if (stacked) { order.Clear(); for (int s = 0; s < m; s++) order.Add(s); }
             PointF[][] spots = new PointF[m][];
+            RectangleF[] tags = new RectangleF[n];
+            int tagged = 0;
             double[] mid = new double[m];
             if (!stacked) foreach (int s in order) if ((m <= 3 || someSeries && markedSeries[s]) && !(someSeries && !markedSeries[s])) Ranges(s, Vx, X, Y, left, right);
             foreach (int s in order)
@@ -1147,12 +1309,13 @@ namespace MinGent
                     t.Halo = true;
                     t.At = i;
                     taken.Add(Box(t));
+                    tags[i] = Box(t);
                 }
             }
             else
             {
                 List<int> l = new List<int>();
-                for (int s = 0; s < m; s++) if (end[s] >= 0) l.Add(s);
+                for (int s = 0; s < m; s++) if (end[s] >= 0 && !early[s]) l.Add(s);
                 float h = two ? line * 2 : line;
                 l.Sort(delegate(int s, int t) { return (stacked ? Y(mid[s]) : spots[s][end[s]].Y).CompareTo(stacked ? Y(mid[t]) : spots[t][end[t]].Y); });
                 float[] want = new float[m], put = new float[m];
@@ -1177,6 +1340,51 @@ namespace MinGent
                     }
                     else if (amount[s].Length > 0) { GraphShape t = T(amount[s], Strong, tx, ty, -1, c); t.Grow = GraphShape.After; taken.Add(Box(t)); }
                 }
+                for (int s = 0; s < m; s++) if (early[s])
+                {
+                    PointF p = spots[s][end[s]];
+                    float r = Em * (someSeries && !markedSeries[s] ? 0.22f : 0.34f);
+                    Dot(p.X, p.Y, r, someSeries && !markedSeries[s] ? Look.Mute : tones[s], true, -1, s);
+                    taken.Add(new RectangleF(p.X - r, p.Y - r, 2 * r, 2 * r));
+                }
+                for (int s = 0; s < m; s++) if (early[s])
+                {
+                    bool soft = someSeries && !markedSeries[s];
+                    int bold = soft ? Label : Strong;
+                    string name = key ? "" : tail[s];
+                    float nw = pen.Width(name, bold), aw = pen.Width(amount[s], name.Length > 0 ? Label : bold), gap = name.Length > 0 && amount[s].Length > 0 ? 0.45f * Em : 0;
+                    PointF p = spots[s][end[s]], best = p;
+                    SizeF size = SizeF.Empty;
+                    bool piled = false, ends2 = false;
+                    double least = double.MaxValue;
+                    if (nw + aw < 1) continue;
+                    foreach (bool pile in gap > 0 ? new[] { false, true } : new[] { false })
+                    {
+                        SizeF z = new SizeF(pile ? Math.Max(nw, aw) : nw + gap + aw, pile ? line * 2 : line);
+                        float up = z.Height + 0.55f * Em, down = 0.55f * Em, half = z.Width / 2;
+                        List<PointF> at = new List<PointF> { new PointF(p.X + 0.75f * Em, p.Y - z.Height / 2), new PointF(p.X - 0.75f * Em - z.Width, p.Y - z.Height / 2), new PointF(p.X - half, p.Y - up), new PointF(p.X - z.Width + 0.4f * Em, p.Y - up), new PointF(p.X - 0.4f * Em, p.Y - up),
+                            new PointF(p.X - half, p.Y + down), new PointF(p.X - z.Width + 0.4f * Em, p.Y + down), new PointF(p.X - 0.4f * Em, p.Y + down) };
+                        for (int i = spots[s].Length - 1; i >= 0; i--)
+                        {
+                            PointF q = spots[s][i];
+                            if (i == end[s] || float.IsNaN(q.X) || float.IsNaN(q.Y)) continue;
+                            at.Add(new PointF(q.X - half, q.Y - up));
+                            at.Add(new PointF(q.X - half, q.Y + down));
+                        }
+                        for (int k = 0; k < at.Count; k++)
+                        {
+                            PointF q = at[k];
+                            if (q.X < left || q.X + z.Width > x1 || q.Y < t0 - head - (pile ? 0.3f * Em : 0) || q.Y + z.Height > t1) continue;
+                            double cost = Trouble(new RectangleF(q, z)) + Math.Min(6, k * 0.25) + (pile ? z.Width * 2.4f > right - left ? 0.3 : 1.2 : 0);
+                            if (cost < least) { least = cost; best = q; size = z; piled = pile; ends2 = k == 1 || k == 3 || k == 6; }
+                        }
+                    }
+                    if (size.IsEmpty) { size = new SizeF(nw + gap + aw, line); best = new PointF(Math.Max(x0, Math.Min(p.X + 0.75f * Em, x1 - size.Width)), p.Y - line / 2); }
+                    Color c = soft ? Look.Soft : Written(tones[s]);
+                    if (name.Length > 0) { GraphShape t = T(name, bold, piled && ends2 ? best.X + size.Width - nw : best.X, best.Y, -1, c); t.Grow = GraphShape.After; t.Halo = true; }
+                    if (amount[s].Length > 0) { GraphShape u = T(amount[s], name.Length > 0 ? Label : bold, name.Length == 0 ? best.X : !piled ? best.X + nw + gap : ends2 ? best.X + size.Width - aw : best.X, piled ? best.Y + line : best.Y, -1, name.Length == 0 ? c : soft ? Look.Soft : Look.Ink); u.Grow = GraphShape.After; u.Halo = true; }
+                    taken.Add(new RectangleF(best, size));
+                }
                 if (someAt) for (int i = 0; i < n; i++) if (markedAt[i])
                 {
                     int s = Math.Max(0, Array.IndexOf(markedSeries, true));
@@ -1189,6 +1397,8 @@ namespace MinGent
                     t.Halo = true;
                     t.Grow = GraphShape.After;
                     taken.Add(spot);
+                    tags[i] = spot;
+                    tagged = s;
                 }
             }
             Lay(Y, g.Xy ? (Func<int, float>)null : Xi, new RectangleF(left, t0, right - left, high), direct ? left : x0);
@@ -1205,7 +1415,16 @@ namespace MinGent
                 int every = Math.Max(1, (int)Math.Ceiling((most + 0.7f * Em) / Math.Max(1, near)));
                 for (int i = 0; i < n; i += every) { float half = pen.Width(g.Labels[i], Label) / 2; if (i > 0 && i + every >= n && i != n - 1 && every > 1 && Xi(n - 1) - Xi(i) < most) break; T(g.Labels[i], Label, Math.Max(x0 + half, Math.Min(x1 - half, Xi(i))), t1 + 0.4f * Em, 0, Look.Soft); }
             }
-            Remarks(delegate(int i, int s) { return i < spots[s].Length ? spots[s][i] : new PointF(0, float.NaN); }, new RectangleF(left, t0 - head * 0.6f, right - left, high + head * 0.6f));
+            RectangleF[,] body = new RectangleF[n, m], whole = new RectangleF[n, m];
+            for (int i = 0; i < n; i++) for (int s = 0; s < m; s++)
+            {
+                int k = s;
+                if (stacked) for (k = m - 1; k > 0 && double.IsNaN(g.Series[k].At(i)); k--) { }
+                PointF p = i < spots[k].Length ? spots[k][i] : new PointF(0, float.NaN);
+                body[i, s] = whole[i, s] = new RectangleF(p.X - 0.35f * Em, p.Y - 0.35f * Em, 0.7f * Em, 0.7f * Em);
+                if (tags[i].Width > 0 && s == tagged) whole[i, s] = RectangleF.Union(whole[i, s], tags[i]);
+            }
+            Remarks(body, whole, null, new RectangleF(left, t0 - head - lift, right - left, high + head + lift), false);
             if (!g.Xy) for (int i = 0; i < n; i++)
             {
                 float a = i == 0 ? x0 : (Xi(i - 1) + Xi(i)) / 2, b = i == n - 1 ? x1 : (Xi(i) + Xi(i + 1)) / 2;

@@ -17,6 +17,23 @@ namespace MinGent.Workspace
 
         public bool Has(string key) { return Set.ContainsKey(key); }
 
+        public Dictionary<string, string> All()
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>(Set, StringComparer.Ordinal);
+            if (Layer > 0) d["layer_height"] = Layer.ToString("0.###", CultureInfo.InvariantCulture);
+            return d;
+        }
+
+        public static string Spoken(Dictionary<string, string> set)
+        {
+            List<string> l = new List<string>();
+            foreach (KeyValuePair<string, string> k in set)
+                if (k.Key != "sparse_infill_pattern" || !set.ContainsKey("sparse_infill_density"))
+                l.Add(k.Key == "wall_loops" ? k.Value + (k.Value == "1" ? " wall" : " walls") : k.Key == "sparse_infill_density" ? k.Value + (set.ContainsKey("sparse_infill_pattern") ? " " + set["sparse_infill_pattern"] : "") + " infill" : k.Key == "layer_height" ? k.Value + " mm layers"
+                    : k.Key == "enable_support" ? k.Value == "0" ? "no supports" : "supports" : k.Key == "brim_type" ? k.Value == "no_brim" ? "no brim" : "a brim" : k.Key + " " + k.Value);
+            return string.Join(", ", l.ToArray());
+        }
+
         static bool No(string s) { return s == "0" || s == "no" || s == "none" || s == "off" || s == "false"; }
 
         public static PrintWish Read(string printer, Dictionary<string, object> d)
@@ -224,6 +241,9 @@ namespace MinGent.Workspace
         {
             public string Wrong, Said;
             public Trial Trial;
+            internal System.Threading.Thread Slicing;
+
+            public void Wait() { if (Slicing != null) Slicing.Join(); }
             public readonly List<string> On = new List<string>(), Unknown = new List<string>();
         }
 
@@ -231,7 +251,7 @@ namespace MinGent.Workspace
 
         public static bool Knows(PrintWish wish) { return wish != null && Studio() != null && Machine(wish.Printer) != null; }
 
-        public static Made Make(string path, List<FilamentSet> sets, PrintWish wish, Func<bool> stop)
+        public static Made Make(string path, List<FilamentSet> sets, PrintWish wish, Func<bool> stop, bool trial = true)
         {
             Made made = new Made();
             string machine = Machine(wish.Printer);
@@ -280,10 +300,27 @@ namespace MinGent.Workspace
                 for (int i = 0; i <= slots.Count; i++) differ.Add("");
                 config["different_settings_to_system"] = differ;
                 config["filament_colour"] = slots.ConvertAll(delegate(Slot s) { return (object)("#" + s.Colour.ToString("X6")); });
+                foreach (FilamentSet s in sets)
+                    foreach (Mesh.Ink k in s.Parts)
+                        if (k.Own != null)
+                        {
+                            string dense;
+                            if (k.Own.TryGetValue("sparse_infill_density", out dense) && !k.Own.ContainsKey("sparse_infill_pattern") && StrengthAsk.Number(dense.TrimEnd('%'), out infill) && infill > 15 && infill < 60) k.Own["sparse_infill_pattern"] = "gyroid";
+                            foreach (string key in new List<string>(k.Own.Keys))
+                            {
+                                object had;
+                                if (config.TryGetValue(key, out had))
+                                {
+                                    if (had as string == k.Own[key]) k.Own.Remove(key);
+                                    continue;
+                                }
+                                k.Own.Remove(key);
+                                string no = key + Near(config, key);
+                                if (!made.Unknown.Contains(no)) made.Unknown.Add(no);
+                            }
+                        }
                 Compose(path, config, got[1], sets, slots, printer, made);
-                string cut = Path.Combine(dir, "cut");
-                Directory.CreateDirectory(cut);
-                made.Trial = Run("--slice 0 --outputdir \"" + cut + "\" \"" + path + "\"", dir, 60, stop) ? Told(Path.Combine(cut, "result.json"), slots) : new Trial { Wrong = "" };
+                if (trial) made.Slicing = Slice(made, path, slots, stop);
                 List<string> kinds = new List<string>(), own = new List<string>();
                 foreach (Slot s in slots) { string k = s.Preset.Split('@')[0].Trim(); if (!kinds.Contains(k)) kinds.Add(k); }
                 foreach (string k in changed) own.Add(k + " " + (wish.Has(k) ? wish.Set[k] : config[k] as string));
@@ -291,6 +328,22 @@ namespace MinGent.Workspace
             }
             finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
             return made;
+        }
+
+        static System.Threading.Thread Slice(Made made, string path, List<Slot> slots, Func<bool> stop)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "mingent-bambu-" + Guid.NewGuid().ToString("N")), cut = Path.Combine(dir, "cut"), own = Path.Combine(dir, "model.3mf");
+            Directory.CreateDirectory(cut);
+            File.Copy(path, own);
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                try { made.Trial = Run("--slice 0 --outputdir \"" + cut + "\" \"" + own + "\"", dir, 60, stop) ? Told(Path.Combine(cut, "result.json"), slots) : new Trial { Wrong = "" }; }
+                catch (Exception) { made.Trial = new Trial { Wrong = "" }; }
+                finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
+            });
+            t.IsBackground = true;
+            t.Start();
+            return t;
         }
 
         static bool Run(string args, string dir, int seconds, Func<bool> stop)
@@ -470,6 +523,19 @@ namespace MinGent.Workspace
             using (StreamWriter w = new StreamWriter(zip.CreateEntry(name, CompressionLevel.Optimal).Open(), new UTF8Encoding(false))) w.Write(text);
         }
 
+        static string Apart(List<Stand> mine)
+        {
+            List<string> l = new List<string>();
+            foreach (Stand s in mine)
+            {
+                if (s.Ink.Own == null || s.Ink.Own.Count == 0) continue;
+                string said = PrintWish.Spoken(s.Ink.Own);
+                if (mine.Count > 1) said = s.Ink.Name + " with " + said;
+                if (!l.Contains(said)) l.Add(said);
+            }
+            return l.Count == 0 ? "" : "; " + string.Join("; ", l.ToArray());
+        }
+
         static void Compose(string path, Dictionary<string, object> config, string by, List<FilamentSet> sets, List<Slot> slots, Dictionary<string, object> printer, Made made)
         {
             List<double> bed = Bed(printer);
@@ -481,7 +547,7 @@ namespace MinGent.Workspace
             for (int i = 0; i < plates; i++)
             {
                 List<Stand> mine = stands.FindAll(delegate(Stand s) { return s.Plate == i; });
-                made.On.Add(Plate.Listed(mine.ConvertAll(delegate(Stand s) { return s.Ink.Name; })) + (mine.Count == 0 || mine[0].Set.Material.Length == 0 ? "" : ", " + mine[0].Set.Material) + (mine.Count == 0 ? "" : ", " + string.Join(" + ", mine[0].Set.Colours.ConvertAll(delegate(int c) { return mine[0].Set.Colour(c) + " #" + c.ToString("X6"); }).ToArray())));
+                made.On.Add(Plate.Listed(mine.ConvertAll(delegate(Stand s) { return s.Ink.Name; })) + (mine.Count == 0 || mine[0].Set.Material.Length == 0 ? "" : ", " + mine[0].Set.Material) + (mine.Count == 0 ? "" : ", " + string.Join(" + ", mine[0].Set.Colours.ConvertAll(delegate(int c) { return mine[0].Set.Colour(c) + " #" + c.ToString("X6"); }).ToArray())) + Apart(mine));
             }
             if (File.Exists(path)) File.Delete(path);
             StringBuilder build = new StringBuilder(), parts = new StringBuilder();
@@ -519,7 +585,9 @@ namespace MinGent.Workspace
                         w.Write("   </components>\n  </object>\n");
                         double px = s.X + s.Box.Size.X / 2 + s.Plate % across * bed[0] * 1.2, py = s.Y + s.Box.Size.Y / 2 - s.Plate / across * bed[1] * 1.2;
                         build.Append("  <item objectid=\"").Append(id).Append("\" transform=\"1 0 0 0 1 0 0 0 1 ").Append(N(px)).Append(' ').Append(N(py)).Append(' ').Append(N(s.Box.Size.Z / 2)).Append("\" printable=\"1\"/>\n");
-                        parts.Append("  <object id=\"").Append(id).Append("\">\n    <metadata key=\"name\" value=\"").Append(X(s.Ink.Name)).Append("\"/>\n    <metadata key=\"extruder\" value=\"").Append(main).Append("\"/>\n").Append(inside).Append("  </object>\n");
+                        StringBuilder alone = new StringBuilder();
+                        if (s.Ink.Own != null) foreach (KeyValuePair<string, string> k in s.Ink.Own) alone.Append("    <metadata key=\"").Append(X(k.Key)).Append("\" value=\"").Append(X(k.Value)).Append("\"/>\n");
+                        parts.Append("  <object id=\"").Append(id).Append("\">\n    <metadata key=\"name\" value=\"").Append(X(s.Ink.Name)).Append("\"/>\n    <metadata key=\"extruder\" value=\"").Append(main).Append("\"/>\n").Append(alone).Append(inside).Append("  </object>\n");
                         if (on[s.Plate] == null) on[s.Plate] = new List<string>();
                         on[s.Plate].Add("    <model_instance>\n      <metadata key=\"object_id\" value=\"" + id + "\"/>\n      <metadata key=\"instance_id\" value=\"0\"/>\n      <metadata key=\"identify_id\" value=\"" + known++ + "\"/>\n    </model_instance>\n");
                         id++;

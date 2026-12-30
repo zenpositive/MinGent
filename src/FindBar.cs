@@ -542,7 +542,7 @@ namespace MinGent
             if (Field)
             {
                 Relief.Fill(g, new Rectangle(0, 0, Width, Height), Pill ? Height / 2f : Relief.Round, th.Well, th.Well, Rim(), Color.Empty);
-                if (Glyph != null) Glyphs.Draw(Glyph, g, new Rectangle(UI.S(11), (Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeDim);
+                if (Glyph != null) Glyphs.Draw(Glyph, g, new Rectangle(UI.S(11), (Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeFore);
                 return;
             }
             int radius = Box.Multiline ? UI.S(10) : UI.S(4);

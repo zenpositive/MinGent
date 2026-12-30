@@ -1711,9 +1711,9 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
     const wide = t => pen.measureText(t).width * 1.04;
     const H = given > 9 * em ? given : Math.round(flat ? n * 2.5 * em * (series.length > 1 ? 1.4 : 1) + (bare ? 0 : 2 * em) : Math.min(26 * em, Math.max(14 * em, W * .46)));
     const sums = labels.map((l, i) => series.reduce((a, s) => a + s.values[i], 0)), all = [...(stacked ? sums : series.flatMap(s => s.values)), ...goals.map(g => g.at)];
-    const top = Math.max(...all), bottom = Math.min(...all), low = bars || bottom < (top - bottom) * .6 ? Math.min(0, bottom) : bottom;
+    const top = Math.max(...all, ...(bars ? [0] : [])), bottom = Math.min(...all), low = bars || top === bottom || bottom < (top - bottom) * .6 ? Math.min(0, bottom) : bottom;
     const rough = (top - low || 1) / 4, power = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough * .9999) * power;
-    const from = Math.floor(low / step + 1e-9) * step, to = bare ? top : Math.ceil(top / step - 1e-9) * step, key = bars && series.length > 1;
+    const from = Math.floor(low / step + 1e-9) * step, to = bare ? Math.max(top, from + 1e-9) : Math.max(from + step, Math.ceil(top / step - 1e-9) * step), key = bars && series.length > 1;
     const ticks = []; for (let v = from; v <= to + step / 2; v += step) ticks.push(v);
     const left = flat ? Math.min(W * .4, Math.max(...labels.map(wide)) + em) : bare ? 0 : Math.max(...ticks.map(v => wide(say(v)))) + .8 * em;
     const right = flat ? (bare ? Math.max(...all.map(v => wide(say(v)))) + .8 * em : 1.5 * em) : bars ? 0 : Math.min(W * .35, Math.max(...series.map(s => wide(s.name || say(s.values.at(-1))))) + 1.2 * em);
@@ -1724,10 +1724,12 @@ function chart(box, { type = 'line', labels, series, unit = '', show = false, ma
     if (!bare) for (const v of ticks) flat
       ? svg.append(make('line', { class: 'grid', x1: left + w * at(v), x2: left + w * at(v), y1: head, y2: head + h }), make('text', { x: left + w * at(v), y: H - .4 * em, 'text-anchor': 'middle' }, say(v)))
       : svg.append(make('line', { class: 'grid', x1: left, x2: left + w, y1: y(v), y2: y(v) }), make('text', { x: left - .8 * em, y: y(v) + .35 * em, 'text-anchor': 'end' }, say(v)));
-    const every = Math.ceil(n * (Math.max(...labels.map(wide)) + em) / Math.max(1, w + slot));
+    const spot = i => { const c = x(i), t = wide(labels[i]); return bars || c >= t / 2 && c + t / 2 <= W ? ['middle', c - t / 2, c + t / 2] : c < t / 2 ? ['start', c, c + t] : ['end', c - t, c]; };
+    let every = 1;
+    while (!flat && every < n && labels.some((l, i) => i % every === 0 && i + every < n && spot(i)[2] + .8 * em > spot(i + every)[1])) every++;
     labels.forEach((l, i) => {
       if (flat) svg.append(make('text', { class: 'name', x: left - em * .8, y: head + slot * (i + .5) + .35 * em, 'text-anchor': 'end' }, l));
-      else if (i % every === 0) svg.append(make('text', { x: x(i), y: H - .4 * em, 'text-anchor': bars || i ? 'middle' : 'start' }, l));
+      else if (i % every === 0) svg.append(make('text', { x: x(i), y: H - .4 * em, 'text-anchor': spot(i)[0] }, l));
     });
     if (key) series.reduce((a, s, k) => {
       svg.append(make('rect', { x: a, y: .25 * em, width: .8 * em, height: .8 * em, style: `fill:${colours[k % colours.length]}` }), make('text', { class: 'name', x: a + 1.2 * em, y: em }, s.name));
@@ -1972,8 +1974,8 @@ static class Look
         w.SourceInitialized += delegate { int on = Dark ? 1 : 0; DwmSetWindowAttribute(new WindowInteropHelper(w).Handle, 20, ref on, 4); };
     }
 }
-In the program's manifest (or by SetProcessDpiAwarenessContext(new IntPtr(-4)) before the first window) say that it is per-monitor DPI aware, or Windows blurs it." },
-            new[] { "winforms", "a program with Windows Forms: light and dark, buttons, fields", @"C#. Call Look.Start() first in Main, then Look.Apply(form) before showing it. As it stands it is black, white and plain greys. Give Accent and OnAccent one strong colour from the subject, the same in light and dark:
+In the program's manifest (or by SetProcessDpiAwarenessContext(new IntPtr(-4)) before the first window) say that it is per-monitor DPI aware, or Windows blurs it. If it gets something from the web, set ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; before the first request, or https fails." },
+            new[] { "winforms", "a program with Windows Forms: light and dark, buttons, fields", @"C#. Call Look.Start() first in Main, then Look.Apply(form) before showing it. If it gets something from the web, set ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; before the first request, or https fails. As it stands it is black, white and plain greys. Give Accent and OnAccent one strong colour from the subject, the same in light and dark:
 static class Look
 {
     [DllImport(""dwmapi.dll"")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
@@ -2083,6 +2085,12 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
 
         static readonly string[] Alone = { "base", "sheet", "slides", "wpf", "winforms", "tkinter", "paper", "letter", "invoice", "cv", "clauses", "contents", "blanks" };
 
+        public static string About(string name)
+        {
+            string[] p = Array.Find(All, delegate(string[] x) { return x[0] == name; });
+            return p == null || p[1].Length < 150 ? "" : char.ToUpperInvariant(p[1][0]) + p[1].Substring(1) + ".\n";
+        }
+
         public static string List()
         {
             StringBuilder sb = new StringBuilder();
@@ -2141,7 +2149,7 @@ Lay it out with grid and weights, not with fixed positions. Turn every pixel siz
                 if (Array.IndexOf(Sections, name) >= 0) lines = true;
                 string html, css, js;
                 bool much = Piece(name, out html, out css, out js) && js.Length > Long && Array.IndexOf(Alone, name) < 0;
-                sb.Append("\n\n=== ").Append(name).Append(" ===\n").Append(much ? html + "\nIts styles and script (" + (css.Length + js.Length) + " characters) don't need typing: write the page with this markup, then send design with parts \"" + name + "\" and path, and they are put into the file" + (name == "chart" ? " (a page with data-chart gets them by itself when it is checked or exported)" : "") + "." : p[2]);
+                sb.Append("\n\n=== ").Append(name).Append(" ===\n").Append(About(name)).Append(much ? html + "\nIts styles and script (" + (css.Length + js.Length) + " characters) don't need typing: write the page with this markup, then send design with parts \"" + name + "\" and path, and they are put into the file" + (name == "chart" ? " (a page with data-chart gets them by itself when it is checked or exported)" : "") + "." : p[2]);
             }
             if (lines && !got.Contains("page")) sb.Append("\n\n=== page (the sections stand on it) ===\n").Append(Array.Find(All, delegate(string[] x) { return x[0] == "page"; })[2]);
             if (needs && !based && !got.Contains("base")) sb.Append("\n\n=== base (the other blocks stand on it) ===\n").Append(All[0][2]);

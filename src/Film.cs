@@ -16,60 +16,135 @@ namespace MinGent
     {
         const int Room = 240;
         const long Most = 70000000;
-        long held;
+        long held, wanted;
         readonly ReelPage page;
         readonly string plan;
         readonly double fps;
         readonly CancelToken ct;
         readonly List<Inset> insets;
-        readonly Queue<KeyValuePair<long, byte[]>> made = new Queue<KeyValuePair<long, byte[]>>();
+        readonly List<int[]> parts;
+        readonly List<int[]> left = new List<int[]>();
+        readonly Dictionary<long, byte[]> made = new Dictionary<long, byte[]>();
         readonly object gate = new object();
+        public readonly List<object> Notes = new List<object>(), Trouble = new List<object>();
         Bitmap now;
         public Rectangle Used;
         string error;
-        bool over, done = true;
+        bool over;
+        int next = -1, busy;
 
-        public FilmReel(ReelPage page, string plan, double fps, CancelToken ct, List<Inset> insets) { this.page = page; this.plan = plan; this.fps = fps; this.ct = ct; this.insets = insets; }
+        public FilmReel(ReelPage page, string plan, double fps, CancelToken ct, List<Inset> insets, List<double[]> pages)
+        {
+            this.page = page;
+            this.plan = plan;
+            this.fps = fps;
+            this.ct = ct;
+            this.insets = insets;
+            parts = Cut(plan.Length, fps, pages);
+        }
+
+        static List<int[]> Cut(int frames, double fps, List<double[]> pages)
+        {
+            List<double[]> spans = new List<double[]>();
+            pages.Sort(delegate(double[] x, double[] y) { return x[0].CompareTo(y[0]); });
+            foreach (double[] p in pages)
+            {
+                double[] last = spans.Count == 0 ? null : spans[spans.Count - 1];
+                if (last != null && p[0] < last[1] - 1e-6) last[1] = Math.Max(last[1], p[1]); else spans.Add(new[] { p[0], p[1] });
+            }
+            List<int[]> l = new List<int[]>();
+            int at = 0;
+            foreach (double[] s in spans)
+            {
+                int a = Math.Max(at, Math.Min(frames, (int)Math.Ceiling(s[0] * fps - 1e-6))), b = Math.Max(a, Math.Min(frames, (int)Math.Ceiling(s[1] * fps - 1e-6)));
+                if (a > at) l.Add(new[] { at, a });
+                if (b > a) l.Add(new[] { a, b });
+                at = b;
+            }
+            if (at < frames) l.Add(new[] { at, frames });
+            return l;
+        }
+
+        public int Shares { get { int n = 0; foreach (int[] p in parts) for (int k = p[0]; k < p[1]; k++) if (plan[k] == '1' || plan[k] == '3') { n++; break; } return n; } }
 
         public bool Covers(long k) { char c = plan[(int)Math.Min(k, plan.Length - 1)]; return c == '0' || c == '1'; }
 
+        string Film(ReelPage p, InsetFeed feed, int[] part, bool first)
+        {
+            for (int k = part[0]; k < part[1]; k++)
+            {
+                if (plan[k] != '1' && plan[k] != '3') continue;
+                byte[] shot = null;
+                string err = null, clips = feed == null ? "" : feed.At(k / fps);
+                for (int tries = 0; tries < 3 && shot == null; tries++)
+                {
+                    if (tries > 0) Thread.Sleep(300 * tries);
+                    err = p.Shoot("Film.look(" + (k / fps).ToString("0.#####", CultureInfo.InvariantCulture) + (clips.Length > 0 ? "," + clips : "") + ")", plan[k] == '3', out shot);
+                    if (ct.IsCancelled) return "stopped";
+                }
+                if (shot == null) { part[0] = k; return err ?? "the browser gave no picture"; }
+                while (true)
+                {
+                    int[] early = null;
+                    lock (gate)
+                    {
+                        if (over || ct.IsCancelled) return null;
+                        if (k <= Interlocked.Read(ref wanted) || made.Count < Room && held <= Most) { made[k] = shot; held += shot.Length; Monitor.PulseAll(gate); break; }
+                        if (first && left.Count > 0) { early = left[0]; left.RemoveAt(0); }
+                        else Monitor.Wait(gate, 200);
+                    }
+                    string bad = early == null ? null : Film(p, feed, early, true);
+                    if (bad != null) return bad;
+                }
+            }
+            return null;
+        }
+
+        public void Work(ReelPage p, bool first)
+        {
+            string err = null;
+            lock (gate) busy++;
+            int co = Mf.CoInitializeEx(IntPtr.Zero, 0);
+            InsetFeed feed = null;
+            try
+            {
+                if (first && insets.Count > 0) feed = new InsetFeed(insets, p);
+                while (err == null)
+                {
+                    int[] part = null;
+                    lock (gate)
+                    {
+                        if (over || ct.IsCancelled || error != null) break;
+                        if (first && left.Count > 0) { part = left[0]; left.RemoveAt(0); }
+                        else if (next + 1 < parts.Count) part = parts[++next];
+                        else if (!first || busy <= 1) break;
+                        else { Monitor.Wait(gate, 200); continue; }
+                    }
+                    err = Film(p, feed, part, first);
+                    if (err != null && !first) { lock (gate) { left.Add(part); left.Sort(delegate(int[] x, int[] y) { return x[0].CompareTo(y[0]); }); } break; }
+                }
+                if (!first && err == null && !over)
+                {
+                    List<object> notes = p.Get("Film.notes") as List<object>, bad = p.Get("Film.trouble()") as List<object>;
+                    lock (gate) { if (notes != null) Notes.AddRange(notes); if (bad != null) Trouble.AddRange(bad); }
+                }
+            }
+            catch (Exception e) { err = e.Message; }
+            finally
+            {
+                if (feed != null) feed.Dispose();
+                if (co >= 0) Mf.CoUninitialize();
+                lock (gate) { if (err != null && first) error = err; busy--; Monitor.PulseAll(gate); }
+            }
+        }
+
         public void Start()
         {
-            done = false;
+            lock (gate) busy++;
             Thread t = new Thread(delegate()
             {
-                string err = null;
-                int co = Mf.CoInitializeEx(IntPtr.Zero, 0);
-                InsetFeed feed = insets.Count > 0 ? new InsetFeed(insets, page) : null;
-                try
-                {
-                    for (int k = 0; k < plan.Length && err == null; k++)
-                    {
-                        if (plan[k] != '1' && plan[k] != '3') continue;
-                        byte[] shot = null;
-                        string clips = feed == null ? "" : feed.At(k / fps);
-                        for (int tries = 0; tries < 3 && shot == null; tries++)
-                        {
-                            if (tries > 0) Thread.Sleep(300 * tries);
-                            err = page.Shoot("Film.look(" + (k / fps).ToString("0.#####", CultureInfo.InvariantCulture) + (clips.Length > 0 ? "," + clips : "") + ")", plan[k] == '3', out shot);
-                            if (ct.IsCancelled) { err = "stopped"; break; }
-                        }
-                        lock (gate)
-                        {
-                            while ((made.Count >= Room || held > Most) && !over && !ct.IsCancelled) Monitor.Wait(gate, 200);
-                            if (over || ct.IsCancelled) return;
-                            if (shot != null) { made.Enqueue(new KeyValuePair<long, byte[]>(k, shot)); held += shot.Length; }
-                            Monitor.PulseAll(gate);
-                        }
-                    }
-                }
-                catch (Exception e) { err = e.Message; }
-                finally
-                {
-                    if (feed != null) feed.Dispose();
-                    if (co >= 0) Mf.CoUninitialize();
-                    lock (gate) { if (err != null) error = err; done = true; Monitor.PulseAll(gate); }
-                }
+                lock (gate) busy--;
+                Work(page, true);
             });
             t.IsBackground = true;
             t.SetApartmentState(ApartmentState.MTA);
@@ -77,24 +152,82 @@ namespace MinGent
             t.Start();
         }
 
+        sealed class Leaf
+        {
+            public Bitmap Picture;
+            public Rectangle Used;
+            public readonly ManualResetEvent Done = new ManualResetEvent(false);
+        }
+
+        readonly Dictionary<long, Leaf> leaves = new Dictionary<long, Leaf>();
+
+        void Unfold(long k, byte[] shot)
+        {
+            Leaf l = new Leaf();
+            leaves[k] = l;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { Bitmap b = Read(shot); l.Used = Filled(b); l.Picture = b; }
+                catch (Exception) { }
+                finally { l.Done.Set(); }
+            });
+        }
+
+        bool Take(long k, out byte[] shot)
+        {
+            if (!made.TryGetValue(k, out shot)) return false;
+            made.Remove(k);
+            held -= shot.Length;
+            return true;
+        }
+
         public Bitmap Page(long k)
         {
             char c = plan[(int)Math.Min(k, plan.Length - 1)];
             if (c == '4') return null;
             if (c != '1' && c != '3' || k >= plan.Length) return now;
+            Leaf leaf;
             byte[] shot = null;
             lock (gate)
             {
-                while (made.Count == 0 && error == null && !ct.IsCancelled) Monitor.Wait(gate, 200);
-                if (made.Count > 0) { shot = made.Dequeue().Value; held -= shot.Length; }
+                Interlocked.Exchange(ref wanted, k);
+                Monitor.PulseAll(gate);
+                if (!leaves.TryGetValue(k, out leaf))
+                {
+                    while (!Take(k, out shot) && error == null && !ct.IsCancelled) Monitor.Wait(gate, 200);
+                    if (shot != null) Unfold(k, shot);
+                    leaves.TryGetValue(k, out leaf);
+                }
+                leaves.Remove(k);
+                for (long i = k + 1, ahead = 0; ahead < 4 && i < plan.Length && i < k + 60; i++)
+                {
+                    if (plan[(int)i] != '1' && plan[(int)i] != '3') continue;
+                    ahead++;
+                    if (!leaves.ContainsKey(i) && Take(i, out shot)) Unfold(i, shot);
+                }
                 Monitor.PulseAll(gate);
             }
-            if (ct.IsCancelled) throw new MediaException("stopped");
-            if (shot == null) throw new MediaException("the scenes could not be filmed: " + error);
+            if (ct.IsCancelled) { if (leaf != null) Drop(leaf); throw new MediaException("stopped"); }
+            if (leaf == null) throw new MediaException("the scenes could not be filmed: " + error);
+            leaf.Done.WaitOne();
+            leaf.Done.Dispose();
+            if (leaf.Picture == null) throw new MediaException("a picture of the page could not be read");
             if (now != null) now.Dispose();
-            now = Read(shot);
-            Used = Filled(now);
+            now = leaf.Picture;
+            Used = leaf.Used;
             return now;
+        }
+
+        static void Drop(Leaf l)
+        {
+            l.Done.WaitOne();
+            l.Done.Dispose();
+            if (l.Picture != null) l.Picture.Dispose();
+        }
+
+        public void Rest()
+        {
+            lock (gate) for (int i = 0; busy > 0 && i < 100 && !ct.IsCancelled; i++) Monitor.Wait(gate, 200);
         }
 
         public static Rectangle Filled(Bitmap b)
@@ -140,8 +273,10 @@ namespace MinGent
                 over = true;
                 made.Clear();
                 Monitor.PulseAll(gate);
-                for (int i = 0; !done && i < 60; i++) { Monitor.Wait(gate, 500); made.Clear(); Monitor.PulseAll(gate); }
+                for (int i = 0; busy > 0 && i < 60; i++) { Monitor.Wait(gate, 500); made.Clear(); Monitor.PulseAll(gate); }
             }
+            foreach (Leaf l in leaves.Values) Drop(l);
+            leaves.Clear();
             if (now != null) { now.Dispose(); now = null; }
         }
     }

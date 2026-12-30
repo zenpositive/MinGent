@@ -158,7 +158,7 @@ namespace MinGent
         StringBuilder rels;
         string under = "FFFFFF";
         public readonly List<string> Told = new List<string>();
-        public int Slides, Texts, Tables, Charts, Photos;
+        public int Slides, Texts, Tables, Charts, Photos, Noted, Said;
 
         DeckMaker(object deck, OfficeArt art)
         {
@@ -893,6 +893,8 @@ namespace MinGent
                 string xml = Slide(s, n, titled), said = Json.Str(s, "notes");
                 if (!string.IsNullOrEmpty(said))
                 {
+                    Noted++;
+                    Said += said.Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries).Length;
                     Link("notesSlide", "../notesSlides/notesSlide" + n + ".xml", false);
                     pkg.Add("ppt/notesSlides/notesSlide" + n + ".xml", PptxWriter.NotesXml(said, n));
                     pkg.Add("ppt/notesSlides/_rels/notesSlide" + n + ".xml.rels", Rels("<Relationship Id=\"rId1\" Type=\"" + Rel + "notesMaster\" Target=\"../notesMasters/notesMaster1.xml\"/><Relationship Id=\"rId2\" Type=\"" + Rel + "slide\" Target=\"../slides/slide" + n + ".xml\"/>"));

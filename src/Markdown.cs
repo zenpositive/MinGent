@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace MinGent
 {
-    enum MdKind { Para, Heading, Code, Quote, Item, Rule, Table, Math, Picture }
+    enum MdKind { Para, Heading, Code, Quote, Item, Rule, Table, Math, Picture, Room }
 
     class MdRun
     {
@@ -768,6 +768,7 @@ namespace MinGent
         public int Hidden;
         public List<string> CodeBlocks = new List<string>();
         public List<TableState> Tables = new List<TableState>();
+        public List<Rectangle> Rooms = new List<Rectangle>();
     }
 
     sealed class Arrivals
@@ -857,6 +858,10 @@ namespace MinGent
                 last = b;
                 switch (b.Kind)
                 {
+                    case MdKind.Room:
+                        L.Rooms.Add(new Rectangle(0, y, width, b.Level));
+                        y += b.Level;
+                        break;
                     case MdKind.Heading:
                         {
                             Font hf = b.Level == 1 ? f.H1 : b.Level == 2 ? f.H2 : b.Level == 3 ? f.H3 : f.Bold;
@@ -2013,7 +2018,7 @@ namespace MinGent
                     case DrawOp.KCopy:
                         {
                             float heat = Heat != null ? Heat(op.Tag) : hoverCopy == op.Tag ? 1 : 0;
-                            Color ink = Theme.Blend(th.ChromeDim, th.Fore, heat);
+                            Color ink = th.ChromeFore;
                             bool copied = copiedIdx == op.Tag;
                             Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6), heat, Down != null ? Down(op.Tag) : 0);
                             Rectangle ic = new Rectangle(r.X + UI.S(4), r.Y, UI.S(16), r.Height);
@@ -2030,7 +2035,7 @@ namespace MinGent
                             float heat = Heat != null ? Heat(op.Tag) : hoverCopy == op.Tag ? 1 : 0;
                             if (!on && heat < 0.02f) break;
                             int s = UI.S(12);
-                            Glyphs.Draw((on ? op.Sort.Down : op.Sort.First(c)) ? "down" : "up", g, new Rectangle(op.Base + ox, r.Y + (r.Height - s) / 2, s, s), on ? Theme.Blend(th.ChromeDim, th.Fore, Math.Max(.5f, heat)) : Theme.Blend(th.Back, th.ChromeDim, heat));
+                            Glyphs.Draw((on ? op.Sort.Down : op.Sort.First(c)) ? "down" : "up", g, new Rectangle(op.Base + ox, r.Y + (r.Height - s) / 2, s, s), on ? th.ChromeFore : Theme.Blend(th.Back, th.ChromeFore, heat));
                             break;
                         }
                     case DrawOp.KLine:
@@ -2048,7 +2053,7 @@ namespace MinGent
                     case DrawOp.KCheck:
                         {
                             Glyphs.DrawRound(g, th.ChromeDim, r, UI.S(3));
-                            if (op.Tag == 1) Glyphs.Draw("check", g, r, th.Accent);
+                            if (op.Tag == 1) Glyphs.Draw("check", g, r, th.Mark);
                             break;
                         }
                     case DrawOp.KPicture:

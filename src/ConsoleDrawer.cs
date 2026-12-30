@@ -281,7 +281,7 @@ namespace MinGent
                     {
                         case "error": case "fault": Glyphs.Draw("cross", g, icon, fg); break;
                         case "warn": Glyphs.Draw("warning", g, icon, fg); break;
-                        case "refused": Glyphs.Draw("shield", g, icon, th.ChromeDim); break;
+                        case "refused": Glyphs.Draw("shield", g, icon, th.ChromeFore); break;
                         case "input": case "result":
                             TextRenderer.DrawText(g, en.Kind == "input" ? "\u203a" : "\u2039", mono, new Rectangle(icon.X, y + Pad, icon.Width, lineH),
                                 en.Kind == "input" ? (en.Agent ? th.Accent : th.ChromeFore) : th.ChromeDim, TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding);

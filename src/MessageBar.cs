@@ -115,7 +115,7 @@ namespace MinGent
 
     class Composer : Control
     {
-        const int None = 0, OnAttach = 1, OnMic = 2, OnVoice = 3, OnSend = 4, OnSpeak = 5, OnMeter = 6, OnUsage = 7, OnContext = 9, OnEnd = 10;
+        const int None = 0, OnAttach = 1, OnMic = 2, OnVoice = 3, OnSend = 4, OnSpeak = 5, OnMeter = 6, OnContext = 9, OnEnd = 10;
 
         public readonly CueTextBox Box = new CueTextBox();
         public readonly ModelChip Model = new ModelChip();
@@ -130,7 +130,6 @@ namespace MinGent
         bool hoverRemove;
         double sendRing = -1;
         string level = "manual", contextLabel, prompt;
-        GeminiUsage geminiUsage;
         Color backdrop = Color.Empty;
         readonly List<Attachment> attachments = new List<Attachment>();
         readonly List<Rectangle> tiles = new List<Rectangle>();
@@ -139,8 +138,8 @@ namespace MinGent
         readonly SoundView sound = new SoundView();
         int waveAt;
 
-        Rectangle attachAt, micAt, soundAt, voiceAt, sendAt, endAt, speakAt, meterAt, usageAt;
-        bool meterText, usageText;
+        Rectangle attachAt, micAt, soundAt, voiceAt, sendAt, endAt, speakAt, meterAt;
+        bool meterText;
 
         public Func<double> MicLevel, MicProgress;
         public Func<bool> MicOpen;
@@ -159,7 +158,7 @@ namespace MinGent
 
         public bool Sending { set { if (sending == value) return; sending = value; Invalidate(); } }
 
-        public event EventHandler SendRequested, StopRequested, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked, SpeakClicked, VoiceClicked, MeterClicked, UsageClicked, CustomizeAuto, EditLastRequested;
+        public event EventHandler SendRequested, StopRequested, HeightChanged, ContextCleared, AttachClicked, ModelClicked, MicClicked, SpeakClicked, VoiceClicked, MeterClicked, CustomizeAuto, EditLastRequested;
         public event Action<string> LevelChosen, Refused;
         public event Action<string[]> FilesDropped;
 
@@ -232,7 +231,6 @@ namespace MinGent
                 case OnSend: return sendAt;
                 case OnSpeak: return speakAt;
                 case OnMeter: return meterAt;
-                case OnUsage: return usageAt;
                 case OnEnd: return endAt;
             }
             return Rectangle.Empty;
@@ -472,19 +470,9 @@ namespace MinGent
 
         public void ClearUsage() { SetUsage(0, 0); }
 
-        public void SetGeminiUsage(GeminiUsage u)
-        {
-            if (u == geminiUsage) return;
-            geminiUsage = u;
-            PerformLayout();
-            Invalidate();
-        }
-
-        public GeminiUsage GeminiUsageShown { get { return geminiUsage; } }
         public int UsedTokens { get { return usedTok; } }
         public int ContextTokens { get { return ctxTok; } }
         public double UsageFraction { get { return ctxTok > 0 && usedTok > 0 ? Math.Min(1.0, usedTok / (double)ctxTok) : -1; } }
-        string UsageText { get { return geminiUsage == null ? "" : Math.Round(geminiUsage.Top(DateTime.UtcNow)).ToString(CultureInfo.InvariantCulture) + "%"; } }
 
         string PercentText
         {
@@ -509,8 +497,7 @@ namespace MinGent
         public Point AttachAnchor { get { return new Point(attachAt.X, -UI.S(6)); } }
         public Point AttachBelow { get { return new Point(attachAt.X, CardH + UI.S(6)); } }
         public bool Down;
-        public Point MeterAnchor { get { return meterAt.IsEmpty ? new Point(UI.S(8), UnderY) : new Point(meterAt.X, meterAt.Y - UI.S(2)); } }
-        public Point UsageAnchor { get { return usageAt.IsEmpty ? MeterAnchor : new Point(usageAt.X, usageAt.Y - UI.S(2)); } }
+        public Rectangle MeterAt { get { return meterAt.IsEmpty ? new Rectangle(UI.S(8), UnderY, 1, 1) : meterAt; } }
 
         public Action<Action> Smooth;
         public bool HasAttachments { get { return attachments.Count > 0; } }
@@ -740,8 +727,8 @@ namespace MinGent
             end -= lw + UI.S(2);
             speakAt = new Rectangle(attachAt.X + (attachAt.Width - UI.S(28)) / 2, y, UI.S(28), h);
             x = speakAt.Right;
-            meterAt = usageAt = Rectangle.Empty;
-            meterText = usageText = false;
+            meterAt = Rectangle.Empty;
+            meterText = false;
             int want = Math.Min(Model.PreferredWidth, UI.S(300)), room = end - x - Math.Min(want, UI.S(110));
             int bare = UI.S(28);
             if (UsageFraction >= 0 && bare <= room)
@@ -752,14 +739,6 @@ namespace MinGent
                 meterAt = new Rectangle(x, y, w, h);
                 x += w;
                 room -= w;
-            }
-            if (geminiUsage != null && bare <= room)
-            {
-                int t = TextRenderer.MeasureText(UsageText, Font, Size.Empty, TextFormatFlags.NoPadding).Width + UI.S(7);
-                usageText = bare + t <= room;
-                int w = bare + (usageText ? t : 0);
-                usageAt = new Rectangle(x, y, w, h);
-                x += w;
             }
             int mw = Math.Max(UI.S(40), Math.Min(want, end - x - UI.S(4)));
             Model.Visible = end - x >= UI.S(44);
@@ -799,9 +778,9 @@ namespace MinGent
             {
                 Rectangle chip = ContextRect;
                 Glyphs.FillRound(g, hover == OnContext ? th.ButtonHover : th.Chrome, chip, UI.S(8));
-                Glyphs.Draw("file", g, new Rectangle(chip.X + UI.S(6), chip.Y, UI.S(14), chip.Height), th.ChromeDim);
+                Glyphs.Draw("file", g, new Rectangle(chip.X + UI.S(6), chip.Y, UI.S(14), chip.Height), th.ChromeFore);
                 TextRenderer.DrawText(g, contextLabel, Font, new Rectangle(chip.X + UI.S(24), chip.Y, chip.Width - UI.S(48), chip.Height), th.ChromeFore, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                Glyphs.X(g, ContextCloseRect, th.ChromeDim, UI.S(3));
+                Glyphs.X(g, ContextCloseRect, th.ChromeFore, UI.S(3));
             }
             for (int i = 0; i < tiles.Count && i < attachments.Count; i++)
             {
@@ -883,13 +862,13 @@ namespace MinGent
             if (micState == 2)
             {
                 Disc(g, micAt, th.ButtonHover);
-                Glyphs.Draw("mic", g, micAt, th.ChromeDim);
-                if (!dictating) Arc(g, micAt, Color.Empty, th.Accent, (Environment.TickCount / 3) % 360, 90, 0);
+                Glyphs.Draw("mic", g, micAt, th.ChromeFore);
+                if (!dictating) Arc(g, micAt, Color.Empty, th.Mark, (Environment.TickCount / 3) % 360, 90, 0);
                 return;
             }
             Icon(g, "mic", micAt, OnMic, th.ChromeFore);
             double pr = MicProgress != null ? MicProgress() : -1;
-            if (pr >= 0) Arc(g, micAt, Theme.Blend(th.ChromeDim, th.InputBack, th.Dark ? 0.62 : 0.7), th.Accent, -90, (float)Math.Max(6, 360 * Math.Min(1, pr)), 0);
+            if (pr >= 0) Arc(g, micAt, Theme.Blend(th.ChromeDim, th.InputBack, th.Dark ? 0.62 : 0.7), th.Mark, -90, (float)Math.Max(6, 360 * Math.Min(1, pr)), 0);
         }
 
         void PaintVoice(Graphics g)
@@ -917,32 +896,19 @@ namespace MinGent
             if (speaking && !handsFree)
             {
                 int h = UI.S(14);
-                Bars(g, told, new Rectangle(speakAt.X + UI.S(5), speakAt.Y + (speakAt.Height - h) / 2, speakAt.Width - UI.S(10), h), th.Accent, Around, false);
+                Bars(g, told, new Rectangle(speakAt.X + UI.S(5), speakAt.Y + (speakAt.Height - h) / 2, speakAt.Width - UI.S(10), h), th.Mark, Around, false);
             }
-            else Glyphs.Draw(speakOn || handsFree ? "speaker" : "speakeroff", g, speakAt, speakOn || handsFree ? th.Accent : Theme.Blend(th.ChromeDim, th.Fore, Heat(OnSpeak)));
+            else Glyphs.Draw(speakOn || handsFree ? "speaker" : "speakeroff", g, speakAt, speakOn || handsFree ? th.Mark : th.ChromeFore);
             const TextFormatFlags side = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
             if (!meterAt.IsEmpty)
             {
                 double f = UsageFraction;
                 Glyphs.Hover(g, th, th.ButtonHover, meterAt, UI.S(8), Heat(OnMeter), Pushed(OnMeter));
-                Color c = LevelColor(f, th.ChromeDim);
+                Color c = LevelColor(f, th.ChromeFore);
                 int ring = UI.S(14);
                 Rectangle at = new Rectangle(meterAt.X + UI.S(7), meterAt.Y + (meterAt.Height - ring) / 2, ring, ring);
                 Arc(g, at, track, c, -90, (float)Math.Max(6, 360 * f), 0, 1.5f);
                 if (meterText) TextRenderer.DrawText(g, PercentText, Font, new Rectangle(at.Right + UI.S(6), meterAt.Y, meterAt.Width, meterAt.Height), f >= 0.7 ? c : th.ChromeDim, side);
-            }
-            if (!usageAt.IsEmpty)
-            {
-                DateTime now = DateTime.UtcNow;
-                Glyphs.Hover(g, th, th.ButtonHover, usageAt, UI.S(8), Heat(OnUsage), Pushed(OnUsage));
-                int bw = UI.S(15), bh = Math.Max(3, UI.S(4)), gap = Math.Max(2, UI.S(3)), bx = usageAt.X + UI.S(6), by = usageAt.Y + (usageAt.Height - bh * 2 - gap) / 2;
-                SmoothingMode sm = g.SmoothingMode;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                UsageBar(g, new Rectangle(bx, by, bw, bh), geminiUsage.Short, now, track);
-                UsageBar(g, new Rectangle(bx, by + bh + gap, bw, bh), geminiUsage.Weekly, now, track);
-                g.SmoothingMode = sm;
-                double top = geminiUsage.Top(now) / 100.0;
-                if (usageText) TextRenderer.DrawText(g, UsageText, Font, new Rectangle(bx + bw + UI.S(6), usageAt.Y, usageAt.Width, usageAt.Height), LevelColor(top, th.ChromeDim), side);
             }
         }
 
@@ -950,15 +916,6 @@ namespace MinGent
         {
             Color warn = th.Dark ? Color.FromArgb(0xF5, 0x9E, 0x0B) : Color.FromArgb(0xB4, 0x53, 0x09);
             return th.HighContrast ? th.Fore : fraction >= 0.9 ? th.Error : fraction >= 0.7 ? warn : normal;
-        }
-
-        void UsageBar(Graphics g, Rectangle r, GeminiWindow w, DateTime now, Color track)
-        {
-            Glyphs.FillRound(g, track, r, r.Height / 2);
-            double f = w == null ? 0 : w.Now(now) / 100.0;
-            if (f <= 0) return;
-            int fw = Math.Max(r.Height, (int)Math.Round(r.Width * Math.Min(1.0, f)));
-            Glyphs.FillRound(g, LevelColor(f, th.ChromeDim), new Rectangle(r.X, r.Y, fw, r.Height), r.Height / 2);
         }
 
         int At(Point p)
@@ -970,7 +927,6 @@ namespace MinGent
             if (attachAt.Contains(p)) return OnAttach;
             if (speakAt.Contains(p)) return OnSpeak;
             if (meterAt.Contains(p)) return OnMeter;
-            if (usageAt.Contains(p)) return OnUsage;
             if (ContextCloseRect.Contains(p)) return OnContext;
             return None;
         }
@@ -981,7 +937,7 @@ namespace MinGent
         {
             List<AccPart> l = new List<AccPart>();
             KeyValuePair<int, Rectangle>[] all = { new KeyValuePair<int, Rectangle>(OnAttach, attachAt), new KeyValuePair<int, Rectangle>(OnMic, micAt), new KeyValuePair<int, Rectangle>(OnVoice, voiceAt), new KeyValuePair<int, Rectangle>(OnSend, sendAt),
-                new KeyValuePair<int, Rectangle>(OnEnd, endAt), new KeyValuePair<int, Rectangle>(OnSpeak, speakAt), new KeyValuePair<int, Rectangle>(OnMeter, meterAt), new KeyValuePair<int, Rectangle>(OnUsage, usageAt), new KeyValuePair<int, Rectangle>(OnContext, ContextCloseRect) };
+                new KeyValuePair<int, Rectangle>(OnEnd, endAt), new KeyValuePair<int, Rectangle>(OnSpeak, speakAt), new KeyValuePair<int, Rectangle>(OnMeter, meterAt), new KeyValuePair<int, Rectangle>(OnContext, ContextCloseRect) };
             foreach (KeyValuePair<int, Rectangle> z in all)
             {
                 string name = z.Value.IsEmpty ? null : TipOf(z.Key);
@@ -1005,7 +961,6 @@ namespace MinGent
                 case OnAttach: return "Attach files and more";
                 case OnSpeak: return speaking ? "Stop reading aloud" : handsFree ? "Replies are read aloud in voice mode" : speakOn ? "Replies are read aloud. Click to turn it off" : "Read replies aloud";
                 case OnMeter: return MeterTip;
-                case OnUsage: return geminiUsage == null ? null : geminiUsage.Tip(DateTime.UtcNow);
                 case OnContext: return "Don\u2019t send this";
             }
             return null;
@@ -1078,7 +1033,6 @@ namespace MinGent
                 case OnAttach: Raise(AttachClicked); return true;
                 case OnSpeak: if (speaking) ReadAloud.Stop(); else if (!handsFree) Raise(SpeakClicked); return true;
                 case OnMeter: Raise(MeterClicked); return true;
-                case OnUsage: Raise(UsageClicked); return true;
                 case OnContext: contextOff = true; Relayout(); Raise(ContextCleared); return true;
             }
             return false;

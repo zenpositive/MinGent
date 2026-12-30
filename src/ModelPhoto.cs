@@ -51,7 +51,8 @@ namespace MinGent.Workspace
         }
 
         int nt;
-        float[] at, e1, e2, flat, corner, paint;
+        float[] at, e1, e2, flat, corner, paint, see;
+        int[] of;
         float[] box;
         int[] kid, many, order;
 
@@ -119,13 +120,22 @@ namespace MinGent.Workspace
                     }
                     int col = i < m.Colors.Count && m.Colors[i] != 0 ? m.Colors[i] : grey;
                     Color shade = Color.FromArgb(255, (col >> 16) & 255, (col >> 8) & 255, col & 255);
+                    int clear = (col >> 24) & 255;
+                    if (col != 0 && clear > 8 && clear < 246)
+                    {
+                        if (see == null) { see = new float[nt]; for (int k = 0; k < nt; k++) see[k] = 1; of = new int[nt]; }
+                        see[n] = clear / 255f;
+                    }
                     paint[n * 3] = Linear(shade.R); paint[n * 3 + 1] = Linear(shade.G); paint[n * 3 + 2] = Linear(shade.B);
                     if (!b.Ghost) { area += big[i]; bright += big[i] * Bright(shade); }
                 }
             }
+            if (of != null) for (int i = 0, k = 0; i < bodies.Count; i++) for (int left = bodies[i].Mesh.Triangles.Count; left > 0; left--) of[k++] = i;
             Box3 mine = own[0].Mesh.Bounds;
             foreach (PartBody b in own) { Box3 x = b.Mesh.Bounds; mine = new Box3(Vec3.Min(mine.Min, x.Min), Vec3.Max(mine.Max, x.Max)); }
-            planeAt = (float)(wall ? mine.Max.Y : mine.Min.Z);
+            double low = mine.Min.Z;
+            if (!wall) foreach (PartBody b in bodies) if (b.Ghost && Carries(b.Mesh.Bounds, mine)) low = Math.Min(low, b.Mesh.Bounds.Min.Z);
+            planeAt = (float)(wall ? mine.Max.Y : low);
             Color surface = place.Paint != Color.Empty ? place.Paint : bright / Math.Max(1e-9, area) > 0.45 ? Color.FromArgb(0x9A, 0xA8, 0xAB) : Color.FromArgb(0xD5, 0xD9, 0xDB);
             ground[0] = Linear(surface.R); ground[1] = Linear(surface.G); ground[2] = Linear(surface.B);
             Vec3 sun = (wall ? new Vec3(-0.66, -0.52, 0.66) : new Vec3(-0.62, -0.12, 0.92)).Normalized, glass = new Vec3(-0.78, wall ? -0.6 : -0.45, 0.42).Normalized;
@@ -217,6 +227,13 @@ namespace MinGent.Workspace
             }
             box = boxes.ToArray(); kid = kids.ToArray(); many = counts.ToArray(); order = ids;
             at = Sorted(at, ids, 3); e1 = Sorted(e1, ids, 3); e2 = Sorted(e2, ids, 3); flat = Sorted(flat, ids, 3); corner = Sorted(corner, ids, 9); paint = Sorted(paint, ids, 3);
+            if (see != null)
+            {
+                see = Sorted(see, ids, 1);
+                int[] was = of;
+                of = new int[was.Length];
+                for (int i = 0; i < ids.Length; i++) of[i] = was[ids[i]];
+            }
         }
 
         static void Half(float[] lo, float[] hi, int[] num, float[] cost, bool down)
@@ -252,14 +269,17 @@ namespace MinGent.Workspace
             public readonly float[] Out = new float[3], N = new float[3], Light = new float[3];
             public float X, Y, Z, Nx, Ny, Nz, Ar, Ag, Ab;
             public uint Seed;
+            public float Luck = 1;
+            public int Past = -1;
+            public readonly float[] One = new float[Kept], Two = new float[Kept];
         }
 
         void Trace(Ray r, bool any)
         {
             float ix = 1 / (Math.Abs(r.Dx) < 1e-12f ? 1e-12f : r.Dx), iy = 1 / (Math.Abs(r.Dy) < 1e-12f ? 1e-12f : r.Dy), iz = 1 / (Math.Abs(r.Dz) < 1e-12f ? 1e-12f : r.Dz);
-            float ox = r.Ox, oy = r.Oy, oz = r.Oz, dx = r.Dx, dy = r.Dy, dz = r.Dz, near = r.T;
+            float ox = r.Ox, oy = r.Oy, oz = r.Oz, dx = r.Dx, dy = r.Dy, dz = r.Dz, near = r.T, luck = r.Luck;
             int[] stack = r.Stack;
-            int top = 0, node = 0;
+            int top = 0, node = 0, past = r.Past;
             r.Tri = -1;
             while (true)
             {
@@ -277,7 +297,7 @@ namespace MinGent.Workspace
                         float qx = ty * az - tz * ay, qy = tz * ax - tx * az, qz = tx * ay - ty * ax, v = (dx * qx + dy * qy + dz * qz) * inv;
                         if (v < 0 || u + v > 1) continue;
                         float t = (bx * qx + by * qy + bz * qz) * inv;
-                        if (t <= 1e-4f || t >= near) continue;
+                        if (t <= 1e-4f || t >= near || see != null && (see[i] < luck || see[i] < 1 && of[i] == past)) continue;
                         near = t; r.Tri = i; r.U = u; r.V = v;
                         if (any) { r.T = t; return; }
                     }
@@ -315,7 +335,7 @@ namespace MinGent.Workspace
             return hi >= Math.Max(lo, 0) * 0.99999f && lo < near ? lo : float.MaxValue;
         }
 
-        const int Dims = 9;
+        const int Dims = 9, Kept = 13;
         static readonly double[] Steps = Rooted();
 
         static double[] Rooted()
@@ -374,11 +394,17 @@ namespace MinGent.Workspace
             return Math.Max(0.05f, v);
         }
 
-        bool Lit(Ray s, float x, float y, float z, float lx, float ly, float lz)
+        float Lit(Ray s, float x, float y, float z, float lx, float ly, float lz)
         {
             s.Ox = x; s.Oy = y; s.Oz = z; s.Dx = lx; s.Dy = ly; s.Dz = lz; s.T = float.MaxValue;
             Trace(s, true);
-            return s.Tri == -1;
+            if (s.Tri != -1) return 0;
+            if (see == null) return 1;
+            s.Luck = 0;
+            s.T = float.MaxValue;
+            Trace(s, true);
+            s.Luck = 1;
+            return s.Tri == -1 ? 1 : 1 - 0.7f * see[s.Tri];
         }
 
         void Bounce(Ray b, Ray s, float sx, float sy, float sz, float[] to, float much)
@@ -386,7 +412,7 @@ namespace MinGent.Workspace
             Surface(b);
             float x = b.X, y = b.Y, z = b.Z, eps = far * 1e-4f;
             float c = b.Nx * sx + b.Ny * sy + b.Nz * sz, e = 0.5f * Sky;
-            if (c > 0 && Lit(s, x + b.Nx * eps, y + b.Ny * eps, z + b.Nz * eps, sx, sy, sz)) e += Sun * c;
+            if (c > 0) e += Sun * c * Lit(s, x + b.Nx * eps, y + b.Ny * eps, z + b.Nz * eps, sx, sy, sz);
             to[0] += b.Ar * e * much; to[1] += b.Ag * e * much; to[2] += b.Ab * e * much;
         }
 
@@ -394,10 +420,43 @@ namespace MinGent.Workspace
 
         void Sample(Ray r, Ray s, int i, float[] sum)
         {
+            if (see == null) { Shade(r, s, i, sum); return; }
+            float ox = r.Ox, oy = r.Oy, oz = r.Oz, dx = r.Dx, dy = r.Dy, dz = r.Dz;
+            r.T = float.MaxValue;
+            r.Luck = 0;
+            Trace(r, false);
+            Ground(r);
+            float film = r.Tri < 0 ? 1 : see[r.Tri];
+            int front = r.Tri < 0 ? -1 : of[r.Tri];
+            r.Luck = 1;
+            r.Ox = ox; r.Oy = oy; r.Oz = oz; r.Dx = dx; r.Dy = dy; r.Dz = dz;
+            if (film >= 1) { Shade(r, s, i, sum); return; }
+            float[] one = r.One, two = r.Two;
+            Array.Clear(one, 0, Kept);
+            Array.Clear(two, 0, Kept);
+            r.Luck = 0;
+            r.Past = front;
+            Shade(r, s, i, one);
+            r.Ox = ox; r.Oy = oy; r.Oz = oz; r.Dx = dx; r.Dy = dy; r.Dz = dz;
+            r.Luck = 0;
+            Shade(r, s, i, two);
+            r.Luck = 1;
+            for (int k = 3; k < Kept; k++) one[k] = one[k] * (1 - film) + two[k] * film;
+            for (int k = 0; k < 3; k++) one[k] = one[10 + k] / Math.Max(0.02f, one[3 + k]);
+            float way = (float)Math.Sqrt(one[6] * one[6] + one[7] * one[7] + one[8] * one[8]);
+            if (way > 0.05f) for (int k = 6; k < 9; k++) one[k] /= way;
+            for (int k = 0; k < Kept; k++) sum[k] += one[k];
+        }
+
+        void Shade(Ray r, Ray s, int i, float[] sum)
+        {
             uint seed = r.Seed;
             r.T = float.MaxValue;
             Trace(r, false);
             Ground(r);
+            float film = see == null || r.Tri < 0 || r.Past >= 0 ? 1 : see[r.Tri];
+            r.Luck = 1;
+            r.Past = -1;
             if (r.Tri == -1)
             {
                 float v = 0.92f * (Sun * key[2] * 0.62f + Sky);
@@ -417,14 +476,15 @@ namespace MinGent.Workspace
             float cos = nx * lx + ny * ly + nz * lz, shine = 0;
             float[] e = r.Light;
             e[0] = e[1] = e[2] = 0;
-            float view = Math.Max(0.02f, -(nx * dx + ny * dy + nz * dz)), fres = 0.04f + 0.96f * (float)Math.Pow(1 - view, 5);
-            if (cos > 0 && Lit(s, px, py, pz, lx, ly, lz))
+            float view = Math.Max(0.02f, -(nx * dx + ny * dy + nz * dz)), fres = Math.Min(0.96f, (0.04f + 0.96f * (float)Math.Pow(1 - view, 5)) / film);
+            float on = cos > 0 ? Lit(s, px, py, pz, lx, ly, lz) : 0;
+            if (on > 0)
             {
-                e[0] = e[1] = e[2] = Sun * cos;
+                e[0] = e[1] = e[2] = Sun * cos * on;
                 if (!floor)
                 {
                     float hx = lx - dx, hy = ly - dy, hz = lz - dz, hl = 1 / (float)Math.Sqrt(hx * hx + hy * hy + hz * hz), nh = Math.Max(0, (nx * hx + ny * hy + nz * hz) * hl);
-                    shine = Sun * cos * 0.04f * 2.1f * (float)Math.Pow(nh, 34);
+                    shine = on * Sun * cos * 0.04f * 2.1f * (float)Math.Pow(nh, 34) / film;
                 }
             }
             u = Rnd(seed, i, 4); w = 6.2831853f * Rnd(seed, i, 5);
@@ -495,7 +555,13 @@ namespace MinGent.Workspace
             return away;
         }
 
-        static List<Vec3> Frame(List<PartBody> bodies, Box3 mine)
+        static bool Carries(Box3 x, Box3 mine)
+        {
+            Vec3 a = x.Size, b = mine.Size, c = x.Center;
+            return x.Min.Z < mine.Min.Z - 2 && x.Max.Z > mine.Min.Z - 1 && a.X < 1.5 * b.X && a.Y < 1.5 * b.Y && c.X > mine.Min.X && c.X < mine.Max.X && c.Y > mine.Min.Y && c.Y < mine.Max.Y;
+        }
+
+        static List<Vec3> Frame(List<PartBody> bodies, Box3 mine, double floor)
         {
             List<Vec3> pts = new List<Vec3>();
             Vec3 size = mine.Size, rim = size * 0.16 + new Vec3(1, 1, 1) * (0.05 * Math.Max(size.X, Math.Max(size.Y, size.Z)));
@@ -511,14 +577,63 @@ namespace MinGent.Workspace
                 for (int i = 0; i < b.Mesh.Vertices.Count; i += step)
                 {
                     Vec3 v = b.Mesh.Vertices[i];
-                    pts.Add(all ? v : Vec3.Max(lo, Vec3.Min(hi, v)));
+                    if (!all) v = Vec3.Max(lo, Vec3.Min(hi, v));
+                    pts.Add(v.Z < floor ? new Vec3(v.X, v.Y, floor) : v);
                 }
             }
             return pts;
         }
 
+        internal static int Back(List<PartBody> bodies)
+        {
+            List<PartBody> own = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; });
+            if (own.Count == 0) own = bodies;
+            Vec3 lo = own[0].Mesh.Bounds.Min, hi = own[0].Mesh.Bounds.Max;
+            foreach (PartBody b in own) { lo = Vec3.Min(lo, b.Mesh.Bounds.Min); hi = Vec3.Max(hi, b.Mesh.Bounds.Max); }
+            double[] on = new double[6];
+            foreach (PartBody b in own)
+                foreach (int[] t in b.Mesh.Triangles)
+                {
+                    Vec3 p = b.Mesh.Vertices[t[0]], q = b.Mesh.Vertices[t[1]], r = b.Mesh.Vertices[t[2]], c = (q - p).Cross(r - p);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        double n = c[k] / 2;
+                        if (Math.Abs(n) < 0.49 * c.Length) continue;
+                        if (n > 0 && Math.Min(p[k], Math.Min(q[k], r[k])) > hi[k] - 0.15) on[2 * k] += n;
+                        if (n < 0 && Math.Max(p[k], Math.Max(q[k], r[k])) < lo[k] + 0.15) on[2 * k + 1] -= n;
+                    }
+                }
+            Vec3 s = hi - lo;
+            double[] face = { s.Y * s.Z, s.X * s.Z, s.X * s.Y };
+            for (int i = 0; i < 6; i++) on[i] /= Math.Max(1e-6, face[i / 2]);
+            if (on[2] >= 0.12) return 2;
+            int best = 2;
+            foreach (int i in new[] { 5, 4, 3, 1, 0 }) if (on[i] >= 0.3 && on[i] > 1.2 * on[best]) best = i;
+            return best;
+        }
+
+        internal static Mesh Hung(Mesh from, int back)
+        {
+            Mesh m = new Mesh();
+            foreach (Vec3 v in from.Vertices) m.Vertices.Add(Hung(v, back));
+            m.Triangles.AddRange(from.Triangles);
+            m.Colors.AddRange(from.Colors);
+            return m;
+        }
+
+        static Vec3 Hung(Vec3 p, int back)
+        {
+            return back == 5 ? new Vec3(p.X, -p.Z, p.Y) : back == 4 ? new Vec3(-p.X, p.Z, p.Y) : back == 3 ? new Vec3(-p.X, -p.Y, p.Z) : back == 1 ? new Vec3(p.Y, -p.X, p.Z) : back == 0 ? new Vec3(-p.Y, p.X, p.Z) : p;
+        }
+
         public static Bitmap Of(List<PartBody> bodies, Place place, Vec3? from, int most, double seconds, Func<bool> stop)
         {
+            int back = place.Wall ? Back(bodies) : 2;
+            if (back != 2)
+            {
+                bodies = bodies.ConvertAll(delegate(PartBody b) { return new PartBody { Name = b.Name, Kin = b.Kin, Ghost = b.Ghost, Soft = b.Soft, Tint = b.Tint, Mesh = Hung(b.Mesh, back) }; });
+                if (from != null) from = Hung(from.Value, back);
+            }
             ModelPhoto p = new ModelPhoto(bodies, place);
             List<PartBody> own = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; });
             if (own.Count == 0) own = bodies;
@@ -530,7 +645,7 @@ namespace MinGent.Workspace
             Vec3 look = dir.Normalized * -1, right = look.Cross(new Vec3(0, 0, 1));
             right = right.Length < 1e-6 ? new Vec3(1, 0, 0) : right.Normalized;
             Vec3 up = right.Cross(look).Normalized;
-            List<Vec3> pts = Frame(bodies, mine);
+            List<Vec3> pts = Frame(bodies, mine, place.Wall ? double.MinValue : p.planeAt);
             double x0 = double.MaxValue, x1 = -double.MaxValue, y0 = double.MaxValue, y1 = -double.MaxValue;
             foreach (Vec3 q in pts) { double a = q.Dot(right), b = q.Dot(up); x0 = Math.Min(x0, a); x1 = Math.Max(x1, a); y0 = Math.Min(y0, b); y1 = Math.Max(y1, b); }
             double shape = Math.Max(0.8, Math.Min(1.5, (x1 - x0) / Math.Max(1e-6, y1 - y0)));
@@ -541,8 +656,19 @@ namespace MinGent.Workspace
             double away = Reach(look, right, up, pts, tan, w / (double)h, ref aim);
             if (place.Wide > 0)
             {
-                w = most; h = most * 2 / 3; h -= h % 2;
-                away = place.Wide / 2 / (tan * w / h);
+                double ax = double.MaxValue, bx = -double.MaxValue, ay = double.MaxValue, by = -double.MaxValue, wide = place.Wide, ratio = 1.5;
+                foreach (PartBody b in own)
+                    foreach (Vec3 v in b.Mesh.Vertices) { double q = v.Dot(right), r = v.Dot(up); ax = Math.Min(ax, q); bx = Math.Max(bx, q); ay = Math.Min(ay, r); by = Math.Max(by, r); }
+                double high = (by - ay) * 1.22;
+                if (wide >= bx - ax && wide / ratio < high)
+                {
+                    ratio = Math.Max(0.8, wide / high);
+                    wide = Math.Max(wide, high * ratio);
+                }
+                w = ratio >= 1 ? most : (int)(most * ratio);
+                h = ratio >= 1 ? (int)(most / ratio) : most;
+                w -= w % 2; h -= h % 2;
+                away = wide / 2 / (tan * w / h);
             }
             aim = aim + (place.Wall ? right * (0.03 * away * tan) : new Vec3(0, 0, 0)) - up * (0.03 * away * tan);
             Vec3 eye = aim - look * away;
@@ -607,14 +733,13 @@ namespace MinGent.Workspace
             foreach (float[] p in spots)
             {
                 float c = p[3] * lx + p[4] * ly + p[5] * lz;
-                if (c > 0 && Lit(s, p[0] + p[3] * eps, p[1] + p[4] * eps, p[2] + p[5] * eps, lx, ly, lz)) sum += Math.Sqrt(c);
+                if (c > 0 && Lit(s, p[0] + p[3] * eps, p[1] + p[4] * eps, p[2] + p[5] * eps, lx, ly, lz) > 0) sum += Math.Sqrt(c);
             }
             return sum / spots.Count;
         }
 
         Bitmap Draw(int w, int h, Vec3 eye, Vec3 look, Vec3 right, Vec3 up, double seconds, Func<bool> stop)
         {
-            const int Kept = 13;
             float[] sum = new float[w * h * Kept], lum = new float[w * h * 2];
             int[] count = new int[w * h];
             Stopwatch clock = Stopwatch.StartNew();

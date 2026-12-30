@@ -202,6 +202,17 @@ namespace MinGent.Workspace
             return r;
         }
 
+        internal Mat4 Back()
+        {
+            Mat4 r = new Mat4();
+            for (int i = 0; i < 3; i++)
+            {
+                for (int j = 0; j < 3; j++) r.m[i * 4 + j] = m[j * 4 + i];
+                r.m[i * 4 + 3] = -(m[i] * m[3] + m[4 + i] * m[7] + m[8 + i] * m[11]);
+            }
+            return r;
+        }
+
         public Vec3 Apply(Vec3 p)
         {
             return new Vec3(m[0] * p.X + m[1] * p.Y + m[2] * p.Z + m[3],
@@ -964,11 +975,12 @@ namespace MinGent.Workspace
             return (b - a).Cross(c - b).Dot(pn) >= -1e-9 * Math.Max(1, (b - a).Length * (c - b).Length);
         }
 
+        internal Solid Bare() { return new Solid(polys) { shell = shell, loose = loose, bounds = bounds }; }
+
         Dictionary<int, List<Solid>> Pieces()
         {
             if (apart != null) return apart;
-            Solid bare = new Solid(polys) { shell = shell, loose = loose, bounds = bounds };
-            return new Dictionary<int, List<Solid>> { { mine, new List<Solid> { bare } } };
+            return new Dictionary<int, List<Solid>> { { mine, new List<Solid> { Bare() } } };
         }
 
         Solid Like(Solid from, Func<Solid, Solid> change)
@@ -1368,6 +1380,8 @@ namespace MinGent.Workspace
         public readonly List<KeyValuePair<int, string>> Named = new List<KeyValuePair<int, string>>();
         public int Side;
         public List<string> Told;
+        internal bool Drawn, Gives;
+        internal Mesh Firm;
         public int Pieces = 1;
 
         sealed class Welder
@@ -2081,6 +2095,7 @@ namespace MinGent.Workspace
         public sealed class Ink
         {
             public string Name;
+            public Dictionary<string, string> Own;
             public readonly List<KeyValuePair<int, Mesh>> Volumes = new List<KeyValuePair<int, Mesh>>();
         }
 

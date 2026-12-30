@@ -1829,6 +1829,31 @@ namespace MinGent
             f.Good = size <= most && (f.Points > 0 ? size > 0 : Months(f.Best.Created) <= 15) && GbPerBillion(f.Best.Least) * size < room;
         }
 
+        static string Letters(string s) { return Regex.Replace(s ?? "", "[^A-Za-z0-9]", "").ToLowerInvariant(); }
+
+        public static HubRepo Newer(string told, CancelToken ct, out string name)
+        {
+            name = null;
+            List<LocalModel> have = ModelLibrary.Latest().FindAll(delegate(LocalModel m) { return !m.Helper && !m.IsProjector && !m.Incomplete; });
+            if (have.Count == 0) return null;
+            DateTime when;
+            List<HubRepo> l = Remembered(out when);
+            if (l.Count == 0 || (DateTime.UtcNow - when).TotalHours > 11)
+            {
+                string err;
+                l = Suggested(ct, out err);
+                if (l.Count > 0) Remember(l);
+            }
+            if (l.Count == 0 || l[0].Score <= 0) return null;
+            HubRepo top = l[0];
+            string id = Letters(Bare(top.BaseModel.Length > 0 ? top.BaseModel : top.Id)), plain = ModelNames.Plain(top.Name);
+            if (id.Length == 0 || string.Equals(plain, told, StringComparison.OrdinalIgnoreCase)) return null;
+            foreach (LocalModel m in have)
+                if (string.Equals(ModelNames.Plain(m.Name), plain, StringComparison.OrdinalIgnoreCase) || Letters(Bare("/" + m.Repo)) == id || Letters(m.FileName).StartsWith(id, StringComparison.Ordinal)) return null;
+            name = plain;
+            return top;
+        }
+
         static string PopularFile { get { return System.IO.Path.Combine(Program.DataDir ?? System.IO.Path.GetTempPath(), "Popular models.json"); } }
 
         public static List<HubRepo> Remembered(out DateTime when)

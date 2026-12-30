@@ -1221,6 +1221,15 @@ namespace MinGent.Workspace
     {
         public static Solid Of(IEnumerable<Vec3> input)
         {
+            List<Vec3> all = input as List<Vec3> ?? new List<Vec3>(input);
+            if (all.Count < 60) return Made(all);
+            Mark key = Mark.Of(200);
+            foreach (Vec3 p in all) key.Add(p);
+            return ShapeShelf.Take(key, delegate { return Made(all); }, delegate(Solid s) { return s.PolygonCount; }).Bare();
+        }
+
+        static Solid Made(List<Vec3> input)
+        {
             List<Vec3> pts = Dedupe(input);
             if (pts.Count < 4) return Solid.Empty;
             Vec3 lo = pts[0], hi = pts[0];
@@ -1284,12 +1293,12 @@ namespace MinGent.Workspace
                 }
                 if (bf >= 0) outs[bf].Add(i);
             }
-            int guard = pts.Count * 8 + 100;
+            int guard = pts.Count * 8 + 100, next = 0;
             while (guard-- > 0)
             {
-                int face = -1;
-                for (int f = 0; f < faces.Count; f++) if (alive[f] && outs[f].Count > 0) { face = f; break; }
-                if (face < 0) break;
+                while (next < faces.Count && (!alive[next] || outs[next].Count == 0)) next++;
+                if (next >= faces.Count) break;
+                int face = next;
                 int eye = -1;
                 double far = -1;
                 foreach (int p in outs[face])
@@ -1391,10 +1400,13 @@ namespace MinGent.Workspace
         static List<Vec3> Dedupe(IEnumerable<Vec3> input)
         {
             List<Vec3> r = new List<Vec3>();
-            HashSet<string> seen = new HashSet<string>();
+            HashSet<Mark> seen = new HashSet<Mark>();
             foreach (Vec3 p in input)
             {
-                string k = Math.Round(p.X, 7) + "," + Math.Round(p.Y, 7) + "," + Math.Round(p.Z, 7);
+                Mark k = Mark.Of(3);
+                k.Add(Math.Round(p.X, 7));
+                k.Add(Math.Round(p.Y, 7));
+                k.Add(Math.Round(p.Z, 7));
                 if (seen.Add(k)) r.Add(p);
             }
             return r;

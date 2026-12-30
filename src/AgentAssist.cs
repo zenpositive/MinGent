@@ -473,6 +473,15 @@ namespace MinGent
                     break;
                 }
             }
+            foreach (string k in new List<string>(a.Keys))
+            {
+                if (props.ContainsKey(k) || k.StartsWith("__", StringComparison.Ordinal)) continue;
+                string meant = Meant(ToolAliases.Norm(k), props, a);
+                if (meant == null) continue;
+                a[meant] = a[k];
+                a.Remove(k);
+                changed = true;
+            }
             string err = Special(tool.Name, a, usedAlias, ref changed);
             if (err != null) return err;
             List<string> missing = Missing(tool.Name, schema, a);
@@ -493,6 +502,54 @@ namespace MinGent
             if (changed) call.SetArgs(a);
             if (missing.Count > 0) return MissingMessage(tool, missing, src);
             return null;
+        }
+
+        static string Meant(string key, Dictionary<string, object> props, Dictionary<string, object> a)
+        {
+            string stem = key.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').TrimEnd('_');
+            if (stem.Length > 1 && stem != key && props.ContainsKey(stem) && !a.ContainsKey(stem)) return stem;
+            if (key.Length < 4) return null;
+            string within = null;
+            int whole = 0;
+            foreach (string p in props.Keys)
+                if (p.Length > 2 && !a.ContainsKey(p) && (key.StartsWith(p + "_", StringComparison.Ordinal) || key.EndsWith("_" + p, StringComparison.Ordinal))) { within = p; whole++; }
+            if (whole == 1) return within;
+            string near = null;
+            foreach (string p in props.Keys)
+            {
+                if (a.ContainsKey(p) || p.Length < 4 || Math.Abs(p.Length - key.Length) > 2) continue;
+                if (Apart(key, p) > (p.Length < 7 ? 1 : 2)) continue;
+                if (near != null) return null;
+                near = p;
+            }
+            return near;
+        }
+
+        static int Apart(string x, string y)
+        {
+            int[] row = new int[y.Length + 1];
+            for (int j = 0; j < row.Length; j++) row[j] = j;
+            for (int i = 1; i <= x.Length; i++)
+            {
+                int slant = row[0];
+                row[0] = i;
+                for (int j = 1; j <= y.Length; j++)
+                {
+                    int was = row[j];
+                    row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), slant + (x[i - 1] == y[j - 1] ? 0 : 1));
+                    slant = was;
+                }
+            }
+            return row[y.Length];
+        }
+
+        public static string Strange(AgentTool tool, Dictionary<string, object> a)
+        {
+            Dictionary<string, object> props = Json.Obj(tool.Schema, "properties");
+            if (props == null || props.Count == 0 || a == null) return null;
+            List<string> l = new List<string>();
+            foreach (string k in a.Keys) if (!props.ContainsKey(k) && k != "description" && !k.StartsWith("__", StringComparison.Ordinal)) l.Add("\"" + k + "\"");
+            return l.Count == 0 ? null : "You sent " + string.Join(", ", l.ToArray()) + ", which " + tool.Name + " doesn't know. It takes: " + string.Join(", ", new List<string>(props.Keys).ToArray()) + ".";
         }
 
         static void Rename(Dictionary<string, object> a, string to, ref bool changed, params string[] from)
@@ -1767,6 +1824,16 @@ namespace MinGent
             { "fitz", "pymupdf" }, { "Crypto", "pycryptodome" }, { "jwt", "pyjwt" }, { "magic", "python-magic" }, { "attr", "attrs" },
         };
 
+        static readonly Regex Denied = new Regex(@"['""]([A-Za-z]:\\[^'""\r\n]{2,250})['""][^\r\n]{0,40}Access is denied|Access to the path '([^'\r\n]{3,250})' is denied", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Folder(string output)
+        {
+            Match m = Denied.Match(output);
+            if (!m.Success) return null;
+            string p = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            try { return Path.GetExtension(p).Length > 0 && Directory.Exists(p) ? p.TrimEnd('\\') : null; } catch (Exception) { return null; }
+        }
+
         public static string Hint(string cmd, string output, int exitCode, bool timedOut, string shell)
         {
             string o = output ?? "";
@@ -1809,8 +1876,11 @@ namespace MinGent
                 hints.Add("PowerShell blocks this .ps1 script. Use the .cmd version (for example npm.cmd, npx.cmd), or run: powershell -ExecutionPolicy Bypass -File <script.ps1>.");
             if (Regex.IsMatch(o, @"Device Guard|Application Control policy has blocked|Smart App Control|blocked by group policy|This program is blocked", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 hints.Add("Windows blocked this program (Smart App Control or an application control policy). Do not retry it or look for a way around the block; tell the user which program Windows blocked.");
+            else if (Folder(o) != null) hints.Add("\"" + Path.GetFileName(Folder(o)) + "\" is a folder, not a file, so it can't be opened as one. List it to see what is in it.");
             else if (Regex.IsMatch(o, @"Access (to the path .{1,200} )?is denied|UnauthorizedAccessException|Permission denied|EACCES|EPERM", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 hints.Add("This is a permission problem: the file may be read-only, open in another program, or need administrator rights. Do not try to get around it; tell the user if it is needed.");
+            if (Regex.IsMatch(o, @"underlying connection was closed: (?:An unexpected error occurred on a|Could not establish trust)|Could not create SSL/TLS secure channel", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                hints.Add("That is usually old TLS. A program built with csc.exe has to choose TLS 1.2 before its first request: ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;");
             if (Regex.IsMatch(o, @"being used by another process|EBUSY|resource busy or locked", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 hints.Add("Another program has the file open - often a program you started earlier is still running. Stop it (command_status with stop=true) and try again.");
             if (Regex.IsMatch(o, @"EADDRINUSE|address already in use|Only one usage of each socket address", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
@@ -1827,6 +1897,10 @@ namespace MinGent
             if (m.Success) hints.Add("package.json has no \"" + m.Groups[1].Value + "\" script. Read package.json to see which scripts it has.");
             if (Regex.IsMatch(cmd ?? "", @"\\Microsoft\.NET\\Framework(64)?\\v4\.0\.30319\\csc(\.exe)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) && Regex.IsMatch(o, @"\berror CS\d{4}\b"))
                 hints.Add("This csc.exe knows only C# 5. If an error points at newer syntax, rewrite it in C# 5: string.Format or + instead of $\"...\", explicit null checks instead of ?. and ??=, \"Name\" instead of nameof, full bodies instead of => on methods and properties, a declared variable before out instead of out var, a small class instead of a tuple, and a separate method instead of a local function.");
+            if (Regex.IsMatch(o, @"\bCS0006\b[^\n]*(PresentationFramework|PresentationCore|WindowsBase|UIAutomation|WindowsFormsIntegration|ReachFramework)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                hints.Add("The WPF assemblies lie in a folder of their own: give csc /lib:" + Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "WPF") + " and keep the /r: names as they are.");
+            if (Regex.IsMatch(o, @"TargetName[^\n]*(Transform|Brush|Effect)|(Transform|Brush|Effect)[^\n]*TargetName|cannot find the (static )?resource|StaticResourceExtension|'\w+Transform' name cannot be found", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) && Regex.IsMatch(o, @"\bXaml|System\.Windows\b"))
+                hints.Add("XAML: a Setter in a template can only name an element, not its transform, brush or effect: put a second element there and change its Opacity, or run a Storyboard on the element with a path such as (UIElement.RenderTransform).(ScaleTransform.ScaleX). StaticResource finds only what stands above it in the file; DynamicResource finds it anywhere.");
             if (exitCode == -1073741515) hints.Add("The program could not start because a DLL it needs is missing (0xC0000135).");
             if (exitCode == 9009 && missing == null) hints.Add("cmd.exe could not find the program (exit code 9009). It is not installed or not on PATH.");
             if (timedOut)
@@ -2017,7 +2091,7 @@ namespace MinGent
         public HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Filmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> pages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool handedNow;
-        public bool AnyTool, Denied, FilesChanged, Reviewed, Listed;
+        public bool AnyTool, Denied, FilesChanged, Reviewed, Listed, Captchas;
         public string Beside = "";
         public string Said = "";
         public bool BesideShown, Promote;
@@ -2145,7 +2219,9 @@ namespace MinGent
                 r.Add("say in your report that " + (host ?? "the site") + " blocks automated access, and use other sources if you have them");
                 return string.Join("; ", r.ToArray());
             }
-            if (Tools.Contains("browser") && (host == null || !browserBlocked.Contains(host))) r.Add("open the page with the browser tool (it is a full browser, so it often gets through)");
+            bool open = Tools.Contains("browser") && (host == null || !browserBlocked.Contains(host));
+            if (open && Captchas) return "open the page with the browser tool. It is a full browser, so it often gets through, and if a check stays there, CAPTCHA mode is on: do the check there instead of leaving this site for another. Only when that fails, look for the same information somewhere else";
+            if (open) r.Add("open the page with the browser tool (it is a full browser, so it often gets through)");
             if (Tools.Contains("web_search")) r.Add("look for the same information on another site with web_search");
             r.Add("tell the user what you could not get");
             return JoinRoutes(r);
@@ -2393,9 +2469,9 @@ namespace MinGent
                 case "refused":
                     return h + " refused the request (HTTP 403 Forbidden); it may not accept requests from scripts. Next: " + Routes(host) + ".";
                 case "limited":
-                    return h + " answered HTTP 429 (too many requests). Next: wait a while before asking it again, or use another source.";
+                    return h + " answered HTTP 429 (too many requests). Next: " + Routes(host) + ".";
                 case "notfound":
-                    return "That address does not exist (HTTP " + (status > 0 ? status : 404) + "). Next: " + (Tools.Contains("web_search") ? "find the right address with web_search instead of guessing." : "check the address.");
+                    return "That address does not exist (HTTP " + (status > 0 ? status : 404) + "). Next: " + "take one of the addresses above if there are any" + (Tools.Contains("web_search") ? ", else find the right one with web_search instead of guessing." : ".");
                 case "engines":
                     return "The search engines answered with a bot check, an error or pages unrelated to the query instead of results, so rewording the query will not change the answer. Next: " + SearchRoutes() + ".";
                 case "empty":
@@ -2651,6 +2727,8 @@ namespace MinGent
             if (same == 0) return null;
             if (Reads.Contains(name))
                 return same == 1 && still ? "Same result as your previous identical call; nothing has changed since then." : null;
+            if (!Live.Contains(name) && !Inert.Contains(name) && !AppActions.Contains(name) && args != null && args.Count > 1)
+                return "This call was the same as your last one, letter for letter, and so is the result. All it had in it: " + string.Join(", ", new List<string>(args.Keys).ToArray()) + ". Anything else you wanted to add was not in it. Don't copy it again: write the next call new, with what is different right after " + new List<string>(args.Keys)[0] + ".";
             if (same < 2) return null;
             string extra = name == "command_status" ? " If the command is still working, give it more time between checks (wait_seconds can be up to 60)."
                          : Live.Contains(name) ? " Nothing on the page or in the program has changed in between."

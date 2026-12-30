@@ -40,12 +40,13 @@ namespace MinGent
                 if (warned || made < 3 || speed >= 0.95) return null;
                 warned = true;
             }
-            return SpeechModels.Voice(id).Title + " is slower than speech on this processor, so there are pauses between sentences. " + (Kokoro(id) ? "" : "Kokoro is faster, for English. ") + "The OpenRouter voices in Settings > Voice read without them.";
+            return SpeechModels.Voice(id).Title + " is slower than speech on this processor, so there are pauses between sentences. " + (Phonon(id) ? "" : "Phonon is the fastest, for English. ") + "The OpenRouter voices in Settings > Voice read without them.";
         }
 
         public static bool Is(string id) { return id != null && id.StartsWith("local/", StringComparison.Ordinal); }
         static bool Kokoro(string id) { return id == SpeechModels.Voices[0].Id; }
-        public static bool Speaks(string id, string lang) { return lang.Length == 0 || (Kokoro(id) ? lang == "en" : Spoken.Contains(lang)); }
+        static bool Phonon(string id) { return id == SpeechModels.Voices[2].Id; }
+        public static bool Speaks(string id, string lang) { return lang.Length == 0 || (Kokoro(id) || Phonon(id) ? lang == "en" : Spoken.Contains(lang)); }
 
         static void Fire()
         {
@@ -68,7 +69,7 @@ namespace MinGent
                 running = null;
                 busy = false;
                 problem = null;
-                speed = Kokoro(id) ? 1.2 : 0.8;
+                speed = Phonon(id) ? 3 : Kokoro(id) ? 1.2 : 0.8;
                 made = 0;
                 warned = false;
                 gen = ++generation;
@@ -248,6 +249,7 @@ namespace MinGent
             s = Regex.Replace(s, @"\s?\$", " " + w[2] + " ", Plain);
             s = Regex.Replace(s, @"\s?\u00A3", " " + w[3] + " ", Plain);
             s = Regex.Replace(s, @"\s?(?:\u00B0\s?[CF]\b|\u2103|\u2109|\u00B0)(?::\p{L}+)?", " " + w[4] + " ", Plain);
+            if (lang == "fi") s = Regex.Replace(s, @"(?<![\p{L}\p{Nd}.,:/-])(0|[1-9]\d{0,2})\s?[\u2010-\u2015-]\s?([1-9]\d{0,2})(?![\p{Nd}/:-]|[.,]\d|\s\d{3})", delegate(Match m) { return NumberWords.FromTo(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) ?? m.Value; }, Plain);
             return Regex.Replace(s, @"(?<=(?<![\p{L}\p{Nd}.-])\d[\d.,:]*)\s?[\u2010-\u2015-]\s?(?=\d)", " " + w[9] + " ", Plain);
         }
 
@@ -307,7 +309,7 @@ namespace MinGent
             double[] stuck = null;
             for (int turn = 0; turn < 3; turn++)
             {
-                if (free) body["temperature"] = turn == 0 ? 0.6 : turn == 1 ? 0.95 : 0.75;
+                if (free && !Phonon(id)) body["temperature"] = turn == 0 ? 0.6 : turn == 1 ? 0.95 : 0.75;
                 from = DateTime.UtcNow;
                 own = OwnWork();
                 HttpResult r = SpeechEngine.Voice.Post("/tts", body, ct);

@@ -2057,7 +2057,33 @@ namespace MinGent.Workspace
             return near;
         }
 
+        sealed class Edged { public Solid Done; public List<string> Notes; }
+
         static Solid Apply(Solid solid, EdgeStep step, List<Vec3> marks, List<string> notes)
+        {
+            if (solid.Shell == null || solid.Shell.Count < 60) return Work(solid, step, marks, notes);
+            MinGent.Workspace.Mark key = MinGent.Workspace.Mark.Of(300);
+            key.Add(solid.Shell.Sign);
+            key.Add(step.Size);
+            key.Add(step.Chamfer);
+            key.Add(step.Edges);
+            key.Add(step.Frags(step.Size));
+            foreach (List<Vec3> l in new[] { step.Points, marks, step.Inside == null ? null : new List<Vec3> { step.Inside.Min, step.Inside.Max } })
+            {
+                key.Add(l == null ? -1 : l.Count);
+                if (l != null) foreach (Vec3 p in l) key.Add(p);
+            }
+            Edged e = ShapeShelf.Take<Edged>(key, delegate
+            {
+                List<string> said = new List<string>();
+                Solid got = Work(solid, step, marks, said);
+                return new Edged { Done = ReferenceEquals(got, solid) ? null : got, Notes = said };
+            }, delegate(Edged x) { return x.Done == null ? 1 : x.Done.PolygonCount; });
+            notes.AddRange(e.Notes);
+            return e.Done == null ? solid : e.Done.Bare();
+        }
+
+        static Solid Work(Solid solid, EdgeStep step, List<Vec3> marks, List<string> notes)
         {
             Surface shell = solid.Shell;
             string verb = step.Verb;

@@ -142,12 +142,30 @@ namespace MinGent
 
         static string Text(string html) { return Regex.Replace(html, "<[^>]+>", "").Replace("&lt;", "<").Replace("&quot;", "\"").Replace("&amp;", "&").Trim(); }
 
+        static readonly Regex Nameless = new Regex(@"^(?:index|page|main|app|application|program|project|screen|window|start|home|test|design|demo|untitled|form|new|code|source|file)[-_ ]?\d*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Stands(string name, PagePlan plan, string path)
+        {
+            if (name.Length > 0) return name;
+            string file = string.IsNullOrEmpty(path) ? "" : Path.GetFileNameWithoutExtension(path.Trim().TrimEnd('\\', '/')).Replace('_', ' ').Replace('-', ' ').Trim();
+            if (file.Length > 2 && !Nameless.IsMatch(file)) return file.Substring(0, 1).ToUpperInvariant() + file.Substring(1);
+            return plan != null ? plan.Name ?? "" : "";
+        }
+
         static ToolOutcome Interface(ToolContext ctx, object want, string screen, string path)
+        {
+            ToolOutcome o = Drafted(ctx, want, screen, path);
+            if (o != null && !o.Error && S(want, "headline").Length == 0) o.AddNote("headline was left out, so the name stands at the top of the screen. Change that text in the file if it should say what stands there, like \"Invoices\".");
+            return o;
+        }
+
+        static ToolOutcome Drafted(ToolContext ctx, object want, string screen, string path)
         {
             string kind = Screen(screen);
             if (string.IsNullOrEmpty(kind)) return ToolOutcome.Fail("screen is one of: " + Names() + ".");
             string headline = S(want, "headline").TrimEnd('.'), name = S(want, "name");
             PagePlan plan = ctx.Session.Plan != null && ctx.Session.Plan.Screen != null ? ctx.Session.Plan : null;
+            if (headline.Length == 0) headline = Stands(name, plan, path);
             if (headline.Length == 0) return ToolOutcome.Fail("headline is missing: what stands at the top of this screen, like \"Invoices\". Send the same call again like this:\n" + Again(want, kind, path));
             string listed = Listed(want);
             int wide = kind == "table" || kind == "people" ? Columns(want).Count : 0;

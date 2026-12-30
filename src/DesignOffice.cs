@@ -45,6 +45,7 @@ namespace MinGent
                 parts.Add(Many(made.Slides, "slide"));
                 if (made.Charts > 0) parts.Add(Many(made.Charts, "chart") + " with " + (made.Charts == 1 ? "its" : "their") + " figures");
                 if (made.Tables > 0) parts.Add(Many(made.Tables, "table"));
+                if (made.Noted > 0) parts.Add("speaker notes on " + (made.Noted == made.Slides ? "every slide" : made.Noted + " of them") + " (" + Many(made.Said, "word") + ")");
             }
             else
             {

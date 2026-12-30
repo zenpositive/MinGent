@@ -178,7 +178,7 @@ namespace MinGent
             if (t != null && !t.Bare && g.Forecast.Length == 0 && t.At.Length > 2)
             {
                 DateTime last = t.At[t.At.Length - 1], end = t.Step == 'y' ? last.AddYears(1) : t.Step == 'q' ? last.AddMonths(3) : t.Step == 'm' ? last.AddMonths(1) : last.AddDays(1);
-                if (last <= now && end > now.Date && t.Step != 'h' && t.Step != 'd') l.Add(g.Labels[n - 1] + " isn't over yet, so its value is too low to compare. Leave it out, or say \"until now\" in a note at that point.");
+                if (last <= now && end > now.Date && (end - now).TotalDays > 0.035 * (end - last).TotalDays && t.Step != 'h' && t.Step != 'd') l.Add(g.Labels[n - 1] + " isn't over yet, so its value is too low to compare. Leave it out, or say \"until now\" in a note at that point.");
                 else if (last > now) l.Add("The labels go into the future. If those values are a forecast, set forecast to the first of them.");
             }
             bool mixed;

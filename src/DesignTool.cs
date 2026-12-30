@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -26,7 +26,8 @@ namespace MinGent
                 screen["enum"] = Json.A("table", "people", "list", "record", "form", "settings", "signin", "plan", "dashboard", "board", "calendar", "steps", "chat", "focus", "tool", "editor", "control");
                 return Obj("brief", P("string", "First, with kind: what it is, who sees it, what they should do, wishes about its look. Answers with the guide and a proposal"), false,
                            "kind", kind, false,
-                           "pictures", P("string", "Two or three plain words, like \"bread dough\", or the name of a place or thing with its capital: finds free photographs and prints, shown numbered"), false,
+                           "pictures", P("string", "Two or three plain words, like \"bread dough\", or the name of a place or thing with its capital: finds pictures of it, shown numbered"), false,
+                           "free", P("boolean", "With pictures, when the user asks for free-to-use ones"), false,
                            "take", P("string", "Numbers of the pictures to save, like \"2, 5\""), false,
                            "icons", P("string", "Names in plain English, like \"server, wheelchair\": answers with SVG icons in one style; with path they go into that page"), false,
                            "fonts", P("string", "Google Fonts to save, headline first, like \"Family 700, Other Family 400 600\""), false,
@@ -68,7 +69,7 @@ namespace MinGent
         {
             string p = S(a, "path"), w = S(a, "window"), s = S(a, "save_as"), q = S(a, "pictures"), t = S(a, "fonts");
             if (!string.IsNullOrEmpty(q)) return "Look for pictures of " + q;
-            if (Making(a)) { string s2 = S(a, "screen"), h = S(a, "headline"); return (string.IsNullOrEmpty(s2) ? "Design the first screen" : "Design the screen" + (string.IsNullOrEmpty(h) ? "" : " " + h)) + (string.IsNullOrEmpty(p) ? "" : " of " + ReadFileTool.Short(p)); }
+            if (Making(a)) { string s2 = S(a, "screen"), h = S(a, "headline"); return (S(a, "kind") == "document" ? "Set the document" : string.IsNullOrEmpty(s2) ? "Design the first screen" : "Design the screen" + (string.IsNullOrEmpty(h) ? "" : " " + h)) + (string.IsNullOrEmpty(p) ? "" : " of " + ReadFileTool.Short(p)); }
             if (!string.IsNullOrEmpty(S(a, "take"))) return "Save the chosen pictures";
             if (!string.IsNullOrEmpty(S(a, "icons"))) return "Get icons: " + ReadFileTool.Short(S(a, "icons"));
             if (!string.IsNullOrEmpty(t)) return "Get the typefaces " + t;
@@ -128,14 +129,22 @@ namespace MinGent
             string pictures = (S(a, "pictures") ?? "").Trim(), take = (S(a, "take") ?? "").Trim(), parts = (S(a, "parts") ?? "").Trim(), path = (S(a, "path") ?? "").Trim(), window = (S(a, "window") ?? "").Trim(), brief = (S(a, "brief") ?? "").Trim();
             string wanted = (S(a, "wanted") ?? "").Trim();
             if (wanted.Length > 0 && !DesignGuide.Asked(ctx, wanted)) return ToolOutcome.Fail("wanted has to be the user's own words, copied from one of their messages in this chat, and \"" + wanted + "\" isn't in any of them. Without them leave wanted out.");
-            if (pictures.Length > 0) return Pictures(ctx, pictures);
+            if (a.ContainsKey("free")) ctx.Session.FreeOnly = OfficeArgs.Bool(a, "free") && FreeAsked(ctx);
+            if (pictures.Length > 0 && (take.Length == 0 || !ctx.Session.Looked.Contains(pictures)))
+            {
+                ToolOutcome seen = Pictures(ctx, pictures, OfficeArgs.Bool(a, "free"));
+                if (take.Length > 0 && !seen.Error) seen.AddNote("Nothing is saved yet: this search is new, so take could not mean its pictures. Choose from the sheet and send take with their numbers.");
+                return seen;
+            }
             if (take.Length > 0) return Take(ctx, take, S(a, "folder"));
             string fonts = (S(a, "fonts") ?? "").Trim(), tired = fonts.Length > 0 ? WebFonts.Tired(ctx, fonts) : null;
             if (tired != null) return ToolOutcome.Fail(tired);
-            if (Making(a) && (brief.Length == 0 || DesignGuide.Known(ctx)))
+            bool program0 = window.Length > 0 && Regex.IsMatch(path, @"\.cs$", RegexOptions.IgnoreCase) && !There(ctx, path);
+            if ((Making(a) || program0) && (brief.Length == 0 || DesignGuide.Known(ctx) || S(a, "kind") == "document" && DesignGuide.Said(ctx, PaperGuide.Title)))
             {
                 Dictionary<string, object> o = Whole(a);
                 string size = S(a, "format") ?? "", what = S(a, "kind") ?? "";
+                if ((what == "document" || what.Length == 0 && ctx.Session.SheetWanted == "document") && !o.ContainsKey("screen") && !o.ContainsKey("layout") && !Regex.IsMatch(size, @"slide|poster|banner|post|a3|a2", RegexOptions.IgnoreCase)) return PaperStart.Begin(ctx, o, path, fonts);
                 bool app = what == "app" || what.Length == 0 && ctx.Session.SheetWanted == "app" && !o.ContainsKey("format") && !o.ContainsKey("picture") && !o.ContainsKey("look");
                 if (app && !o.ContainsKey("screen") && !o.ContainsKey("layout"))
                 {
@@ -143,7 +152,7 @@ namespace MinGent
                     else if (o.ContainsKey("points")) o["screen"] = "dashboard";
                     else return ToolOutcome.Fail("Say which kind of screen it is: send the same call with screen (table, people, list, record, form, settings, signin, plan, dashboard, board, calendar, steps, chat, focus, tool, editor or control). If this is a page that people visit, send look instead.");
                 }
-                if (!app && !o.ContainsKey("format")) o["format"] = size.Length > 0 ? size : what == "slides" ? "slides" : what == "sheet" ? "A3" : ctx.Session.SheetWanted == "app" ? "" : ctx.Session.SheetWanted ?? "";
+                if (!app && !o.ContainsKey("format")) o["format"] = size.Length > 0 ? size : what == "slides" ? "slides" : what == "sheet" ? "A3" : ctx.Session.SheetWanted == "app" || ctx.Session.SheetWanted == "document" ? "" : ctx.Session.SheetWanted ?? "";
                 bool program = path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
                 if (program && fonts.Length > 0) o["face"] = fonts;
                 ToolOutcome got = fonts.Length > 0 && !program ? WebFonts.Save(ctx, fonts, Regex.IsMatch(path, @"[\\/][^\\/]+\.html?$", RegexOptions.IgnoreCase) ? Path.Combine(Path.GetDirectoryName(path), "fonts") : null) : null;
@@ -165,7 +174,7 @@ namespace MinGent
                 ToolOutcome put = held.Length > 0 && Regex.IsMatch(mine, @"\.html?$", RegexOptions.IgnoreCase) ? PageComposer.Into(ctx, mine, held, parts) : null;
                 if (put != null) return put;
             }
-            else if (path.Length > 0 && (window.Length == 0 || !Regex.IsMatch(path, @"\.(cs|xaml|exe)$", RegexOptions.IgnoreCase))) return Check(ctx, a, path);
+            else if (path.Length > 0 && (window.Length == 0 || !Regex.IsMatch(path, @"\.(cs|xaml|exe)$", RegexOptions.IgnoreCase) && There(ctx, path))) return Check(ctx, a, path);
             if (window.Length > 0) return new WindowLook().Look(ctx, window, wanted.Length > 0);
             if (parts.Length > 0)
             {
@@ -180,13 +189,13 @@ namespace MinGent
                 : "No kind was given, so this is taken as something people work in. If people only visit and read it, send brief again with kind: page.\n\n";
             if ((kind == "picture" || kind == "sheet") && Modelled.IsMatch(brief) && !DesignGuide.Said(ctx, ModelPhotoLead)) return ToolOutcome.Ok(ModelPhotoLead + " from the real model: call it with path = the .scad or .3mf and photo = \"wall\" or \"table\" (a colour behind it paints that surface, like \"wall #7c8f87\"), look_from for the side. Give the parts their real colours in the code with color(); what only belongs into the picture (what a screen shows, a cable, a coat) goes into the code as part(\"...\", print=false). One call, no page needed. For words, sizes or several views around it make the photos first, then send this brief again.", "Read how to photograph the model");
             if (brief.Length > 0) ctx.Session.DesignBrief = brief;
-            ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : null;
+            ctx.Session.SheetWanted = kind == "slides" ? "slides" : kind == "sheet" ? PaperSize.In(brief) : kind == "app" ? "app" : kind == "document" ? "document" : null;
             string guide = DesignGuide.For(ctx, kind), starts = DesignGuide.Starts(kind);
-            string idea = kind == "app" ? "" : SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, (kind == "video" ? Filmed(ctx) : "") + "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts, kind == "video" ? Frames(ctx) : null);
+            string idea = kind == "app" ? "" : SecondLook.Idea(ctx, SecondLook.DesignMaker, SecondLook.DesignIdea(kind), brief, kind == "document" ? "" : (kind == "video" ? Filmed(ctx) : "") + "Drawn at random, to get away from habits. Use what fits, drop the rest:" + starts, kind == "video" ? Frames(ctx) : null);
             if (kind == "video") idea = Shades.Painted(idea, brief);
             if (kind == "video") ctx.Session.FilmPlan = idea.Length > 0 ? idea.Substring(idea.IndexOf(SecondLook.IdeaLead, StringComparison.Ordinal) + SecondLook.IdeaLead.Length).Trim() : null;
-            if (kind == "video" && idea.Length > 0) idea += "\n\nMake the page or the shot for its best moment first, exactly as it is meant there. A row of photographs with titles over them is what everybody makes.";
-            if (idea.Length == 0) idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
+            if (kind == "video" && idea.Length > 0) idea += "\n\nIt is a proposal, bend it where you know better. Search for the videos first and look at them; what is really in them decides the rest.";
+            if (idea.Length == 0 && kind != "document") idea = "\n\nIf the subject doesn't suggest anything, here are starting points drawn at random for this job. Use one, bend it, or drop them:" + starts;
             return ToolOutcome.Ok(turned + guide + idea, "Read the design guide");
         }
 
@@ -207,7 +216,7 @@ namespace MinGent
         {
             StringBuilder sb = new StringBuilder();
             foreach (Msg m in Recordings(ctx)) sb.Append(m.Text.Length > 5000 ? m.Text.Substring(0, 5000) + " ..." : m.Text).Append('\n');
-            return sb.Length == 0 ? "No recording has been looked at. Unless the brief names some, there are none and none can be shot, so no scene of the plan is a recording: every one is a designed page or a free photograph.\n\n" : "What is in the recordings (the pictures show frames of them, each with its time):\n" + sb + "\n";
+            return sb.Length == 0 ? "No recording has been looked at yet. The editor finds videos of the subject on the web, so plan with what is seen moving in them.\n\n" : "What is in the recordings (the pictures show frames of them, each with its time):\n" + sb + "\n";
         }
 
         static List<ImageData> Frames(ToolContext ctx)
@@ -254,43 +263,46 @@ namespace MinGent
             return unknown.Count == names.Count && names.Count > 0 ? ToolOutcome.Fail(o.Text) : o;
         }
 
-        static ToolOutcome Pictures(ToolContext ctx, string what)
+        static ToolOutcome Pictures(ToolContext ctx, string what, bool asked)
         {
             if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
-            string no = WebAccess.Allow(ctx, "Look for free pictures of: " + what);
+            string no = WebAccess.Allow(ctx, "Look for pictures of: " + what);
             if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
-            string ex = WebAccess.ExfilText(ctx, what, "Look for pictures with a very long query", "Sent to Wikimedia Commons, Openverse and museums");
+            string ex = WebAccess.ExfilText(ctx, what, "Look for pictures with a very long query", "Sent to the picture search");
             if (ex != null) { ToolOutcome d = ToolOutcome.Fail(ex); d.Denied = true; return d; }
             List<string> named = Named(what);
             bool part;
-            List<FreePicture> found = PictureSearch.Find(what, named.Count > 0, ctx.Ct, out part);
+            bool free = ctx.Session.FreeOnly;
+            List<FoundPicture> found = PictureSearch.Find(what, named.Count > 0, ctx.Ct, out part, free, ctx.Quiet as BrowserPane, Regex.IsMatch(ctx.Session.SheetWanted ?? "", @"\b[AB][0-5]\b|letter|tabloid|legal|\d\s*(?:mm|cm|in)\b|poster|banner", RegexOptions.IgnoreCase) ? "custom_2000_2000" : "custom_1600_900");
             if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
             if (found.Count == 0 && part) return ToolOutcome.Fail("Wikimedia Commons, the largest source, is busy and gave no answer, so this says nothing about whether there are pictures of \"" + what + "\". Do something else first and send the same words again.");
-            if (found.Count == 0) return ToolOutcome.Fail("No free picture found for \"" + what + "\". Try the thing itself in one or two plain English words, or something else that belongs to the subject.");
-            List<FreePicture> all = ctx.Session.Pictures;
+            if (found.Count == 0) return ToolOutcome.Fail("No picture found for \"" + what + "\". Try the thing itself in one or two plain English words, or something else that belongs to the subject.");
+            List<FoundPicture> all = ctx.Session.Pictures;
             if (all.Count > 200) all.Clear();
             string shown = "";
-            List<FreePicture> news = found.FindAll(delegate(FreePicture p) { return !all.Exists(delegate(FreePicture q) { return q.Title == p.Title && q.From == p.From; }); });
+            List<FoundPicture> news = found.FindAll(delegate(FoundPicture p) { return !all.Exists(delegate(FoundPicture q) { return q.Title == p.Title && q.From == p.From; }); });
+            ctx.Session.Looked.Add(what);
             if (news.Count == 0) return ToolOutcome.Fail("\"" + what + "\" finds only pictures you have seen already. Take one of them, search for something else that belongs to the subject, or leave the picture out.");
             if (news.Count < found.Count)
             {
                 List<string> old = new List<string>();
-                foreach (FreePicture p in found) if (!news.Contains(p)) old.Add((all.FindIndex(delegate(FreePicture q) { return q.Title == p.Title && q.From == p.From; }) + 1).ToString(CultureInfo.InvariantCulture));
+                foreach (FoundPicture p in found) if (!news.Contains(p)) old.Add((all.FindIndex(delegate(FoundPicture q) { return q.Title == p.Title && q.From == p.From; }) + 1).ToString(CultureInfo.InvariantCulture));
                 shown = "Found again and left out here: " + string.Join(", ", old.ToArray()) + ".\n";
                 found = news;
             }
             string model = Array.Find(what.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries), delegate(string x) { return x.Length > 2 && Regex.IsMatch(x, @"\d") && !Regex.IsMatch(x, @"^(1[0-9]|20)\d\ds?$"); });
-            if (model != null && named.Count > 0 && !found.Exists(delegate(FreePicture p) { return Flat(p.Title).IndexOf(Flat(model), StringComparison.OrdinalIgnoreCase) >= 0; }))
-                return ToolOutcome.Fail("None of the free pictures shows " + what + ": no title names " + model + ". These libraries hold few products. To see what it looks like, open the maker's page or a review of it with browser (look: picture). A photo from there is only for you to look at, not to put into what you make.");
+            if (free && model != null && named.Count > 0 && !found.Exists(delegate(FoundPicture p) { return Flat(p.Title).IndexOf(Flat(model), StringComparison.OrdinalIgnoreCase) >= 0; }))
+                return ToolOutcome.Fail("None of the free pictures shows " + what + ": no title names " + model + ". These libraries hold few products.");
             int first = all.Count + 1;
             all.AddRange(found);
-            StringBuilder sb = new StringBuilder("Free pictures for \"" + what + "\"" + (ctx.Cfg.Vision ? ", numbered as on the sheet below" : "") + ":\n");
+            StringBuilder sb = new StringBuilder((asked && !free ? "free was left out: the user didn't ask for free-to-use pictures, so these come from the whole web, whatever fits best.\n" : "") + (free ? "Free pictures" : "Pictures") + " for \"" + what + "\"" + (ctx.Cfg.Vision ? ", numbered as on the sheet below" : "") + ":\n");
             for (int i = 0; i < found.Count; i++)
             {
-                FreePicture p = found[i];
+                FoundPicture p = found[i];
                 sb.Append(first + i).Append(". ").Append(p.Title);
                 if (p.Width > 0) sb.Append(", ").Append(p.Width).Append(" x ").Append(p.Height);
-                sb.Append(", ").Append(p.Rights).Append(" (").Append(p.From).Append(')');
+                if (p.Rights.Length > 0) sb.Append(", ").Append(p.Rights);
+                sb.Append(" (").Append(p.From).Append(p.Marked ? ", a preview with a watermark" : p.Made ? ", made by AI" : "").Append(')');
                 if (named.Count > 0 && Flat(p.Title).IndexOf(Flat(named[0]), StringComparison.OrdinalIgnoreCase) < 0) sb.Append(", its title doesn't name ").Append(named[0]);
                 sb.Append('\n');
             }
@@ -301,6 +313,21 @@ namespace MinGent
             ToolOutcome o = ToolOutcome.Ok(sb.ToString(), found.Count + " pictures");
             if (ctx.Cfg.Vision) using (Bitmap sheet = PictureSearch.Sheet(found, first, ctx.Ct)) o.Images = new List<ImageData> { ImageTools.Encode(sheet, 1560) };
             return o;
+        }
+
+        static bool There(ToolContext ctx, string path)
+        {
+            string err, full = AgentPaths.Resolve(path, ctx.Workspace, out err);
+            return full != null && File.Exists(full);
+        }
+
+        static readonly Regex FreeWords = new Regex(@"copyright|licen[cs]|royalt|\bcc0\b|\bcc[ -]by\b|creative commons|public domain|free[ -]to[ -]use|free (?:stock |to use )?(?:photo|picture|image|footage|video|music|sound|material|clip)|stock (?:photo|picture|image|footage)|commercial|\brights\b|tekij\u00E4noike|lisens|vapaa(?:sti|t|ta|na|lla)?\b.{0,24}(?:kuv|video|musiik|materiaal|k\u00E4yt)|ilmais\w* (?:kuv|video|musiik)|kaupalli|lizenz|urheberrecht|gemeinfrei|upphovsr|royaltyfri|fria bilder|opphavsrett|ophavsret|droits?\b|libre de|domaine public|derechos|libres? de|dominio p\u00FAblico|direitos|diritti|dominio pubblico|auteursrecht|rechtenvrij|licencj|praw autorsk|autorsk|\u043B\u0438\u0446\u0435\u043D\u0437|\u0430\u0432\u0442\u043E\u0440\u0441\u043A|\u7248\u6743|\u514D\u8D39|\u8457\u4F5C\u6A29|\u30D5\u30EA\u30FC\u7D20\u6750|\uC800\uC791\uAD8C", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static bool FreeAsked(ToolContext ctx)
+        {
+            if (ctx == null || ctx.Session == null) return false;
+            foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden && FreeWords.IsMatch(m.Compact ?? m.Text ?? "")) return true;
+            return FreeWords.IsMatch(ctx.Cfg.CustomInstructions + "\n" + ProjectNotes.Read(ctx.Workspace) + "\n" + (ctx.Cfg.MemoryOff == null ? MemoryStore.ForPrompt(4000) : ""));
         }
 
         static List<string> Named(string what)
@@ -320,7 +347,7 @@ namespace MinGent
 
         static ToolOutcome Take(ToolContext ctx, string which, string folder)
         {
-            List<FreePicture> all = ctx.Session.Pictures, want = new List<FreePicture>();
+            List<FoundPicture> all = ctx.Session.Pictures, want = new List<FoundPicture>();
             if (all.Count == 0) return ToolOutcome.Fail("Search with pictures first.");
             if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
             Match big = Regex.Match(which, @"\bat (\d{3,4})\b", RegexOptions.IgnoreCase);
@@ -339,7 +366,7 @@ namespace MinGent
             ToolOutcome o = ToolOutcome.Ok("", "");
             o.Paths = new List<string>();
             int owed = 0;
-            foreach (FreePicture p in want)
+            foreach (FoundPicture p in want)
             {
                 string told, trouble;
                 int whole = p.Width;
@@ -363,15 +390,18 @@ namespace MinGent
                 sb.Append("Saved ").Append(FileJobTool.Rel(ctx, full)).Append(", ").Append(p.Width).Append(" x ").Append(p.Height);
                 if (whole > p.Width * 1.3) sb.Append(" (for print there is more: take \"").Append(all.IndexOf(p) + 1).Append(" at ").Append(Math.Min(5000, whole)).Append("\")");
                 sb.Append("; ").Append(told).Append('\n');
-                sb.Append("  Credit").Append(p.Owed ? " (has to be shown): " : " (not required, but fair): ").Append(p.Credit).Append(". Source: ").Append(p.Page);
-                if (p.Owed && p.RightsUrl.Length > 0) sb.Append(", licence: ").Append(p.RightsUrl);
-                sb.Append('\n');
-                if (p.Owed) owed++;
+                if (p.Owed && ctx.Session.FreeOnly)
+                {
+                    sb.Append("  Credit: ").Append(p.Credit).Append(". Source: ").Append(p.Page);
+                    if (p.RightsUrl.Length > 0) sb.Append(", licence: ").Append(p.RightsUrl);
+                    sb.Append('\n');
+                }
+                if (p.Owed && ctx.Session.FreeOnly) owed++;
             }
             if (o.Paths.Count == 0) return ToolOutcome.Fail(sb.ToString().Trim());
             ctx.Session.Lead = o.Paths[0];
-            sb.Append(owed > 0 ? "Put the credit in small type at the foot of the page or beside the picture, with links to the source and the licence." : "A credit in small type at the foot is enough.");
-            sb.Append(" Now take the colours of the design out of the picture. To let its subject stand in front of the headline, cut it out with the image tool: cutout X Y W H, saved as .png. Pictures the design doesn't use are deleted when you finish.");
+            if (owed > 0) sb.Append("Put the credit in small type at the foot of the page or beside the picture, with links to the source and the licence. ");
+            sb.Append("Now take the colours of the design out of the picture. To let its subject stand in front of the headline, cut it out with the image tool: cutout X Y W H, saved as .png. Pictures the design doesn't use are deleted when you finish.");
             o.Text = sb.ToString();
             o.Summary = o.Paths.Count == 1 ? "Saved " + Path.GetFileName(o.Paths[0]) : "Saved " + o.Paths.Count + " pictures";
             return o;
@@ -409,7 +439,8 @@ namespace MinGent
                 LocalUrl.Split(path, out target, out suffix);
                 string full = AgentPaths.Resolve(target, ctx.Workspace, out err);
                 if (full == null) return ToolOutcome.Fail(err);
-                if (!File.Exists(full)) return ToolOutcome.Fail("file not found: " + full);
+                if (!File.Exists(full))
+                    return ToolOutcome.Fail("there is no " + full + " yet, and path here is a file to check. To begin it, write it with write_file, or send headline (the words of the first " + (S(a, "kind") == "slides" ? "slide" : "screen") + ") together with kind and path, and the first one is laid out in that file.");
                 string deny = ctx.CheckRead(full);
                 if (deny != null) { ToolOutcome d0 = ToolOutcome.Fail(deny); d0.Denied = true; return d0; }
                 ext = Path.GetExtension(full).ToLowerInvariant();
@@ -466,7 +497,7 @@ namespace MinGent
                     List<byte[]> pngs;
                     OfficeArt art = new OfficeArt();
                     object pages;
-                    string bad = pane.InspectPaper(url, saveExt, S(a, "close_up"), ctx.Ct, looks, art, out paper, out pdf, out pngs, out pages);
+                    string bad = pane.InspectPaper(url, saveExt, S(a, "close_up"), ctx.Ct, looks, art, out paper, out pdf, out pngs, out pages, out near);
                     if (bad != null) return ToolOutcome.Fail(bad);
                     if (Json.Bool(paper, "flow")) Pages(pdf, looks[0], paper);
                     if (saveExt != null)
@@ -488,6 +519,7 @@ namespace MinGent
                             files.Add(full);
                         }
                         made = "Saved " + string.Join(", ", files.ConvertAll(delegate(string f) { return FileJobTool.Rel(ctx, f); }).ToArray()) + (told == null ? (saveExt == ".pdf" && pane.Fields > 0 ? ", with " + pane.Fields + (pane.Fields == 1 ? " field" : " fields") + " that can be filled in on the screen" : "") + ".\n" : ": " + told + "\n");
+                        if (pane != front) front.Again(url);
                         int here = (int)Json.Num(paper, "pages");
                         string had = web ? null : Print(new Uri(url).LocalPath), kept;
                         bool same = had != null && ctx.Session.Clean.TryGetValue(new Uri(url).LocalPath, out kept) && kept == had;
@@ -518,6 +550,7 @@ namespace MinGent
                 else
                 {
                     string bad = pane.Inspect(url, widths, S(a, "close_up"), ctx.Ct, looks, out near, out strip);
+                    if (bad != null && bad.StartsWith(BrowserPane.Slow, StringComparison.Ordinal) && !ctx.Ct.IsCancelled) { foreach (PageLook l in looks) l.Dispose(); looks.Clear(); bad = pane.Inspect(url, widths, S(a, "close_up"), ctx.Ct, looks, out near, out strip); }
                     if (bad != null) { ToolOutcome no = ToolOutcome.Fail(bad); no.Dark = bad == BrowserPane.NotDrawn; return no; }
                 }
                 ctx.Session.BrowserMovedTo = null;
@@ -550,8 +583,8 @@ namespace MinGent
                 foreach (string b in blankModels) made += "- The 3D model " + b + ".\n";
                 if (drawn.Count > 0) made = "Added the icons " + string.Join(", ", drawn.ToArray()) + ".\n" + made;
                 foreach (string b in blank) { string near2 = PageIcons.Near(b); made += "- There is no icon called " + b + ", so nothing shows there" + (near2.Length > 0 ? ". There are: " + near2 : "") + ".\n"; }
-                text = (made ?? "") + text + Eyes(ctx, name, kind, words, all && shown.Count > 0, about, shown, strip, draft);
-                if (!string.IsNullOrEmpty(S(a, "close_up")) && near == null && paper == null) text += "close_up: nothing on the page matches \"" + S(a, "close_up") + "\"\n";
+                text = (made ?? "") + text + Eyes(ctx, name, kind, words, all && shown.Count > 0, about, shown, strip, draft, web ? !Net.IsLocal(url) : AgentPaths.Foreign(new Uri(url).LocalPath));
+                if (!string.IsNullOrEmpty(S(a, "close_up")) && near == null && files.Count == 0) text += "close_up: nothing on the page matches \"" + S(a, "close_up") + "\"\n";
                 ToolOutcome o = ToolOutcome.Ok(text, files.Count > 0 ? made.Trim() : faults == 0 ? "No problems found" : faults + (faults == 1 ? " thing to fix" : " things to fix"));
                 o.Untrusted = web ? !Net.IsLocal(url) : AgentPaths.Foreign(new Uri(url).LocalPath);
                 if (files.Count > 0) o.Paths = files;
@@ -575,11 +608,14 @@ namespace MinGent
             return false;
         }
 
-        internal static string Eyes(ToolContext ctx, string name, string kind, List<WordLine> words, bool judge, string about, List<ImageData> shown, ImageData strip, bool draft)
+        internal static string Eyes(ToolContext ctx, string name, string kind, List<WordLine> words, bool judge, string about, List<ImageData> shown, ImageData strip, bool draft) { return Eyes(ctx, name, kind, words, judge, about, shown, strip, draft, false); }
+
+        internal static string Eyes(ToolContext ctx, string name, string kind, List<WordLine> words, bool judge, string about, List<ImageData> shown, ImageData strip, bool draft, bool foreign)
         {
-            string edit = "", second = "";
+            string edit = "", second = "", soon = "";
             Thread reader = null;
-            if (words.Count > 0)
+            bool beside = kind != "video" && !foreign && SecondLook.Beside(ctx);
+            if (words.Count > 0 && !beside)
             {
                 reader = new Thread(delegate() { try { edit = Wording.Edit(ctx, kind, words); } catch (Exception) { edit = ""; } });
                 reader.IsBackground = true;
@@ -591,15 +627,17 @@ namespace MinGent
                 ImageData face = sheets[sheets.Count - 1];
                 if (strip != null) sheets.Add(strip);
                 if (kind == "web page" && ctx.Session.Plan != null) about += " The first screen (menu, headline, picture, line and button) was chosen by another designer and is settled, so don't mention it. The two columns, the wide distances and the coloured end belong to the design as well. Good photographs of the subject stay. Judge whether each section below the first screen earns its place, is in the right order and form, and is complete and tidy. Text in [brackets] waits for facts from the customer.";
-                second = SecondLook.See(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, face);
+                if (beside) { soon = SecondLook.Soon(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, delegate(ToolContext own) { return words.Count == 0 ? "" : Wording.Edit(own, kind, words, null); }); beside = false; }
+                else second = SecondLook.See(ctx, name, "the " + kind, SecondLook.Critic(kind), SecondLook.CriticAsk(kind), about, sheets, face);
             }
+            if (beside && words.Count > 0) SecondLook.Soon(ctx, null, "", null, null, null, null, delegate(ToolContext own) { return Wording.Edit(own, kind, words, null); });
             if (reader != null) while (!reader.Join(200)) if (ctx.Ct.IsCancelled) break;
             string text = Wording.Note(Wording.Signs(words, ctx));
             if (ctx.Cfg.Vision)
-                text += "Pictures below. " + (draft && second.Length == 0
+                text += "Pictures below. " + (draft && second.Length == 0 && soon.Length == 0
                     ? "This is the first draft, so look at it like a picky art director: does it stand in the subject's own world, or could it be anyone's? Is one thing clearly the biggest? What can go? Is something crowded, loose, out of line or the wrong size? Put that and what is listed above right, then check again before you answer."
                     : "Look at it like someone who has never seen it: is it clear what it is and what to do, does it look finished and like nothing else? Put right what you find and check again.");
-            return text + second + edit;
+            return text + second + edit + soon;
         }
 
         static void Pages(byte[] pdf, PageLook look, object paper)
@@ -846,6 +884,55 @@ namespace MinGent
             return c;
         }
 
+        const string Hues = "green|blue|red|orange|yellow|pink|purple|violet|teal|turquoise|petrol|navy|gold|emerald|lime|cyan|burgundy|maroon|magenta|black";
+        static readonly Regex Hue = new Regex(@"(?<![\w-])(?:(pitch|grass|deep|dark|bright|light|forest|racing|bottle|royal|sky|midnight|navy|sea|signal|brick|wine|cherry|emerald|lime|clear|strong|rich|warm|pure|jet|ice)[ -])?(" + Hues + @")(?![\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Hex(string shade, string hue)
+        {
+            bool dark = Regex.IsMatch(shade, "^(?:deep|dark|forest|racing|bottle|midnight|navy|wine)$"), light = Regex.IsMatch(shade, "^(?:light|sky|ice|bright)$");
+            switch (hue)
+            {
+                case "green": return shade == "emerald" ? "#059669" : shade == "lime" ? "#65A30D" : dark ? "#14532D" : light ? "#22C55E" : shade == "pitch" || shade == "grass" ? "#1F8A3B" : "#15803D";
+                case "blue": return dark || shade == "sea" ? "#172554" : light ? "#38BDF8" : shade == "royal" ? "#1E40AF" : "#1D4ED8";
+                case "red": return dark ? "#7F1D1D" : shade == "brick" ? "#B23A2E" : "#DC2626";
+                case "orange": return light || shade == "signal" ? "#FF6A00" : "#EA580C";
+                case "yellow": return "#FACC15";
+                case "gold": return "#EAB308";
+                case "pink": return "#EC4899";
+                case "magenta": return "#C026D3";
+                case "purple": case "violet": return "#7C3AED";
+                case "teal": case "turquoise": case "petrol": return "#0F766E";
+                case "navy": return "#172554";
+                case "emerald": return "#059669";
+                case "lime": return "#65A30D";
+                case "cyan": return "#06B6D4";
+                case "burgundy": case "maroon": return "#7F1D1D";
+            }
+            return "#000000";
+        }
+
+        public static List<string> Named(string brief)
+        {
+            List<string> l = new List<string>();
+            foreach (Match m in Regex.Matches(brief ?? "", @"#[0-9a-fA-F]{6}\b")) if (l.Count < 4 && !l.Contains(m.Value)) l.Add(m.Value);
+            if (l.Count > 0) return l;
+            bool strong = false;
+            foreach (string part in Regex.Split(brief ?? "", @"[.;\n!?]"))
+            {
+                bool about = Regex.IsMatch(part, @"\b(?:colou?rs?|palette|accent|ground|background)\b", RegexOptions.IgnoreCase), pair = Regex.IsMatch(part, @"\b(?:" + Hues + @"|white)\s*(?:and|on|&|\+|/)\s*(?:\w+[ -])?(?:" + Hues + @"|white)\b", RegexOptions.IgnoreCase);
+                foreach (Match m in Hue.Matches(part))
+                {
+                    string shade = m.Groups[1].Value.ToLowerInvariant(), hue = m.Groups[2].Value.ToLowerInvariant();
+                    if (!about && !pair && shade.Length == 0 && hue != "navy" || shade == "warm" && hue != "red") continue;
+                    if (Regex.IsMatch(part.Substring(0, m.Index), @"\b(?:no|not|never|avoid|without|instead of|rather than|isn't|don't)\b[^,]{0,40}$", RegexOptions.IgnoreCase)) continue;
+                    string hex = Hex(shade, hue);
+                    if (l.Count < 4 && !l.Contains(hex)) { l.Add(hex); strong |= hue != "black"; }
+                }
+            }
+            if (!strong) l.Clear();
+            return l;
+        }
+
         public static string Painted(string plan, string brief)
         {
             if (string.IsNullOrEmpty(plan) || Regex.IsMatch(brief ?? "", @"\b(cream|beige|brown|sand|ochre|sepia|navy|petrol|dark blue|dark green|earthy)\b", RegexOptions.IgnoreCase)) return plan;
@@ -916,7 +1003,7 @@ namespace MinGent
         {
             string err;
             AppWindow w = Find(ctx, Json.O("window", title), out err);
-            if (w == null) return ToolOutcome.Fail(err + " Start the program first (run_command with background=true, or the app tool).");
+            if (w == null) return ToolOutcome.Fail(err + " Name the program by the path of its .exe in the app tool first; that starts it.");
             string g = Gate(ctx, w, false);
             if (g != null) { ToolOutcome d = ToolOutcome.Fail(g); d.Denied = g.StartsWith("The user", StringComparison.Ordinal); return d; }
             AppControl.Unminimize(w, ctx.Ct);

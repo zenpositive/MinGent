@@ -36,7 +36,7 @@ namespace MinGent
                     foreach (string raw in File.ReadAllLines(FilePath, Encoding.UTF8))
                     {
                         string t = raw.Trim();
-                        if (t.StartsWith("- ")) t = t.Substring(2).Trim();
+                        if (Points.IsMatch(t)) t = Points.Replace(t, "").Trim();
                         else if (t.StartsWith("#") || t.Length == 0) continue;
                         if (t.Length > 0) l.Add(t);
                     }
@@ -66,6 +66,22 @@ namespace MinGent
                 }
                 catch (Exception ex) { return ex.Message; }
             }
+        }
+
+        static readonly Regex Points = new Regex(@"^\s*(?:[-*\u2022\u2013]\s+)+", RegexOptions.CultureInvariant);
+        static readonly Regex Ends = new Regex(@"(?<=[\p{Ll}\p{Nd})\u2019'""]{2}[.!?])\s+(?=\p{Lu})(?!(?:It|Its|They|Their|He|She|His|Her|This|That|These|Those|There|Then|Also|But|And|So|Se|Sen|Ne|H\u00e4n|T\u00e4m\u00e4|Er|Sie|Es|Das|Il|Elle|Den|Det)\b)", RegexOptions.CultureInvariant);
+
+        public static List<string> Apart(string text)
+        {
+            List<string> l = new List<string>();
+            foreach (string line in (text ?? "").Replace("\r", "\n").Split('\n'))
+                foreach (string part in Ends.Split(Points.Replace(line, "")))
+                {
+                    string p = part.Trim();
+                    if (p.EndsWith(".", StringComparison.Ordinal) && !Regex.IsMatch(p, @"\.\S*\.$")) p = p.Substring(0, p.Length - 1);
+                    if (p.Length > 0) l.Add(p);
+                }
+            return l;
         }
 
         public static int CountPresent(List<string> facts)
@@ -108,7 +124,7 @@ namespace MinGent
             {
                 string t = raw.Trim();
                 if (t.StartsWith("#") || t.Length == 0) continue;
-                if (t.StartsWith("- ")) t = t.Substring(2).Trim();
+                t = Points.Replace(t, "").Trim(' ', '\u2022');
                 if (t.Length > 0) items.Add(t.Length > 400 ? t.Substring(0, 400) : t);
             }
             return Save(items);
@@ -247,23 +263,32 @@ namespace MinGent
     class MemoryTool : AgentTool
     {
         public override string Name { get { return "memory"; } }
-        public override string Description { get { return "Your long-term memory about this user and their PC, kept across chats and shown to you at the start of each. add saves a lasting fact you learned (hardware, installed tools, project locations, how the user likes things done), short and specific, never passwords or keys. remove deletes an outdated one."; } }
+        public override string Description { get { return "Your long-term memory about this user and their PC, kept across chats and shown to you at the start of each. add saves lasting facts you learned (hardware, installed tools, project locations, how the user likes things done) as bullet points: one thing each, short and specific, several at once with facts; never passwords or keys. remove deletes an outdated one."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
                 Dictionary<string, object> act = P("string", "add, remove or list");
                 act["enum"] = Json.A("add", "remove", "list");
-                return Obj("action", act, true, "fact", P("string", "The fact, or part of the text of the one to remove"), false);
+                Dictionary<string, object> many = P("array", "Several facts at once");
+                many["items"] = Json.O("type", "string");
+                return Obj("action", act, true, "fact", P("string", "One fact, like: Prefers metric units. Or part of the text of the one to remove"), false, "facts", many, false);
             }
         }
         public override string Label(Dictionary<string, object> a)
         {
             string act = (S(a, "action") ?? "list").ToLowerInvariant();
-            return act == "add" ? "Remember: " + Clip(S(a, "fact"), 60) : act == "remove" ? "Forget: " + Clip(S(a, "fact"), 60) : "Check memory";
+            return act == "add" ? "Remember: " + Clip(S(a, "fact") ?? string.Join(", ", Several(a).ToArray()), 60) : act == "remove" ? "Forget: " + Clip(S(a, "fact"), 60) : "Check memory";
         }
 
         static string Clip(string s, int n) { s = (s ?? "").Replace('\n', ' '); return s.Length > n ? s.Substring(0, n) + "\u2026" : s; }
+
+        static List<string> Several(Dictionary<string, object> a)
+        {
+            List<string> l = new List<string>();
+            foreach (object o in Json.List(a, "facts") ?? new List<object>()) if (o is string && ((string)o).Trim().Length > 0) l.Add((string)o);
+            return l;
+        }
 
         static readonly Regex Secretish = new Regex(@"(?i)(password|passwd|pwd|secret|api[_ -]?key|token|bearer|sk-[a-z0-9]{8,}|private key|-----BEGIN|\b[A-Za-z0-9+/]{40,}={0,2}\b)", RegexOptions.CultureInvariant);
 
@@ -271,7 +296,9 @@ namespace MinGent
         {
             string act = (S(a, "action") ?? "list").Trim().ToLowerInvariant();
             string fact = (S(a, "fact") ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-            List<string> items = MemoryStore.Load();
+            List<string> items = MemoryStore.Load(), given = new List<string>();
+            foreach (string s in Several(a)) given.AddRange(MemoryStore.Apart(s));
+            if (act == "add") given.InsertRange(0, MemoryStore.Apart(S(a, "fact") ?? ""));
             if (act == "list")
             {
                 if (items.Count == 0) return ToolOutcome.Ok("Memory is empty.", "empty");
@@ -279,22 +306,27 @@ namespace MinGent
                 foreach (string i in items) sb.Append("- ").Append(i).Append('\n');
                 return ToolOutcome.Ok(sb.ToString(), items.Count + (items.Count == 1 ? " fact" : " facts"));
             }
-            if (fact.Length == 0) return ToolOutcome.Fail("fact is required");
+            if (fact.Length == 0 && (act != "add" || given.Count == 0)) return ToolOutcome.Fail("fact is required");
             if (act == "add")
             {
-                if (fact.Length > 400) return ToolOutcome.Fail("keep each fact under 400 characters");
-                if (Secretish.IsMatch(fact)) return ToolOutcome.Fail("this looks like it contains a password, key or token; secrets are never saved to memory");
-                foreach (string i in items) if (string.Equals(i, fact, StringComparison.OrdinalIgnoreCase)) return ToolOutcome.Ok("Already remembered.", "already known");
+                foreach (string g in given)
+                {
+                    if (g.Length > 400) return ToolOutcome.Fail("keep each fact under 400 characters");
+                    if (Secretish.IsMatch(g)) return ToolOutcome.Fail("this looks like it contains a password, key or token; secrets are never saved to memory");
+                }
+                given.RemoveAll(delegate(string g) { return items.Exists(delegate(string i) { return string.Equals(i, g, StringComparison.OrdinalIgnoreCase); }); });
+                if (given.Count == 0) return ToolOutcome.Ok("Already remembered.", "already known");
+                fact = string.Join("\n", given.ToArray());
                 string deny = Guard(ctx, "Save to memory", fact);
                 if (deny != null) { ToolOutcome d = ToolOutcome.Fail(deny); d.Denied = true; return d; }
-                items.Add(fact);
+                items.AddRange(given);
                 int total = 0;
                 foreach (string i in items) total += i.Length + 3;
                 while (total > MemoryStore.MaxChars && items.Count > 1) { total -= items[0].Length + 3; items.RemoveAt(0); }
                 string err = MemoryStore.Save(items);
                 if (err != null) return ToolOutcome.Fail("could not save the memory file: " + err);
-                if (ctx.Session != null) lock (ctx.Session.Remembered) if (!ctx.Session.Remembered.Contains(fact)) ctx.Session.Remembered.Add(fact);
-                return ToolOutcome.Ok("Saved to memory: " + fact, "saved");
+                if (ctx.Session != null) lock (ctx.Session.Remembered) foreach (string g in given) if (!ctx.Session.Remembered.Contains(g)) ctx.Session.Remembered.Add(g);
+                return ToolOutcome.Ok("Saved to memory:\n- " + string.Join("\n- ", given.ToArray()), "saved");
             }
             if (act == "remove")
             {
@@ -1045,7 +1077,7 @@ namespace MinGent
         public int Pid;
         public string Title = "", Process = "", Class = "";
         public Rectangle Rect;
-        public bool Adopted, Terminal, Granted, Veiled, Barred;
+        public bool Adopted, Terminal, Granted, Veiled, Barred, Other;
         public string Tier = AppTier.Full, Behind = "";
         public int Id;
 
@@ -1458,6 +1490,17 @@ namespace MinGent
         }
 
         public static bool AlwaysLook(string process) { return RemoteTerminals.Contains(process ?? ""); }
+
+        public static bool OursInFront()
+        {
+            try
+            {
+                int pid;
+                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                using (System.Diagnostics.Process me = System.Diagnostics.Process.GetCurrentProcess()) return pid == me.Id;
+            }
+            catch { return false; }
+        }
 
         public static IntPtr Foreground()
         {
@@ -2527,6 +2570,17 @@ namespace MinGent
 
         public static bool Enabled(IntPtr hwnd) { return IsWindowEnabled(hwnd); }
 
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        public static Rectangle Bounds(IntPtr h) { RECT r; return GetWindowRect(h, out r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : Rectangle.Empty; }
+
+        public static void Resize(IntPtr h, int width, int height, bool full)
+        {
+            if (!IsWindow(h)) return;
+            ShowWindow(h, full ? 3 : 9);
+            if (!full && width > 0) SetWindowPos(h, IntPtr.Zero, 0, 0, width, height, 0x0002 | 0x0004 | 0x0010);
+        }
+
         public static AppWindow BlockingDialog(AppWindow w, List<AppWindow> all)
         {
             if (w == null || !IsWindow(w.Hwnd) || IsWindowEnabled(w.Hwnd)) return null;
@@ -2653,12 +2707,12 @@ namespace MinGent
             string starting = all.Count == 0 ? Starting(null, out ago) : null;
             if (starting != null)
             {
-                error = "No window of " + starting + " has shown up yet: Windows was asked to open it " + ago + " seconds ago, and it is still starting. A program that starts through a launcher, such as a game store, can take a minute or more. Look again in a few seconds, and don't open it again.";
+                error = "No window of " + starting + " has shown up yet: Windows was asked to open it " + ago + " seconds ago, and it is still starting. A program that starts through a launcher, such as a game store, can take a minute or more. Name it in app again without waiting yourself, Mingent watches for its window, and don't open it a second time.";
                 return null;
             }
             if (all.Count == 0)
             {
-                error = "No window of a program you may use is open. " + (others ? "If the user has the program open, name it in app and Mingent asks them. " : "") + "Otherwise name it in app to open it, or start your own with run_command (background=true), wait a moment, then try again. " +
+                error = "No window of a program you may use is open. " + (others ? "If the user has the program open, name it in app and Mingent asks them. " : "") + "Otherwise name it in app to open it; your own you name by the path of its .exe. " +
                         (others ? "" : "A program that was already open before your command belongs to the user. They can let you ask for such programs with the switch \"Programs you opened yourself\" in Settings > Agent > Tools: tell them that, and don't work around it.") + AdminMatch(which);
                 return null;
             }
@@ -2700,6 +2754,7 @@ namespace MinGent
             order.Sort(delegate (AppWindow x, AppWindow y) { return x.Id != y.Id ? x.Id.CompareTo(y.Id) : all.IndexOf(x).CompareTo(all.IndexOf(y)); });
             foreach (AppWindow w in order)
             {
+                if (w.Other) continue;
                 sb.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(", ");
                 if (Place(w) == "minimized") sb.Append("minimized");
                 else sb.Append(w.Rect.Width).Append('x').Append(w.Rect.Height);
@@ -2735,10 +2790,14 @@ namespace MinGent
             Bitmap bm = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bm))
             {
-                IntPtr hdc = g.GetHdc();
-                bool ok;
-                try { ok = PrintWindow(w.Hwnd, hdc, 2); }
-                finally { g.ReleaseHdc(hdc); }
+                bool full = FullScreen(w.Hwnd), ok = full && Shot(w, g);
+                if (!ok)
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try { ok = PrintWindow(w.Hwnd, hdc, 2); }
+                    finally { g.ReleaseHdc(hdc); }
+                    if (!full && ok && WindowShot.Empty(bm)) Shot(w, g);
+                }
                 if (!ok && !fromScreen)
                 {
                     bm.Dispose();
@@ -2757,6 +2816,34 @@ namespace MinGent
             }
             w.Rect = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
             return bm;
+        }
+
+        static bool Shot(AppWindow w, Graphics g)
+        {
+            using (Bitmap s = WindowShot.Take(w.Hwnd, 900))
+            {
+                if (s == null || WindowShot.Empty(s)) return false;
+                RECT r, v;
+                GetWindowRect(w.Hwnd, out r);
+                int dx = 0, dy = 0;
+                try { if (DwmGetWindowBox(w.Hwnd, 9, out v, Marshal.SizeOf(typeof(RECT))) == 0) { dx = Math.Max(0, v.Left - r.Left); dy = Math.Max(0, v.Top - r.Top); } }
+                catch (Exception) { }
+                g.DrawImageUnscaled(s, dx, dy);
+                return true;
+            }
+        }
+
+        public static bool FullScreen(IntPtr h)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return false;
+            try
+            {
+                RECT r;
+                if (IsIconic(h) || (GetWindowStyle(h, -16) & 0x00C00000) == 0x00C00000 || !GetWindowRect(h, out r)) return false;
+                Rectangle all = System.Windows.Forms.Screen.FromHandle(h).Bounds;
+                return r.Left <= all.Left && r.Top <= all.Top && r.Right >= all.Right && r.Bottom >= all.Bottom;
+            }
+            catch (Exception) { return false; }
         }
 
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowBox(IntPtr hwnd, int attr, out RECT value, int size);
@@ -3422,6 +3509,12 @@ namespace MinGent
                 IntPtr root = GetAncestor(h, 2);
                 if (root == IntPtr.Zero) root = h;
                 if (root == w.Hwnd || root == GetAncestor(w.Hwnd, 2) || OwnedBy(root, w.Hwnd)) return null;
+                if (pid == OwnPid && AppHighlight.Dodge(x, y))
+                {
+                    Thread.Sleep(80);
+                    GetWindowThreadProcessId(WindowFromPoint(new POINTSTRUCT(x, y)), out pid);
+                    if (pid == w.Pid) return null;
+                }
                 string whose = null;
                 try { using (Process p = Process.GetProcessById(pid)) whose = p.ProcessName; } catch { }
                 return (pid == OwnPid ? "Mingent's own window" : string.IsNullOrEmpty(whose) ? "another window" : "a window of " + whose) + " is in front of " + spot;
@@ -3467,11 +3560,25 @@ namespace MinGent
             return s;
         }
 
+        [DllImport("user32.dll")] static extern int GetDoubleClickTime();
+        [ThreadStatic] public static bool Singles;
+        static int clickedAt;
+        static Point clickedSpot = new Point(-9999, -9999);
+        public static readonly Dictionary<int, object> Owners = new Dictionary<int, object>();
+
+        static void KeepSingle(int x, int y)
+        {
+            if (!Singles || Math.Abs(x - clickedSpot.X) > 6 || Math.Abs(y - clickedSpot.Y) > 6) return;
+            int gone = unchecked(Environment.TickCount - clickedAt), most = GetDoubleClickTime();
+            if (gone >= 0 && gone < most) Thread.Sleep(most - gone + 15);
+        }
+
         public static string Click(AppWindow w, int x, int y, MouseSpec m)
         {
             if (m == null) m = new MouseSpec();
             string front = InFront(w, x, y, "that spot");
             if (front != null) return front;
+            if (m.Clicks <= 1) KeepSingle(x, y);
             ShowPointer(x, y, true);
             POINT old;
             GetCursorPos(out old);
@@ -3490,6 +3597,8 @@ namespace MinGent
                 }
             }
             finally { Mods(m, true); }
+            clickedAt = Environment.TickCount;
+            clickedSpot = new Point(x, y);
             Rest(25, 6);
             if (m.HoldMs == 0) { Unstick(); MoveTo(old.X, old.Y); }
             return null;
@@ -3786,11 +3895,14 @@ namespace MinGent
             Rest(12, 4);
         }
 
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint kind);
+
         static INPUT KeyInput(ushort vk, bool up)
         {
             INPUT i = new INPUT();
             i.type = 1;
             i.u.ki.vk = vk;
+            i.u.ki.scan = (ushort)MapVirtualKey(vk, 0);
             uint flags = up ? 0x0002u : 0u;
             if (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24 || vk == 0x2D || vk == 0x2E) flags |= 0x0001;
             i.u.ki.flags = flags;
@@ -3847,27 +3959,41 @@ namespace MinGent
     class AppSession
     {
         public int CutShort;
+        public readonly Dictionary<IntPtr, bool> Foreign = new Dictionary<IntPtr, bool>();
         public readonly HashSet<int> Turns = new HashSet<int>();
         public readonly Dictionary<string, AppElement> Refs = new Dictionary<string, AppElement>();
-        readonly Dictionary<string, AppElement> gone = new Dictionary<string, AppElement>();
+        readonly Dictionary<IntPtr, Dictionary<string, KeyValuePair<int, string>>> gone = new Dictionary<IntPtr, Dictionary<string, KeyValuePair<int, string>>>();
 
-        public void Put(IntPtr window)
+        public void Put()
         {
-            if (gone.Count > 1500) gone.Clear();
-            if (RefsWindow == window) foreach (KeyValuePair<string, AppElement> kv in Refs) gone[kv.Key] = kv.Value; else gone.Clear();
+            if (Refs.Count > 0)
+            {
+                Dictionary<string, KeyValuePair<int, string>> of;
+                if (gone.Count > 24) gone.Clear();
+                if (!gone.TryGetValue(RefsWindow, out of)) gone[RefsWindow] = of = new Dictionary<string, KeyValuePair<int, string>>();
+                if (of.Count > 1500) of.Clear();
+                foreach (KeyValuePair<string, AppElement> kv in Refs) of[kv.Key] = new KeyValuePair<int, string>(kv.Value.Role, kv.Value.Name ?? "");
+            }
             Refs.Clear();
         }
 
         public bool Get(string r, out AppElement el)
         {
             if (Refs.TryGetValue(r, out el)) return true;
-            AppElement was;
-            if (!gone.TryGetValue(r, out was) || (was.Name ?? "").Trim().Length == 0) return false;
+            Dictionary<string, KeyValuePair<int, string>> of;
+            KeyValuePair<int, string> was;
+            if (!gone.TryGetValue(RefsWindow, out of) || !of.TryGetValue(r, out was) || was.Value.Trim().Length == 0) return false;
             AppElement same = null;
             foreach (AppElement e in Refs.Values)
-                if (e.Role == was.Role && e.Name == was.Name) { if (same != null) return false; same = e; }
+                if (e.Role == was.Key && e.Name == was.Value) { if (same != null) return false; same = e; }
             el = same;
             return same != null;
+        }
+
+        public IntPtr HomeOf(string r)
+        {
+            foreach (KeyValuePair<IntPtr, Dictionary<string, KeyValuePair<int, string>>> kv in gone) if (kv.Value.ContainsKey(r)) return kv.Key;
+            return IntPtr.Zero;
         }
 
         public HashSet<IntPtr> Before, BeforeAll;
@@ -3977,7 +4103,7 @@ namespace MinGent
             {
                 AppSession s;
                 if (!states.TryGetValue(ctx.Session, out s)) { s = new AppSession(); states[ctx.Session] = s; }
-                if (s.RefsThread != Thread.CurrentThread.ManagedThreadId) { s.Refs.Clear(); s.RefsThread = Thread.CurrentThread.ManagedThreadId; }
+                if (s.RefsThread != Thread.CurrentThread.ManagedThreadId) { s.Put(); s.RefsThread = Thread.CurrentThread.ManagedThreadId; }
                 return s;
             }
         }
@@ -4044,6 +4170,18 @@ namespace MinGent
             return "A pop-up of the program was open, and this closed it. Programs often use a click outside a pop-up only to close it, so check that it did what you wanted";
         }
 
+        static bool Others2(ToolContext ctx, AppSession st, AppWindow w)
+        {
+            object who;
+            lock (AppControl.Owners) if (AppControl.Owners.TryGetValue(w.Pid, out who)) return who != (object)ctx.Session;
+            bool other;
+            lock (st.WinIds) if (st.Foreign.TryGetValue(w.Hwnd, out other)) return other;
+            string exe = AppControl.ExePath(w.Pid), files = MinGent.Program.FilesDir;
+            other = exe != null && files != null && !string.IsNullOrEmpty(ctx.Workspace) && AgentPaths.IsInside(exe, files) && !AgentPaths.IsInside(exe, ctx.Workspace);
+            lock (st.WinIds) st.Foreign[w.Hwnd] = other;
+            return other;
+        }
+
         protected static List<AppWindow> All(ToolContext ctx)
         {
             AppSession st = State(ctx);
@@ -4061,6 +4199,7 @@ namespace MinGent
                     }
                 }
             }
+            foreach (AppWindow w in all) w.Other = Others2(ctx, st, w);
             foreach (AppWindow w in all)
             {
                 if (w.Granted || w.Terminal) continue;
@@ -4441,7 +4580,7 @@ namespace MinGent
             string gone = AppControl.Exists(w.Hwnd) || w.Menu || AppControl.IsPopup(w.Class) ? null : "The window \"" + (w.Title.Length > 0 ? w.Title : w.Process) + "\" closed.";
             List<AppWindow> all = All(ctx);
             foreach (AppWindow x in all)
-                if (x.Pid != w.Pid && !x.Veiled && !x.Menu && x.Title.Length > 0 && !st.BeforeAll.Contains(x.Hwnd))
+                if (x.Pid != w.Pid && !x.Veiled && !x.Menu && !x.Other && x.Title.Length > 0 && !st.BeforeAll.Contains(x.Hwnd))
                     return (gone != null ? gone + " " : "") + "Another program opened a window: " + x.Ref(all) + " \"" + x.Title + "\" (" + x.Process + ").";
             return gone;
         }
@@ -4470,10 +4609,15 @@ namespace MinGent
         {
             if (st == null || st.Before == null || st.BeforePid != acted.Pid) return null;
             List<string> fresh = new List<string>();
-            bool popup = false;
+            bool popup = false, waited = false;
             foreach (AppWindow x in all)
             {
                 if (x.Pid != acted.Pid || x.Hwnd == chosen.Hwnd || x.Menu || x.Veiled || st.Before.Contains(x.Hwnd)) continue;
+                if (x.Title.Length == 0 && Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    if (!waited) { waited = true; Thread.Sleep(180); }
+                    if (!AppControl.Exists(x.Hwnd)) continue;
+                }
                 if (fresh.Count == 0) popup = AppControl.Splash(x);
                 fresh.Add(x.Ref(all) + (x.Title.Length > 0 ? " \"" + x.Title + "\"" : ""));
             }
@@ -4643,6 +4787,14 @@ namespace MinGent
 
         static string Plain(string t) { return Regex.Replace(t ?? "", @"\s+", " ").Trim(); }
 
+        static readonly Regex Starred = new Regex(@"^\*{14} .+? \*{14}\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+        static string Thrown(string t)
+        {
+            MatchCollection m = t.Length > 400 ? Starred.Matches(t) : null;
+            return m == null || m.Count < 3 ? t : t.Substring(m[0].Index + m[0].Length, m[1].Index - m[0].Index - m[0].Length).Trim();
+        }
+
         public static string LongTexts(List<KeyValuePair<string, AppElement>> longs, bool whole, List<string> typed)
         {
             if (longs == null || longs.Count == 0) return "";
@@ -4655,9 +4807,12 @@ namespace MinGent
                 int left = room;
                 foreach (KeyValuePair<string, AppElement> kv in longs)
                 {
+                    int size = Thrown(kv.Value.Text).Length;
                     string t = Plain(kv.Value.Text);
                     if (typed != null && typed.Exists(delegate(string x) { return Plain(x) == t; })) continue;
-                    if (kv.Value.Text.Length <= left) { show.Add(kv); left -= kv.Value.Text.Length; } else cut.Add(kv.Key);
+                    if (size <= left) { show.Add(kv); left -= size; }
+                    else if (left == room && size < kv.Value.Text.Length) { show.Add(kv); left = 0; }
+                    else cut.Add(kv.Key);
                 }
                 if (cut.Count > 0) sb.Append("Reading the window again shows the whole text of ").Append(string.Join(", ", cut.ToArray())).Append(", which is cut short above.\n");
                 longs = show;
@@ -4665,7 +4820,7 @@ namespace MinGent
             foreach (KeyValuePair<string, AppElement> kv in longs)
             {
                 if (room <= 0) break;
-                string t = kv.Value.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+                string t = Thrown(kv.Value.Text).Replace("\r\n", "\n").Replace('\r', '\n');
                 int take = Math.Min(t.Length, Math.Min(4000, room));
                 room -= take;
                 sb.Append("Text in ").Append(kv.Key).Append(" (").Append(t.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters):\n").Append(t.Substring(0, take));
@@ -4759,7 +4914,7 @@ namespace MinGent
             }
             if (controls.Count > 0 || st.RefsWindow == w.Hwnd || !AppControl.Exists(st.RefsWindow))
             {
-                st.Put(w.Hwnd);
+                st.Put();
                 st.RefsWindow = w.Hwnd;
             }
             StringBuilder sb = new StringBuilder();
@@ -4817,7 +4972,7 @@ namespace MinGent
             if (dialog != null)
             {
                 if (ctx.Cfg.WorkspaceIsDefault) ctx.EnsureWorkspace();
-                sb.Append("[Mingent note] ").Append(dialog).Append('\n');
+                sb.Append(dialog).Append('\n');
             }
             return sb.ToString();
         }
@@ -4947,7 +5102,7 @@ namespace MinGent
         static string Usable(List<AppWindow> some, List<AppWindow> all)
         {
             StringBuilder sb = new StringBuilder();
-            foreach (AppWindow w in some) if (!w.Veiled) sb.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")\n");
+            foreach (AppWindow w in some) if (!w.Veiled && !w.Other) sb.Append(w.Ref(all)).Append(": \"").Append(w.Title).Append("\" (").Append(w.Process).Append(")\n");
             return sb.ToString();
         }
 
@@ -4982,9 +5137,21 @@ namespace MinGent
             return fresh;
         }
 
+        static readonly HashSet<string> Helpers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "svchost", "conhost", "dllhost", "RuntimeBroker", "backgroundTaskHost", "SearchProtocolHost", "SearchFilterHost", "WmiPrvSE", "taskhostw", "smartscreen", "msedgewebview2", "audiodg", "consent", "explorer", "SystemSettings", "ApplicationFrameHost", "MsMpEng", "TrustedInstaller", "TiWorker", "WerFault" };
+
+        static bool Loading(DateTime since)
+        {
+            foreach (Process p in Process.GetProcesses())
+                using (p)
+                    try { if (!Helpers.Contains(p.ProcessName) && p.StartTime.ToUniversalTime() >= since) return true; }
+                    catch (InvalidOperationException) { }
+                    catch (System.ComponentModel.Win32Exception) { }
+            return false;
+        }
+
         static string StillStarting(string name)
         {
-            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. Mingent hands you its windows as they show up, so look again in a few seconds, and don't open " + name + " again.";
+            return "It may still be starting: a program that starts through a launcher, such as a game store, can take a minute or more, and a launcher window may come first. Name it in app again without waiting yourself: Mingent watches for its window and answers the moment it is there. Don't start it a second time.";
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
@@ -5036,10 +5203,12 @@ namespace MinGent
             if (AppControl.Starting(id, out ago) != null)
             {
                 List<AppWindow> cur = All(ctx);
-                for (int i = 0; i < 20 && Usable(cur).Length == 0 && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(400); cur = All(ctx); }
+                ctx.Ui.Phase("Waiting for " + name + " to open");
+                for (int i = 0; i < 170 && !cur.Exists(delegate(AppWindow w) { return !w.Veiled && !w.Terminal && AppControl.Is(AppControl.ExePath(w.Pid) ?? w.Process, w.Process, want, name, id); }) && (i < 60 || Usable(cur).Length == 0) && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(150); cur = All(ctx); }
+                ctx.Ui.Phase("");
                 string list = Usable(cur);
                 ToolOutcome again = ToolOutcome.Ok("Windows was asked to open " + name + " " + ago + " seconds ago, so Mingent doesn't open it a second time. " +
-                    (list.Length > 0 ? "Windows you may use now:\n" + list + "If none of them is " + name + ", it is still starting: look again in a few seconds." : StillStarting(name)),
+                    (list.Length > 0 ? "Windows you may use now:\n" + list + "If none of them is " + name + ", it is still starting: name it in app again, and Mingent watches for its window." : StillStarting(name)),
                     list.Length > 0 ? "Already opening " + name : name + " is still starting");
                 again.Untrusted = list.Length > 0;
                 return again;
@@ -5088,12 +5257,15 @@ namespace MinGent
             lock (Asked) Asked[ctx.Session] = new KeyValuePair<string, DateTime>(name, now);
             List<AppWindow> all = null;
             List<AppWindow> fresh = new List<AppWindow>();
-            for (int i = 0; i < 20 && fresh.Count == 0 && !ctx.Ct.IsCancelled; i++)
+            for (int i = 0; i < 250 && fresh.Count == 0 && !ctx.Ct.IsCancelled; i++)
             {
-                Thread.Sleep(400);
+                Thread.Sleep(100);
+                if (i == 20) ctx.Ui.Phase("Waiting for " + name + " to open");
+                if (i >= 80 && i % 10 == 0 && !Loading(now)) break;
                 all = All(ctx);
                 foreach (AppWindow w in all) if (!before.ContainsKey(w.Hwnd) && !ForOther(ctx, w, name)) fresh.Add(w);
             }
+            ctx.Ui.Phase("");
             DateTime splashUntil = DateTime.UtcNow.AddSeconds(6), giveUp = DateTime.UtcNow.AddSeconds(20);
             while (fresh.Count > 0 && fresh.TrueForAll(AppControl.Splash) && DateTime.UtcNow < splashUntil && DateTime.UtcNow < giveUp && !ctx.Ct.IsCancelled)
             {
@@ -5106,6 +5278,7 @@ namespace MinGent
                 if (fresh.Count == 0) { splashUntil = DateTime.UtcNow.AddSeconds(6); fresh = WaitFresh(ctx, before, splashUntil < giveUp ? splashUntil : giveUp, out all); fresh.RemoveAll(delegate (AppWindow x) { return ForOther(ctx, x, name); }); }
             }
             if (fresh.Exists(delegate (AppWindow x) { return !AppControl.Splash(x); })) fresh.RemoveAll(AppControl.Splash);
+            lock (AppControl.Owners) { if (AppControl.Owners.Count > 300) AppControl.Owners.Clear(); foreach (AppWindow x in fresh) AppControl.Owners[x.Pid] = ctx.Session; }
             if (fresh.Count == 0)
             {
                 string admin = null;
@@ -5250,7 +5423,7 @@ namespace MinGent
             List<AppWindow> all = All(ctx);
             int ago;
             if (all.Count == 0 && AppControl.Starting(null, out ago) != null)
-                for (int i = 0; i < 25 && all.Count == 0 && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(400); all = All(ctx); }
+                for (int i = 0; i < 170 && all.Count == 0 && !ctx.Ct.IsCancelled; i++) { ctx.Ct.Sleep(150); all = All(ctx); }
             string err;
             AppWindow w = AppControl.Pick(all, S(a, "window"), ctx.Cfg.OtherApps, out err);
             if (w == null) return ToolOutcome.Fail(err);
@@ -5594,8 +5767,12 @@ namespace MinGent
             {
                 int outcome = 0;
                 AppElement target = el;
+                bool seen = unseen == null && el.Rect.Width > 0 && el.Rect.Height > 0 && !AppControl.OutOfView(el, w.Rect);
                 AppControl.RunUntil(delegate
                 {
+                    string does = null;
+                    if (seen) try { does = target.Acc.get_accDefaultAction(target.Child); } catch (Exception) { }
+                    if (seen && string.IsNullOrEmpty(does)) { outcome = 2; return; }
                     try { target.Acc.accDoDefaultAction(target.Child); outcome = 1; }
                     catch { outcome = 2; }
                 }, 5000, delegate { return AppControl.Exists(w.Hwnd) && !AppControl.Enabled(w.Hwnd); });
@@ -5661,6 +5838,25 @@ namespace MinGent
             }
             foreach (AppElement e in AppControl.Elements(w, 1200, ctx.Ct, out whole)) if (AppControl.IsItem(e) && e.Name.Trim().Length > 0 && !had.Contains(e.Name + "@" + e.Rect.X + "," + e.Rect.Y)) names.Add(e.Name.Trim());
             return names;
+        }
+
+        static string Flat(string s) { return Regex.Replace(s ?? "", @"\s+", ""); }
+
+        static void Arrived(ToolContext ctx, AppElement el, string text)
+        {
+            string end = Flat(text);
+            if (end.Length == 0) return;
+            if (end.Length > 24) end = end.Substring(end.Length - 24);
+            DateTime from = DateTime.UtcNow, moved = from;
+            string was = null;
+            for (bool any = false; !ctx.Ct.IsCancelled && (DateTime.UtcNow - from).TotalSeconds < 8; ctx.Ct.Sleep(20))
+            {
+                string now = null;
+                AppControl.RunTimed(delegate { try { now = el.Acc.get_accValue(el.Child); } catch (Exception) { } }, 1500);
+                if (now == null || Flat(now).Contains(end)) return;
+                if (now != was) { any = was != null; was = now; moved = DateTime.UtcNow; }
+                else if ((DateTime.UtcNow - moved).TotalMilliseconds > (any ? 700 : was.Length == 0 && el.Value.Length == 0 ? 400 : 1500)) return;
+            }
         }
 
         ToolOutcome Choose(ToolContext ctx, AppWindow w, AppSession st, AppElement el, string r, string text)
@@ -5792,6 +5988,7 @@ namespace MinGent
             if (w.Terminal) return TerminalType(ctx, w, text, B(a, "enter", false), S(a, "description"));
             string terr = AppControl.Type(w, text, ctx.Ct);
             if (terr != null) return ToolOutcome.Fail(terr);
+            if (el != null && !AppControl.IsPassword(el) && (AppControl.IsTextField(el) || AppControl.EditableCombo(el))) Arrived(ctx, el, text);
             bool emptied = text.Length == 0 && where.StartsWith(" in place", StringComparison.Ordinal);
             if (emptied) AppControl.Key(0x2E, null);
             if (text.Length > 100)

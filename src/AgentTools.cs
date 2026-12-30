@@ -88,7 +88,8 @@ namespace MinGent
 
         public static readonly HashSet<string> SkipDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".git", ".svn", ".hg", ".vs", ".idea", "node_modules", "bin", "obj", "dist", "build", "out", "target",
-            "__pycache__", ".venv", "venv", ".next", ".nuxt", "packages", ".gradle", "coverage", ".cache", ".mypy_cache", ".pytest_cache", ".tox" };
+            "__pycache__", ".venv", "venv", ".next", ".nuxt", "packages", ".gradle", "coverage", ".cache", ".mypy_cache", ".pytest_cache", ".tox",
+            "Code Cache", "Cache_Data", "CacheStorage", "GPUCache", "DawnCache", "DawnWebGPUCache", "DawnGraphiteCache", "GraphiteDawnCache", "GrShaderCache", "ShaderCache", "INetCache", "$RECYCLE.BIN", "System Volume Information" };
 
         public static FileTarget Resolve(ToolContext ctx, string path, bool withText, out string error)
         {
@@ -148,7 +149,7 @@ namespace MinGent
             {
                 FileInfo fi = new FileInfo(full);
                 if (!fi.Exists) { error = "file not found: " + full; return null; }
-                if (fi.Length > 8L * 1024 * 1024) { error = "the file is too large to read as text (" + ModelCatalog.Size(fi.Length) + ")"; return null; }
+                if (fi.Length > 8L * 1024 * 1024) { error = "the file has " + ModelCatalog.Size(fi.Length) + ", and Mingent's file tools change files up to 8 MB. Change it with run_code or run_command, line by line into a new file, and keep the old one until the new one is right"; return null; }
                 byte[] b = ReadShared(full);
                 if (LooksBinary(b)) { error = "this is a binary file (" + ModelCatalog.Size(fi.Length) + "), not text"; return null; }
                 bool stray;
@@ -302,34 +303,46 @@ namespace MinGent
             return new Regex(sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
-        public static void Walk(string root, Func<string, bool> onFile, CancelToken ct, int maxFiles)
+        public static bool Walk(string root, Func<string, bool> onFile, CancelToken ct, int maxFiles)
         {
-            Stack<string> dirs = new Stack<string>();
-            dirs.Push(root);
-            int files = 0, visited = 0;
-            while (dirs.Count > 0 && files < maxFiles && visited < 20000)
+            return Walk(root, delegate(FileInfo f) { return onFile(f.FullName); }, ct, maxFiles, 0);
+        }
+
+        public static bool Walk(string root, Func<FileInfo, bool> onFile, CancelToken ct, int maxFiles, int seconds)
+        {
+            Stack<DirectoryInfo> dirs = new Stack<DirectoryInfo>();
+            List<DirectoryInfo> last = new List<DirectoryInfo>();
+            try { dirs.Push(new DirectoryInfo(root)); } catch (Exception) { return true; }
+            int files = 0;
+            DateTime end = DateTime.UtcNow.AddSeconds(seconds);
+            while (dirs.Count > 0 || last.Count > 0)
             {
-                if (ct != null && ct.IsCancelled) return;
-                string dir = dirs.Pop();
-                visited++;
-                string[] fs, sub;
-                try { fs = Directory.GetFiles(dir); sub = Directory.GetDirectories(dir); }
+                if (ct != null && ct.IsCancelled) return false;
+                if (seconds > 0 && DateTime.UtcNow > end) return false;
+                DirectoryInfo dir;
+                if (dirs.Count > 0) dir = dirs.Pop();
+                else { dir = last[0]; last.RemoveAt(0); }
+                FileInfo[] fs;
+                DirectoryInfo[] sub;
+                try { fs = dir.GetFiles(); sub = dir.GetDirectories(); }
                 catch { continue; }
-                Array.Sort(fs, StringComparer.OrdinalIgnoreCase);
-                foreach (string f in fs)
+                Array.Sort(fs, delegate(FileInfo x, FileInfo y) { return StringComparer.OrdinalIgnoreCase.Compare(x.Name, y.Name); });
+                foreach (FileInfo f in fs)
                 {
-                    if (++files > maxFiles) return;
-                    if (!onFile(f)) return;
+                    if (++files > maxFiles) return false;
+                    if (!onFile(f)) return true;
                 }
-                Array.Sort(sub, StringComparer.OrdinalIgnoreCase);
+                Array.Sort(sub, delegate(DirectoryInfo x, DirectoryInfo y) { return StringComparer.OrdinalIgnoreCase.Compare(x.Name, y.Name); });
                 for (int i = sub.Length - 1; i >= 0; i--)
                 {
-                    string nm = System.IO.Path.GetFileName(sub[i]);
-                    if (SkipDirs.Contains(nm)) continue;
-                    try { if ((File.GetAttributes(sub[i]) & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) continue; } catch { continue; }
-                    dirs.Push(sub[i]);
+                    if (SkipDirs.Contains(sub[i].Name)) continue;
+                    FileAttributes at;
+                    try { at = sub[i].Attributes; } catch { continue; }
+                    if ((at & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) continue;
+                    if ((at & FileAttributes.Hidden) != 0) last.Add(sub[i]); else dirs.Push(sub[i]);
                 }
             }
+            return true;
         }
 
         public static ImageData LoadImage(string full, out string error, int side = 1568)
@@ -554,13 +567,13 @@ namespace MinGent
     class ReadFileTool : AgentTool
     {
         public override string Name { get { return "read_file"; } }
-        public override string Description { get { return "Read a text file or an open tab, as numbered lines (\"12→text\"). For big files pass offset (first line, 1-based) and limit. Paths can be full, relative to the workspace, or the name of an unsaved tab such as \"Untitled 2\". Pictures are shown to you. PDF, Word, Excel, PowerPoint, OpenDocument, RTF and EPUB files come as their text (read-only); for a PDF, pages shows those pages as pictures."; } }
+        public override string Description { get { return "Read a text file or an open tab, as numbered lines (\"12→text\"). For big files pass offset and limit. Paths can be full, relative to the workspace, or the name of an unsaved tab such as \"Untitled 2\". Pictures are shown to you. PDF, Word, Excel, PowerPoint, OpenDocument, RTF and EPUB files come as their text (read-only); for a PDF, pages shows those pages as pictures."; } }
         public override Dictionary<string, object> Schema
         {
             get
             {
                 return Obj("path", P("string", ""), true,
-                           "offset", P("integer", ""), false,
+                           "offset", P("integer", "First line; -50 is the last 50 lines"), false,
                            "limit", P("integer", "Default 2000"), false,
                            "pages", P("string", "PDF: like \"1-2\" (up to 6)"), false);
             }
@@ -602,6 +615,20 @@ namespace MinGent
             catch (Exception e) { return ToolOutcome.Fail("text recognition failed: " + (e.InnerException ?? e).Message); }
         }
 
+        internal static string Spans(List<int> l)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < l.Count; i++)
+            {
+                int j = i;
+                while (j + 1 < l.Count && l[j + 1] == l[j] + 1) j++;
+                sb.Append(sb.Length > 0 ? "," : "").Append(l[i]);
+                if (j > i) sb.Append('-').Append(l[j]);
+                i = j;
+            }
+            return sb.ToString();
+        }
+
         internal static string Written(ToolContext ctx, string full)
         {
             string source, stamp;
@@ -613,6 +640,32 @@ namespace MinGent
         {
             if (ctx.Changes != null && ctx.Changes.WasMade(full)) return true;
             lock (ctx.Session.DocSources) return ctx.Session.DocSources.ContainsKey(full);
+        }
+
+        static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
+
+        static ToolOutcome Big(ToolContext ctx, Dictionary<string, object> a, string full, string note)
+        {
+            string err, name = ToolKit.Rel(full, ctx.Workspace), ext = (System.IO.Path.GetExtension(full) ?? "").ToLowerInvariant();
+            BigText.Index ix = BigText.Look(full, ctx.Ct, ctx.Ui.Phase, out err);
+            ctx.Ui.Phase("");
+            if (ix == null) return ToolOutcome.Fail(err);
+            long offset = I(a, "offset", 1), last;
+            offset = Math.Max(1, offset < 0 ? ix.Lines + offset + 1 : offset);
+            int limit = I(a, "limit", 200);
+            limit = Math.Min(limit <= 0 ? 200 : limit, 4000);
+            string all = ix.Lines.ToString("N0", Plain);
+            if (offset > ix.Lines) { note += "(The file has only " + all + " lines, so these are the last ones.) "; offset = Math.Max(1, ix.Lines - Math.Min(limit, 60) + 1); }
+            string body = BigText.Lines(full, ix, offset, limit, 120000, out last), shown = offset.ToString(Plain) + "-" + last.ToString(Plain);
+            ctx.Session.ReadFiles.Add(full);
+            StringBuilder sb = new StringBuilder(note);
+            sb.Append(name).Append(" (lines ").Append(shown).Append(" of ").Append(all).Append(", ").Append(ModelCatalog.Size(ix.Size)).Append(")\n").Append(body);
+            if (ix.Lines > 1) sb.Append("(offset and limit show other lines, a negative offset the last ones. search_text with this path finds text in it");
+            else sb.Append("(It is all one line");
+            sb.Append(ext == ".csv" || ext == ".tsv" ? ", query_data works out sums and lists" : ", run_code can go through it piece by piece").Append(".)\n");
+            ToolOutcome o = ToolOutcome.Ok(sb.ToString(), "lines " + shown + " of " + all);
+            o.Untrusted = AgentPaths.Foreign(full);
+            return o;
         }
 
         public static string Short(string p)
@@ -727,6 +780,7 @@ namespace MinGent
                     {
                         int enc;
                         string eol;
+                        if (new FileInfo(t.Full).Length > BigText.From) return Big(ctx, a, t.Full, note);
                         text = ToolKit.ReadDisk(t.Full, out enc, out eol, out err);
                         if (text == null) return ToolOutcome.Fail(err);
                         foreign = AgentPaths.Foreign(t.Full);
@@ -736,10 +790,13 @@ namespace MinGent
             ctx.Session.ReadFiles.Add(t.Tab != null ? t.Tab.Key : t.Full);
             if (t.Full != null) ctx.Session.ReadFiles.Add(t.Full);
             int total = ToolKit.CountLines(text);
-            int offset = Math.Max(1, I(a, "offset", 1)), limit = I(a, "limit", 2000);
+            int offset = I(a, "offset", 1), limit = I(a, "limit", 2000);
+            offset = Math.Max(1, offset < 0 ? total + offset + (text.EndsWith("\n", StringComparison.Ordinal) ? 0 : 1) : offset);
             if (limit <= 0) limit = 2000;
             limit = Math.Min(limit, 4000);
-            if (offset > total) return ToolOutcome.Fail("the file has only " + total + " lines");
+            string known = (doc != null && doc.Cut ? "the first " : "") + total;
+            if (offset > total && (doc == null || !doc.Cut) && text.Length > 0) { note += "(The file has only " + total + (total == 1 ? " line" : " lines") + ", so these are the last ones.) "; offset = Math.Max(1, total - Math.Min(limit, 60) + 1); }
+            if (offset > total) return ToolOutcome.Fail(doc != null && doc.Cut ? "only " + known + " lines of this file can be read as text" + (Array.IndexOf(new[] { ".xlsx", ".xlsm" }, System.IO.Path.GetExtension(t.Full).ToLowerInvariant()) >= 0 ? ". query_data goes over all of its rows" : "") : "the file has only " + total + " lines");
             int to = Math.Min(total, offset + limit - 1);
             StringBuilder sb = new StringBuilder(note);
             string name = t.Name;
@@ -752,15 +809,19 @@ namespace MinGent
                 to = offset + ToolKit.CountLines(body) - 2;
             }
             if (t.Full != null && t.Tab == null) name = ToolKit.Rel(t.Full, ctx.Workspace);
-            if (doc != null) sb.Append(name).Append(" (text of ").Append(DocText.Describe(doc)).Append("; lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(total).Append(")\n");
+            if (doc != null) sb.Append(name).Append(" (text of ").Append(DocText.Describe(doc)).Append("; lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(known).Append(")\n");
             else sb.Append(name).Append(" (lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(total).Append(")\n");
             sb.Append(body);
-            if (doc != null && doc.Cut && to >= total) sb.Append("(The document is longer than Mingent reads; the text stops here.)\n");
+            if (doc != null && doc.Cut && to >= total) sb.Append("(The file goes on; its text is only read up to here.)\n");
             if (doc != null && DocExport.CanWrite(t.Full)) sb.Append("(This text was taken from the ").Append(doc.Kind).Append(". " + (Written(ctx, t.Full) != null ? "edit_file changes the Markdown you made it from." : "edit_file can't change this file; to change it, write the complete new version with write_file.") + ")\n");
             else if (doc != null) sb.Append("(This text was taken from the ").Append(doc.Kind).Append(". edit_file and write_file can't change this file.)\n");
+            if (doc != null && doc.Pictured.Count > 0)
+                sb.Append(doc.Pictured.Count == 1 ? "(Page " : "(Pages ").Append(Spans(doc.Pictured)).Append(doc.Pictured.Count == 1 ? " is" : " are").Append(" mostly a picture: ")
+                  .Append(ctx.Cfg.Vision ? "read_file with pages \"" + Spans(doc.Pictured) + "\" shows " + (doc.Pictured.Count == 1 ? "it" : "them") + ", up to 6 at once" : "the pdf tool's ocr action reads what stands there").Append(".)\n");
+            else if (doc != null && doc.Bare) sb.Append("(That is all there is in it: no pictures, nothing drawn.)\n");
             if (to < total)
             {
-                sb.Append("(Showing lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(total).Append(". Use offset/limit to read more.)\n");
+                sb.Append("(Showing lines ").Append(offset).Append('-').Append(to).Append(" of ").Append(known).Append(". Use offset/limit to read more.)\n");
                 if (offset == 1 && doc == null)
                 {
                     string outline = CodeOutline.Of(name, text, 200);
@@ -780,8 +841,60 @@ namespace MinGent
 
         public override string Name { get { return "delete_file"; } }
         public override string Description { get { return "Move a file, or a folder with everything in it, to the Recycle Bin. The user can bring it back."; } }
-        public override Dictionary<string, object> Schema { get { return Obj("path", P("string", ""), true); } }
-        public override string Label(Dictionary<string, object> a) { return "Delete " + ReadFileTool.Short(S(a, "path")); }
+        public override Dictionary<string, object> Schema
+        {
+            get
+            {
+                Dictionary<string, object> more = P("array", "Several at once");
+                more["items"] = Json.O("type", "string");
+                return Obj("path", P("string", ""), false, "paths", more, false);
+            }
+        }
+
+        static List<string> Asked(Dictionary<string, object> a)
+        {
+            List<string> l = new List<string>();
+            object v;
+            if (a != null && a.TryGetValue("paths", out v) && v != null)
+            {
+                List<object> many = v as List<object> ?? (v is string ? Json.TryParse((string)v) as List<object> ?? new List<object> { v } : new List<object>());
+                foreach (object o in many) if (o is string && ((string)o).Trim().Length > 0) l.Add((string)o);
+            }
+            string one = S(a, "path");
+            if (!string.IsNullOrEmpty(one) && !l.Contains(one)) l.Insert(0, one);
+            return l;
+        }
+
+        public override string Label(Dictionary<string, object> a)
+        {
+            List<string> l = Asked(a);
+            return l.Count > 1 ? "Delete " + l.Count + " files" : "Delete " + ReadFileTool.Short(l.Count == 1 ? l[0] : "");
+        }
+
+        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        {
+            List<string> l = Asked(a);
+            if (l.Count == 0) return ToolOutcome.Fail("path is required");
+            if (l.Count == 1) return One(ctx, l[0]);
+            List<string> gone = new List<string>(), paths = new List<string>(), bad = new List<string>();
+            bool denied = false, undo = true;
+            foreach (string p in l)
+            {
+                if (ctx.Ct != null && ctx.Ct.IsCancelled) break;
+                ToolOutcome o = One(ctx, p);
+                if (o.Error) { bad.Add(p + ": " + Regex.Replace(o.Text ?? "", "^(Error: )+", "")); denied |= o.Denied; continue; }
+                gone.Add(ToolKit.Rel(o.Paths[0], ctx.Workspace));
+                paths.AddRange(o.Paths);
+                undo &= o.Text.IndexOf("Undo link", StringComparison.Ordinal) >= 0;
+            }
+            StringBuilder sb = new StringBuilder();
+            if (gone.Count > 0) sb.Append("Moved to the Recycle Bin: ").Append(string.Join(", ", gone.ToArray())).Append('.').Append(undo ? " The Undo link under your reply brings them back." : "").Append('\n');
+            foreach (string s in bad) sb.Append(s).Append('\n');
+            ToolOutcome r = gone.Count > 0 ? ToolOutcome.Ok(sb.ToString().TrimEnd(), gone.Count + " to Recycle Bin") : ToolOutcome.Fail(sb.ToString().TrimEnd());
+            r.Denied = denied;
+            r.Paths = paths;
+            return r;
+        }
 
         static bool Same(string a, string b) { return string.Equals((a ?? "").TrimEnd('\\', '/'), (b ?? "").TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase); }
 
@@ -834,10 +947,8 @@ namespace MinGent
             }
         }
 
-        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
+        static ToolOutcome One(ToolContext ctx, string p)
         {
-            string p = S(a, "path");
-            if (string.IsNullOrEmpty(p)) return ToolOutcome.Fail("path is required");
             string err;
             string full = AgentPaths.Resolve(p, ctx.Workspace, out err);
             if (full == null) return ToolOutcome.Fail(err ?? "that is not a valid path");
@@ -1016,14 +1127,38 @@ namespace MinGent
             return res;
         }
 
+        static HashSet<string> Telling(string s)
+        {
+            HashSet<string> l = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string x in (s ?? "").Split('\n')) if (x.Trim().Length > 6) l.Add(x.Trim());
+            return l;
+        }
+
+        static bool Apart(string before, string now)
+        {
+            HashSet<string> old = Telling(before);
+            if (old.Count < 20) return false;
+            int all = old.Count;
+            old.IntersectWith(Telling(now));
+            return old.Count * 8 < all;
+        }
+
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             string content = S(a, "content");
+            bool append = B(a, "append", false), joined = false;
+            string err, lost = null;
+            FileTarget t = ToolKit.Resolve(ctx, S(a, "path"), true, out err);
+            if (string.IsNullOrEmpty(content) && append && t != null && t.Full != null)
+            {
+                int e0;
+                string l0, now;
+                lock (ctx.Session.Overwritten) ctx.Session.Overwritten.TryGetValue(t.Full, out lost);
+                now = lost != null && File.Exists(t.Full) ? ToolKit.ReadDisk(t.Full, out e0, out l0, out err) : null;
+                if (now != null) { content = Join(lost, now); append = false; joined = true; }
+            }
             if (content == null) return ToolOutcome.Fail("content is required");
             content = Document.NormalizeNewlines(content);
-            bool append = B(a, "append", false);
-            string err;
-            FileTarget t = ToolKit.Resolve(ctx, S(a, "path"), true, out err);
             if (t == null) return ToolOutcome.Fail(err);
             if (t.Full != null && DocText.IsDocument(t.Full))
             {
@@ -1076,10 +1211,11 @@ namespace MinGent
                     ctx.Session.ReadFiles.Remove(full);
                     return ToolOutcome.Fail(full + " was changed by the user or another program since you last read it, and writing the whole file would undo that. Read it again, then write it with those changes kept.");
                 }
+                if (append && new FileInfo(full).Length > BigText.From) return ToolOutcome.Fail("the file has " + ModelCatalog.Size(new FileInfo(full).Length) + ". Add to it with run_command: Add-Content -LiteralPath '" + full.Replace("'", "''") + "' -Encoding UTF8 -Value '...'");
                 old = ToolKit.ReadDisk(full, out enc, out eol, out err);
                 if (old == null && append) return ToolOutcome.Fail("could not read " + full + " to add to it: " + err);
                 if (!append && old != null && old == content) return ToolOutcome.Ok(full + " already has exactly this content.", "No change to " + ReadFileTool.Short(full));
-                if (!append && old != null && NonEmptyLines(old) >= 5)
+                if (!append && !joined && old != null && NonEmptyLines(old) >= 5)
                 {
                     string ph = WriteCheck.Placeholder(content, old, full);
                     if (ph != null) return ToolOutcome.Fail(WriteCheck.RefusalForWrite(ph, full));
@@ -1094,7 +1230,10 @@ namespace MinGent
             if (ctx.Cfg.OpenFiles && ctx.TabsOpened < 3) { ctx.TabsOpened++; ctx.Editor.OpenFile(full, 0); }
             int lines = ToolKit.LineCount(finalText), added = ToolKit.LineCount(content);
             string problems = WriteCheck.Problems(full, existed ? old : null, finalText, append);
-            string msg = append && existed ? "Added " + ToolKit.Lines(added) + " to " + full + " (now " + ToolKit.Lines(lines) + ")." : (existed ? "Replaced " : "Created ") + full + " (" + ToolKit.Lines(lines) + ").";
+            string msg = append && existed ? "Added " + ToolKit.Lines(added) + " to " + full + " (now " + ToolKit.Lines(lines) + ")." : joined ? "Put the part from before in front again: " + full + " (now " + ToolKit.Lines(lines) + ")." : (existed ? "Replaced " : "Created ") + full + " (" + ToolKit.Lines(lines) + ").";
+            bool gone = !append && !joined && old != null && ctx.Changes.CreatedFiles().Exists(delegate(string f) { return string.Equals(f, full, StringComparison.OrdinalIgnoreCase); }) && Apart(old, finalText);
+            lock (ctx.Session.Overwritten) { if (gone) ctx.Session.Overwritten[full] = old; else ctx.Session.Overwritten.Remove(full); }
+            if (gone) msg += " The " + ToolKit.Lines(ToolKit.LineCount(old)) + " it had before are gone. If this was meant to come after them, send write_file with this path and append=true and no content: that puts both together.";
             string guide = existed || ctx.Session.IsHelper ? null : DesignGuide.Late(ctx, full, finalText);
             ToolOutcome res = ToolOutcome.Ok(msg + (problems != null ? "\n" + problems : "") + (guide != null ? "\n\n" + guide : ""),
                 append && existed ? "+" + ToolKit.Lines(added) : (existed ? "replaced, " : "new file, ") + ToolKit.Lines(lines));
@@ -1575,6 +1714,7 @@ namespace MinGent
         {
             string own = System.IO.Path.GetFileName(d).ToLowerInvariant();
             if (own == ".git" || own == "node_modules" || own == "bin" || own == "obj" || own == ".vs" || own == "__pycache__" || own == ".venv" || own == "venv") return "";
+            if (OutFiles.IsChecks(d)) return "  (the check pictures of the 3D models; they belong there and can stay)";
             List<string> l = new List<string>();
             int more = 0;
             try
@@ -1644,7 +1784,7 @@ namespace MinGent
             try { rx = ToolKit.Glob(pattern, nameOnly); } catch { return ToolOutcome.Fail("invalid pattern"); }
             List<string> hits = new List<string>();
             int extra = 0;
-            Collect(ctx, root, rx, nameOnly, hits, ref extra);
+            bool all = Collect(ctx, root, rx, nameOnly, hits, ref extra);
             string note = "";
             if (hits.Count == 0 && pattern.IndexOfAny(new char[] { '*', '?', '{' }) < 0)
             {
@@ -1668,223 +1808,29 @@ namespace MinGent
                     if (hits.Count > 0) note = "Nothing matches \"" + pattern + "\" exactly; these files match \"" + last + "\" in other folders. ";
                 }
             }
-            if (hits.Count == 0) return ToolOutcome.Ok("No files match \"" + pattern + "\" under " + ToolKit.Where(root, ctx.Workspace) + ". Try a broader pattern, or use list_directory to look around.", "No matches");
+            if (hits.Count == 0) return ToolOutcome.Ok("No files match \"" + pattern + "\" under " + ToolKit.Where(root, ctx.Workspace) + ". " + (all ? "Try a broader pattern, or use list_directory to look around." : Partly), "No matches");
             StringBuilder sb = new StringBuilder(note);
             sb.Append(hits.Count + extra).Append(hits.Count + extra == 1 ? " file" : " files").Append(" under ").Append(ToolKit.Where(root, ctx.Workspace)).Append(":\n");
             foreach (string h in hits) sb.Append(h).Append('\n');
             if (extra > 0) sb.Append("... and ").Append(extra).Append(" more\n");
+            if (!all) sb.Append(Partly).Append('\n');
             return ToolOutcome.Ok(sb.ToString(), (hits.Count + extra) + " files");
         }
 
-        static void Collect(ToolContext ctx, string root, Regex rx, bool nameOnly, List<string> hits, ref int extra)
+        const string Partly = "The folder holds too much to go through all of it, so there may be more: a path further down finds it.";
+
+        static bool Collect(ToolContext ctx, string root, Regex rx, bool nameOnly, List<string> hits, ref int extra)
         {
             int more = 0;
             List<string> found = hits;
-            ToolKit.Walk(root, delegate (string f)
+            bool all = ToolKit.Walk(root, delegate(FileInfo f)
             {
-                string rel = ToolKit.Rel(f, root);
-                bool m = nameOnly ? rx.IsMatch(System.IO.Path.GetFileName(f)) : rx.IsMatch(rel);
-                if (m) { if (found.Count < 300) found.Add(rel); else more++; }
+                if (!(nameOnly ? rx.IsMatch(f.Name) : rx.IsMatch(ToolKit.Rel(f.FullName, root)))) return true;
+                if (found.Count < 300) found.Add(ToolKit.Rel(f.FullName, root)); else more++;
                 return true;
-            }, ctx.Ct, 60000);
+            }, ctx.Ct, 1000000, 20);
             extra += more;
-        }
-    }
-
-    class SearchTextTool : AgentTool
-    {
-        public override string Name { get { return "search_text"; } }
-        public override string Description { get { return "Search inside files below a folder (default: the workspace) and in open tabs. Matches are listed by file, as line: text. Plain text, any case, unless you set regex or case_sensitive."; } }
-        public override Dictionary<string, object> Schema
-        {
-            get
-            {
-                Dictionary<string, object> output = P("string", "files: only the files and how many matches each has");
-                output["enum"] = Json.A("lines", "files");
-                return Obj("query", P("string", ""), true,
-                           "path", P("string", "Folder or file"), false,
-                           "regex", P("boolean", ""), false,
-                           "case_sensitive", P("boolean", ""), false,
-                           "file_pattern", P("string", "Only files with such a name, like *.py"), false,
-                           "context", P("integer", "Lines around each match, up to 5"), false,
-                           "output", output, false,
-                           "offset", P("integer", "Skip this many results"), false);
-            }
-        }
-        public override string Label(Dictionary<string, object> a) { return "Search the files for “" + Trunc(S(a, "query"), 40) + "”"; }
-        static string Trunc(string s, int n) { s = s ?? ""; return s.Length > n ? s.Substring(0, n) + "…" : s; }
-
-        class Find
-        {
-            public Regex Rx;
-            public int Context, Skip, Limit, Seen, Hits, More, Files, Total;
-            public bool FileList;
-            public readonly StringBuilder Out = new StringBuilder();
-        }
-
-        public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
-        {
-            string q = S(a, "query");
-            if (string.IsNullOrEmpty(q)) return ToolOutcome.Fail("query is required");
-            bool isRegex = B(a, "regex", false), cs = B(a, "case_sensitive", false);
-            int context = Math.Max(0, Math.Min(5, I(a, "context", 0))), skip = Math.Max(0, I(a, "offset", 0));
-            bool fileList = string.Equals((S(a, "output") ?? "").Trim(), "files", StringComparison.OrdinalIgnoreCase);
-            string note = "";
-            Regex rx = null;
-            if (isRegex)
-            {
-                try { rx = new Regex(q, (cs ? RegexOptions.None : RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)); }
-                catch (Exception ex) { note = "(\"" + q + "\" is not a valid regular expression (" + ex.Message.Split('\n')[0] + "), so it was searched as plain text.) "; isRegex = false; }
-            }
-            if (rx == null) rx = new Regex(Regex.Escape(q), (cs ? RegexOptions.None : RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
-            string fp = S(a, "file_pattern");
-            Regex nameRx = null;
-            if (!string.IsNullOrEmpty(fp)) { try { nameRx = ToolKit.Glob(fp, true); } catch { } }
-            string p = S(a, "path"), err = null;
-            string root = string.IsNullOrEmpty(p) ? ctx.Workspace : AgentPaths.Resolve(p, ctx.Workspace, out err);
-            if (root == null) return ToolOutcome.Fail(err);
-            if (!File.Exists(root) && !Directory.Exists(root))
-                return ToolOutcome.Fail("not found: " + root + "." + PathHelp.Describe(PathHelp.Similar(root, ctx.Workspace, ctx.Ct, true), ctx.Workspace));
-            Find st = SearchAll(ctx, root, rx, nameRx, context, skip, fileList);
-            if (st.Total == 0 && !isRegex && LooksLikeRegex(q))
-            {
-                Regex r2 = null;
-                try { r2 = new Regex(q, (cs ? RegexOptions.None : RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)); } catch { }
-                if (r2 != null)
-                {
-                    Find s2 = SearchAll(ctx, root, r2, nameRx, context, skip, fileList);
-                    if (s2.Total > 0) { st = s2; note += "(No plain-text matches, so \"" + q + "\" was searched as a regular expression.) "; }
-                }
-            }
-            if (st.Total == 0 && cs)
-            {
-                Regex r3 = new Regex(isRegex ? q : Regex.Escape(q), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
-                Find s3 = SearchAll(ctx, root, r3, nameRx, context, skip, fileList);
-                if (s3.Total > 0) { st = s3; note += "(No case-sensitive matches; these ignore case.) "; }
-            }
-            string where = ToolKit.Where(root, ctx.Workspace);
-            if (st.Total == 0)
-            {
-                string tip = isRegex ? "" : q.Trim().IndexOf(' ') > 0 ? " Try a shorter query, such as one distinctive word." : nameRx != null ? " Try without file_pattern." : "";
-                return ToolOutcome.Ok("No matches for \"" + q + "\" in " + st.Files + " files under " + where + "." + tip, "No matches");
-            }
-            string found = st.Total + (st.Total == 1 ? " match" : " matches") + (fileList ? " in " + st.Seen + (st.Seen == 1 ? " file" : " files") : "");
-            string head = note + found;
-            if (st.Hits == 0) head += " under " + where + "; offset " + skip + " is past the last one.\n";
-            else if (skip == 0 && st.More > 0 && !fileList && context == 0) head += " (first " + st.Hits + " shown) under " + where + ":\n";
-            else if (skip > 0 || st.More > 0) head += " under " + where + "; showing " + (skip + 1) + "-" + (skip + st.Hits) + (st.More > 0 ? ", offset=" + (skip + st.Hits) + " shows the next ones" : "") + ":\n";
-            else head += " under " + where + ":\n";
-            ToolOutcome o = ToolOutcome.Ok(head + st.Out.ToString(), st.Total + " matches");
-            o.Untrusted = AgentPaths.Foreign(root);
-            return o;
-        }
-
-        static bool LooksLikeRegex(string q)
-        {
-            return q.IndexOf('|') >= 0 || q.Contains(".*") || q.Contains(".+") || q.StartsWith("^") || q.EndsWith("$") || q.Contains("[") || q.Contains("(?") ||
-                   Regex.IsMatch(q, @"\\[swdbSWDB.()\[\]{}*+?^$|/\\-]");
-        }
-
-        static Find SearchAll(ToolContext ctx, string root, Regex rx, Regex nameRx, int context, int skip, bool fileList)
-        {
-            Find st = new Find();
-            st.Rx = rx;
-            st.Context = context;
-            st.Skip = skip;
-            st.FileList = fileList;
-            st.Limit = fileList ? 200 : context == 0 ? 120 : Math.Max(20, 120 / (1 + context));
-            int cap = fileList ? 20000 : skip + 5000;
-            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (TabInfo tab in ctx.Editor.Tabs(true))
-            {
-                bool under = tab.Path == null || AgentPaths.IsInside(tab.Path, root) || string.Equals(tab.Path, root, StringComparison.OrdinalIgnoreCase);
-                if (!under) continue;
-                if (nameRx != null && !nameRx.IsMatch(System.IO.Path.GetFileName(tab.Path ?? tab.Title))) continue;
-                if (tab.Path != null) seen.Add(tab.Path);
-                if (tab.TooLarge) continue;
-                Scan(tab.Path != null ? ToolKit.Rel(tab.Path, root) : tab.Title, tab.Text ?? "", st);
-            }
-            if (File.Exists(root))
-            {
-                if (!seen.Contains(root))
-                {
-                    int enc; string eol, err;
-                    string text = ToolKit.ReadDisk(root, out enc, out eol, out err);
-                    if (text != null) { st.Files++; Scan(ToolKit.Rel(root, ctx.Workspace), text, st); }
-                }
-                return st;
-            }
-            ToolKit.Walk(root, delegate (string path)
-            {
-                if (seen.Contains(path)) return true;
-                if (nameRx != null && !nameRx.IsMatch(System.IO.Path.GetFileName(path))) return true;
-                if (AgentPaths.Sensitive(path) != null) return true;
-                try { if (new FileInfo(path).Length > 2 * 1024 * 1024) return true; } catch { return true; }
-                int enc; string eol, e2;
-                string text = ToolKit.ReadDisk(path, out enc, out eol, out e2);
-                if (text == null) return true;
-                st.Files++;
-                Scan(ToolKit.Rel(path, root), text, st);
-                return st.Total < cap;
-            }, ctx.Ct, 20000);
-            return st;
-        }
-
-        static void Scan(string label, string text, Find st)
-        {
-            string[] lines = Document.NormalizeNewlines(text).Split('\n');
-            List<int> shown = null;
-            HashSet<int> hit = st.Context > 0 && !st.FileList ? new HashSet<int>() : null;
-            int count = 0;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                bool m;
-                try { m = st.Rx.IsMatch(lines[i]); } catch (RegexMatchTimeoutException) { m = false; }
-                if (!m) continue;
-                count++;
-                st.Total++;
-                if (st.FileList) continue;
-                if (hit != null) hit.Add(i);
-                st.Seen++;
-                if (st.Seen <= st.Skip) continue;
-                if (st.Hits >= st.Limit) { st.More++; continue; }
-                if (shown == null) shown = new List<int>();
-                shown.Add(i);
-                st.Hits++;
-            }
-            if (count == 0) return;
-            if (st.FileList)
-            {
-                st.Seen++;
-                if (st.Seen <= st.Skip) return;
-                if (st.Hits >= st.Limit) { st.More++; return; }
-                st.Hits++;
-                st.Out.Append(label).Append(" (").Append(count).Append(count == 1 ? " match)\n" : " matches)\n");
-                return;
-            }
-            if (shown == null) return;
-            if (st.Out.Length > 0) st.Out.Append('\n');
-            st.Out.Append(label).Append('\n');
-            if (hit == null)
-            {
-                foreach (int i in shown) Line(st.Out, i, lines[i].Trim(), ':');
-                return;
-            }
-            int end = -1;
-            foreach (int i in shown)
-            {
-                int from = Math.Max(0, i - st.Context), to = Math.Min(lines.Length - 1, i + st.Context);
-                if (from <= end) from = end + 1;
-                else if (end >= 0) st.Out.Append("--\n");
-                for (int k = from; k <= to; k++) Line(st.Out, k, lines[k].TrimEnd(), hit.Contains(k) ? ':' : '-');
-                end = Math.Max(end, to);
-            }
-        }
-
-        static void Line(StringBuilder sb, int i, string l, char mark)
-        {
-            if (l.Length > 240) l = l.Substring(0, 240) + "...";
-            sb.Append(i + 1).Append(mark).Append(' ').Append(l).Append('\n');
+            return all;
         }
     }
 
@@ -2148,8 +2094,7 @@ namespace MinGent
             string prefix = ranAs != null ? "(" + Shell.PowerShellName + " has no && or ||, so this ran as: " + ranAs + ")\n" : "";
             if (bg)
             {
-                DateTime until = DateTime.UtcNow.AddSeconds(4);
-                while (DateTime.UtcNow < until && !j.Exited && !ctx.Ct.IsCancelled) Thread.Sleep(100);
+                Early(ctx, j, 4);
                 string first = j.Text(0);
                 j.Read = j.Length;
                 j.Owner = ctx.Session;
@@ -2163,11 +2108,14 @@ namespace MinGent
                     if (ga0 != null) h0 = h0 != null ? h0 + "\n" + ga0 : ga0;
                     string bh;
                     string bk = BlockCheck.FromCommand(original, first, out bh);
-                    ToolOutcome fo = ToolOutcome.Ok(prefix + "The command finished right away (exit code " + j.ExitCode + "):\n" + Shell.ForModel(first, bk == "bot" ? 1200 : 12000, j) + (h0 != null ? "\n" + h0 : ""), "Exited " + j.ExitCode);
+                    ToolOutcome win = null;
+                    string runs = code == null && j.ExitCode == 0 ? ProgramTool.Opened(ctx, original, launchAt, out win) : null;
+                    ToolOutcome fo = ToolOutcome.Ok(prefix + (runs != null && first.Trim().Length == 0 ? runs : "The command finished right away (exit code " + j.ExitCode + "):\n" + Shell.ForModel(first, bk == "bot" ? 1200 : 12000, j) + (runs != null ? "\n" + runs : "")) + (h0 != null ? "\n" + h0 : ""), runs != null ? "Started" : "Exited " + j.ExitCode);
                     fo.Untrusted = network;
                     fo.Failed = j.ExitCode != 0 || bk != null;
                     fo.Block = bk;
                     fo.Host = bh;
+                    Beside(fo, win);
                     return fo;
                 }
                 ctx.Ui.ToolOutput(ctx.Call, Shell.Tail(Shell.StripAnsi(first), 4000));
@@ -2180,7 +2128,7 @@ namespace MinGent
             }
             Action stop = delegate { Shell.Kill(j, "stopped"); };
             ctx.Ct.Register(stop);
-            bool waitingForInput = false, moved = false, own = a.ContainsKey("timeout_seconds") && a["timeout_seconds"] != null;
+            bool waitingForInput = false, moved = false, spoken = false, own = a.ContainsKey("timeout_seconds") && a["timeout_seconds"] != null;
             try
             {
                 DateTime start = DateTime.UtcNow, lastChange = DateTime.UtcNow;
@@ -2189,6 +2137,7 @@ namespace MinGent
                 {
                     Thread.Sleep(120);
                     if (ctx.Ct.IsCancelled) { Shell.Kill(j, "stopped by the user"); break; }
+                    if (code == null && !ctx.Session.IsHelper && (DateTime.UtcNow - start).TotalSeconds > 4 && ctx.Session.MessageWaiting) { moved = spoken = true; break; }
                     if ((DateTime.UtcNow - start).TotalSeconds > timeout)
                     {
                         if (code == null && !own && !ctx.Session.IsHelper) { moved = true; break; }
@@ -2216,7 +2165,7 @@ namespace MinGent
                 string far = j.Text(0);
                 j.Read = j.Length;
                 ctx.Ui.ToolOutput(ctx.Call, Shell.Tail(Shell.StripAnsi(far), 4000));
-                ToolOutcome mo = ToolOutcome.Ok(prefix + "(still running after " + timeout + " s, so it goes on in the background as command " + j.Id + ")\n" + (far.Trim().Length > 0 ? Shell.ForModel(far, 8000, j) : "(no output yet)") +
+                ToolOutcome mo = ToolOutcome.Ok(prefix + (spoken ? "(still running; the user sent a message, so it goes on in the background as command " : "(still running after " + timeout + " s, so it goes on in the background as command ") + j.Id + ")\n" + (far.Trim().Length > 0 ? Shell.ForModel(far, 8000, j) : "(no output yet)") +
                     "\nMingent tells you when it ends. Do something else meanwhile, or use command_status with id " + j.Id + " to wait for it or stop it.", "Goes on in the background (id " + j.Id + ")");
                 mo.Untrusted = network;
                 return mo;
@@ -2239,6 +2188,9 @@ namespace MinGent
             string hint = code != null ? null : CommandHelp.Hint(original, output, j.ExitCode, timedOut, shell);
             if (hint != null) sb.Append('\n').Append(hint);
             else if (timedOut) sb.Append("\nThe command was stopped. For long-running processes use background=true.");
+            ToolOutcome shown1 = null;
+            string opened = code == null && j.ExitCode == 0 && !timedOut && !waitingForInput ? ProgramTool.Opened(ctx, original, launchAt, out shown1) : null;
+            if (opened != null) sb.Append('\n').Append(opened);
             string boxed = timedOut || waitingForInput ? null : SandboxHint(j, output);
             if (boxed != null) sb.Append('\n').Append(boxed);
             string alarm = GitAlarm(ctx, j);
@@ -2250,7 +2202,35 @@ namespace MinGent
             o.Host = blockHost;
             o.Untrusted = network;
             o.Detail = Shell.Tail(Shell.StripAnsi(output), 12000);
+            Beside(o, shown1);
             return o;
+        }
+
+        static void Beside(ToolOutcome o, ToolOutcome window)
+        {
+            if (window == null) return;
+            o.Images = window.Images;
+            o.App = window.App;
+            o.Seen = window.Seen;
+            foreach (string n in (window.Note ?? "").Split('\n')) if (n.Trim().Length > 0) o.AddNote(n);
+        }
+
+        static readonly Regex Up = new Regex(@"\b(?:listening|serving|server (?:is )?(?:running|started|ready)|started (?:server|on)|ready (?:in|on|for)|running (?:on|at)|now available|compiled successfully|watching for|press ctrl)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static void Early(ToolContext ctx, ShellJob j, double seconds)
+        {
+            DateTime from = DateTime.UtcNow, still = from;
+            long was = 0;
+            while ((DateTime.UtcNow - from).TotalSeconds < seconds && !j.Exited && !ctx.Ct.IsCancelled)
+            {
+                Thread.Sleep(50);
+                long now = j.Length;
+                if (now != was) { was = now; still = DateTime.UtcNow; continue; }
+                double calm = (DateTime.UtcNow - still).TotalSeconds;
+                if (now == 0 || calm < 0.4) continue;
+                string t = Shell.StripAnsi(j.Text(Math.Max(0, now - 4000)));
+                if (CommandHelp.DetectUrl(t) != null || Up.IsMatch(t) || calm > 1.6) return;
+            }
         }
     }
 
@@ -2263,7 +2243,7 @@ namespace MinGent
             get
             {
                 return Obj("id", P("integer", ""), true,
-                           "wait_seconds", P("integer", "0-60 for new output or its end (default 2)"), false,
+                           "wait_seconds", P("integer", "0-60, comes back as soon as it has ended or gone quiet after new output (default 2)"), false,
                            "find", P("string", "Only lines with this text (or regex), from the whole output of any command"), false,
                            "stop", P("boolean", ""), false);
             }
@@ -2297,6 +2277,20 @@ namespace MinGent
             return o;
         }
 
+        static void Until(ToolContext ctx, ShellJob j, int seconds)
+        {
+            DateTime from = DateTime.UtcNow, still = from;
+            long start = j.Length, was = start;
+            bool said = false;
+            while ((DateTime.UtcNow - from).TotalSeconds < seconds && !j.Exited && !ctx.Ct.IsCancelled && !ctx.Session.MessageWaiting)
+            {
+                Thread.Sleep(60);
+                long now = j.Length;
+                if (now != was) { was = now; still = DateTime.UtcNow; said = true; continue; }
+                if (said && (DateTime.UtcNow - still).TotalSeconds > (seconds > 5 ? 3 : 0.4)) return;
+            }
+        }
+
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             ShellJob j = Shell.Find(I(a, "id", -1));
@@ -2312,10 +2306,7 @@ namespace MinGent
             string find = S(a, "find");
             if (!string.IsNullOrEmpty(find)) return Lines(j, find);
             int wait = Math.Max(0, Math.Min(60, I(a, "wait_seconds", 2)));
-            DateTime until = DateTime.UtcNow.AddSeconds(wait);
-            long start = j.Length;
-            while (DateTime.UtcNow < until && !j.Exited && j.Length == start && !ctx.Ct.IsCancelled) Thread.Sleep(100);
-            if (!j.Exited && j.Length != start) Thread.Sleep(400);
+            Until(ctx, j, wait);
             string text = j.Text(j.Read);
             j.Read = j.Length;
             if (j.Exited) j.Told = true;
@@ -2506,6 +2497,7 @@ namespace MinGent
             CancelToken ct = ctx.Ct;
             if (br.CurrentUrl != page) br.OpenSearch(page, ct, out html, out final);
             UserQuestion uq = new UserQuestion();
+            uq.Patience = 45000;
             uq.Wait = true;
             uq.FreeText = false;
             uq.Host = "www.google.com";
@@ -2561,7 +2553,7 @@ namespace MinGent
             get
             {
                 return Obj("url", P("string", "The address, or up to 6 separated by spaces, which open at the same time"), true,
-                           "find", P("string", "What you want to know from it, as words or a question"), false,
+                           "find", P("string", "What you want to know from it, as words or a question; name everything you need at once"), false,
                            "part", P("integer", "The next part of a long page (from 2)"), false,
                            "links", P("boolean", "Keep the addresses of the links inside running text too"), false);
             }
@@ -2747,7 +2739,7 @@ namespace MinGent
             string u = (url ?? "").Trim();
             if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
                 u.Length > 0 && u.IndexOf("://", StringComparison.Ordinal) < 0 && u.IndexOf('.') > 0) u = "https://" + u;
-            return u;
+            return Net.Ascii(u);
         }
 
     }
@@ -2769,7 +2761,7 @@ namespace MinGent
 
     class WebResult
     {
-        public string Body, Error, Block, Document, Final;
+        public string Body, Error, Block, Document, Final, Said;
         public string Type = "", Title = "";
         public int Status;
         public bool Offline;
@@ -2867,7 +2859,7 @@ namespace MinGent
         public static string BingBase = "https://www.bing.com/search?q=";
         public static string LiteBase = "https://lite.duckduckgo.com/lite/?q=";
         public static string GoogleBase = "https://www.google.com/search?hl=en&q=";
-        public static DateTime GoogleRest = DateTime.MinValue, SecondRest = DateTime.MinValue;
+        public static DateTime GoogleRest = DateTime.MinValue, SecondRest = DateTime.MinValue, DuckRest = DateTime.MinValue;
         public delegate string LinkResolver(string url, string userAgent, CancelToken ct);
         public static LinkResolver GoogleLinks = Landing;
         static readonly Regex GoogleRefusal = new Regex(@"id=""captcha-form""|/sorry/index|unusual traffic from your computer|our systems have detected unusual traffic", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -2999,7 +2991,10 @@ namespace MinGent
             count = 0;
             state = "ok";
             string df = recent == "day" ? "d" : recent == "week" ? "w" : recent == "month" ? "m" : recent == "year" ? "y" : null;
-            WebResult d = Get(DuckBase + Uri.EscapeDataString(query) + "&kl=wt-wt" + (df != null ? "&df=" + df : ""), 15000, ct);
+            bool duck = DateTime.UtcNow >= DuckRest;
+            DateTime from = DateTime.UtcNow;
+            WebResult d = duck ? Get(DuckBase + Uri.EscapeDataString(query) + "&kl=wt-wt" + (df != null ? "&df=" + df : ""), 6000, ct) : new WebResult { Error = "resting", Status = 503 };
+            if (duck && d.Body == null && d.Status == 0 && (!d.Offline || (DateTime.UtcNow - from).TotalSeconds > 3)) { DuckRest = DateTime.UtcNow.AddMinutes(20); duck = false; }
             List<Hit> hits = new List<Hit>();
             bool refused = false, normal = false, offline = false, unrelated = false;
             string err = null;
@@ -3020,9 +3015,9 @@ namespace MinGent
                 if (d.Status >= 400 || d.Block != null) refused = true;
                 else if (d.Offline) offline = true;
             }
-            if (hits.Count == 0)
+            if (hits.Count == 0 && duck)
             {
-                WebResult l = Get(LiteBase + Uri.EscapeDataString(query) + "&kl=wt-wt" + (df != null ? "&df=" + df : ""), 15000, ct);
+                WebResult l = Get(LiteBase + Uri.EscapeDataString(query) + "&kl=wt-wt" + (df != null ? "&df=" + df : ""), 6000, ct);
                 if (l.Body != null && l.Error == null)
                 {
                     bool off;
@@ -3095,9 +3090,9 @@ namespace MinGent
 
         public static string BrowserSearch(PageOpener open, GoogleCheck check, string query, string recent, CancelToken ct, out int count, out string state) { return BrowserSearch(open, check, query, recent, ct, null, out count, out state); }
 
-        public static string BrowserSearch(PageOpener open, GoogleCheck check, string query, string recent, CancelToken ct, List<Hit> into, out int count, out string state) { return BrowserSearch(open, check, query, recent, ct, into, true, out count, out state); }
+        public static string BrowserSearch(PageOpener open, GoogleCheck check, string query, string recent, CancelToken ct, List<Hit> into, out int count, out string state) { return BrowserSearch(open, check, query, recent, ct, into, null, out count, out state); }
 
-        public static string BrowserSearch(PageOpener open, GoogleCheck check, string query, string recent, CancelToken ct, List<Hit> into, bool withGoogle, out int count, out string state)
+        public static string BrowserSearch(PageOpener open, GoogleCheck check, string query, string recent, CancelToken ct, List<Hit> into, string only, out int count, out string state)
         {
             count = 0;
             state = "ok";
@@ -3106,25 +3101,27 @@ namespace MinGent
             bool refused = false, normal = false, unrelated = false, opened = false, asked = false;
             string err = null, note = "";
             List<string> engines = new List<string>();
-            if (withGoogle && DateTime.UtcNow >= GoogleRest) engines.Add("Google");
-            engines.Add("Bing");
-            engines.Add("DuckDuckGo");
+            if (only == null && DateTime.UtcNow >= GoogleRest) engines.Add("Google");
+            if (only == null || only == "Bing") engines.Add("Bing");
+            if (only == null && DateTime.UtcNow >= DuckRest) engines.Add("DuckDuckGo");
             for (int k = 0; k < engines.Count; k++)
             {
                 string engine = engines[k];
                 if (ct != null && ct.IsCancelled) { state = "browser"; return "Stopped."; }
                 bool google = engine == "Google", bing = engine == "Bing";
                 string url = google ? GoogleBase + Uri.EscapeDataString(query) + GoogleFilter(recent)
-                           : bing ? BingBase + Uri.EscapeDataString(query) + BingPlace(query) + BingFilter(recent)
+                           : bing ? BingBase + Uri.EscapeDataString(NoSite(query)) + BingPlace(query) + BingFilter(recent)
                            : DuckBase + Uri.EscapeDataString(query) + "&kl=wt-wt" + (df != null ? "&df=" + df : "");
                 string html, final;
+                DateTime asked1 = DateTime.UtcNow;
                 string e = open(url, ct, out html, out final);
+                if (engine == "DuckDuckGo" && (e != null || (DateTime.UtcNow - asked1).TotalSeconds > 6)) DuckRest = DateTime.UtcNow.AddMinutes(20);
                 if (e != null) { err = e; continue; }
                 opened = true;
                 string ua = null;
                 List<Hit> raw = google ? ParseGoogle(html, final ?? url, out ua) : bing ? ParseBing(html) : ParseDuck(html);
                 bool off;
-                List<Hit> hits = Related(query, raw, out off);
+                List<Hit> hits = Related(query, bing ? OnSite(query, raw) : raw, out off);
                 if (google && hits.Count > 0)
                 {
                     ResolveGoogle(hits, ua, ct);
@@ -3513,7 +3510,7 @@ namespace MinGent
         static List<Hit> Bing(string query, string recent, CancelToken ct, out bool refused, out bool normal, out bool offline, out bool unrelated)
         {
             refused = normal = offline = unrelated = false;
-            WebResult b = Get(BingBase + Uri.EscapeDataString(query) + BingPlace(query) + BingFilter(recent), 15000, ct);
+            WebResult b = Get(BingBase + Uri.EscapeDataString(NoSite(query)) + BingPlace(query) + BingFilter(recent), 15000, ct);
             if (b.Body == null || b.Error != null)
             {
                 if (b.Status >= 400 || b.Block != null) refused = true;
@@ -3684,6 +3681,28 @@ namespace MinGent
             return hits.FindAll(delegate (Hit h) { return terms.Count == 0 || Matched(h, terms, strong > 0) >= need; });
         }
 
+        static readonly Regex Site = new Regex(@"(?<!\S)-?site:(?:https?://)?(?:www\.)?([\w.-]+)(\S*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string NoSite(string query)
+        {
+            if (query.IndexOf("site:", StringComparison.OrdinalIgnoreCase) < 0) return query;
+            string q = Regex.Replace(Regex.Replace(Site.Replace(query, delegate(Match m) { return m.Value[0] == '-' ? " " : m.Groups[1].Value; }), @"\bOR\b", " "), @"\s+", " ").Trim();
+            return q.Length > 0 ? q : query;
+        }
+
+        public static List<Hit> OnSite(string query, List<Hit> hits)
+        {
+            List<string> only = new List<string>();
+            foreach (Match m in Site.Matches(query)) if (m.Value[0] != '-') only.Add(m.Groups[1].Value.TrimEnd('.').ToLowerInvariant());
+            if (only.Count == 0 || hits == null) return hits;
+            return hits.FindAll(delegate(Hit h)
+            {
+                Uri u;
+                string host = Uri.TryCreate(h.Url, UriKind.Absolute, out u) ? u.Host.ToLowerInvariant() : "";
+                return only.Exists(delegate(string s) { return host == s || host.EndsWith("." + s, StringComparison.Ordinal); });
+            });
+        }
+
         static string BingPlace(string query)
         {
             bool own = false;
@@ -3717,7 +3736,7 @@ namespace MinGent
                 if (!a.Success) continue;
                 string url = BingUrl(WebUtility.HtmlDecode(a.Groups[1].Value));
                 if (url == null || !seen.Add(url.TrimEnd('/'))) continue;
-                Match p = Regex.Match(block, "<p[^>]*>(.*?)</p>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                Match p = Regex.Match(block, "<p(?=[\\s>])[^>]*>(.*?)</p>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 Hit h = new Hit();
                 h.Url = url;
                 h.Title = Clean(a.Groups[2].Value);
@@ -3781,11 +3800,12 @@ namespace MinGent
             error = null;
             string off = Net.Check(url);
             if (off != null) { error = off; return null; }
+            Http.Init();
             HttpWebRequest req = null;
             Action abort = null;
             try
             {
-                req = (HttpWebRequest)WebRequest.Create(url);
+                req = (HttpWebRequest)WebRequest.Create(Net.Ascii(url));
                 req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
                 req.Accept = "image/png,image/jpeg,image/gif,image/bmp,image/*;q=0.8";
                 req.Timeout = req.ReadWriteTimeout = 25000;
@@ -3840,8 +3860,8 @@ namespace MinGent
                 string why;
                 if (w.Block == "bot") why = host + " blocks automated requests (bot protection" + (w.Status > 0 ? ", HTTP " + w.Status : "") + ").";
                 else if (w.Block == "limited") why = host + " is limiting requests (HTTP 429, too many requests).";
-                else if (w.Block == "refused") why = "the server refused the request (HTTP 403 Forbidden" + (w.Title.Length > 0 ? ", page title \"" + w.Title + "\"" : "") + ").";
-                else if (w.Block == "notfound") why = "the page does not exist (HTTP " + w.Status + ").";
+                else if (w.Block == "refused") why = "the server refused the request (HTTP 403 Forbidden" + (w.Title.Length > 0 ? ", page title \"" + w.Title + "\"" : "") + ")" + (w.Said == null ? "." : ": " + w.Said);
+                else if (w.Block == "notfound") why = "the page does not exist (HTTP " + w.Status + ")" + (w.Said == null ? "." : ": " + w.Said);
                 else why = (w.Error ?? "no answer") + ".";
                 return "Could not read " + u.AbsoluteUri + ": " + why;
             }
@@ -3877,13 +3897,14 @@ namespace MinGent
         static WebResult Get(string url, int timeout, CancelToken ct, int hops, bool stayLocal, string name)
         {
             WebResult w = new WebResult { Final = url };
+            Http.Init();
             string off = Net.Check(url);
             if (off != null) { w.Error = off; return w; }
             HttpWebRequest req = null;
             Action abort = null;
             try
             {
-                req = (HttpWebRequest)WebRequest.Create(url);
+                req = (HttpWebRequest)WebRequest.Create(Net.Ascii(url));
                 req.UserAgent = name ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
                 req.Accept = "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.5";
                 req.Headers["Accept-Language"] = "en-US,en;q=0.8";
@@ -3920,8 +3941,26 @@ namespace MinGent
                     {
                         MemoryStream ms = new MemoryStream();
                         byte[] buf = new byte[16384];
-                        int n;
-                        while ((n = s.Read(buf, 0, buf.Length)) > 0 && ms.Length < MaxBytes) ms.Write(buf, 0, n);
+                        int n = 0;
+                        bool live = Regex.IsMatch(lt, "event-stream|x-mixed-replace|ndjson|jsonlines|stream\\+json");
+                        DateTime from = DateTime.UtcNow;
+                        double most = live ? 4 : 60;
+                        bool open = false;
+                        try
+                        {
+                            if (live && s.CanTimeout) s.ReadTimeout = 4000;
+                            while ((n = s.Read(buf, 0, buf.Length)) > 0 && ms.Length < MaxBytes)
+                            {
+                                ms.Write(buf, 0, n);
+                                if ((DateTime.UtcNow - from).TotalSeconds >= most) { open = true; break; }
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            if (ct != null && ct.IsCancelled || !live && ms.Length == 0) throw;
+                            open = true;
+                        }
+                        if (open) try { captured.Abort(); } catch { }
                         byte[] b = ms.ToArray();
                         Encoding enc = null;
                         try { if (!string.IsNullOrEmpty(resp.CharacterSet) && lt.IndexOf("charset=", StringComparison.Ordinal) >= 0) enc = Encoding.GetEncoding(resp.CharacterSet.Trim('"')); } catch { }
@@ -3937,6 +3976,8 @@ namespace MinGent
                         else w.Body = enc.GetString(b);
                         w.Title = TitleOf(w.Body);
                         w.Block = BlockCheck.Classify(w.Status, w.Headers, w.Body);
+                        if (open) w.Body = w.Body.TrimEnd() + (live ? "\n\n[This is a live stream that stays open. What came in the first " + Math.Max(1, Math.Round((DateTime.UtcNow - from).TotalSeconds)).ToString("0", CultureInfo.InvariantCulture) + " s is above.]"
+                                                                     : "\n\n[The answer broke off here: the rest had not come after " + Math.Round((DateTime.UtcNow - from).TotalSeconds).ToString("0", CultureInfo.InvariantCulture) + " s.]");
                     }
                 }
             }
@@ -3953,8 +3994,10 @@ namespace MinGent
                 w.Title = TitleOf(errBody);
                 if (r.Status > 0)
                 {
-                    bool htmlBody = w.Type.IndexOf("html", StringComparison.OrdinalIgnoreCase) >= 0 || errBody.TrimStart().StartsWith("<");
-                    w.Error = "HTTP " + r.Status + (htmlBody ? (w.Title.Length > 0 ? " (" + w.Title + ")" : "") : ": " + Http.ErrorMessage(errBody, wex.Message));
+                    bool htmlBody = w.Type.IndexOf("html", StringComparison.OrdinalIgnoreCase) >= 0 && errBody.TrimStart().StartsWith("<") || Regex.IsMatch(errBody, @"^\s*(?:<!--.*?-->\s*)?<(?:!doctype html|html|head|body)\b", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                    string told = Http.ErrorMessage(errBody, htmlBody ? "" : wex.Message);
+                    if (!htmlBody && errBody.Trim().Length > 0) w.Said = told;
+                    w.Error = "HTTP " + r.Status + (!htmlBody ? ": " + told : told.Length > 0 && told.Length < 220 ? ": " + told : w.Title.Length > 0 ? " (" + w.Title + ")" : "");
                     w.Block = BlockCheck.Classify(r.Status, w.Headers, errBody);
                 }
                 else w.Error = r.Error ?? wex.Message;
@@ -4297,7 +4340,9 @@ namespace MinGent
         protected static ToolOutcome PageNotes(ToolContext ctx, ToolOutcome o)
         {
             if (o == null || o.Error || ctx.Browser == null) return o;
-            o.AddNote(ctx.Browser.ConsoleNews());
+            string logged;
+            o.AddNote(ctx.Browser.ConsoleNews(out logged));
+            o.Logged = logged;
             string n = ctx.Browser.PageNote;
             if (string.IsNullOrEmpty(n)) return o;
             if (ctx.Session.IsHelper && ctx.Browser.CaptchaOnPage)
@@ -4321,12 +4366,40 @@ namespace MinGent
             return o;
         }
 
+        static readonly Regex AboutCheck = new Regex(@"captcha|verif|v\u00e9rif|human|humain|robot|\bbots?\b|check|ihmi|varmen|varmist|vahvist|tarkist|mensch|pr\u00fcf|best\u00e4tig|m\u00e4nnisk|kontroll", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static ToolOutcome HandedOver(ToolContext ctx, string question)
+        {
+            if (ctx.Browser == null || !ctx.Cfg.TryCaptchas || ctx.Session.IsHelper || ctx.Session.CaptchaTries == 0 && !ctx.Browser.OnlyCheck || !ctx.Browser.CaptchaOnPage || !AboutCheck.IsMatch(question ?? "")) return null;
+            return WaitForCheck(ctx, ToolOutcome.Ok("The check was handed to the user.", "The check on the page"), "");
+        }
+
+        protected static bool AtGate(ToolContext ctx) { return ctx.Cfg.TryCaptchas && !ctx.Session.IsHelper && ctx.Browser != null && ctx.Browser.OnlyCheck; }
+
+        protected static ToolOutcome AfterGate(ToolContext ctx, ToolOutcome o, bool gate)
+        {
+            if (!gate || o == null || o.Error) return o;
+            if (!ctx.Browser.OnlyCheck) { ctx.Session.GateTries = 0; return o; }
+            if (++ctx.Session.GateTries < 2) return o;
+            ctx.Session.GateTries = 0;
+            return WaitForCheck(ctx, o, "The check did not let you through after two tries.") ?? o;
+        }
+
         static ToolOutcome WaitForCheck(ToolContext ctx, ToolOutcome o, string note)
         {
             IBrowserBridge br = ctx.Browser;
             CancelToken ct = ctx.Ct;
-            string host = BlockCheck.HostOf(br.CurrentUrl);
+            string host = BlockCheck.HostOf(br.CurrentUrl), key = host ?? br.CurrentUrl ?? "";
+            if (ctx.Session.ChecksLeft.Contains(key))
+            {
+                o.AddNote(note);
+                o.AddNote("This check was passed over earlier in this job, so nobody is asked about it again: go on with other sources.");
+                o.Host = host;
+                o.HostBlocked = true;
+                return o;
+            }
             UserQuestion q = new UserQuestion();
+            q.Patience = 45000;
             q.Wait = true;
             q.FreeText = false;
             q.Host = host ?? "";
@@ -4340,8 +4413,18 @@ namespace MinGent
             UserAnswer a = ctx.Ui.AskUser(q, ct);
             if (a == null || a.Cancelled || ct.IsCancelled) return null;
             string where = host ?? "the site";
+            if (a.Left)
+            {
+                ctx.Session.ChecksLeft.Add(key);
+                o.AddNote(note);
+                o.AddNote("Nobody was at the PC to finish the check on " + where + ", so go on without it: use other sources. It stays open in the browser pane. If only this page has the answer, say so at the end, and that it can be read once the check is done.");
+                o.Host = host;
+                o.HostBlocked = true;
+                return o;
+            }
             if (a.Choice == 1)
             {
+                ctx.Session.ChecksLeft.Add(key);
                 o.AddNote(note);
                 o.AddNote("The user chose to skip the check on " + where + ". Don't try to get past it: use another source, or tell the user what you could not reach.");
                 o.Host = host;
@@ -4748,7 +4831,7 @@ namespace MinGent
                     if (!ctx.Approve(pask)) { ToolOutcome pd = ToolOutcome.Fail("The user did not allow this click."); pd.Denied = true; return pd; }
                 }
                 string ps;
-                bool sent = false;
+                bool sent = false, gate = !captcha && AtGate(ctx);
                 string pe;
                 ctx.Browser.DialogReply(S(a, "dialog"));
                 try { pe = captcha ? ctx.Browser.CaptchaClick(new List<double[]> { new double[] { x, y } }, mouse, ctx.Ct, out ps, out sent) : ctx.Browser.ClickAt(x, y, mouse, ctx.Ct, out ps); }
@@ -4756,7 +4839,7 @@ namespace MinGent
                 if (sent) ctx.Session.CaptchaSubmitted = true;
                 ToolOutcome po = Act(ctx, pe, FrameHint(ctx, ps), mouse.Describe() + " at " + x.ToString("0", CultureInfo.InvariantCulture) + ", " + y.ToString("0", CultureInfo.InvariantCulture));
                 if (captcha) LookAfterCaptcha(ctx, po, true);
-                return po;
+                return AfterGate(ctx, po, gate);
             }
             string kind;
             bool sensitive;
@@ -4783,6 +4866,7 @@ namespace MinGent
             }
             string summary;
             string err;
+            bool only = !isCaptcha && AtGate(ctx);
             ctx.Browser.DialogReply(S(a, "dialog"));
             try { err = ctx.Browser.ClickElement(r, mouse, ctx.Ct, out summary); }
             finally { ctx.Browser.DialogReply(null); }
@@ -4791,7 +4875,7 @@ namespace MinGent
             if (several != null && !ro.Error) ro.AddNote(several);
             if (ro.Error && BrowserPane.WasDisabled(err)) ro.Summary = "Disabled, not clicked";
             if (isCaptcha) LookAfterCaptcha(ctx, ro, true);
-            return ro;
+            return AfterGate(ctx, ro, only);
         }
     }
 
@@ -5226,7 +5310,7 @@ namespace MinGent
                            "to", P("string", "Such as 3:30"), false);
             }
         }
-        static string Spoken(string words, List<double> at, double from, double to)
+        internal static string Spoken(string words, List<double> at, double from, double to)
         {
             if (string.IsNullOrEmpty(words)) return "";
             List<KeyValuePair<double, string>> l = new List<KeyValuePair<double, string>>();
@@ -5316,7 +5400,17 @@ namespace MinGent
             Bitmap none;
             VideoShot info;
             string err = ctx.Browser.VideoFrame(-1, ctx.Ct, out none, out info);
-            if (err != null) return ToolOutcome.Fail(err);
+            if (err != null)
+            {
+                ToolOutcome other = null;
+                if (Regex.IsMatch(src, "^https?://", RegexOptions.IgnoreCase) && !ctx.Ct.IsCancelled)
+                {
+                    Dictionary<string, object> look = Json.O("path", src);
+                    foreach (string k in new[] { "times", "from", "to" }) if ((S(a, k) ?? "").Trim().Length > 0) look[k] = a[k];
+                    other = new EditMediaTool().Run(ctx, look);
+                }
+                return other != null && !other.Error && !other.Denied ? other : ToolOutcome.Fail(err);
+            }
             bool close = times.Count > 0;
             if (close)
             {
@@ -5470,7 +5564,10 @@ namespace MinGent
             string url = ctx.Browser.CurrentUrl ?? "";
             bool website = !BrowserPane.ThisPc(url);
             string captcha = website ? CaptchaRefusal(ctx, code) : null;
+            PermissionState ps = ctx.Session.Perms;
+            bool own = !website && (OwnPage(ctx, url) || ps.Auto && !(ps.WebGuard && ps.Tainted) && LocalOnly(ctx));
             string no = captcha ?? (ctx.Cfg.ConsoleFree ? null : ConsoleCheck.Refusal(code, website));
+            if (own && ConsoleCheck.OnlyUnclear(no)) no = null;
             if (no != null)
             {
                 ctx.Browser.ConsoleRefused(code, no, captcha == null);
@@ -5478,8 +5575,7 @@ namespace MinGent
                 r.Summary = "Not run";
                 return r;
             }
-            PermissionState ps = ctx.Session.Perms;
-            bool quiet = OwnPage(ctx, url) || (ps.Auto && !(ps.WebGuard && ps.Tainted) && LocalOnly(ctx)) || (ps.Auto && ConsoleCheck.Read(code, url).OnlyReads);
+            bool quiet = own || ps.Auto && ConsoleCheck.Read(code, url).OnlyReads;
             if (!quiet && !ctx.Approve(Ask(ctx, url, code, S(a, "description")))) { ToolOutcome d = ToolOutcome.Fail("The user did not allow running this code."); d.Denied = true; return d; }
             string result;
             string e2 = ctx.Browser.ConsoleRun(code, url, ctx.Ct, out result);
@@ -5536,6 +5632,18 @@ namespace MinGent
                 if (st != "pending" && st != "in_progress" && st != "completed") st = "pending";
                 t.Status = st;
                 if (t.Content.Length > 0 && items.Count < 40) items.Add(t);
+            }
+            return OneAtATime(items);
+        }
+
+        internal static List<TodoItem> OneAtATime(List<TodoItem> items)
+        {
+            bool now = false;
+            foreach (TodoItem t in items)
+            {
+                if (t.Status != "in_progress") continue;
+                if (now) t.Status = "pending";
+                now = true;
             }
             return items;
         }
@@ -5647,6 +5755,8 @@ namespace MinGent
             if (ctx.Session.IsHelper) return ToolOutcome.Fail("helpers can't ask the user anything. Put the open question in your report instead.");
             List<UserQuestion> qs = Asked(a);
             if (qs.Count == 0) return ToolOutcome.Fail("question is required: write the question you want the user to answer");
+            ToolOutcome handed = qs.Count == 1 ? BrowserTool.HandedOver(ctx, qs[0].Title + " " + qs[0].Detail) : null;
+            if (handed != null) return handed;
             StringBuilder said = new StringBuilder();
             List<string> shown = new List<string>();
             bool stop = false;

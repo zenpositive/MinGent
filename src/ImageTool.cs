@@ -98,6 +98,25 @@ namespace MinGent
             return a.Length - i - (b.Length - j);
         }
 
+        static string Deeper(string dir, string mask)
+        {
+            List<string> l = new List<string>();
+            int more = 0;
+            try
+            {
+                foreach (string d in Directory.GetDirectories(dir))
+                {
+                    int n = 0;
+                    try { foreach (string f in Directory.GetFiles(d, mask)) if (IsPicture(f)) n++; }
+                    catch (Exception e) { if (!(e is IOException) && !(e is UnauthorizedAccessException)) throw; }
+                    if (n == 0) continue;
+                    if (l.Count < 12) l.Add(Path.GetFileName(d) + " (" + n + ")"); else more++;
+                }
+            }
+            catch (Exception e) { if (!(e is IOException) && !(e is UnauthorizedAccessException)) throw; }
+            return l.Count == 0 ? "" : ". Its folders have some: " + string.Join(", ", l.ToArray()) + (more > 0 ? " and " + more + " more" : "");
+        }
+
         static List<string> Gather(ToolContext ctx, Dictionary<string, object> a, out ToolOutcome fail)
         {
             fail = null;
@@ -116,7 +135,7 @@ namespace MinGent
                     List<string> found = new List<string>();
                     foreach (string f in Directory.GetFiles(full, pattern ? tail : "*")) if (IsPicture(f)) found.Add(f);
                     found.Sort(delegate(string x, string y) { return Natural(Path.GetFileName(x), Path.GetFileName(y)); });
-                    if (found.Count == 0) { fail = ToolOutcome.Fail("no picture found in " + full + (pattern ? " for " + tail : "")); return null; }
+                    if (found.Count == 0) { fail = ToolOutcome.Fail("no picture found in " + full + (pattern ? " for " + tail : "") + Deeper(full, pattern ? tail : "*")); return null; }
                     all.AddRange(found);
                     continue;
                 }
@@ -652,6 +671,8 @@ namespace MinGent
         {
             if (files.Count != 1 || files[0] == null) return ToolOutcome.Fail("icon_set wants one picture: a square one, at least 512x512 pixels, better 1024x1024");
             ToolOutcome fail;
+            string name = null, kind = (Path.GetExtension(output) ?? "").ToLowerInvariant();
+            if (kind == ".ico" || kind == ".icns" || kind == ".png") { name = Path.GetFileName(output); output = Path.GetDirectoryName(output); if (string.IsNullOrEmpty(output)) output = "."; }
             string dir = Folder(ctx, output.Length == 0 ? "icons" : output, null, out fail);
             if (dir == null) return fail;
             try
@@ -664,16 +685,19 @@ namespace MinGent
                     using (Picture p = new Picture(s.Finish()))
                     {
                         List<string> made = new List<string>();
+                        string own = null;
                         string told = IconSet.Make(p, set, dir, delegate(string to, byte[] data)
                         {
-                            string sub = Path.GetDirectoryName(to);
+                            string sub = Path.GetDirectoryName(to), file = Path.GetFileName(to);
+                            if (own == null && name != null && (file == "app.ico" || file == "AppIcon.icns" || file == "AppIcon-1024.png") && Path.GetExtension(to) == kind) { own = file; to = Path.Combine(sub, name); }
                             if (!Directory.Exists(sub)) { Directory.CreateDirectory(sub); ctx.Changes.MadeDir(sub); }
                             ctx.Changes.Before(to);
                             File.WriteAllBytes(to, data);
                             made.Add(to);
                         });
                         if (made.Count == 0) return ToolOutcome.Fail(told);
-                        ToolOutcome o = ToolOutcome.Ok("Saved " + made.Count + " files in " + Rel(ctx, dir) + ".\n" + told, "Made " + made.Count + " icon files");
+                        if (own != null) told = told.Replace(own, name);
+                        ToolOutcome o = ToolOutcome.Ok("Saved " + (made.Count == 1 ? Rel(ctx, made[0]) : made.Count + " files in " + Rel(ctx, dir)) + ".\n" + told, made.Count == 1 ? "Made " + Path.GetFileName(made[0]) : "Made " + made.Count + " icon files");
                         o.Paths = made;
                         if (ctx.Cfg.Vision) { using (Bitmap look = IconSet.Look(p)) o.Images = new List<ImageData> { ImageTools.Encode(look, 1200) }; o.Text += "\nThe picture shows it at the sizes people see, on light and dark. If it can't be recognised at 16 and 24 pixels, make it simpler: fewer parts, thicker shapes, more contrast."; }
                         return o;

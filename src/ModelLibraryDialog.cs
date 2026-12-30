@@ -17,7 +17,7 @@ namespace MinGent
         public object Tag;
         public int Progress = -1;
         public string ProgressText = "";
-        public bool Selected, Head;
+        public bool Selected, Head, Best;
     }
 
     sealed class DrawnPanel : Panel
@@ -67,6 +67,15 @@ namespace MinGent
         public void Changed() { Halt(); scroll = Math.Max(0, Math.Min(scroll, MaxScroll)); Invalidate(); }
 
         public void ScrollToTop() { Halt(); scroll = 0; Invalidate(); }
+
+        public void ShowBest()
+        {
+            int i = Items.FindIndex(delegate(RowItem r) { return r.Best; });
+            if (i < 0) return;
+            Halt();
+            goal = scroll = Math.Max(0, Math.Min(MaxScroll, i * RowH - (Height - RowH) / 2));
+            Invalidate();
+        }
 
         void Halt() { if (gliding != null) { gliding.Stop(); gliding = null; } goal = scroll; }
 
@@ -289,7 +298,7 @@ namespace MinGent
                     int x = row.X + UI.S(Bare && RowClicked == null ? 2 : 14), th1 = Fonts.Height("Ag", semi, 1000), th2 = Fonts.Height("Ag", Font, 1000);
                     bool two = it.Sub.Length > 0 || it.Progress >= 0;
                     int top = y + (RowH - th1 - (two ? th2 + UI.S(1) : 0) - (it.Progress >= 0 ? UI.S(8) : 0)) / 2;
-                    for (int c = 0; c < signs.Count; c++) if (!signs[c].IsEmpty) Glyphs.Draw(CanIcons[c], g, signs[c], dim);
+                    for (int c = 0; c < signs.Count; c++) if (!signs[c].IsEmpty) Glyphs.Draw(CanIcons[c], g, signs[c], fore);
                     if (!mark.IsEmpty) TextRenderer.DrawText(g, it.Mark, Font, mark, th.HighContrast ? fore : th.Good, line | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                     TextRenderer.DrawText(g, it.Title, semi, new Rectangle(x, top, Math.Max(0, textRight - x), th1), fore, line);
                     if (it.Aside.Length > 0)
@@ -297,7 +306,7 @@ namespace MinGent
                         int after = x + TextRenderer.MeasureText(g, it.Title, semi, new Size(int.MaxValue, th1), line).Width + UI.S(8);
                         TextRenderer.DrawText(g, it.Aside, Font, new Rectangle(after, top, Math.Max(0, textRight - after), th1), dim, line | TextFormatFlags.VerticalCenter);
                     }
-                    if (two) TextRenderer.DrawText(g, it.Progress >= 0 ? it.ProgressText : it.Sub, Font, new Rectangle(x, top + th1 + UI.S(1), Math.Max(0, textRight - x), th2), dim, line);
+                    if (two) TextRenderer.DrawText(g, it.Progress >= 0 ? it.ProgressText : it.Sub, Font, new Rectangle(x, top + th1 + UI.S(1), Math.Max(0, textRight - x), th2), it.Best && it.Progress < 0 && !th.HighContrast ? th.Good : dim, line);
                     if (it.Progress >= 0)
                     {
                         Rectangle way = new Rectangle(x, top + th1 + th2 + UI.S(5), Math.Max(UI.S(40), textRight - x), UI.S(4));
@@ -312,7 +321,7 @@ namespace MinGent
                         if (names[b] == Dots)
                         {
                             Glyphs.Hover(g, th, Theme.Blend(ground, th.Fore, 0.12), r, r.Height / 2, press[i + "." + b], push[i + "." + b]);
-                            Glyphs.Draw("more", g, r, Theme.Blend(dim, fore, press[i + "." + b]));
+                            Glyphs.Draw("more", g, r, fore);
                             continue;
                         }
                         PillButton.Face(g, r, th, primary, press[i + "." + b], push[i + "." + b]);
@@ -582,9 +591,9 @@ namespace MinGent
             skills = Dialogs.MakeLabel("", Th, false);
             skills.ForeColor = Th.Fore;
             foreach (Label l in new[] { variantsTitle, detailSub, skills }) l.BackColor = Surface;
-            moreToggle = new PillButton("Other sizes", Th, false);
+            moreToggle = new PillButton("All sizes", Th, false);
             moreToggle.Chevron = true;
-            moreToggle.Click += delegate { if (Mine) { if (mineRow != null) OnLocalButton(mineRow, "Delete"); return; } Soft.Fade(hubPanel, card, 160, delegate { showAll = !showAll; UpdateMore(); PerformLayout(); }); };
+            moreToggle.Click += delegate { if (Mine) { if (mineRow != null) OnLocalButton(mineRow, "Delete"); return; } Soft.Fade(hubPanel, card, 160, delegate { showAll = !showAll; UpdateMore(); PerformLayout(); if (showAll) variants.ShowBest(); }); };
             pageLink = new PillButton("Model page", Th, false);
             pageLink.Glyph = "external";
             pageLink.Click += delegate { if (Mine) { if (mineRow != null) OnLocalButton(mineRow, "Show in folder"); } else if (shownRepo != null) BrowserPane.OpenExternally(Hub.Host + "/" + shownRepo.Id); };
@@ -926,7 +935,7 @@ namespace MinGent
                 ContextMenuStrip stop = Menus.Create(Th);
                 stop.Items.Add(Menus.Item("Cancel", false, delegate { StopEngine(); }));
                 stop.Closed += delegate { BeginInvoke(new Action(delegate { stop.Dispose(); })); };
-                stop.Show(engineChip, new Point(engineChip.Width, engineChip.Height + UI.S(4)), ToolStripDropDownDirection.BelowLeft);
+                Menus.Drop(stop, engineChip, engineChip.ClientRectangle, UI.S(4), true);
                 return;
             }
             string why;
@@ -972,7 +981,7 @@ namespace MinGent
                 ShowEngine();
             }));
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(engineChip, new Point(engineChip.Width, engineChip.Height + UI.S(4)), ToolStripDropDownDirection.BelowLeft);
+            Menus.Drop(m, engineChip, engineChip.ClientRectangle, UI.S(4), true);
         }
 
         bool StopFirst(string what, string action)
@@ -1522,8 +1531,8 @@ namespace MinGent
         void UpdateMore()
         {
             int n = variants.Items.Count;
-            moreToggle.Visible = n > 0 && reco.Items.Count > 0;
-            moreToggle.Text = showAll ? "Hide other sizes" : "Other sizes (" + n + ")";
+            moreToggle.Visible = n > 1 && reco.Items.Count > 0;
+            moreToggle.Text = showAll ? "Hide all sizes" : "All sizes (" + n + ")";
             moreToggle.ChevronUp = showAll;
             variants.Visible = showAll || reco.Items.Count == 0;
             moreToggle.Invalidate();
@@ -1656,8 +1665,10 @@ namespace MinGent
             variants.EmptyText = err != null ? "Could not list the files: " + err : "This repository has no GGUF files.";
             foreach (HubVariant v in vs)
             {
+                if (v == best) reco.Items.Add(VariantRow(repo, v, have, true, shape));
                 RowItem r = VariantRow(repo, v, have, v == best, shape);
-                if (v == best) reco.Items.Add(r); else variants.Items.Add(r);
+                r.Best = v == best;
+                variants.Items.Add(r);
             }
             reco.Visible = reco.Items.Count > 0;
             reco.Changed();

@@ -22,6 +22,7 @@ namespace MinGent.Workspace
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_close_v2(IntPtr db);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_prepare_v2(IntPtr db, IntPtr sql, int bytes, out IntPtr stmt, out IntPtr tail);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_step(IntPtr stmt);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern void sqlite3_interrupt(IntPtr db);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_reset(IntPtr stmt);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_finalize(IntPtr stmt);
         [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_column_count(IntPtr stmt);
@@ -203,7 +204,7 @@ namespace MinGent.Workspace
                 if (s.Length == 0) continue;
                 any = true;
                 if (dates && !XlsxWriter.IsDate(s)) dates = false;
-                if (formulas && !(s.Length > 1 && s[0] == '=' && XlsxWriter.SafeFormula(s.Substring(1), out bad))) formulas = false;
+                if (formulas && !(s.Length > 1 && s[0] == '=' && s.IndexOf("HYPERLINK", StringComparison.OrdinalIgnoreCase) < 0 && XlsxWriter.SafeFormula(s.Substring(1), out bad))) formulas = false;
                 if (!dates && !formulas) return false;
             }
             return any;
@@ -265,14 +266,41 @@ namespace MinGent.Workspace
         internal readonly Dictionary<string, List<string>> notes = new Dictionary<string, List<string>>();
         internal readonly Dictionary<string, int> offsets = new Dictionary<string, int>();
 
-        internal Table Whole(string name)
+        internal void Interrupt() { IntPtr d = db; if (d != IntPtr.Zero) Sqlite.sqlite3_interrupt(d); }
+
+        internal void Told(string name, Grid g)
         {
-            Table t = Query("select * from " + Name(name) + " limit 200000");
             List<string> l;
             int at;
-            if (notes.TryGetValue(name, out l)) t.Notes.AddRange(l);
-            if (offsets.TryGetValue(name, out at)) t.Offset = at;
-            return t;
+            if (notes.TryGetValue(name, out l)) g.Notes.AddRange(l);
+            if (offsets.TryGetValue(name, out at)) g.Offset = at;
+        }
+
+        internal void Walk(string sql, Action<IntPtr> row)
+        {
+            Each(sql, null, delegate(IntPtr st) { while (Step(st) == Sqlite.Row) row(st); });
+        }
+
+        internal bool Swap(string a, string b)
+        {
+            string[] v = (Sqlite.Version() ?? "").Split('.');
+            int major, minor;
+            if (v.Length < 2 || !int.TryParse(v[0], out major) || !int.TryParse(v[1], out minor) || major == 3 && minor < 26) return false;
+            const string between = "mingent_between";
+            Exec("begin");
+            try
+            {
+                Exec("alter table " + Name(a) + " rename to " + Name(between));
+                Exec("alter table " + Name(b) + " rename to " + Name(a));
+                Exec("alter table " + Name(between) + " rename to " + Name(b));
+                Exec("commit");
+            }
+            catch (IOException) { try { Exec("rollback"); } catch (IOException) { } return false; }
+            List<string> n;
+            int o;
+            if (notes.TryGetValue(a, out n)) { notes[a] = notes.ContainsKey(b) ? notes[b] : new List<string>(); notes[b] = n; }
+            if (offsets.TryGetValue(a, out o)) { offsets[a] = offsets.ContainsKey(b) ? offsets[b] : -1; offsets[b] = o; }
+            return true;
         }
 
         public static Db Open() { return new Db(null); }
@@ -747,6 +775,22 @@ namespace MinGent.Workspace
                 if (l.Count == 0) throw new InvalidDataException(sheet != null ? "No sheet named \"" + sheet + "\" with data in " + Path.GetFileName(path) : "No data in " + Path.GetFileName(path));
                 return l;
             }
+            if (ext == ".csv" || ext == ".tsv")
+            {
+                long size = new FileInfo(path).Length;
+                if (size > 1200L * 1024 * 1024) throw new InvalidDataException(Path.GetFileName(path) + " has " + ModelCatalog.Size(size) + ", which is too much to load at once. Go through it line by line with run_code and add up what is needed.");
+                using (StreamReader r = Reader(path))
+                {
+                    char[] start = new char[65536];
+                    int n = r.ReadBlock(start, 0, start.Length), end = n == start.Length ? Array.LastIndexOf(start, '\n') : n;
+                    string first = new string(start, 0, end > 0 ? end : n);
+                    char delim = ext == ".tsv" ? '\t' : Sniff(first);
+                    Table big = FromGrid(CsvFlow.Rows(new Ahead(new string(start, 0, n), r), delim), delim == ';');
+                    big.Name = Path.GetFileNameWithoutExtension(path);
+                    l.Add(big);
+                    return l;
+                }
+            }
             string text = ReadText(path);
             Table one;
             if (ext == ".json" || ext == ".jsonl" || ext == ".ndjson" || (ext != ".csv" && ext != ".tsv" && text.TrimStart().StartsWith("[")))
@@ -761,6 +805,19 @@ namespace MinGent.Workspace
             return l;
         }
 
+        static StreamReader Reader(string path)
+        {
+            byte[] b = new byte[4096];
+            int n;
+            using (FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) n = s.Read(b, 0, 4096);
+            bool wide = n >= 2 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF), utf8 = true;
+            if (!wide)
+                using (StreamReader t = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(false, true), false, 1 << 16))
+                    try { char[] c = new char[65536]; while (t.Read(c, 0, c.Length) > 0) { } }
+                    catch (DecoderFallbackException) { utf8 = false; }
+            return new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), utf8 ? (Encoding)new UTF8Encoding(false) : Encoding.GetEncoding(1252), true, 1 << 16);
+        }
+
         internal static string ReadText(string path)
         {
             byte[] b = File.ReadAllBytes(path);
@@ -773,7 +830,7 @@ namespace MinGent.Workspace
 
         static char Sniff(string text)
         {
-            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            string[] lines = (text.Length > 65536 ? text.Substring(0, 65536) : text).Replace("\r\n", "\n").Split('\n');
             char best = ',';
             int bestScore = -1;
             foreach (char d in new[] { ',', ';', '\t', '|' })
@@ -829,6 +886,7 @@ namespace MinGent.Workspace
                 object[] row = new object[width];
                 for (int c = 0; c < width; c++) { string s = c < grid[r].Count ? grid[r][c] : null; row[c] = string.IsNullOrEmpty(s) || s.Trim().Length == 0 ? null : s; }
                 t.Rows.Add(row);
+                grid[r] = null;
             }
             if (skipped.Count > 0) { string s = string.Join(" / ", skipped.ToArray()); t.Notes.Add("The table starts below other text, which was left out: " + (s.Length > 160 ? s.Substring(0, 159) + "\u2026" : s)); }
             int blank = t.Rows.RemoveAll(delegate(object[] r) { return Array.TrueForAll(r, delegate(object o) { return o == null; }); });
@@ -1035,6 +1093,90 @@ namespace MinGent.Workspace
                 t.Rows.Add(r);
             }
             return t;
+        }
+    }
+
+    sealed class Repeat
+    {
+        readonly Dictionary<string, string> seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        int asked, hit;
+
+        public string One(string s)
+        {
+            if (s.Length == 0) return "";
+            if (asked > 8000 && hit * 4 < asked) return s;
+            asked++;
+            string had;
+            if (seen.TryGetValue(s, out had)) { hit++; return had; }
+            if (seen.Count < 4000) seen[s] = s;
+            return s;
+        }
+    }
+
+    sealed class Ahead : TextReader
+    {
+        readonly string first;
+        readonly TextReader rest;
+        int at;
+        public Ahead(string text, TextReader r) { first = text; rest = r; }
+        public override int Read(char[] buffer, int index, int count)
+        {
+            if (at >= first.Length) return rest.Read(buffer, index, count);
+            int n = Math.Min(count, first.Length - at);
+            first.CopyTo(at, buffer, index, n);
+            at += n;
+            return n;
+        }
+    }
+
+    static class CsvFlow
+    {
+        public static List<List<string>> Rows(TextReader from, char delim)
+        {
+            List<List<string>> rows = new List<List<string>>();
+            List<Repeat> often = new List<Repeat>();
+            List<string> row = new List<string>();
+            StringBuilder cell = new StringBuilder();
+            char[] b = new char[1 << 16];
+            bool quoted = false, was = false, blank = true, maybe = false, cr = false;
+            int n, wide = 0;
+            Action put = delegate
+            {
+                while (often.Count <= row.Count) often.Add(new Repeat());
+                string s = cell.ToString();
+                row.Add(often[row.Count].One(was ? s : s.Trim()));
+                cell.Length = 0;
+                was = false;
+                blank = true;
+            };
+            while ((n = from.Read(b, 0, b.Length)) > 0)
+                for (int i = 0; i < n; i++)
+                {
+                    char c = b[i];
+                    if (cr) { cr = false; if (c == '\n') continue; }
+                    if (maybe)
+                    {
+                        maybe = false;
+                        if (c == '"') { cell.Append('"'); continue; }
+                        quoted = false;
+                    }
+                    if (c == '\r') { cr = true; c = '\n'; }
+                    if (quoted) { if (c == '"') maybe = true; else cell.Append(c); continue; }
+                    if (c == '"' && blank && !was) { cell.Length = 0; quoted = was = true; continue; }
+                    if (c == delim) { put(); continue; }
+                    if (c == '\n')
+                    {
+                        put();
+                        wide = Math.Max(wide, row.Count);
+                        rows.Add(row);
+                        row = new List<string>(wide);
+                        continue;
+                    }
+                    if (blank && !char.IsWhiteSpace(c)) blank = false;
+                    cell.Append(c);
+                }
+            if (cell.Length > 0 || row.Count > 0 || was) { put(); rows.Add(row); }
+            return rows;
         }
     }
 }

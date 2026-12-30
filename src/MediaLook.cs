@@ -19,10 +19,11 @@ namespace MinGent
             List<string> asked = Strings(a, "paths");
             if (asked.Count == 0 && S(a, "path") != null) asked = Strings(a, "path");
             if (asked.Count == 0) return ToolOutcome.Fail("send path to look into a recording, or clips and output to make a film");
-            List<string> files = new List<string>(), photos = new List<string>(), heard = new List<string>();
+            List<string> files = new List<string>(), photos = new List<string>(), heard = new List<string>(), online = new List<string>();
             foreach (string p in asked)
             {
                 ToolOutcome fail;
+                if (Material.Is(p)) { online.Add(p.Trim()); files.Add(p.Trim()); continue; }
                 string err, full = AgentPaths.Resolve(p, ctx.Workspace, out err);
                 if (full != null && Directory.Exists(full))
                 {
@@ -40,7 +41,7 @@ namespace MinGent
                 (ToolKit.IsImagePath(full) ? photos : files).Add(full);
             }
             int more = 0;
-            if (asked.Count < files.Count + photos.Count) { InOrder(files); more = Math.Max(0, files.Count - 16); if (more > 0) files.RemoveRange(16, more); }
+            if (asked.Count < files.Count + photos.Count && online.Count == 0) { InOrder(files); more = Math.Max(0, files.Count - 16); if (more > 0) files.RemoveRange(16, more); }
             if (files.Count > 16) return ToolOutcome.Fail("at most 16 recordings at a time");
             List<double> want;
             object tv;
@@ -56,9 +57,27 @@ namespace MinGent
             bool upright = true;
             try
             {
-                if (files.Count > 1 && files.Count <= 10 && want.Count == 0) Ahead(files, stop, phase);
                 for (int i = 0; i < files.Count; i++)
                 {
+                    if (!online.Contains(files[i])) continue;
+                    string address = files[i];
+                    int n = i;
+                    bool done = false, tall = upright;
+                    string trouble = Material.Get(ctx, address, "video", to > from ? new List<double[]> { new[] { from, to } } : new List<double[]>(), delegate(WebFile f, WebPlayer player) { done = true; return LookOnline(ctx, f, player, files.Count == 1 ? 0 : n + 1, want, from, to, sb, shots, names, ref tall); });
+                    upright = tall;
+                    if (stop()) return ToolOutcome.Fail("Stopped.");
+                    if (trouble != null) { if (files.Count == 1) return ToolOutcome.Fail(address + ": " + trouble); sb.Append(sb.Length > 0 ? "\n" : "").Append(n + 1).Append(". ").Append(address).Append(": ").Append(trouble).Append('\n'); files[i] = null; continue; }
+                    WebFile got = done ? null : Material.Known(address, "video", from, to);
+                    if (got == null) { files[i] = null; continue; }
+                    if (ToolKit.IsImagePath(got.File)) { photos.Add(got.File); files[i] = null; continue; }
+                    files[i] = got.File;
+                    if (got.Note.Length > 0) sb.Append(sb.Length > 0 ? "\n" : "").Append(got.Note).Append('\n');
+                }
+                List<string> kept = files.FindAll(delegate(string f) { return f != null; });
+                if (kept.Count > 1 && kept.Count <= 10 && want.Count == 0) Ahead(kept, stop, phase);
+                for (int i = 0; i < files.Count; i++)
+                {
+                    if (files[i] == null) continue;
                     string path = files[i];
                     int n = i;
                     MediaThread.Run<bool>(delegate { One(ctx, path, files.Count == 1 ? 0 : n + 1, files.Count, want, from, to, stop, phase, sb, shots, names, ref upright); return true; }, stop);
@@ -86,8 +105,8 @@ namespace MinGent
                     if (stop()) return ToolOutcome.Fail("Stopped.");
                     if (photos.Count > 3) { ctx.Session.TheirPhotos.Clear(); ctx.Session.TheirPhotos.AddRange(photos); }
                 }
-                ToolOutcome o = ToolOutcome.Ok(sb.ToString().TrimEnd(), files.Count + photos.Count == 1 ? "looked at " + Path.GetFileName(files.Count == 1 ? files[0] : photos[0]) : "looked at " + (files.Count > 0 ? files.Count + " recordings" : "") + (files.Count > 0 && photos.Count > 0 ? " and " : "") + (photos.Count > 0 ? photos.Count + " photos" : ""));
-                o.Untrusted = files.Exists(AgentPaths.Foreign) || photos.Exists(AgentPaths.Foreign);
+                ToolOutcome o = ToolOutcome.Ok(sb.ToString().TrimEnd(), files.Count + photos.Count == 1 ? "looked at " + (online.Count == 1 ? Material.Called(online[0]) : Path.GetFileName(files.Count == 1 ? files[0] : photos[0])) : "looked at " + (files.Count > 0 ? files.Count + " recordings" : "") + (files.Count > 0 && photos.Count > 0 ? " and " : "") + (photos.Count > 0 ? photos.Count + " photos" : ""));
+                o.Untrusted = online.Count > 0 || files.Exists(AgentPaths.Foreign) || photos.Exists(AgentPaths.Foreign);
                 if (shots.Count > 0)
                 {
                     int per = upright ? 18 : 12;
@@ -227,7 +246,7 @@ namespace MinGent
 
         static void One(ToolContext ctx, string path, int number, int count, List<double> want, double from, double to, Func<bool> stop, Action<string> phase, StringBuilder sb, List<Bitmap> shots, List<string> names, ref bool upright)
         {
-            string name = Path.GetFileName(path);
+            string name = Material.NameOf(path) ?? Path.GetFileName(path);
             phase("Looking at " + name);
             MediaInfo m = MediaInfo.Probe(path);
             if (!m.HasVideo && !m.HasAudio) throw new MediaException(name + " has no picture or sound Windows can read");
@@ -262,7 +281,7 @@ namespace MinGent
                     if (count > 1) { if (times.Count < 3) times = VideoFrames.Spread(from, end, count > 6 ? 3 : 4); }
                     else if (times.Count < 6) times = VideoFrames.Spread(from, end, end - from < 12 ? 6 : end - from < 60 ? 9 : 12);
                 }
-                if (count <= 12 && times.Count > 0) sb.Append(Condition(path, m, times[times.Count / 2]));
+                if (count <= 12 && times.Count > 0 && !ctx.Session.Films.Contains(path.ToLowerInvariant())) sb.Append(Condition(path, m, times[times.Count / 2]));
                 if (ctx.Cfg.Vision)
                     using (VideoSource v = new VideoSource(path, 0, m.Rotation))
                         foreach (double t in times)
@@ -275,6 +294,7 @@ namespace MinGent
                         }
             }
             if (!m.HasAudio) return;
+            if (want.Count > 0) { if (Heard.Known(path) == null) sb.Append("It has sound; without times you are told what is heard.\n"); return; }
             if (m.Seconds > 600 && from < 0.05 && end > m.Seconds - 0.2 && Heard.Known(path) == null)
                 sb.Append("It has sound, but listening to something this long takes a minute or more, so that wasn't done yet. If you need to know what is said, call again with from and to, up to 25 minutes at a time.\n");
             else Sounds(ctx, path, m, count, from, end, stop, phase, sb);
@@ -321,14 +341,7 @@ namespace MinGent
                     last = now;
                 }
             }
-            for (int i = 1; i < change.Count; i++)
-            {
-                double near = 0;
-                int n = 0;
-                for (int k = Math.Max(1, i - 6); k <= Math.Min(change.Count - 1, i + 6); k++) if (k != i) { near += change[k]; n++; }
-                near /= Math.Max(1, n);
-                if (change[i] > 14 && change[i] > near * 3.2 + 4 && (cuts.Count == 0 || at[i] - cuts[cuts.Count - 1] > 0.25)) cuts.Add(at[i]);
-            }
+            cuts = Jumps(at, change);
             return cuts;
         }
 
@@ -340,14 +353,9 @@ namespace MinGent
             if (loud < -65) { sb.Append("The sound is silent.\n"); return; }
             if (!speaks)
             {
-                sb.Append("Sound without speech, ").Append(loud.ToString("0", CultureInfo.InvariantCulture)).Append(" LUFS.");
-                if (!m.HasVideo && m.Seconds > 15)
-                {
-                    string none;
-                    MusicTrack t = MusicTrack.Read(path, 0.001, ctx.Ct, out none);
-                    if (t != null && t.Bpm > 0) sb.Append(" A steady beat of ").Append(Math.Round(t.Bpm)).Append(" a minute, the first at ").Append(Clock(t.Start + t.Beats[0])).Append('.');
-                }
-                sb.Append('\n');
+                string none, heard = "Sound without speech, " + loud.ToString("0", CultureInfo.InvariantCulture) + " LUFS.";
+                if (m.Seconds > 15 && m.Seconds < 900) heard += " " + Told(MusicTrack.Read(path, 0.001, ctx.Ct, out none), 0);
+                sb.Append(heard.Length > 90 && DesignGuide.Said(ctx, heard) ? "The sound is the same as above." : heard).Append('\n');
                 return;
             }
             double noise = h.Noise(from, end);
@@ -363,6 +371,13 @@ namespace MinGent
             int room = count > 1 ? 2500 : 16000;
             foreach (string l in lines) { if (room < 0) { sb.Append("...\n"); break; } sb.Append(l).Append('\n'); room -= l.Length; }
             if (stopAt < end - 1) sb.Append("Only up to ").Append(Clock(stopAt)).Append(brief ? ", because writing down a long recording takes minutes. If you need what is said later, call again with from and to, up to 25 minutes at a time.\n" : ". For the rest call again with from.\n");
+        }
+
+        static string Told(MusicTrack t, double shift)
+        {
+            if (t == null) return "";
+            string shape = t.Shape(shift, Clock);
+            return (t.Bpm > 0 ? "A steady beat of " + Math.Round(t.Bpm) + " a minute, the first at " + Clock(t.Start + t.Beats[0] + shift) + ". " : "") + shape;
         }
 
         internal static List<string> Sentences(List<SaidWord> words)

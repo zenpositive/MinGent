@@ -101,7 +101,7 @@ namespace MinGent
                     {
                         ChatItem it = Items[i];
                         int y = it.Top - scrollY;
-                        if (it.Hidden || y - UI.S(40) >= r.Bottom || y + it.H + UI.S(60) <= r.Y) continue;
+                        if (it.Hidden || !Near(it, r.Y - UI.S(60), r.Bottom + UI.S(40))) continue;
                         System.Drawing.Drawing2D.GraphicsState s = g.Save();
                         try { PaintItem(g, it, i, ItemX(it), y - r.Y, ContentW - IndentOf(it), new Rectangle(0, 0, w, h)); }
                         finally { g.Restore(s); }
@@ -243,6 +243,7 @@ namespace MinGent
             {
                 ChatItem it = k.Key;
                 if (it == fold || it.Hidden || k.Value.H == it.H || !Items.Contains(it)) continue;
+                if (it.Tray != null && !seen.ContainsKey(it.Tray) && it.Md != null && it.Md.Rooms.Count > 0) { Open(g, it, k.Value.Y + drop, it.Tray == grown ? 520 : 420); continue; }
                 int y = it.Top - scrollY, y0 = k.Value.Y + drop, full = Math.Max(it.H, k.Value.H);
                 bool less = it.H < k.Value.H;
                 int a = Math.Max(0, less ? -k.Value.Y : -Math.Max(y, y0)), b = Math.Min(full, less ? h - k.Value.Y : h - Math.Min(y, y0));
@@ -254,9 +255,9 @@ namespace MinGent
             else foreach (ChatItem it in fresh)
                 {
                     int p;
-                    if (it == skip) continue;
+                    if (it == skip || it.Host != null && it.H == 0) continue;
                     Layer with = push.TryGetValue(it, out p) && p != 0 && Math.Abs(p) < 2 * h ? g.Group().Slide(0, p, 0, 0, ms, delay, curve) : g;
-                    Come(with, it, it == grown, fold != null ? 460 : cards.Count > 0 ? 80 : 0);
+                    Come(with, it, it == grown && it.Host == null, fold != null ? 460 : cards.Count > 0 ? 80 : 0);
                 }
             foreach (Rectangle r in cards) using (Bitmap p = old.Clone(r, PixelFormat.Format32bppPArgb)) g.Add(p, 0, r.Y + drop).Fade(1, 0, 130, 0, Curve.Out);
             if (fold != null && old != null) Fold(g, fold, old, drop);
@@ -322,10 +323,27 @@ namespace MinGent
             using (Bitmap p = Pose(y + a, b - a)) g.Add(p, 0, 0).Slide(0, y + a + UI.S(8), 0, y + a, 240, wait, Curve.Out).Fade(0, 1, 240, wait, Curve.Out);
         }
 
+        void Open(Layer g, ChatItem it, int was, int ms)
+        {
+            int y = it.Top - scrollY, h = ClientSize.Height, w = ClientSize.Width, gap = (int)(fonts.LineH * 0.55), from = 0, lower = 0;
+            List<Rectangle> rooms = new List<Rectangle>(it.Md.Rooms);
+            for (int k = 0; k <= rooms.Count; k++)
+            {
+                int to = k < rooms.Count ? rooms[k].Y : it.H, a = Math.Max(from, Math.Min(-y, lower - was)), b = Math.Min(to, Math.Max(h - y, h + lower - was));
+                if (b > a) using (Bitmap p = Pose(y + a, b - a)) g.Add(p, 0, 0).Slide(0, was + a - lower, 0, y + a, ms, 0, Curve.Move);
+                if (k == rooms.Count) break;
+                Rectangle r = rooms[k];
+                a = Math.Max(r.Y, -y); b = Math.Min(r.Bottom, h - y);
+                if (b > a) using (Bitmap p = Pose(y + a, b - a)) g.Add(p, 0, 0).Slide(0, was + a - lower, 0, y + a, ms, 0, Curve.Move).Fade(0, 1, ms / 2, 40, Curve.Out).Clip(new RectangleF(0, 0, w, b - a), 0, 0).ClipEdge('b', 1, b - a, ms, 0, Curve.Move);
+                from = r.Bottom;
+                lower += r.Height + gap;
+            }
+        }
+
         void Grow(Layer g, ChatItem it, int x, int y)
         {
-            int k = it.Tiles.FindIndex(delegate(Rectangle t) { return !t.IsEmpty; }), pad = Relief.Reach(Relief.Card), round = UI.S(16);
-            Rectangle r = it.Tiles[k];
+            int pad = Relief.Reach(Relief.Card), round = UI.S(16);
+            Rectangle r = it.Tiles[it.Tiles.FindIndex(delegate(Rectangle t) { return !t.IsEmpty; })];
             r.Offset(x, y);
             Layer c = g.Group().Scale(0.95, 1, r.X + UI.S(24), r.Y, 520, 0, Curve.Out).Fade(0, 1, 520, 0, Curve.Out);
             using (Bitmap s = Stage.Clear(r.Width + 2 * pad, r.Height + 2 * pad, delegate(Graphics q) { Relief.Shadow(q, new Rectangle(pad, pad, r.Width, r.Height), round, th, Relief.Card); }))
@@ -488,7 +506,7 @@ namespace MinGent
             Rectangle at = new Rectangle(r.X - UI.S(2), r.Y + (r.Height - s) / 2, s, s);
             Small(a, at, delegate(Layer body)
             {
-                using (Bitmap b = Stage.Clear(s, s, delegate(Graphics q) { Glyphs.Draw(icon, q, new Rectangle(0, 0, s, s), MarkInk); }))
+                using (Bitmap b = Stage.Clear(s, s, delegate(Graphics q) { Glyphs.Draw(icon, q, new Rectangle(0, 0, s, s), th.ChromeFore); }))
                     body.Group().Slide(0, UI.S(5), 0, 0, 260, 0, Curve.Out).Scale(0.6, 1, at.X + s / 2f, at.Y + s / 2f, 260, 0, Curve.Out).Fade(0, 1, 260, 0, Curve.Out).Add(b, at.X, at.Y);
             });
         }

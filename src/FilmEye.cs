@@ -387,7 +387,7 @@ namespace MinGent
             string last = l[l.Count - 1];
             l.RemoveAt(l.Count - 1);
             job.Weak = true;
-            job.Faults.Insert(0, "this is a slide show: clips " + string.Join(", ", l.ToArray()) + " and " + last + " each begin again on the same empty ground, and what was drawn before is gone. People follow one drawing far better. Make them one page with all their texts in its say, in which things stay: each sentence adds or changes one thing (film.cue), one case turns into the next, and the camera goes close to what is spoken of. Nothing is filmed yet, so this costs little");
+            job.Faults.Insert(0, "this is a slide show: clips " + string.Join(", ", l.ToArray()) + " and " + last + " each begin again on the same empty ground, and what was drawn before is gone. What can be filmed is seen in recordings instead (web_search with show: videos); for what can't, people follow one drawing far better: make them one page with all their texts in its say, in which things stay: each sentence adds or changes one thing (film.cue), one case turns into the next, and the camera goes close to what is spoken of. Nothing is filmed yet, so this costs little");
         }
 
         string StillWeak(FilmJob job, ReelPage page, MediaRender.Composer comp, InsetFeed feed, List<string> left, ref int pushed)
@@ -405,6 +405,7 @@ namespace MinGent
             bool weak = job.Weak;
             job.Weak = false;
             Slides(job, grounds);
+            Stands(job);
             foreach (Ground g in grounds.Values) g.Dull = null;
             Saw(job, new Dictionary<string, Blot>(), null, grounds);
             Worn(job, page.Get("Film.signs()") as List<object>);
@@ -455,11 +456,41 @@ namespace MinGent
             }
         }
 
+        static readonly Regex Slidy = new Regex(@"\b(slide ?shows?|slides|powerpoint|presentation|photo ?(?:film|album|book|video|montage)s?|(?:from|of|with) (?:my|our|these|those|the) (?:\w+ )?(?:photos|pictures|images)|infographic|animat\w+|motion graphics?|kinetic|typograph\w+|lyrics?|text(?:-| )only|whiteboard|cartoon|kuvaesity\w*|diaesity\w*|diasarja\w*|valokuv\w*|kuvistani|n\u00e4ist\u00e4 kuvista|animaati\w*|piirros\w*|diashow|bildershow|pr\u00e4sentation)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static bool WantsStills(ToolContext ctx)
+        {
+            if (ctx.Session.TheirPhotos.Count > 3) return true;
+            foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden && m.Text != null && Slidy.IsMatch(m.Text.Length > 6000 ? m.Text.Substring(0, 6000) : m.Text)) return true;
+            return false;
+        }
+
+        static readonly Regex Runs = new Regex(@"<video\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static void Stands(FilmJob job)
+        {
+            if (job.Stills || job.Gif || job.Still || job.Plan.AudioOnly || job.Plan.Total < 8) return;
+            double still = 0, all = 0;
+            List<string> l = new List<string>();
+            foreach (Scene s in job.Scenes)
+            {
+                double lasts = Math.Max(0, s.Length);
+                all += lasts;
+                bool moves = s.Script != null || s.Clip != null && (s.Clip.Kind == "video" || s.Clip.Frames != null) || s.Under != null && s.Under.Count > 0 || s.Kind == "page" && s.Page != null && File.Exists(s.Page) && (Runs.IsMatch(File.ReadAllText(s.Page)) || s.Voice != null);
+                if (moves) continue;
+                still += lasts;
+                l.Add(s.No.ToString(CultureInfo.InvariantCulture));
+            }
+            if (all <= 0 || still < all * 0.45 || l.Count < 2) return;
+            job.Weak = true;
+            job.Faults.Insert(0, "this is a slide show: " + Math.Round(still) + " of its " + Math.Round(all) + " seconds are still pictures or cards with words (clip " + Some(l) + "). A film shows the thing itself in motion. Find videos of it (web_search with show: videos), look at them (edit_media with path) and cut their best shots together; every path takes an address. A still or a card stays only where it is stronger than any shot");
+        }
+
         static void Unreal(FilmJob job)
         {
             if (job.Plan.Total < 20 || job.Plan.Insets.Count > 0 || !job.Scenes.Exists(delegate(Scene s) { return s.Voice != null; })) return;
             for (int i = 0; i < job.Scenes.Count; i++) if (!Own(job, i) || Regex.IsMatch(File.ReadAllText(job.Scenes[i].Page), @"<img|<image|<video|<canvas|data-photo|url\(\s*['""]?(?!#)", RegexOptions.IgnoreCase)) return;
-            job.Faults.Add("nothing real is seen in the whole film. If people know from life what it is about, it begins and ends with a photograph of that: {photo: \"...\"} as a clip, or <img data-photo=\"...\"> in the page, with a few plain words for what it shows");
+            job.Faults.Add("nothing real is seen in the whole film. If people know from life what it is about, it begins and ends with the thing itself: a shot of it from a recording, or a picture in the page (<video src>, <img src>, both also take an address)");
         }
 
         static bool Own(FilmJob job, int i) { return i < job.Scenes.Count && job.Scenes[i].Kind == "page" && job.Scenes[i].Script == null; }
@@ -473,7 +504,7 @@ namespace MinGent
                     if (Json.Str(o, "k") == k) l.Add(job.No(Json.Int(o, "scene")) + ": " + string.Join(", ", (Json.List(o, "what") ?? new List<object>()).ConvertAll<string>(Convert.ToString).ToArray()));
                 if (l.Count == 0) continue;
                 job.Weak = true;
-                job.Faults.Insert(0, k == "drawn" ? "drawn in code, though everybody knows it from life, so it looks generated: clip " + Some(l) + ". Take it out. A plain area of colour with its label is enough for a room, a wall or the air outside, and a plain shape for what acts. What has to be seen as it is comes as a photograph (<img data-photo=\"...\">, with data-cut cut out along its outline). Unless the user asked for a drawing"
+                job.Faults.Insert(0, k == "drawn" ? "drawn in code, though everybody knows it from life, so it looks generated: clip " + Some(l) + ". Take it out. A plain area of colour with its label is enough for a room, a wall or the air outside, and a plain shape for what acts. What has to be seen as it is comes from a recording or a photograph (<video src>, <img src>, or <img data-photo=\"...\" data-cut> cut out along its outline). Unless the user asked for a drawing"
                     : k == "cream" ? "cream, beige and brown make it look generated, clip " + Some(l) + ". Words are real white or real black. The ground is white, a real black (#0c0c0d) or one clear full colour, and what is shown stands out from it: bread, wood, coffee and skin are warm, so it is a cool one or a neutral one. Lines and accents in one strong colour, or none (unless the user asked for these colours)"
                     : "a film of colour lies over the whole photograph, so it looks grey and tired, clip " + Some(l) + ". Take it off and let the photograph shine. Where words stand it gets darker only on that side (a gradient that ends in nothing), or the words go to a calm place");
             }
@@ -528,12 +559,15 @@ namespace MinGent
             page.Get("Film.bare(" + Sec(t) + ",1)");
             using (Bitmap bare = Moment(job, page, comp, feed, t))
             {
+                int[] lines = PageAlone(job, page, t);
+                List<double[]> people;
                 page.Get("Film.bare(" + Sec(t) + ",2)");
                 using (Bitmap marked = Moment(job, page, comp, feed, t))
                 {
                     page.Get("Film.bare(" + Sec(t) + ",0)");
                     if (bare.Width != seen.Width || bare.Height != seen.Height || marked.Width != seen.Width || marked.Height != seen.Height) return;
-                    Legible(Pixels(seen), Pixels(bare), Pixels(marked), seen.Width, seen.Height, texts, blots, Own(job, at) && !Playing(job, t) ? at : -1);
+                    people = Faces.In(bare);
+                    lock (blots) Legible(Pixels(seen), Pixels(bare), Pixels(marked), seen.Width, seen.Height, texts, blots, Own(job, at) && !Playing(job, t) ? at : -1, lines != null && lines.Length == seen.Width * seen.Height ? lines : null);
                 }
                 if (grounds != null && Own(job, at) && !Playing(job, t))
                 {
@@ -542,38 +576,57 @@ namespace MinGent
                     int main;
                     Grounds(Pixels(bare), bare.Width, bare.Height, out dull, out things, out main, out all);
                     foreach (object o in texts) { List<object> x = o as List<object>; if (x != null && x.Count > 7 && Px(x[0]) == at) big = Math.Max(big, Convert.ToDouble(x[7], CultureInfo.InvariantCulture)); }
-                    Ground g;
-                    if (!grounds.TryGetValue(at, out g)) grounds[at] = g = new Ground();
-                    if (g.Seen++ == 0) g.Main = main;
-                    g.Cover = Math.Min(g.Cover, all);
-                    if (dull != null) g.Dull = dull;
-                    if ((things < 0.05 && all > 0.7 || all > 0.8 && job.Scenes[at].Voice != null) && big < Math.Min(bare.Width, bare.Height) * (job.Scenes[at].Voice != null && job.Scenes[at].Length > 10 ? 0.22 : 0.09)) { g.Empty++; g.Least = Math.Min(g.Least, things); g.Flat = Math.Max(g.Flat, all); }
+                    lock (blots)
+                    {
+                        Ground g;
+                        if (!grounds.TryGetValue(at, out g)) grounds[at] = g = new Ground();
+                        if (g.Seen++ == 0) g.Main = main;
+                        g.Cover = Math.Min(g.Cover, all);
+                        if (dull != null) g.Dull = dull;
+                        if ((things < 0.05 && all > 0.7 || all > 0.8 && job.Scenes[at].Voice != null) && big < Math.Min(bare.Width, bare.Height) * (job.Scenes[at].Voice != null && job.Scenes[at].Length > 10 ? 0.22 : 0.09)) { g.Empty++; g.Least = Math.Min(g.Least, things); g.Flat = Math.Max(g.Flat, all); }
+                    }
                 }
-                foreach (double[] f in Faces.In(bare))
-                    foreach (object o in texts)
-                    {
-                        List<object> x = o as List<object>;
-                        if (x == null || x.Count < 8) continue;
-                        double fx = f[0] * seen.Width, fy = f[1] * seen.Height, fw = f[2] * seen.Width, fh = f[3] * seen.Height;
-                        double w = Math.Min(fx + fw, Px(x[5])) - Math.Max(fx, Px(x[3])), h = Math.Min(fy + fh, Px(x[6])) - Math.Max(fy, Px(x[4]));
-                        if (w <= 0 || h <= 0 || w * h < fw * fh * 0.15) continue;
-                        string key = x[0] + ":" + x[1];
-                        Blot b;
-                        if (!blots.TryGetValue(key, out b)) blots[key] = b = new Blot { Scene = Math.Max(0, Px(x[0]) < 0 ? At(job, t) : Px(x[0])), Text = x[2] as string ?? "" };
-                        b.Face = true;
-                    }
-                foreach (KeyValuePair<string, RectangleF> r in Taken(job, t))
-                    foreach (object o in texts)
-                    {
-                        List<object> x = o as List<object>;
-                        if (x == null || x.Count < 8) continue;
-                        double w = Math.Min(r.Value.Right, Px(x[5])) - Math.Max(r.Value.Left, Px(x[3])), h = Math.Min(r.Value.Bottom, Px(x[6])) - Math.Max(r.Value.Top, Px(x[4]));
-                        if (w <= 2 || h <= 2) continue;
-                        string key = x[0] + ":" + x[1];
-                        Blot b;
-                        if (!blots.TryGetValue(key, out b)) blots[key] = b = new Blot { Scene = Math.Max(0, Px(x[0]) < 0 ? At(job, t) : Px(x[0])), Text = x[2] as string ?? "" };
-                        b.On = r.Key;
-                    }
+                lock (blots)
+                {
+                    foreach (double[] f in people)
+                        foreach (object o in texts)
+                        {
+                            List<object> x = o as List<object>;
+                            if (x == null || x.Count < 8) continue;
+                            double fx = f[0] * seen.Width, fy = f[1] * seen.Height, fw = f[2] * seen.Width, fh = f[3] * seen.Height;
+                            double w = Math.Min(fx + fw, Px(x[5])) - Math.Max(fx, Px(x[3])), h = Math.Min(fy + fh, Px(x[6])) - Math.Max(fy, Px(x[4]));
+                            if (w <= 0 || h <= 0 || w * h < fw * fh * 0.15) continue;
+                            string key = x[0] + ":" + x[1];
+                            Blot b;
+                            if (!blots.TryGetValue(key, out b)) blots[key] = b = new Blot { Scene = Math.Max(0, Px(x[0]) < 0 ? At(job, t) : Px(x[0])), Text = x[2] as string ?? "" };
+                            b.Face = true;
+                        }
+                    foreach (KeyValuePair<string, RectangleF> r in Taken(job, t))
+                        foreach (object o in texts)
+                        {
+                            List<object> x = o as List<object>;
+                            if (x == null || x.Count < 8) continue;
+                            double w = Math.Min(r.Value.Right, Px(x[5])) - Math.Max(r.Value.Left, Px(x[3])), h = Math.Min(r.Value.Bottom, Px(x[6])) - Math.Max(r.Value.Top, Px(x[4]));
+                            if (w <= 2 || h <= 2) continue;
+                            string key = x[0] + ":" + x[1];
+                            Blot b;
+                            if (!blots.TryGetValue(key, out b)) blots[key] = b = new Blot { Scene = Math.Max(0, Px(x[0]) < 0 ? At(job, t) : Px(x[0])), Text = x[2] as string ?? "" };
+                            b.On = r.Key;
+                        }
+                }
+            }
+        }
+
+        static int[] PageAlone(FilmJob job, ReelPage page, double t)
+        {
+            if (!job.Plan.Clips.Exists(delegate(MediaPlan.Clip c) { return t >= c.ShowFrom - 1e-6 && t < c.ShowTo - 1e-6; })) return null;
+            byte[] data;
+            if (page.Shoot("Film.look(" + Sec(t) + ")", true, out data) != null || data == null) return null;
+            using (Bitmap top = FilmReel.Read(data))
+            using (Bitmap flat = new Bitmap(top.Width, top.Height, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(flat)) { g.Clear(Color.FromArgb(128, 128, 128)); g.DrawImageUnscaled(top, 0, 0); }
+                return Pixels(flat);
             }
         }
 
@@ -660,9 +713,9 @@ namespace MinGent
 
         static int Px(object o) { return (int)Math.Round(Convert.ToDouble(o, CultureInfo.InvariantCulture)); }
 
-        // seen: the frame. bare: without its words. marked: with every word in one loud colour, which shows exactly where the letters are.
-        internal static void Legible(int[] seen, int[] bare, int[] marked, int W, int H, List<object> texts, Dictionary<string, Blot> found, int drawn)
+        internal static void Legible(int[] seen, int[] bare, int[] marked, int W, int H, List<object> texts, Dictionary<string, Blot> found, int drawn, int[] lines = null)
         {
+            lines = lines ?? bare;
             double side = Math.Min(W, H);
             foreach (object o in texts ?? new List<object>())
             {
@@ -681,7 +734,7 @@ namespace MinGent
                     for (int p = y * W + x0, stop = y * W + x1; p < stop; p += step)
                     {
                         bool letter = Far(marked[p], bare[p]) > 60;
-                        int edge = Math.Max(Far(bare[p - 1], bare[p + 1]), Far(bare[p - W], bare[p + W]));
+                        int edge = Math.Max(Far(lines[p - 1], lines[p + 1]), Far(lines[p - W], lines[p + W]));
                         all++;
                         if (letter) { int px = p % W; if (px < ix0) ix0 = px; if (px > ix1) ix1 = px; if (y < iy0) iy0 = y; if (y > iy1) iy1 = y; }
                         if (edge > 44) { strong++; if (letter) { int px = p % W; hit++; if (px < hx0) hx0 = px; if (px > hx1) hx1 = px; if (y < hy0) hy0 = y; if (y > hy1) hy1 = y; } }

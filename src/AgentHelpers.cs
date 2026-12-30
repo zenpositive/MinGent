@@ -310,7 +310,7 @@ namespace MinGent
             {
                 ToolOutcome o;
                 try { o = Helpers.Job(jc, Kind, task, Browser, hu); }
-                catch (Exception ex) { o = ToolOutcome.Fail("the helper crashed: " + ex.Message); }
+                catch (Exception ex) { o = ToolOutcome.Fail("the helper" + Crash.Told("helper", ex)); }
                 Finish(o ?? ToolOutcome.Fail("the helper finished without a report. Do this part yourself."));
             });
             t.IsBackground = true;
@@ -415,7 +415,7 @@ namespace MinGent
 
         public static bool Parallel(AgentConfig cfg)
         {
-            return cfg != null && cfg.Model != null && ModelEntry.IsCloud(cfg.Model.Provider) && cfg.Model.Provider != GeminiWeb.Provider;
+            return cfg != null && cfg.Model != null && ModelEntry.IsCloud(cfg.Model.Provider);
         }
 
         public static bool BrowserFor(string kind, ToolContext ctx)
@@ -515,7 +515,10 @@ namespace MinGent
         {
             IBrowserBridge br = browser ? ctx.Browser : null;
             string before = br != null ? br.CurrentUrl ?? "" : "";
+            BrowserPane pane = br as BrowserPane;
+            bool open = pane != null && pane.Showing;
             ToolOutcome o = Work(ctx, kind, task, browser, br, before, ui);
+            if (kind == "review" && pane != null && ui.BrowserCalls > 0 && Restored(pane, open, before, ctx.Ct)) return o;
             if (br != null && (ui.BrowserCalls > 0 || !string.Equals(before, br.CurrentUrl ?? "", StringComparison.Ordinal)))
             {
                 string now = br.CurrentUrl ?? "";
@@ -523,6 +526,27 @@ namespace MinGent
                 o.AddNote("The helper used the built-in browser, which now shows " + (now.Length > 0 ? now : "another page") + ". Element refs and picture positions from before are out of date: read the page before you click or type there.");
             }
             return o;
+        }
+
+        static bool Restored(BrowserPane pane, bool open, string before, CancelToken ct)
+        {
+            try
+            {
+                string said;
+                if (open && before.Length > 0 && before != "about:blank" && Answers(before)) { if (string.Equals(before, pane.CurrentUrl ?? "", StringComparison.Ordinal)) return false; pane.Navigate(before, ct, out said); return false; }
+                if (open && Answers(pane.CurrentUrl ?? "")) return false;
+                pane.CloseForAgent(false);
+                return !pane.Showing;
+            }
+            catch (Exception) { return false; }
+        }
+
+        static bool Answers(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u) || u.IsFile || !u.IsLoopback) return true;
+            foreach (System.Net.IPEndPoint e in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()) if (e.Port == u.Port) return true;
+            return false;
         }
 
         static ToolOutcome Work(ToolContext ctx, string kind, string task, bool browser, IBrowserBridge br, string before, HelperUi ui)
@@ -596,6 +620,7 @@ namespace MinGent
             AgentSession hs = own ?? new AgentSession(ctx.Session.Perms);
             bool windows = kind == "review" && ctx.Cfg.AppsAllowed && TriedWindows(ctx.Session);
             hs.IsHelper = true;
+            hs.Unseen = ctx.Browser ?? ctx.Unseen;
             hs.HelperKind = kind;
             hs.StepLimit = kind == "general" ? 300 : kind == "review" ? 40 : 150;
             hs.CharsPerToken = ctx.Session.CharsPerToken;
@@ -631,7 +656,7 @@ namespace MinGent
                 string why = ae.Result != null && ae.Result.Error != null ? ae.Result.Error : ae.Message;
                 return ToolOutcome.Fail("the helper stopped because the model failed: " + why);
             }
-            catch (Exception ex) { return ToolOutcome.Fail("the helper crashed: " + ex.Message); }
+            catch (Exception ex) { return ToolOutcome.Fail("the helper" + Crash.Told("helper", ex)); }
         }
 
         internal static readonly HashSet<string> CodeExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {

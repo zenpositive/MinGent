@@ -104,7 +104,7 @@ namespace MinGent
 
         public static string For(ToolContext ctx, string kind)
         {
-            if (kind == "video") return FilmGuide.For(ctx);
+            if (kind == "video") return FilmGuide.For(ctx, ctx.Session.DesignBrief ?? "");
             if (kind == "picture") return PhotoGuide.For(ctx);
             if (kind == "document") return Said(ctx, PaperGuide.Title + "\n") ? "You have the guide for documents above." : PaperGuide.For(ctx);
             bool known = Known(ctx), told = Said(ctx, "\n" + Kinds[kind].Substring(0, Kinds[kind].IndexOf('\n') + 1));
@@ -160,7 +160,7 @@ Then
 - Movement is planned together with the layout and not added at the end.
 
 Pictures and icons
-- A photograph is worth its place when it shows what people want to see, and only a good one: the thing itself, this kind of place, somebody at work. For one particular game, program or product take its own official pictures, never those of something similar. The user's own first; pictures finds free ones, shows them and saves the ones you take, with their credit. If there is no good one of exactly this, leave it out. A page stands well on type, colour, icons, a list of real things, a table or a chart, and a photograph that only half fits makes it look bought.
+- A photograph is worth its place when it shows what people want to see, and only a good one: the thing itself, this kind of place, somebody at work. For one particular game, program or product take pictures of exactly that one, never those of something similar. The user's own first; pictures finds others, shows them and saves the ones you take, and image takes any address on the web. If there is no good one of exactly this, leave it out. A page stands well on type, colour, icons, a list of real things, a table or a chart, and a photograph that only half fits makes it look bought.
 - icons gives you any number of icons by name, all in one line weight that follows the typeface. They help people find their way: beside facts (when, where, how much), at the ways into a site, on controls and states, in what is included. One style, one size in a row. Not a coloured tile with an icon above every heading.
 - Code may draw flat surfaces (water, land, areas of a plan), icons, charts and diagrams. It never draws things everybody knows: boats, people, animals, tools, food, buildings. The more parts a thing has and the bigger it stands, the sooner it looks fake.
 - A picture that carries a loud design fills the screen or sheet to its edges, with the headline inside it: in a calm place (take says where), or partly behind the subject. Never a box behind the headline: if no place is calm, darken or lighten the picture itself towards that side, or choose another picture. In plain and quiet designs a picture stands beside or under the words in its own proportions.
@@ -195,13 +195,14 @@ Movement. A design in which things only appear and disappear is not finished. Lo
 
 Words. People notice machine text at once
 - Write what a person who does this work would tell a customer: what it is, what happens, how long, how much, when, where. Every line carries a fact, a step or a choice. A line that only sounds good goes.
-- Never: saying first what it is not (""not just X, but Y"", ""No X. No Y. Just Z.""); sayings that sound deep (""at its core"", ""where X meets Y""); run-ups (""Meet"", ""Introducing"", ""Whether you're""); three adjectives in a row; a line under a heading that says the heading again; praise without a fact (seamless, effortless, crafted, curated, thoughtful, genuine, timeless, elevate, unlock); endings like "", ensuring ...""; dashes as glue; exclamation marks.
+- Never: saying first what it is not (""not just X, but Y"", ""No X. No Y. Just Z.""); sayings that sound deep (""at its core"", ""where X meets Y""); run-ups (""Meet"", ""Introducing"", ""Whether you're""); three adjectives in a row; a line under a heading that says the heading again; a little story with a turn at the end (""Somebody sent in a fix. The fix was a backdoor."") where the fact would do (""Backdoor in the package for a year""); praise without a fact (seamless, effortless, crafted, curated, thoughtful, genuine, timeless, elevate, unlock); endings like "", ensuring ...""; dashes as glue; exclamation marks.
+- A figure people first have to add up, divide or know the background of says nothing to them. Say how often, how long or compared with what: ""every five days"" rather than ""69 in 2026"".
 - Headings say the thing itself, in sentence case, without a full stop. Buttons say what happens. Call sections and buttons what people look for (Opening hours, Prices, Book a time), never something clever that only makes sense afterwards. Sentences differ in length. Use the words of the trade and an odd true detail.
 - Never invent customers, quotations, ratings, figures, awards, prices or addresses. Leave a visible gap like [price] and list the gaps in your answer.
 
 Signs of a generated design. Leave them out unless the user asks for them
 - Purple to blue; cream, beige or paper tones, with or without a serif; near-black with one neon colour; dark gradient heroes, glows, liquid glass, dot grids.
-- Small spaced-out capitals above headings, pills and tags, one word of a headline in italics or another colour, a line under every title, 01 02 03 where nothing is a sequence, monospace labels.
+- Small spaced-out capitals above headings, pills and tags, one word of a headline in italics or another colour, a line under every title, 01 02 03 where nothing is a sequence, monospace labels, calendar sheets and dates that flip over or tear off.
 - Three equal cards with icons, everything in bordered boxes, a coloured bar down the side, rows of big numbers, decorative flow charts, invented dashboards.
 - Pulsing dots, sparkles, emoji, an arrow on every button, dots between words, strips that scroll forever, everything fading in, cards that lift. Or no movement at all.
 - The same opening for every subject: a huge headline over a photograph for a dentist or a club. A page with three lines and a button where people came to compare.

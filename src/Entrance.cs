@@ -63,6 +63,22 @@ namespace MinGent
             Show();
         }
 
+        static Color Border(Theme th)
+        {
+            if (!th.WindowBorder.IsEmpty) return th.WindowBorder;
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
+                    if (k != null && k.GetValue("ColorPrevalence") is int && (int)k.GetValue("ColorPrevalence") == 1 && k.GetValue("AccentColor") is int)
+                    {
+                        int c = (int)k.GetValue("AccentColor");
+                        return Color.FromArgb(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+                    }
+            }
+            catch (Exception) { }
+            return Color.FromArgb(0x66, 0x75, 0x75, 0x75);
+        }
+
         bool Rise()
         {
             Box b;
@@ -82,13 +98,8 @@ namespace MinGent
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.PixelOffsetMode = PixelOffsetMode.Half;
-                    if (!full)
-                    {
-                        Relief.Shadow(g, at, radius, th, Relief.Window);
-                        using (GraphicsPath p = Relief.Shape(at, radius, radius, radius, radius))
-                        using (SolidBrush k = new SolidBrush(th.WindowBorder)) g.FillPath(k, p);
-                    }
-                    Rectangle body = Rectangle.Intersect(inside, seen);
+                    if (!full) Relief.Shadow(g, at, radius, th, Relief.Window);
+                    Rectangle body = Rectangle.Intersect(inside, full ? seen : Rectangle.Inflate(seen, -1, -1));
                     if (body.Width < 10 || body.Height < 10) return false;
                     using (Bitmap solid = Stage.Solid(whole.Clone(new Rectangle(body.X - form.Left, body.Y - form.Top, body.Width, body.Height), PixelFormat.Format32bppRgb)))
                     using (TextureBrush k = new TextureBrush(solid, WrapMode.Clamp))
@@ -98,6 +109,14 @@ namespace MinGent
                         int inner = Math.Max(0, radius - 1);
                         using (GraphicsPath p = Relief.Shape(to, inner, inner, inner, inner)) g.FillPath(k, p);
                     }
+                    if (!full)
+                        using (GraphicsPath p = Relief.Shape(at, radius, radius, radius, radius))
+                        using (Pen k = new Pen(Border(th), 2))
+                        {
+                            g.SetClip(p);
+                            g.DrawPath(k, p);
+                            g.ResetClip();
+                        }
                 }
                 Rectangle area = new Rectangle(seen.X - pad, seen.Y - pad, look.Width, look.Height);
                 float cx = look.Width / 2f, cy = look.Height / 2f;

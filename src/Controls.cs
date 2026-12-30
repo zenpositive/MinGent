@@ -275,7 +275,7 @@ namespace MinGent
             float w = Math.Max(1.2f, 1.3f * UI.Scale);
             if (state == 2)
             {
-                using (Pen p = new Pen(th.HighContrast ? th.Fore : th.Accent, Math.Max(1.5f, 1.6f * UI.Scale)))
+                using (Pen p = new Pen(th.HighContrast ? th.Fore : th.Mark, Math.Max(1.5f, 1.6f * UI.Scale)))
                 {
                     p.StartCap = p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
@@ -287,9 +287,9 @@ namespace MinGent
             }
             else if (state == 1)
             {
-                using (Pen p = new Pen(th.Accent, w)) g.DrawEllipse(p, c.X + w / 2, c.Y + w / 2, d - w, d - w);
+                using (Pen p = new Pen(th.Mark, w)) g.DrawEllipse(p, c.X + w / 2, c.Y + w / 2, d - w, d - w);
                 float i = d * 0.46f;
-                using (SolidBrush b = new SolidBrush(th.Accent)) g.FillEllipse(b, c.X + (d - i) / 2f, c.Y + (d - i) / 2f, i, i);
+                using (SolidBrush b = new SolidBrush(th.Mark)) g.FillEllipse(b, c.X + (d - i) / 2f, c.Y + (d - i) / 2f, i, i);
             }
             else
                 using (Pen p = new Pen(th.HighContrast ? th.ChromeDim : Theme.Blend(th.InputBack, th.Fore, 0.32), w)) g.DrawEllipse(p, c.X + w / 2, c.Y + w / 2, d - w, d - w);
@@ -434,14 +434,14 @@ namespace MinGent
             if (Chevron)
             {
                 tr = new Rectangle(r.X + UI.S(4), r.Y, r.Width - UI.S(22), r.Height);
-                Glyphs.Chevron(g, new Rectangle(r.Right - UI.S(26), r.Y, UI.S(20), r.Height), Enabled ? th.ChromeDim : th.MenuDisabled, UI.S(4), ChevronUp);
+                Glyphs.Chevron(g, new Rectangle(r.Right - UI.S(26), r.Y, UI.S(20), r.Height), Enabled ? th.ChromeFore : th.MenuDisabled, UI.S(4), ChevronUp);
             }
             string say = Fonts.Dots(Text);
             if (Glyph != null)
             {
                 int tw = Math.Min(Fonts.Width(say, primary ? Fonts.Semi : Font), Math.Max(0, tr.Width - UI.S(40)));
                 int gx = tr.X + (tr.Width - tw - UI.S(22)) / 2;
-                Glyphs.Draw(Glyph, g, new Rectangle(gx, r.Y + (r.Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), primary ? text : th.ChromeDim);
+                Glyphs.Draw(Glyph, g, new Rectangle(gx, r.Y + (r.Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), text);
                 tr = new Rectangle(gx + UI.S(22), r.Y, tw + UI.S(4), r.Height);
                 TextRenderer.DrawText(g, say, primary ? Fonts.Semi : Font, tr, text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 return;
@@ -1278,7 +1278,7 @@ namespace MinGent
                 if (!s) Glyphs.Hover(g, th, th.SideHover, r, rad, glow[titles[i]]);
                 Color fg = th.HighContrast && s ? SystemColors.HighlightText : s ? th.Fore : th.ChromeFore;
                 Rectangle gr = new Rectangle(r.X + UI.S(13), r.Y + (r.Height - UI.S(18)) / 2, UI.S(18), UI.S(18));
-                Glyphs.Draw(glyphs[i], g, gr, th.HighContrast && s ? SystemColors.HighlightText : s ? th.Fore : th.ChromeDim);
+                Glyphs.Draw(glyphs[i], g, gr, th.HighContrast && s ? SystemColors.HighlightText : th.ChromeFore);
                 TextRenderer.DrawText(g, titles[i], s ? Fonts.Semi : Font, new Rectangle(r.X + UI.S(42), r.Y, r.Width - UI.S(48), r.Height), fg, Fonts.Line);
             }
             if (Focused && ShowFocusCues && sel >= 0) Glyphs.Ring(g, th.HighContrast ? SystemColors.HighlightText : th.Accent, Item(sel), rad, Glyphs.FocusWidth);
@@ -1814,7 +1814,7 @@ namespace MinGent
                 Drum.Edges(g, inner, (inner.Height - Font.Height) / 2, fill);
                 g.ResetClip();
             }
-            Glyphs.Chevron(g, new Rectangle(Width - arrowW, 0, arrowW - UI.S(6), Height), Enabled ? th.ChromeDim : th.MenuDisabled, UI.S(4), open);
+            Glyphs.Chevron(g, new Rectangle(Width - arrowW, 0, arrowW - UI.S(6), Height), Enabled ? th.ChromeFore : th.MenuDisabled, UI.S(4), open);
             if (Focused && ShowFocusCues && !open) Glyphs.Ring(g, th.Accent, new Rectangle(0, 0, Width, Height), rad, Glyphs.FocusWidth);
         }
 
@@ -2242,7 +2242,7 @@ namespace MinGent
                 bool hc = th.HighContrast && pos == hot;
                 if (i == sel && !th.HighContrast)
                 {
-                    Glyphs.Draw("check", g, new Rectangle(r.Right - UI.S(28), r.Y, UI.S(18), r.Height), th.Dark ? th.Good : th.Accent);
+                    Glyphs.Draw("check", g, new Rectangle(r.Right - UI.S(28), r.Y, UI.S(18), r.Height), th.Mark);
                 }
                 Color fore = hc ? th.MenuHoverFore : th.MenuFore;
                 Color dim = hc ? th.MenuHoverFore : th.ChromeDim;
@@ -2284,7 +2284,7 @@ namespace MinGent
                 bool focused = Focused;
                 Glyphs.FillRound(g, th.Well, box, UI.S(8));
                 Glyphs.DrawRound(g, focused ? th.Accent : th.WellBorder, new Rectangle(box.X, box.Y, box.Width - 1, box.Height - 1), UI.S(8));
-                Glyphs.Draw("search", g, new Rectangle(box.X + UI.S(10), box.Y + (box.Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeDim);
+                Glyphs.Draw("search", g, new Rectangle(box.X + UI.S(10), box.Y + (box.Height - UI.S(16)) / 2, UI.S(16), UI.S(16)), th.ChromeFore);
                 Rectangle tr = new Rectangle(box.X + UI.S(34), box.Y, box.Width - UI.S(44), box.Height);
                 Rectangle tt = new Rectangle(tr.X + UI.S(3), tr.Y, tr.Width - UI.S(3), tr.Height);
                 int caretX = tt.X;

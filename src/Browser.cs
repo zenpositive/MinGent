@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -398,6 +398,100 @@ namespace MinGent
 
         volatile string currentUrl = "", currentTitle = "", goingUrl = "", lastNavUrl = "";
         volatile bool loading, lastNavOk = true;
+        volatile int readNav = -1;
+        public bool Reading, Seeing;
+
+        bool Going { get { return loading && navStarts != readNav; } }
+
+        sealed class Reader { public DateTime From = DateTime.UtcNow, Still = DateTime.UtcNow, Next = DateTime.MinValue, Check = DateTime.MaxValue; public string Last; }
+
+        sealed class Halt { public DateTime From, Next = DateTime.MinValue, First = DateTime.MaxValue, Still = DateTime.MaxValue; public string Last; }
+
+        bool Stuck(Halt h, CancelToken ct, out string note)
+        {
+            note = "";
+            DateTime now = DateTime.UtcNow;
+            if (now < h.Next || (now - h.From).TotalSeconds < 1.5) return false;
+            h.Next = now.AddMilliseconds(250);
+            object v;
+            string p;
+            patience = 700;
+            try { p = Js("(" + BrowserScripts.Halt + ")()", ct, out v) == null ? v as string : null; }
+            finally { patience = 0; }
+            string[] part = (p ?? "").Split(' ');
+            double origin, chars, since = (h.From - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            if (part.Length < 8 || !double.TryParse(part[0], NumberStyles.Float, CultureInfo.InvariantCulture, out origin) || !double.TryParse(part[3], NumberStyles.Float, CultureInfo.InvariantCulture, out chars) || origin < since - 150)
+            {
+                h.Last = null;
+                h.First = DateTime.MaxValue;
+                return false;
+            }
+            now = DateTime.UtcNow;
+            if (h.First == DateTime.MaxValue) h.First = now;
+            double here = (now - h.First).TotalSeconds;
+            bool reading = part[1] == "loading", thin = chars < 200;
+            if (reading && (chars > 0 && here > 3 && part[7] != "text/html" && part[7] != "application/xhtml+xml" || !thin && here > 12)) { note = " (the page is still loading)"; return true; }
+            string[] was = (h.Last ?? "").Split(' ');
+            if (h.Last == null || !Alike(h.Last, p) || was[4] != part[4] || was[5] != part[5] || was[6] != part[6]) { h.Last = p; h.Still = now; return false; }
+            double calm = (now - h.Still).TotalSeconds;
+            if (reading)
+            {
+                if (thin || calm < 5) return false;
+                note = " (the page is still loading)";
+                return true;
+            }
+            return calm >= (part[5] != "0" ? thin ? 9 : 5 : Seeing && part[6] != "0" ? 6 : 2.5) && !Waits(h.From);
+        }
+
+        static bool Alike(string a, string b)
+        {
+            if (a == b) return true;
+            if (a == null || b == null) return false;
+            string[] x = a.Split(' '), y = b.Split(' ');
+            if (x.Length < 4 || y.Length < 4 || x[0] != y[0] || x[1] != y[1]) return false;
+            for (int i = 2; i < 4; i++)
+            {
+                double p, q;
+                if (!double.TryParse(x[i], NumberStyles.Float, CultureInfo.InvariantCulture, out p) || !double.TryParse(y[i], NumberStyles.Float, CultureInfo.InvariantCulture, out q)) return false;
+                if (Math.Abs(p - q) > Math.Max(i == 2 ? 6 : 80, p * 0.004)) return false;
+            }
+            return true;
+        }
+
+        string Beat(CancelToken ct)
+        {
+            object v;
+            return Js("(" + BrowserScripts.Beat + ")()", ct, out v) == null ? v as string : null;
+        }
+
+        bool Filled(CancelToken ct)
+        {
+            object v;
+            return Js("(" + BrowserScripts.Filled + ")()", ct, out v) == null && v != null && Convert.ToDouble(v, CultureInfo.InvariantCulture) >= 500;
+        }
+
+        bool Readable(Reader r, CancelToken ct)
+        {
+            DateTime now = DateTime.UtcNow;
+            if (now < r.Next || currentUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return false;
+            r.Next = now.AddMilliseconds(70);
+            int nav = navStarts;
+            string p;
+            patience = 700;
+            try { p = Beat(ct); }
+            finally { patience = 0; }
+            string[] part = (p ?? "").Split(' ');
+            double origin, since = (r.From - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            if (part.Length < 4 || !double.TryParse(part[0], NumberStyles.Float, CultureInfo.InvariantCulture, out origin) || origin < since - 150 || part[1] == "loading") { r.Last = null; return false; }
+            now = DateTime.UtcNow;
+            if (part.Length < 5 || part[4] != "check") r.Check = DateTime.MaxValue;
+            else if (r.Check == DateTime.MaxValue) r.Check = now;
+            else if (OutOfSight && (now - r.Check).TotalSeconds > 3.5) return nav == navStarts;
+            if (!Alike(r.Last, p)) { r.Last = p; r.Still = now; return false; }
+            if ((now - r.Still).TotalMilliseconds < 320 || Waits(r.From) || Web.IsGoogleLink(currentUrl)) return false;
+            r.Still = now;
+            return Filled(ct) && nav == navStarts;
+        }
         volatile int lastNavError;
         ulong navId;
         volatile int navStarts;
@@ -431,7 +525,15 @@ namespace MinGent
 
         double PageX(double x) { return shotX0 + x * shotScale; }
         double PageY(double y) { return shotY0 + y * shotScale; }
-        bool shotResized;
+        public const string NewPicture = "Get a new one (look=picture), then use positions from it";
+        bool shotResized, shotOld;
+
+        public bool WantsPicture()
+        {
+            bool was = shotOld;
+            shotOld = false;
+            return was;
+        }
         string notice;
         public volatile bool CaptchaMode, AgentCanSee;
 
@@ -493,10 +595,10 @@ namespace MinGent
             address.Box.KeyDown += delegate (object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; UserNavigate(address.Box.Text); }
-                else if (e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; address.Box.Text = Shown(currentUrl); if (wv != null) host.Focus(); }
+                else if (e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; address.Box.Text = placed = Shown(currentUrl); if (wv != null) host.Focus(); }
             };
-            address.Box.LostFocus += delegate { if (address.Box.Text == Whole(currentUrl)) address.Box.Text = Shown(currentUrl); };
-            address.Box.GotFocus += delegate { userTouched = true; if (currentUrl.Length > 0 && address.Box.Text == Shown(currentUrl)) address.Box.Text = Whole(currentUrl); BeginInvoke(new Action(delegate { address.Box.SelectAll(); })); };
+            address.Box.LostFocus += delegate { if (address.Box.Text == Whole(currentUrl)) address.Box.Text = placed = Shown(currentUrl); };
+            address.Box.GotFocus += delegate { userTouched = true; if (currentUrl.Length > 0 && address.Box.Text == Shown(currentUrl)) address.Box.Text = placed = Whole(currentUrl); BeginInvoke(new Action(delegate { address.Box.SelectAll(); })); };
             host.GotFocus += delegate { if (ctl != null) { try { ctl.MoveFocus(0); } catch { } } };
         }
 
@@ -542,6 +644,18 @@ namespace MinGent
         public bool Available { get { return !missing && WebView2Runtime.Find() != null; } }
         public bool ViewReady { get { return ready; } }
         public string CurrentUrl { get { return currentUrl; } }
+
+        string placed = "";
+
+        void PutAddress(string url)
+        {
+            bool inside = address.Box.Focused;
+            if (inside && address.Box.Text != placed) return;
+            placed = inside ? Whole(url) : Shown(url);
+            if (address.Box.Text == placed) return;
+            address.Box.Text = placed;
+            if (inside) address.Box.SelectAll();
+        }
 
         static string Whole(string url)
         {
@@ -773,13 +887,15 @@ namespace MinGent
             WvPermission pr = new WvPermission(OnPermission);
             WvDownload dl = new WvDownload(OnDownload);
             WvNewWindow nw = new WvNewWindow(delegate (ICoreWebView2NewWindowRequestedEventArgs a) { OnNewWindow(a, popup); });
+            AdView av = new AdView { View = view };
+            if (popup == null) mainAds = av;
             WvNavStarting fn = new WvNavStarting(delegate (ICoreWebView2NavigationStartingEventArgs a)
             {
                 IntPtr fp;
                 string fu = a.Uri(out fp) >= 0 ? WebView2Runtime.Str(fp) : "";
-                if (!FrameAllowed(fu)) a.SetCancel(1);
+                if (!FrameAllowed(fu) || !AdsFrame(av, fu)) a.SetCancel(1);
             });
-            WvResourceRequested rr = new WvResourceRequested(OnResource);
+            WvResourceRequested rr = new WvResourceRequested(delegate (ICoreWebView2WebResourceRequestedEventArgs a) { OnResource(a, av); });
             WvScriptDone watch = new WvScriptDone(delegate (int hr, string id) { });
             hold.AddRange(new object[] { sd, pr, dl, nw, fn, rr, watch });
             try { view.AddScriptToExecuteOnDocumentCreated(BrowserScripts.WebWatch, watch); } catch { }
@@ -788,7 +904,7 @@ namespace MinGent
             {
                 IntPtr rp = Marshal.GetComInterfaceForObject(rr, typeof(ICoreWebView2WebResourceRequestedEventHandler));
                 try { view.add_WebResourceRequested(rp, out tok); } finally { Marshal.Release(rp); }
-                if (Net.Offline && view.AddWebResourceRequestedFilter("*", 0) >= 0) offlineViews.Add(view);
+                WatchPages(av, hold);
             }
             catch { }
             bool dialogsHooked = view.add_ScriptDialogOpening(sd, out tok) >= 0;
@@ -817,6 +933,7 @@ namespace MinGent
                 if (!(low.StartsWith("http://") || low.StartsWith("https://") || low == "about:blank")) { a.SetCancel(1); return; }
                 if (Net.Offline && !Net.IsLocal(uri)) { a.SetCancel(1); return; }
                 Net.Record(uri, "Built-in browser");
+                AdsGoing(av, uri);
                 popup.SetAddress(uri);
             });
             WvSourceChanged sc = new WvSourceChanged(delegate
@@ -871,6 +988,7 @@ namespace MinGent
             wv.add_DocumentTitleChanged(tc, out tok);
             wv.add_ProcessFailed(pf, out tok);
             ApplyBase();
+            WatchZoom();
             ResizeView();
             unseen = pendingUrl == null && currentUrl.Length == 0;
             ctl.SetIsVisible(Visible && !unseen ? 1 : 0);
@@ -946,6 +1064,7 @@ namespace MinGent
                 return;
             }
             Net.Record(uri, "Built-in browser");
+            if (mainAds != null) AdsGoing(mainAds, uri);
             if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) Unveil();
             if (!pageBase && !uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) { pageBase = true; ApplyBase(); }
             int redirected = 0;
@@ -1043,7 +1162,7 @@ namespace MinGent
             {
                 string s = WebView2Runtime.Str(p);
                 currentUrl = s.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "" : s;
-                if (!address.Box.Focused) address.Box.Text = Shown(currentUrl);
+                PutAddress(currentUrl);
                 Uri su;
                 if (Uri.TryCreate(currentUrl, UriKind.Absolute, out su) && (su.Scheme == "http" || su.Scheme == "https") &&
                     !su.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)) lastSiteUrl = currentUrl;
@@ -1090,6 +1209,11 @@ namespace MinGent
             string low = uri.ToLowerInvariant();
             bool web = low.StartsWith("http://") || low.StartsWith("https://") || low.StartsWith("file:");
             bool blank = uri.Length == 0 || low == "about:blank";
+            if (web && !blank && AdBlock.Rules != null && mainAds != null && AdFree(uri))
+            {
+                string opener = from != null && from.View != null && from.View.Source(out p) >= 0 ? AdRules.HostName(WebView2Runtime.Str(p)) : mainAds.Host;
+                if (!AdBlock.Allowed(opener) && AdBlock.Rules.Judge(uri, opener, AdRules.Kind.Popup, "get", true).Block) { mainAds.Blocked++; a.SetHandled(1); return; }
+            }
             if ((!web && !blank) || user == 0)
             {
                 a.SetHandled(1);
@@ -1569,6 +1693,7 @@ namespace MinGent
             if (t.Length == 0) return;
             string url = LocalFileUrl(t) ?? NormalizeUserUrl(t);
             if (url == null) return;
+            placed = address.Box.Text;
             if (wv == null) { pendingUrl = url; CreateView(); return; }
             wv.Navigate(url);
             host.Focus();
@@ -1741,7 +1866,7 @@ namespace MinGent
             resetNavId = 0;
             startPending = true;
             try { wv.NavigateToString(StartPage()); } catch { resetHistory = false; startPending = false; }
-            if (!address.Box.Focused) address.Box.Text = "";
+            PutAddress("");
             UpdateButtons();
         }
 
@@ -1803,7 +1928,9 @@ namespace MinGent
             ready = false;
         }
 
-        string Ui(Action<Pending> start, int timeoutMs, CancelToken ct, out string result)
+        string Ui(Action<Pending> start, int timeoutMs, CancelToken ct, out string result) { return Ui(start, timeoutMs, ct, null, out result); }
+
+        string Ui(Action<Pending> start, int timeoutMs, CancelToken ct, Func<bool> lost, out string result)
         {
             result = null;
             if (IsDisposed || !IsHandleCreated) return "the browser is not available";
@@ -1823,7 +1950,8 @@ namespace MinGent
             {
                 if (ct != null && ct.IsCancelled) return "stopped by the user";
                 if (userDialogOpen && (DateTime.UtcNow - begin).TotalMilliseconds > 1500) return "the page is waiting for the user to answer a question";
-                if (DateTime.UtcNow > until) return "the browser did not respond in time";
+                if (DateTime.UtcNow > until) return Slow;
+                if (lost != null && lost()) return WentOn;
             }
             result = p.Result;
             return p.Error;
@@ -1864,6 +1992,21 @@ namespace MinGent
         }
 
         string CdpCall(string method, Dictionary<string, object> args, CancelToken ct, out object result) { return CdpCall(method, args, 20000, ct, out result); }
+
+        int patience;
+        const string WentOn = "the frame navigated on";
+
+        string CdpNow(string method, Dictionary<string, object> args, bool wait, CancelToken ct, out object result)
+        {
+            result = null;
+            string json;
+            int nav = navStarts, most = patience > 0 ? patience : 20000;
+            DateTime from = DateTime.UtcNow;
+            string err = Ui(delegate (Pending p) { Cdp(method, Json.Write(args), p); }, wait ? 20000 : most, ct, wait ? (Func<bool>)null : delegate { return navStarts != nav && (DateTime.UtcNow - from).TotalMilliseconds > 900; }, out json);
+            if (err != null) return err == Slow && patience > 0 && !wait ? WentOn : err;
+            result = Json.TryParse(json ?? "{}");
+            return null;
+        }
 
         string CdpCall(string method, Dictionary<string, object> args, int timeoutMs, CancelToken ct, out object result)
         {
@@ -2247,12 +2390,12 @@ namespace MinGent
             id = 0;
             unsupported = false;
             object tree;
-            string err = CdpCall("Page.getFrameTree", Json.O(), ct, out tree);
+            string err = CdpNow("Page.getFrameTree", Json.O(), false, ct, out tree);
             if (err != null) { unsupported = Unsupported(err); return err; }
             string frame = Json.Str(tree, "frameTree", "frame", "id");
             if (string.IsNullOrEmpty(frame)) { unsupported = true; return "the page has no main frame"; }
             object res;
-            err = CdpCall("Page.createIsolatedWorld", Json.O("frameId", frame, "worldName", worldName, "grantUniveralAccess", false), ct, out res);
+            err = CdpNow("Page.createIsolatedWorld", Json.O("frameId", frame, "worldName", worldName, "grantUniveralAccess", false), false, ct, out res);
             if (err != null) { unsupported = Unsupported(err); return err; }
             id = Json.Int(res, "executionContextId");
             if (id == 0) { unsupported = true; return "the browser did not create a script context"; }
@@ -2300,7 +2443,7 @@ namespace MinGent
                     worldId = id;
                 }
                 object res;
-                string err = CdpCall("Runtime.evaluate", Json.O("expression", js, "contextId", id, "returnByValue", true, "silent", true, "awaitPromise", wait), ct, out res);
+                string err = CdpNow("Runtime.evaluate", Json.O("expression", js, "contextId", id, "returnByValue", true, "silent", true, "awaitPromise", wait), wait, ct, out res);
                 if (err != null)
                 {
                     last = err;
@@ -2419,6 +2562,8 @@ namespace MinGent
             userTouched = false;
         }
 
+        public bool Showing { get { return IsHandleCreated && Visible && !Unshown; } }
+
         public string CloseForAgent(bool userAsked)
         {
             if (!IsHandleCreated) return "The browser pane is not open.";
@@ -2467,7 +2612,7 @@ namespace MinGent
         {
             note = "";
             DateTime begin = DateTime.UtcNow;
-            while (navStarts == startCount && !loading)
+            while (navStarts == startCount && !Going)
             {
                 if ((DateTime.UtcNow - begin).TotalMilliseconds > startWaitMs) break;
                 if (ct.IsCancelled) return "stopped by the user";
@@ -2475,11 +2620,14 @@ namespace MinGent
                 Thread.Sleep(15);
             }
             DateTime until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-            while (loading)
+            Reader reader = Reading ? new Reader { From = begin.AddMilliseconds(-60) } : null;
+            Halt halt = new Halt { From = begin.AddMilliseconds(-60) };
+            while (Going)
             {
                 if (ct.IsCancelled) return "stopped by the user";
                 if (userDialogOpen) return null;
-                if (DateTime.UtcNow > until) { note = " (the page is still loading)"; break; }
+                if (reader != null && Readable(reader, ct) || Stuck(halt, ct, out note)) { readNav = navStarts; return null; }
+                if (DateTime.UtcNow > until) { note = " (the page is still loading)"; readNav = navStarts; return null; }
                 Thread.Sleep(25);
             }
             if (navStarts != startCount && !lastNavOk && !loading && !HasDownload && lastNavError == 9)
@@ -2496,7 +2644,7 @@ namespace MinGent
                 if (why != null) return "the page could not be opened: " + why;
             }
             DateTime settle = DateTime.UtcNow.AddSeconds(4);
-            while (DateTime.UtcNow < settle && !ct.IsCancelled && !userDialogOpen)
+            while (readNav != navStarts && DateTime.UtcNow < settle && !ct.IsCancelled && !userDialogOpen)
             {
                 object state;
                 if (Js("document.readyState", ct, out state) != null) break;
@@ -2509,8 +2657,8 @@ namespace MinGent
                 int now = navStarts;
                 string more;
                 DateTime until2 = DateTime.UtcNow.AddMilliseconds(2500);
-                while (navStarts == now && !loading && Web.IsGoogleLink(currentUrl) && DateTime.UtcNow < until2 && !ct.IsCancelled && !userDialogOpen) Thread.Sleep(40);
-                if (navStarts != now || loading) { string err2 = WaitNavigation(now, 0, timeoutMs, ct, out more); if (more.Length > 0) note = more; return err2; }
+                while (navStarts == now && !Going && Web.IsGoogleLink(currentUrl) && DateTime.UtcNow < until2 && !ct.IsCancelled && !userDialogOpen) Thread.Sleep(40);
+                if (navStarts != now || Going) { string err2 = WaitNavigation(now, 0, timeoutMs, ct, out more); if (more.Length > 0) note = more; return err2; }
             }
             return null;
         }
@@ -2563,7 +2711,66 @@ namespace MinGent
         public string PageHead, PageBody;
         public bool PageCut, WithLinks, Brisk;
 
+        readonly HashSet<string> asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        [ThreadStatic] static bool declining;
+        string declined;
+
+        readonly HashSet<string> turned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public string TurnedDown() { string s = declined; declined = null; return s; }
+
+        public bool Refused { get { lock (turned) return turned.Contains(HostOf(currentUrl)); } }
+
+        public bool TurnDown(CancelToken ct)
+        {
+            if (declining || OutOfSight) return false;
+            string host = HostOf(currentUrl);
+            if (host.Length == 0 || asked.Contains(host + "#") ) return false;
+            if (!asked.Add(host)) asked.Add(host + "#");
+            declining = true;
+            try
+            {
+                object v;
+                string label = Js(PageManners.Decline, ct, true, out v) == null ? v as string : null;
+                if (string.IsNullOrEmpty(label)) return false;
+                bool early;
+                WaitCalm(0.9, 160, ct, out early);
+                declined = label.Length > 60 ? label.Substring(0, 60) + "\u2026" : label;
+                lock (turned) turned.Add(host);
+                return true;
+            }
+            finally { declining = false; }
+        }
+
+        public string Unfold(CancelToken ct, bool throughMenu = false)
+        {
+            object v;
+            if (Ensure(ct) != null) return null;
+            lock (opLock)
+            {
+                if (Js(PageManners.Unfold, ct, out v) == null && !string.IsNullOrEmpty(v as string)) return (string)v;
+                if (!throughMenu || Js(PageManners.Menu, ct, out v) != null || string.IsNullOrEmpty(v as string)) return null;
+                string menu = (string)v;
+                DateTime from = DateTime.UtcNow;
+                while ((DateTime.UtcNow - from).TotalMilliseconds < 900 && ct.Sleep(90))
+                {
+                    if (CanType(ct)) return menu;
+                    if (Js(PageManners.Unfold, ct, out v) == null && !string.IsNullOrEmpty(v as string)) return menu + "\u201D and \u201C" + v;
+                }
+                return menu;
+            }
+        }
+
         string Snap(CancelToken ct, int part, out string text)
+        {
+            string err = SnapNow(ct, part, out text);
+            if (err != null || text == null || !snapModal || !Consent.IsMatch(Above(PageBody ?? "")) || !TurnDown(ct)) return err;
+            return SnapNow(ct, part, out text);
+        }
+
+        bool snapModal;
+
+        string SnapNow(CancelToken ct, int part, out string text)
         {
             text = null;
             object v;
@@ -2585,6 +2792,7 @@ namespace MinGent
             double screens = Json.Num(v, "screens");
             if (screens > 1.2) sb.Append("Scrolled ").Append(Json.Int(v, "scroll")).Append("% down a page about ").Append(Math.Round(screens).ToString(CultureInfo.InvariantCulture)).Append(" screens long\n");
             lastTitle = title;
+            snapModal = Json.Bool(v, "modal");
             lastChallenge = Json.Bool(v, "challenge");
             lastInterstitial = lastChallenge && Json.Bool(v, "interstitial");
             pageNote = null;
@@ -2605,7 +2813,7 @@ namespace MinGent
             else if (lastChallenge && CaptchaMode)
             {
                 bool typedCheck = Json.Bool(v, "captchaPicture") && Json.Bool(v, "captchaAnswer");
-                pageNote = HostLabel(url) + " shows a human-verification check (CAPTCHA). CAPTCHA mode is on (the user turned it on in Settings), so you may try to solve it yourself: " +
+                pageNote = HostLabel(url) + " shows a human-verification check (CAPTCHA). CAPTCHA mode is on (the user turned it on in Settings), so don't leave this site because of the check: what is behind it may be just what you need. Try it yourself first: " +
                            (AgentCanSee ? "what it shows can only be seen in a screenshot. " + (typedCheck ? "Take browser_screenshot (Mingent adds a zoomed copy of the CAPTCHA picture), then type the characters it shows into its answer box with browser_type and submit."
                                                       : "Take browser_screenshot, then click, drag or type in it by position (browser_click with x and y). Look carefully before each click.") + " When Mingent says the tries are used up, ask the user to solve it with ask_user."
                                         : "this model can't see images, so you can only click the captcha refs in the page text. If that does not get through, ask the user to solve it with ask_user.");
@@ -2628,18 +2836,19 @@ namespace MinGent
                            (!CaptchaMode ? "When you get to the point where the form needs it, ask the user to solve it with ask_user; Mingent leaves CAPTCHAs to the user."
                             : AgentCanSee ? "CAPTCHA mode is on, so when the form needs it you may try it yourself: take browser_screenshot (Mingent adds a zoomed copy of the CAPTCHA)" + (box.Length == 0 && typed ? ", then type the characters it shows into its answer box with browser_type." : ", then do what it asks with browser_click or browser_drag by position.") + " If it does not let you through, ask the user."
                             : "CAPTCHA mode is on, but this model can't see pictures, so ask the user to solve it with ask_user when the form needs it.");
-            if (Json.Bool(v, "modal")) sb.Append(Consent.IsMatch(Above(pageText)) ? "Note: a question about cookies is open on top of the page. Turn down the optional ones first.\n" : "Note: a dialog is open on top of the page; answer or close it first.\n");
+            if (Json.Bool(v, "modal")) sb.Append(Consent.IsMatch(Above(pageText)) ? asked.Contains(HostOf(url)) ? "Note: this site asks about cookies on top of the page and has no plain button to refuse them. What lies behind it can be read and opened as it is.\n" : "Note: a question about cookies is open on top of the page. Turn down the optional ones first.\n" : "Note: a dialog is open on top of the page; answer or close it first.\n");
             if (Json.Int(v, "xframes") > 0 && pageText.IndexOf(": its content cannot be read here]", StringComparison.Ordinal) >= 0) sb.Append("Note: parts of this page are frames from other sites, which can't be read as text here").Append(AgentCanSee ? "; a picture shows them.\n" : ".\n");
             sb.Append('\n');
             string body = pdfText ?? pageText;
             PageHead = sb.ToString();
             PageBody = body;
+            Learn(body);
             PageCut = pdfText == null && Json.Bool(v, "cut");
             bool more = pdfText != null ? pdfText.Length > size * part : Json.Bool(v, "cut") || pageText.Length > size * part, past;
             string shown = Part(body, size, part, out past);
             if (part > 1 && !past) sb.Append("(part ").Append(part).Append(" of the page's text)\n");
             if (past) sb.Append("(the page's text ended before part ").Append(part).Append("; it has ").Append(Math.Max(1, (body.Length + size - 1) / size)).Append(body.Length > size ? " parts" : " part").Append(")\n");
-            else sb.Append(shown.Trim().Length > 0 ? shown.TrimEnd() : "(the page shows no text)");
+            else sb.Append(shown.Trim().Length > 0 ? shown.TrimEnd() : Hollow);
             sb.Append('\n');
             if (more && part < MaxParts) sb.Append("(the page continues: part=").Append(part + 1).Append(" reads the next part)\n");
             else if (more) sb.Append("(the page continues past what Mingent reads; use web_fetch for the rest)\n");
@@ -2665,38 +2874,96 @@ namespace MinGent
             return Uri.TryCreate(url ?? "", UriKind.Absolute, out u) && u.Host.Length > 0 ? u.Host : "This page";
         }
 
+        const string CheckState = "document.title + '\\n' + location.href + '\\n' + (document.body ? document.body.innerText : '').slice(0, 6000)";
+        static readonly Regex CheckWorks = new Regex(@"verifying|checking|loading|wait|moment|second|success|redirect|tarkist|odota|hetki|sekun|onnistu|vahvist|pr\u00fcf|warten|moment|erfolg|kontroll|v\u00e4nta|\u00f6gonblick", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex CheckAsks = new Regex(@"\[e\d+ (?:checkbox|button) ""(?![^\]]*\bdisabled\b)[^\]]*\]", RegexOptions.CultureInvariant);
+        string checkSeen = "";
+        int checkNav = -1;
+
+        static string Head(string state) { int a = state.IndexOf('\n'), b = a < 0 ? -1 : state.IndexOf('\n', a + 1); return b < 0 ? state : state.Substring(0, b); }
+
+        static bool Works(string was, string now)
+        {
+            HashSet<string> old = new HashSet<string>(was.Split('\n'));
+            foreach (string l in now.Split('\n')) if (l.Trim().Length > 0 && !old.Contains(l) && CheckWorks.IsMatch(l)) return true;
+            return false;
+        }
+
+        const string Hollow = "(the page shows no text)";
+        const string Something = "(function(){var b=document.body;if(!b)return false;if((b.innerText||'').trim()||document.title)return true;var l=b.querySelectorAll('img,canvas,video,svg,iframe,object,embed');for(var i=0;i<l.length&&i<40;i++){var r=l[i].getBoundingClientRect();if(r.width>40&&r.height>40)return true}return false})()";
+
+        string UntilThere(CancelToken ct, string snap)
+        {
+            if (!snap.TrimEnd().EndsWith(Hollow, StringComparison.Ordinal) || OwnPage || HasDownload) return snap;
+            DateTime until = DateTime.UtcNow.AddSeconds(8);
+            int nav = navStarts;
+            while (DateTime.UtcNow < until && !ct.IsCancelled && !userDialogOpen && !HasDownload)
+            {
+                bool gone = navStarts != nav || Going, there = false;
+                object st;
+                string note, fresh;
+                if (gone) { if (WaitNavigation(nav, 300, 15000, ct, out note) != null) break; nav = navStarts; }
+                else there = Js(Something, ct, out st) == null && st is bool && (bool)st;
+                if (gone || there)
+                {
+                    if (Snap(ct, out fresh) != null) break;
+                    snap = fresh;
+                    if (there || !snap.TrimEnd().EndsWith(Hollow, StringComparison.Ordinal)) return snap;
+                }
+                if (!ct.Sleep(150)) break;
+            }
+            return snap;
+        }
+
         string SettleChallenge(CancelToken ct, string snap)
         {
+            if (!lastInterstitial) snap = UntilThere(ct, snap);
             if (!lastInterstitial) return snap;
-            DateTime until = DateTime.UtcNow.AddSeconds(12);
             object st;
-            string seen = Js("document.title + '\\n' + location.href", ct, out st) == null ? (st as string ?? "") : lastTitle + "\n" + currentUrl;
+            string seen = Js(CheckState, ct, out st) == null ? (st as string ?? "") : lastTitle + "\n" + currentUrl;
             int nav = navStarts;
-            bool waited = false;
+            bool again = checkNav == nav && Head(checkSeen) == Head(seen), moved = again && checkSeen != seen, works = moved && Works(checkSeen, seen), stale = moved;
+            DateTime still = DateTime.UtcNow, until = still.AddSeconds(again ? 8 : 12);
             while (DateTime.UtcNow < until && !ct.IsCancelled && !userDialogOpen)
             {
-                waited = true;
-                if (!ct.Sleep(800)) break;
-                if (Js("document.title + '\\n' + location.href", ct, out st) != null) continue;
+                double calm = (DateTime.UtcNow - still).TotalMilliseconds;
+                if (moved ? !works && calm > 1500 : calm > 2500 && CheckAsks.IsMatch(snap)) break;
+                if (!ct.Sleep(300)) break;
+                if (Js(CheckState, ct, out st) != null) continue;
                 string now = st as string ?? "";
-                if (navStarts == nav && now == seen && !loading) continue;
-                string note;
+                if (navStarts == nav && !Going && Head(now) == Head(seen))
+                {
+                    if (now == seen) continue;
+                    works = Works(seen, now);
+                    seen = now;
+                    still = DateTime.UtcNow;
+                    moved = stale = true;
+                    continue;
+                }
+                string note, fresh;
                 if (WaitNavigation(nav, 300, 15000, ct, out note) != null) break;
-                string again;
-                if (Snap(ct, out again) != null) break;
-                snap = again;
+                if (Snap(ct, out fresh) != null) break;
+                snap = fresh;
+                stale = moved = works = false;
                 if (!lastInterstitial) return snap;
-                if (Js("document.title + '\\n' + location.href", ct, out st) == null) seen = st as string ?? "";
+                if (Js(CheckState, ct, out st) == null) seen = st as string ?? "";
                 nav = navStarts;
+                still = DateTime.UtcNow;
             }
-            if (waited && lastChallenge && !ct.IsCancelled)
+            if (ct.IsCancelled) return snap;
+            string latest;
+            if (stale && !userDialogOpen && Snap(ct, out latest) == null) { snap = latest; if (!lastInterstitial) return snap; }
+            checkSeen = seen;
+            checkNav = nav;
+            if (lastChallenge)
             {
                 if (CaptchaMode)
-                    pageNote = HostLabel(currentUrl) + " shows a bot check that did not clear by itself within about 12 seconds. CAPTCHA mode is on, so you may try it yourself" +
-                               (AgentCanSee ? " with browser_screenshot and clicks by position" : " by clicking its captcha ref") + "; when Mingent says the tries are used up, ask the user to solve it with ask_user.";
+                    pageNote = again ? "The check is still there." :
+                               HostLabel(currentUrl) + " shows a bot check that does not clear by itself. CAPTCHA mode is on, so don't leave this site because of it: try it yourself first" +
+                               (AgentCanSee ? ", by its ref or by position in browser_screenshot." : " by clicking its captcha ref.") + " If it doesn't let you through, Mingent asks the user by itself; for a puzzle, when it says the tries are used up, ask with ask_user.";
                 else
                 {
-                    pageNote = HostLabel(currentUrl) + " shows a bot check that did not clear by itself within about 12 seconds. Mingent does not solve these checks; only the user can.";
+                    pageNote = HostLabel(currentUrl) + " shows a bot check that does not clear by itself. Mingent does not solve these checks; only the user can.";
                     pageNeedsUser = true;
                 }
             }
@@ -3010,18 +3277,23 @@ namespace MinGent
 
         void Still(CancelToken ct)
         {
-            DateTime from = DateTime.UtcNow, still = from;
+            DateTime from = DateTime.UtcNow, still = from, look = from.AddMilliseconds(1100), check = DateTime.MaxValue;
             string last = null;
-            while (!ct.IsCancelled && !userDialogOpen && !loading && (DateTime.UtcNow - from).TotalMilliseconds < (Waits(from.AddSeconds(-6)) ? 6000 : 1600))
+            while (!ct.IsCancelled && !userDialogOpen && !Going && (DateTime.UtcNow - from).TotalMilliseconds < (Waits(from.AddSeconds(-6)) ? 6000 : 1600))
             {
-                string p = Pulse(ct);
-                if (p != last) { last = p; still = DateTime.UtcNow; }
-                else if ((DateTime.UtcNow - still).TotalMilliseconds >= 230 && !Waits(from.AddSeconds(-6))) return;
-                Thread.Sleep(75);
+                string p = Beat(ct);
+                DateTime now = DateTime.UtcNow;
+                if (p == null || !p.EndsWith(" check", StringComparison.Ordinal)) check = DateTime.MaxValue;
+                else if (check == DateTime.MaxValue) check = now;
+                else if (OutOfSight && (now - check).TotalSeconds > 3.5) return;
+                if (!Alike(last, p)) { last = p; still = now; }
+                else if ((now - still).TotalMilliseconds >= 230 && !Waits(from.AddSeconds(-6))) return;
+                else if ((now - still).TotalMilliseconds >= 700 && now > look) { look = now.AddMilliseconds(400); if (Filled(ct)) return; }
+                Thread.Sleep(60);
             }
         }
 
-        sealed class Call { public DateTime At; public string Place; }
+        sealed class Call { public DateTime At; public string Place; public bool Script; }
         readonly Dictionary<string, Call> calls = new Dictionary<string, Call>();
         readonly HashSet<string> listeners = new HashSet<string>(StringComparer.Ordinal);
         readonly List<object> callHold = new List<object>();
@@ -3058,25 +3330,29 @@ namespace MinGent
             catch (Exception) { callsOn = false; }
         }
 
+        public Action<string> NetTap;
+
         void OnCall(bool starts, string json)
         {
             if (json == null) return;
+            Action<string> tap = NetTap;
+            if (tap != null) tap((starts ? "+" : "-") + json);
             Match id = CallId.Match(json);
             if (!id.Success) return;
             if (!starts) { lock (calls) { Call c; if (calls.TryGetValue(id.Groups[1].Value, out c)) { if ((DateTime.UtcNow - c.At).TotalSeconds > 8) listeners.Add(c.Place); calls.Remove(id.Groups[1].Value); } } return; }
             string kind = CallKind.Match(json).Groups[1].Value;
-            if (kind != "XHR" && kind != "Fetch") return;
+            if (kind.Length == 0) return;
             object p = Json.TryParse(json);
             string url = Json.Str(p, "request", "url") ?? "", host = HostOf(url);
             if (host.Length == 0 || AdHost.IsMatch(host) || Counter.IsMatch(url)) return;
             lock (calls)
             {
                 if (calls.Count > 400) calls.Clear();
-                calls[id.Groups[1].Value] = new Call { At = DateTime.UtcNow, Place = PageTrim.Place(url) };
+                calls[id.Groups[1].Value] = new Call { At = DateTime.UtcNow, Place = PageTrim.Place(url), Script = kind == "Script" };
             }
         }
 
-        static readonly Regex CallId = new Regex("\"requestId\":\"([^\"]+)\"", RegexOptions.CultureInvariant), CallKind = new Regex("\"type\":\"(XHR|Fetch)\"", RegexOptions.CultureInvariant);
+        static readonly Regex CallId = new Regex("\"requestId\":\"([^\"]+)\"", RegexOptions.CultureInvariant), CallKind = new Regex("\"type\":\"(XHR|Fetch|Script)\"", RegexOptions.CultureInvariant);
         static readonly Regex Counter = new Regex(@"google-analytics|analytics\.google|googletagmanager|/collect\b|/beacon|/telemetry|/metrics|/track(ing)?\b|/events?\b|/log(s|ging)?\b|sentry|hotjar|clarity\.ms|segment\.(io|com)|mixpanel|amplitude|newrelic|nr-data|datadog|facebook\.com/tr|bat\.bing|matomo|piwik|giosg|cookiebot|onetrust", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         bool Waits(DateTime since)
@@ -3084,8 +3360,56 @@ namespace MinGent
             DateTime now = DateTime.UtcNow;
             lock (calls)
                 foreach (Call c in calls.Values)
-                    if (c.At >= since && (now - c.At).TotalSeconds < 9 && !listeners.Contains(c.Place)) return true;
+                    if (c.At >= since && (now - c.At).TotalSeconds < (c.Script ? 2.5 : 9) && !listeners.Contains(c.Place)) return true;
             return false;
+        }
+
+        sealed class Known { public string What; public int At, Of; }
+        readonly Dictionary<string, Known> known = new Dictionary<string, Known>();
+        Dictionary<string, List<string>> alike;
+        static readonly Regex Token = new Regex("\\[(e\\d+) ([a-z-]+) \"([^\"]*)\"", RegexOptions.CultureInvariant);
+
+        void Learn(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return;
+            Dictionary<string, List<string>> now = new Dictionary<string, List<string>>();
+            foreach (Match m in Token.Matches(body))
+            {
+                string what = m.Groups[2].Value + "\n" + m.Groups[3].Value;
+                List<string> l;
+                if (!now.TryGetValue(what, out l)) now[what] = l = new List<string>();
+                if (!l.Contains(m.Groups[1].Value)) l.Add(m.Groups[1].Value);
+            }
+            lock (known)
+            {
+                if (known.Count > 6000) known.Clear();
+                foreach (KeyValuePair<string, List<string>> kv in now) for (int i = 0; i < kv.Value.Count; i++) known[kv.Value[i]] = new Known { What = kv.Key, At = i, Of = kv.Value.Count };
+                alike = now;
+            }
+        }
+
+        public string NewRef(string old)
+        {
+            lock (known)
+            {
+                Known k;
+                List<string> now;
+                if (alike == null || !known.TryGetValue(old, out k) || !alike.TryGetValue(k.What, out now) || now.Contains(old)) return null;
+                return now.Count == 1 ? now[0] : now.Count == k.Of ? now[k.At] : null;
+            }
+        }
+
+        const string EmptyMain = "(function(){var m=document.querySelector('main,[role=main]')||document.querySelector('#root,#app,#__next,#__nuxt');if(!m)return false;if(m.querySelector('input,textarea,select,canvas,video,img,iframe,object,embed'))return false;return (m.innerText||'').trim().length<40;})()";
+
+        void UntilFilled(CancelToken ct)
+        {
+            DateTime from = DateTime.UtcNow;
+            object v;
+            bool waited = false;
+            while (!ct.IsCancelled && !userDialogOpen && !HasDownload && (DateTime.UtcNow - from).TotalMilliseconds < 8000 && Js(EmptyMain, ct, out v) == null && v is bool && (bool)v) { waited = true; ct.Sleep(120); }
+            if (!waited) return;
+            bool early;
+            WaitCalm(1.5, 220, ct, out early);
         }
 
         public double WaitCalm(double seconds, int calm, CancelToken ct, out bool early)
@@ -3100,7 +3424,7 @@ namespace MinGent
                 ct.Sleep((int)Math.Min(60, seconds * 1000 - gone) + 1);
                 string p = Pulse(ct);
                 DateTime now = DateTime.UtcNow;
-                if (p == null || p != last || loading || Waits(from.AddSeconds(-6))) { last = p; still = now; continue; }
+                if (p == null || p != last || Going || Waits(from.AddSeconds(-6))) { last = p; still = now; continue; }
                 if (p.StartsWith("complete", StringComparison.Ordinal) && (now - still).TotalMilliseconds >= calm) { early = (now - from).TotalSeconds < seconds - 0.15; break; }
             }
             return (DateTime.UtcNow - from).TotalSeconds;
@@ -3143,7 +3467,7 @@ namespace MinGent
             DateTime from = DateTime.UtcNow, still = from;
             string last = Pulse(ct);
             bool changed = false;
-            while (navStarts == startCount && !loading && !ct.IsCancelled && !userDialogOpen && !HasDownload)
+            while (navStarts == startCount && !Going && !ct.IsCancelled && !userDialogOpen && !HasDownload)
             {
                 Thread.Sleep(30);
                 string p = Pulse(ct);
@@ -3171,7 +3495,8 @@ namespace MinGent
             if (!Brisk) Calm(startCount, before, ct);
             string err = WaitNavigation(startCount, onlyTyped ? 0 : Brisk ? 45 : 40, 20000, ct, out note);
             if (err != null) return err;
-            if (Brisk && navStarts == startCount && !userDialogOpen && currentUrl == before && !HasDownload)
+            if (!Brisk && !userDialogOpen && (navStarts != startCount || currentUrl != before)) UntilFilled(ct);
+            if (Brisk && !(lastInterstitial && !onlyTyped) && navStarts == startCount && !userDialogOpen && currentUrl == before && !HasDownload)
             {
                 summary = done + TakeEvents();
                 return null;
@@ -3204,17 +3529,17 @@ namespace MinGent
 
         public void AllowFolder(string folder) { allowedFolder = folder; }
 
-        public Func<BrowserPane> BackstageWanted, SearcherWanted;
+        public Func<BrowserPane> BackstageWanted;
+        public Func<int, BrowserPane> SearcherWanted;
 
-        public IBrowserBridge Aside
+        public IBrowserBridge Aside { get { return Asides(0); } }
+
+        public IBrowserBridge Asides(int which)
         {
-            get
-            {
-                Func<BrowserPane> f = SearcherWanted;
-                BrowserPane b = null;
-                try { if (f != null) b = f(); } catch (Exception) { }
-                return b ?? this;
-            }
+            Func<int, BrowserPane> f = SearcherWanted;
+            BrowserPane b = null;
+            try { if (f != null) b = f(which); } catch (Exception) { }
+            return b ?? this;
         }
 
         public BrowserPane Backstage
@@ -3238,6 +3563,19 @@ namespace MinGent
 
         readonly HashSet<string> sheets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        public void Again(string address)
+        {
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    try { if (wv != null && string.Equals(LocalUrl.Bare(currentUrl ?? ""), LocalUrl.Bare(address), StringComparison.OrdinalIgnoreCase)) wv.Reload(); }
+                    catch (Exception) { }
+                }));
+            }
+            catch (InvalidOperationException) { }
+        }
+
         public void Present(string address, bool paper)
         {
             try
@@ -3259,6 +3597,26 @@ namespace MinGent
                 }));
             }
             catch (InvalidOperationException) { }
+        }
+
+        System.Windows.Forms.Timer zoomEye;
+        double zoomed;
+
+        void WatchZoom()
+        {
+            zoomed = 0;
+            if (zoomEye != null) return;
+            zoomEye = new System.Windows.Forms.Timer { Interval = 250 };
+            zoomEye.Tick += delegate
+            {
+                if (IsDisposed) { zoomEye.Stop(); zoomEye.Dispose(); return; }
+                if (ctl == null || !Visible || Unshown || !ContainsFocus && !userTouched) return;
+                double now;
+                try { if (ctl.ZoomFactor(out now) < 0) return; } catch (Exception) { return; }
+                if (zoomed > 0 && Math.Abs(now - zoomed) > 0.004) ZoomSign.Show(host, th, now * 100);
+                zoomed = now;
+            };
+            zoomEye.Start();
         }
 
         public bool HasPage { get { return wv != null && currentUrl.Length > 0 && !currentUrl.Equals("about:blank", StringComparison.OrdinalIgnoreCase); } }
@@ -3323,7 +3681,7 @@ namespace MinGent
                 {
                     ArmEvents(ct);
                     string u = (url ?? "").Trim();
-                    string low = u.ToLowerInvariant();
+                    string low = u.ToLowerInvariant(), was = currentUrl;
                     int start = navStarts;
                     string ignored;
                     err = Ui(delegate (Pending p)
@@ -3341,7 +3699,13 @@ namespace MinGent
                     }, 8000, ct, out ignored);
                     if (err != null) return err;
                     string note;
-                    err = WaitNavigation(start, 3000, 30000, ct, out note);
+                    if (low == "back" || low == "forward")
+                    {
+                        DateTime went = DateTime.UtcNow;
+                        while (navStarts == start && !Going && currentUrl == was && (DateTime.UtcNow - went).TotalMilliseconds < 900 && !ct.IsCancelled) Thread.Sleep(15);
+                        if (navStarts == start && currentUrl != was) { bool early; WaitCalm(1.2, 200, ct, out early); }
+                    }
+                    err = WaitNavigation(start, low == "back" || low == "forward" ? 60 : 3000, 30000, ct, out note);
                     if (err != null) return err;
                     string happened = TakeEvents();
                     if (userDialogOpen)
@@ -3371,6 +3735,14 @@ namespace MinGent
             finally { OutOfSight = was; }
         }
 
+        public void Prepare(CancelToken ct)
+        {
+            bool was = OutOfSight;
+            OutOfSight = true;
+            try { Ensure(ct); }
+            finally { OutOfSight = was; }
+        }
+
         string OpenUnseen(string url, CancelToken ct, out string html, out string finalUrl)
         {
             html = null;
@@ -3394,15 +3766,19 @@ namespace MinGent
                         p.Ok(null);
                     }, 8000, ct, out ignored);
                     if (err != null) return err;
-                    if (!HitsThere(since, start, ct))
+                    if (!Results.IsMatch(url) || !HitsThere(since, start, ct))
                     {
                         string note;
-                        err = WaitNavigation(start, 3000, 9000, ct, out note);
+                        bool was = Reading;
+                        Reading = true;
+                        try { err = WaitNavigation(start, 3000, 9000, ct, out note); }
+                        finally { Reading = was; }
                     }
                     TakeEvents();
                     if (err != null) return err;
                     if (userDialogOpen) return "the page is waiting for the user to answer a question";
                     object v;
+                    if (Asks.IsMatch(currentUrl ?? "")) Refuse(ct);
                     err = Js("(" + BrowserScripts.PageHtml + ")()", ct, out v);
                     if (err != null) return err;
                     html = Json.Str(v, "html") ?? "";
@@ -3413,13 +3789,48 @@ namespace MinGent
             }
         }
 
+        static readonly Regex Asks = new Regex(@"^https?://consent\.(?:google|youtube)\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        void Refuse(CancelToken ct)
+        {
+            int start = navStarts;
+            object v;
+            string note, where = currentUrl;
+            Js(PageManners.Decline, ct, true, out v);
+            for (int i = 0; i < 40 && navStarts == start && currentUrl == where && !ct.IsCancelled; i++) Thread.Sleep(25);
+            if (navStarts == start && currentUrl == where) return;
+            bool was = Reading;
+            Reading = true;
+            try { WaitNavigation(start, 1500, 9000, ct, out note); }
+            finally { Reading = was; }
+            TakeEvents();
+        }
+
+        public int PageStatus(CancelToken ct)
+        {
+            lock (opLock)
+            {
+                object v;
+                return Js("(function () { var n = performance.getEntriesByType('navigation')[0]; return n && n.responseStatus || 0; })()", ct, out v) == null && v is double ? (int)(double)v : 0;
+            }
+        }
+
+        static readonly Regex Results = new Regex(@"^https?://(?:[\w-]+\.)*(?:google\.[a-z.]{2,6}|bing\.com|duckduckgo\.com)/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         bool HitsThere(double since, int start, CancelToken ct)
+        {
+            patience = 700;
+            try { return HitsNow(since, start, ct); }
+            finally { patience = 0; }
+        }
+
+        bool HitsNow(double since, int start, CancelToken ct)
         {
             DateTime until = DateTime.UtcNow.AddSeconds(9);
             int was = -1, same = 0;
             while (DateTime.UtcNow < until && !ct.IsCancelled && !userDialogOpen)
             {
-                Thread.Sleep(50);
+                Thread.Sleep(30);
                 object v;
                 if (Js("(" + BrowserScripts.Hits + ")()", ct, out v) != null) continue;
                 string[] p = (v as string ?? "").Split(' ');
@@ -3427,7 +3838,7 @@ namespace MinGent
                 int n;
                 if (p.Length < 3 || !double.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out origin) || !int.TryParse(p[2], out n)) continue;
                 if (origin < since - 120) { if (navStarts != start && !loading) return false; continue; }
-                if (n >= 4 && n == was) { if (++same >= 2) return true; } else same = 0;
+                if (n > 0 && n == was) { if (++same >= (n >= 4 ? 2 : p[1] == "loading" ? 30 : 6)) return true; } else same = 0;
                 was = n;
                 if (p[1] == "complete" && n == 0) return false;
             }
@@ -3514,18 +3925,18 @@ namespace MinGent
         }
 
         public bool PageIsCheck { get { return pageNeedsUser && lastChallenge; } }
+        public bool OnlyCheck { get { return lastChallenge; } }
 
         public bool CaptchaOnPage { get { return lastChallenge || lastWidget; } }
 
-        readonly List<ICoreWebView2_4> offlineViews = new List<ICoreWebView2_4>();
-
-        void OnResource(ICoreWebView2WebResourceRequestedEventArgs a)
+        void OnResource(ICoreWebView2WebResourceRequestedEventArgs a, AdView view)
         {
-            if (!Net.Offline || env == null) return;
+            if (env == null || !Net.Offline && view.Off) return;
             ICoreWebView2WebResourceRequest req;
             if (a.Request(out req) < 0 || req == null) return;
             IntPtr p;
             string uri = req.Uri(out p) >= 0 ? WebView2Runtime.Str(p) : "";
+            if (!Net.Offline) { AdsStop(view, a, req, uri); return; }
             string low = uri.ToLowerInvariant();
             bool checkable = low.StartsWith("http://") || low.StartsWith("https://") || low.StartsWith("ws://") || low.StartsWith("wss://") || low.StartsWith("file:");
             if (!checkable || Net.IsLocal(uri)) return;
@@ -3539,17 +3950,8 @@ namespace MinGent
             List<ICoreWebView2_4> views = new List<ICoreWebView2_4>();
             if (wv != null) views.Add(wv);
             foreach (BrowserPopup bp in popups) if (bp.View != null) views.Add(bp.View);
-            offlineViews.RemoveAll(delegate (ICoreWebView2_4 v) { return !views.Contains(v); });
-            foreach (ICoreWebView2_4 v in views)
-            {
-                bool on = offlineViews.Contains(v);
-                try
-                {
-                    if (Net.Offline && !on && v.AddWebResourceRequestedFilter("*", 0) >= 0) offlineViews.Add(v);
-                    else if (!Net.Offline && on) { v.RemoveWebResourceRequestedFilter("*", 0); offlineViews.Remove(v); }
-                }
-                catch { }
-            }
+            watched.RemoveWhere(delegate (ICoreWebView2_4 v) { return !views.Contains(v); });
+            foreach (ICoreWebView2_4 v in views) WatchRequests(v, AdBlock.On || Net.Offline);
             if (Net.Offline)
                 foreach (BrowserPopup bp in popups.ToArray())
                 {
@@ -3579,7 +3981,7 @@ namespace MinGent
             worldId = 0;
             foreach (object o in coms) { try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { } }
             keep.Clear();
-            offlineViews.Clear();
+            watched.Clear();
             host.Invalidate();
             Thread t = new Thread(delegate ()
             {
@@ -3681,7 +4083,7 @@ namespace MinGent
             env = null;
             foreach (object o in coms) { try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { } }
             keep.Clear();
-            offlineViews.Clear();
+            watched.Clear();
             host.Invalidate();
         }
 
@@ -3711,8 +4113,8 @@ namespace MinGent
             worldId = 0;
             foreach (object o in coms) { try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { } }
             keep.Clear();
-            offlineViews.Clear();
-            if (!address.Box.Focused) address.Box.Text = "";
+            watched.Clear();
+            PutAddress("");
             UpdateButtons();
             host.Invalidate();
             Invalidate();
@@ -3772,10 +4174,13 @@ namespace MinGent
             return err ?? (refId.Length > 0 ? null : "the page shows no \"" + Clip(text ?? "", 80) + "\" right now. Give the words as the page's text has them, or a ref.");
         }
 
+        public bool WeakField;
+
         public string FieldRef(string text, CancelToken ct, out string refId, out int places)
         {
             object v;
             string err = Seek(BrowserScripts.Field, text, ct, out refId, out places, out v);
+            WeakField = err == null && Json.Bool(v, "weak");
             if (err != null || refId.Length > 0) return err;
             List<string> names = new List<string>();
             foreach (object o in Json.List(v, "fields") ?? new List<object>()) if (o is string && ((string)o).Length > 0) names.Add((string)o);
@@ -3903,9 +4308,11 @@ namespace MinGent
 
         string ShotCheck(double x, double y)
         {
-            if (shotScale <= 0) return "look at a picture of the page first (look=picture): positions are pixels in it";
-            if (shotNav != navStarts && !(shotPage.Length > 0 && shotPage == Hashless(currentUrl))) return "the page changed since the last picture. Get a new one (look=picture), then use positions from it";
-            if (shotResized) return "the browser view changed size since the last screenshot (the console under the page opened or closed, or the window was resized). Get a new picture (look=picture), then use positions from it";
+            shotOld = true;
+            if (shotScale <= 0) return "positions are pixels in a picture of the page, and there is none yet. " + NewPicture;
+            if (shotNav != navStarts && !(shotPage.Length > 0 && shotPage == Hashless(currentUrl))) return "the page changed since the last picture. " + NewPicture;
+            if (shotResized) return "the browser view changed size since the last picture. " + NewPicture;
+            shotOld = false;
             if (x < 0 || y < 0 || x > shotW || y > shotH) return "that position is outside the screenshot, which is " + shotW + " x " + shotH + " pixels";
             return null;
         }
@@ -4002,7 +4409,7 @@ namespace MinGent
                     {
                         double x = points[i][0], y = points[i][1];
                         if (i > 0 && !ct.Sleep(CaptchaGapMs)) return "stopped by the user";
-                        err = navStarts != start || loading ? "the page changed" : ShotCheck(x, y);
+                        err = navStarts != start || Going ? "the page changed" : ShotCheck(x, y);
                         if (err != null)
                         {
                             if (i == 0) return err;
@@ -4059,7 +4466,7 @@ namespace MinGent
             try
             {
                 still = CaptchaSettle.Wait(slow,
-                    delegate { return navStarts != start || loading; },
+                    delegate { return navStarts != start || Going; },
                     delegate { return userDialogOpen; },
                     delegate { return CaptchaPixels(ct); },
                     delegate (int ms) { return ct.Sleep(ms); },
@@ -4718,10 +5125,16 @@ namespace MinGent
                 try
                 {
                     object v;
-                    err = Js("(" + BrowserScripts.VideoFrame + ")(" + (seconds < 0 ? "-1" : seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)) + ")", ct, true, out v);
-                    if (err != null) return err;
-                    if (!(v is Dictionary<string, object>)) return "the page gave no answer about its video";
-                    string bad = Json.Str(v, "err");
+                    string bad;
+                    int ads = 0;
+                    do
+                    {
+                        err = Js("(" + BrowserScripts.VideoFrame + ")(" + (seconds < 0 ? "-1" : seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)) + ")", ct, true, out v);
+                        if (err != null) return err;
+                        if (!(v is Dictionary<string, object>)) return "the page gave no answer about its video";
+                        bad = Json.Str(v, "err");
+                    }
+                    while (bad == "ad" && ads++ < 4 && PastAd(ct));
                     if (bad != null) return VideoFrames.Problem(bad, (int)Json.Num(v, "frames"));
                     shot = new VideoShot();
                     shot.Time = Json.Num(v, "t");
@@ -5053,12 +5466,18 @@ namespace MinGent
         void ShowMoreMenu()
         {
             ContextMenuStrip m = Menus.Create(th);
+            bool? ads = AdsHere;
+            if (ads.HasValue)
+            {
+                m.Items.Add(Menus.Detail("Block ads on this site", ads.Value && mainAds.Blocked > 0 ? mainAds.Blocked + " blocked" : "", ads.Value, delegate { AdsToggle(); }));
+                m.Items.Add(new ToolStripSeparator());
+            }
             m.Items.Add(Menus.Detail("Console", "Ctrl+Shift+J", drawerOpen, delegate { ShowConsole(!drawerOpen, true); }));
             ToolStripMenuItem dev = Menus.Detail("Developer tools", "F12", false, delegate { OpenDevTools(); });
             dev.Enabled = wv != null;
             m.Items.Add(dev);
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(bMore, new Point(bMore.Width, bMore.Height + UI.S(2)), ToolStripDropDownDirection.BelowLeft);
+            Menus.Drop(m, bMore, bMore.ClientRectangle, UI.S(2), true);
         }
 
         public void OpenDevTools()
@@ -5198,7 +5617,7 @@ namespace MinGent
                     }, 30000, ct, out json);
                     if (err != null)
                     {
-                        string why = err == "the browser did not respond in time" ? "the code was still running after 30 seconds, maybe waiting for something that never happens, so Mingent stopped waiting for it"
+                        string why = err == Slow ? "the code was still running after 30 seconds, maybe waiting for something that never happens, so Mingent stopped waiting for it"
                                    : (DateTime.UtcNow - start).TotalSeconds >= 19 && err.IndexOf("Internal error", StringComparison.OrdinalIgnoreCase) >= 0 ? "the code ran for 20 seconds without finishing, so it was stopped"
                                    : err;
                         consoleLog.Add("fault", why, true);
@@ -5210,11 +5629,21 @@ namespace MinGent
                         return why;
                     }
                     object parsed = Json.TryParse(json ?? "{}");
+                    string promise = Json.Get(parsed, "exceptionDetails") == null && Json.Str(parsed, "result", "subtype") == "promise" ? Json.Str(parsed, "result", "objectId") : null;
+                    bool waiting = false;
+                    if (promise != null)
+                    {
+                        string settled;
+                        string late = Ui(delegate (Pending p) { Cdp("Runtime.awaitPromise", Json.Write(Json.O("promiseObjectId", promise, "returnByValue", false, "generatePreview", true)), p); }, 20000, ct, out settled);
+                        if (late == null) parsed = Json.TryParse(settled ?? "{}");
+                        else waiting = late == Slow;
+                    }
                     string whole = AsJson(parsed, ct);
                     try { BeginInvoke(new Action(delegate { Fire("Runtime.releaseObjectGroup", Json.Write(Json.O("objectGroup", "mingent"))); })); } catch { }
                     bool failed;
                     string value = ConsoleFormat.Result(parsed, out failed);
                     if (!failed && whole != null) value = whole;
+                    if (waiting) value = "a promise that was still waiting after 20 s";
                     ct.Sleep(80);
                     string stuck = StopIfBusy();
                     List<ConsoleEntry> during = consoleLog.Since(mark);
@@ -5248,7 +5677,7 @@ namespace MinGent
             return string.IsNullOrEmpty(s) ? null : s;
         }
 
-        string Moved(string was) { return MovedFrom(was, currentUrl, loading ? goingUrl : ""); }
+        string Moved(string was) { return MovedFrom(was, currentUrl, Going ? goingUrl : ""); }
 
         public static string MovedFrom(string was, string current, string going)
         {
@@ -5269,7 +5698,7 @@ namespace MinGent
             CancelToken own = new CancelToken();
             object res;
             string err = CdpCall("Runtime.evaluate", Json.O("expression", "0", "returnByValue", true, "silent", true), 2500, own, out res);
-            if (err != "the browser did not respond in time") return null;
+            if (err != Slow) return null;
             try { BeginInvoke(new Action(delegate { Fire("Runtime.terminateExecution", "{}"); })); } catch { return null; }
             err = CdpCall("Runtime.evaluate", Json.O("expression", "0", "returnByValue", true, "silent", true), 3000, own, out res);
             return err == null ? "The page stayed busy running script, probably a loop that never ends, so Mingent stopped that script. The page may need a reload."
@@ -5314,11 +5743,12 @@ namespace MinGent
             if (show) OpenForAgent();
         }
 
-        public string ConsoleNews()
+        public string ConsoleNews(out string lines)
         {
             string url = currentUrl;
+            lines = null;
             if (!consoleOn || !(ThisPc(url) || SameHost(HostOf(url), agentSite))) { consoleLog.SkipNews(); return null; }
-            return consoleLog.News();
+            return consoleLog.News(ThisPc(url), out lines);
         }
     }
 

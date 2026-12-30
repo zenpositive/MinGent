@@ -18,14 +18,14 @@ namespace MinGent
                 job.Phase("Looking for music");
                 KeptSound k = SoundSearch.Get(job.Music.Find, true, about, PageComposer.Seed(job.Name + Path.GetFileName(job.Plan.Output)), ctx.Ct, delegate { return May(ctx, job.Music.Find, true); }, out none);
                 if (k == null) job.Trouble.Add("music: " + none);
-                else { job.Music.Path = k.Path; job.Music.Credit = k.Told; if (k.Owed) job.Credits.Add(k.Credit); }
+                else { job.Music.Path = k.Path; job.Music.Credit = k.Told(ctx.Session.FreeOnly); if (k.Owed && ctx.Session.FreeOnly) job.Credits.Add(k.Credit); }
             }
             foreach (FilmSound s in job.Effects) Fetch(ctx, job, s, about);
         }
 
         static string May(ToolContext ctx, string what, bool music)
         {
-            string it = music ? "free music" : "free recorded sounds";
+            string it = music ? "music" : "recorded sounds";
             return WebAccess.Allow(ctx, "Look for " + it + ": " + what) ?? WebAccess.ExfilText(ctx, what, "Look for " + it + " with a very long query", "Sent to Openverse and Wikimedia Commons");
         }
 
@@ -41,8 +41,8 @@ namespace MinGent
             KeptSound k = SoundSearch.Get(what, false, s.Length > 0 ? s.Length : about, turn, ctx.Ct, delegate { return May(ctx, what, false); }, out none);
             if (k == null) { job.Trouble.Add("sound: " + none); return; }
             s.Path = k.Path;
-            job.Notes.Add("Sound of \"" + what + "\": " + k.Told + ".");
-            if (k.Owed && !job.Credits.Contains(k.Credit)) job.Credits.Add(k.Credit);
+            job.Notes.Add("Sound of \"" + what + "\": " + k.Told(ctx.Session.FreeOnly) + ".");
+            if (k.Owed && ctx.Session.FreeOnly && !job.Credits.Contains(k.Credit)) job.Credits.Add(k.Credit);
         }
 
         static List<double[]> Speech(FilmJob job, string path, double from, double stop, double at, double speed)

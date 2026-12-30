@@ -251,12 +251,6 @@ namespace MinGent
             { "blep", new[] { "M.MM.M", ".MPPM.", "..PP.." } }
         };
 
-        static readonly Dictionary<int, string> Sprites = new Dictionary<int, string>
-        {
-            { 16, "2K12.2K/3K10.3K/KP2K8.2KPK/K2PW8KW2PK/KP12WPK/K14WK/K14WK/K14WK/KW4M4W4MWK/KWL2MG4WL2MGWK/K2W2G6W2G2WK/K6W2PWM4WK/K6W2MWM4WK/2K3W2M2WM4W2K/.3K8W3K./3.10K3." },
-            { 20, "2K16.2K/3K14.3K/KW2K12.2KWK/KPW2K10.2KWPK/K2PW12KW2PK/K2P14W2PK/KP16WPK/K18WK/K18WK/K18WK/K2W5M4W5M2WK/K2WLG2MG4WLG2MG2WK/K3W3G6W3G3WK/K18WK/K8W2PWM6WK/K8W2MWM6WK/2K5W2M2WM6W2K/.2K14W2K./2.3K10W3K2./4.12K4." }
-        };
-
         static readonly Grid Big = new Grid
         {
             Side = 32, Left = 7, Right = 19, EyeY = 15, Wide = 6, Half = 2, End = 5, Shine = 1, NoseX = 14, NoseY = 22, MouthX = 12, MouthY = 24, GlassX = 4, GlassY = 16, SleepX = 17, EarY = 3, EarEnd = 8, EarX = 21,
@@ -389,23 +383,10 @@ namespace MinGent
             return l.ToArray();
         }
 
-        static readonly int[] Cut = { 16, 20, 24, 30, 32, 36, 40 };
+        static readonly int[] Cut = { 24, 30, 32, 36, 40 };
 
         static char[][] Sprite(int s, Mood m)
         {
-            if (s < 24)
-                return Array.ConvertAll(Sprites[s].Split('/'), delegate(string row)
-                {
-                    StringBuilder sb = new StringBuilder();
-                    int n = 0;
-                    foreach (char c in row)
-                    {
-                        if (c >= '0' && c <= '9') { n = n * 10 + c - '0'; continue; }
-                        sb.Append(c, Math.Max(1, n));
-                        n = 0;
-                    }
-                    return sb.ToString().ToCharArray();
-                });
             char[][] g = Draw(s == 24 ? Mid : Big, new Pose(m));
             if (s == 30) return Array.ConvertAll(new List<char[]>(g).GetRange(1, 30).ToArray(), delegate(char[] r) { return new string(r, 1, 30).ToCharArray(); });
             return s == 36 ? Grow(g, new[] { 9, 13, 18, 22 }, new[] { 6, 12, 19, 27 }) : s == 40 ? Grow(g, new[] { 5, 9, 11, 15, 16, 20, 22, 26 }, new[] { 5, 7, 11, 14, 19, 22, 26, 28 }) : g;
@@ -429,9 +410,12 @@ namespace MinGent
             lock (icons)
             {
                 Icon ic;
-                int key = size * 32 + (size < 24 ? 0 : (int)m);
+                bool calm = size < 24 || m == Mood.Smug || m == Mood.Focused;
+                int key = size * 32 + (calm ? 0 : (int)m);
                 if (icons.TryGetValue(key, out ic)) return ic;
-                byte[] image = Image(size, m);
+                if (calm && (ic = Native.OwnIcon(size)) != null) return icons[key] = ic;
+                size = Math.Max(24, size);
+                byte[] image = Image(size, calm ? Mood.Focused : m);
                 using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
                 {
                     System.IO.BinaryWriter w = new System.IO.BinaryWriter(ms);

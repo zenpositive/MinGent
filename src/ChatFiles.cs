@@ -12,7 +12,7 @@ namespace MinGent
 {
     class OutFile
     {
-        public string Path, Name = "", Shot, Kept, Title, Was;
+        public string Path, Name = "", Shot, Kept, Title, Was, After;
         public int Beside;
         public double Pan;
         public bool Runs;
@@ -58,6 +58,7 @@ namespace MinGent
                 if (f.Shot != null) o["x"] = System.IO.Path.GetFileName(f.Shot);
                 if (f.Kept != null) o["k"] = System.IO.Path.GetFileName(f.Kept);
                 if (f.Seconds > 0) o["d"] = f.Seconds;
+                if (f.After != null) o["a"] = f.After;
                 if (f.Was != null) o["w"] = Program.ToStored(f.Was) ?? f.Was;
                 if (!string.IsNullOrEmpty(f.Title)) o["tt"] = f.Title;
                 if (f.Beside > 0) o["bs"] = f.Beside;
@@ -84,6 +85,7 @@ namespace MinGent
                 f.Was = Program.FromStored(Json.Str(o, "w"));
                 if (f.Was != null && !File.Exists(f.Was)) f.Was = null;
                 f.Beside = Json.Int(o, "bs");
+                f.After = Json.Str(o, "a");
                 f.Also = FromJson(Json.Get(o, "al"), pictures);
                 r.Add(f);
             }
@@ -120,6 +122,17 @@ namespace MinGent
         static readonly Regex Link = new Regex(@"(?<!!)\[(?:[^\[\]]|\[[^\]]*\])*\]\((" + Markdown.Address + @")\)", RegexOptions.CultureInvariant);
         static readonly Regex Helper = new Regex(@"^-(?:views|3d|front|back|left|right|top|bottom|look|closeup|compare|shape|plate|strength\d*|moves?\d*|section-.*|cuts|apart|steps|step\d+|finished)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        public static bool IsChecks(string folder)
+        {
+            if (!string.Equals(System.IO.Path.GetFileName(folder.TrimEnd('\\', '/')), "checks", StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                string[] files = System.IO.Directory.GetFiles(folder);
+                return files.Length > 0 && System.IO.Directory.GetDirectories(folder).Length == 0 && Array.TrueForAll(files, delegate(string f) { int at = f.LastIndexOf('-'); string s = Stem(f); while (at > 0 && !Helper.IsMatch(s.Substring(at))) at = s.LastIndexOf('-', at - 1); return at > 0 && f.EndsWith(".png", StringComparison.OrdinalIgnoreCase); });
+            }
+            catch (Exception) { return false; }
+        }
+
         public static bool IsModel(string path) { return Array.IndexOf(ModelExts, (System.IO.Path.GetExtension(path ?? "") ?? "").ToLowerInvariant()) >= 0; }
 
         public static string Kept(string dir, string name)
@@ -142,8 +155,14 @@ namespace MinGent
                 string n = System.IO.Path.GetFileName(f);
                 if (n.Length > 0 && Regex.IsMatch(text, @"(?<![\w.-])" + Regex.Escape(n) + @"(?![\w-]|\.\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) l.Add(f);
             }
-            return l.Count <= 3 ? l : new List<string>();
+            if (l.Count > 3) l.RemoveAll(delegate(string f) { return !Goods(f); });
+            l.Sort(delegate(string x, string y) { return text.IndexOf(System.IO.Path.GetFileName(x), StringComparison.OrdinalIgnoreCase).CompareTo(text.IndexOf(System.IO.Path.GetFileName(y), StringComparison.OrdinalIgnoreCase)); });
+            return l.Count <= 8 ? l : new List<string>();
         }
+
+        static readonly HashSet<string> Supplies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".woff", ".woff2", ".ttf", ".otf", ".eot", ".ico", ".wav", ".mp3", ".ogg", ".m4a", ".bin", ".dat", ".dll", ".pdb", ".wasm", ".glb", ".gltf" };
+
+        public static bool Goods(string f) { return !Supplies.Contains(Ext(f)) && (IsModel(f) || Attachments.NotText(f) && !ToolKit.IsImagePath(f)); }
 
         static List<string> Urls(Regex rx, string text)
         {
@@ -375,7 +394,7 @@ namespace MinGent
 
         static readonly Regex Row = new Regex(@"^\s*(?:[-*\u2022]\s+|\d+[.)]\s+)", RegexOptions.CultureInvariant);
 
-        public static string Bare(string text, Func<string, bool, bool> carded)
+        public static string Bare(string text, Func<string, bool, bool> carded, Action<string, string> dropped = null)
         {
             if (string.IsNullOrEmpty(text) || text.IndexOf("](", StringComparison.Ordinal) < 0) return text;
             List<string> keep = new List<string>();
@@ -395,6 +414,7 @@ namespace MinGent
                 if (drop)
                 {
                     gone = true;
+                    if (dropped != null) dropped(Markdown.Destination(Alone.Match(line).Groups["url"].Value), Line(keep));
                     int last = keep.FindLastIndex(delegate(string x) { return x.Trim().Length > 0; });
                     if (last >= 0 && keep[last].TrimEnd().EndsWith(":", StringComparison.Ordinal) && !keep[last].TrimStart().StartsWith("#", StringComparison.Ordinal)) keep[last] = keep[last].TrimEnd().TrimEnd(':') + ".";
                     continue;
@@ -404,6 +424,85 @@ namespace MinGent
             }
             string less = string.Join("\n", keep.ToArray()).Trim();
             return gone && less.Length > 0 ? less : text;
+        }
+
+        static string Line(List<string> above)
+        {
+            string l = above.FindLast(delegate(string x) { return x.Trim().Length > 0; });
+            return l == null ? "" : l.Trim();
+        }
+
+        public static string Above(string text, string url)
+        {
+            string last = "";
+            foreach (string l in (text ?? "").Split('\n'))
+            {
+                if (url.Length > 0 && l.IndexOf(url, StringComparison.Ordinal) >= 0) return last;
+                if (l.Trim().Length > 0) last = l.Trim();
+            }
+            return null;
+        }
+
+        static string Letters(string s) { return Regex.Replace(s ?? "", @"[^\p{L}\p{N}]+", " ").Trim(); }
+
+        public static int Spot(List<MdBlock> blocks, OutFile f, out bool linked)
+        {
+            linked = true;
+            if (f.After != null)
+            {
+                string above = Letters(Regex.Replace(f.After, @"\[([^\]]*)\]\([^)]*\)|^\s*(?:[-*+]|\d+[.)])\s+", "$1"));
+                if (above.Length == 0) return 0;
+                for (int i = 0; i < blocks.Count; i++) if (blocks[i].Runs.Count > 0 && Letters(Markdown.PlainText(blocks[i].Runs)).IndexOf(above, StringComparison.OrdinalIgnoreCase) >= 0) return End(blocks, i);
+            }
+            List<string> names = new List<string> { f.Name };
+            if (f.Also != null) foreach (OutFile o in f.Also) names.Add(o.Name);
+            names.RemoveAll(string.IsNullOrEmpty);
+            for (int i = 0; i < blocks.Count; i++) if (names.Exists(delegate(string n) { return blocks[i].Runs.Exists(delegate(MdRun r) { return Points(r.Link, n); }); })) return End(blocks, i);
+            linked = false;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                MdBlock b = blocks[i];
+                if (names.Exists(delegate(string n) { return b.Runs.Count > 0 && Whole(Markdown.PlainText(b.Runs), n) || b.Rows != null && b.Rows.Exists(delegate(List<string> row) { return row.Exists(delegate(string c) { return Whole(c, n); }); }); })) return End(blocks, i);
+            }
+            return -1;
+        }
+
+        static bool Points(string link, string name)
+        {
+            if (link == null) return false;
+            string l = link.Replace('/', '\\').TrimEnd('\\');
+            return string.Equals(l, name, StringComparison.OrdinalIgnoreCase) || l.EndsWith("\\" + name, StringComparison.OrdinalIgnoreCase) || l.IndexOf('%') >= 0 && Points(Uri.UnescapeDataString(link), name);
+        }
+
+        public static int Last(List<MdBlock> blocks)
+        {
+            int i = blocks.Count - 1;
+            while (i >= 0 && blocks[i].Kind == MdKind.Item && blocks[i].Runs.Exists(delegate(MdRun r) { return r.Link != null && r.Link.StartsWith("http", StringComparison.OrdinalIgnoreCase); })) i--;
+            if (i < 0 || i == blocks.Count - 1) return blocks.Count - 1;
+            string head = Markdown.PlainText(blocks[i].Runs).Trim();
+            if (blocks[i].Kind == MdKind.Heading || head.Length > 0 && head.Length < 60 && (head.EndsWith(":", StringComparison.Ordinal) || blocks[i].Runs.TrueForAll(delegate(MdRun r) { return (r.Style & MdRun.Bold) != 0; }))) i--;
+            return i >= 0 ? i : blocks.Count - 1;
+        }
+
+        public static int Sort(OutFile f) { return f.Model ? 1 : f.Video ? 2 : ToolKit.IsImagePath(f.Path) ? 3 : Ext(f.Name) == ".html" || Ext(f.Name) == ".htm" ? 4 : 5; }
+
+        public static bool Kin(OutFile f, OutFile named)
+        {
+            string a = System.IO.Path.GetFileNameWithoutExtension(f.Name), b = System.IO.Path.GetFileNameWithoutExtension(named.Name);
+            bool begins = Math.Min(a.Length, b.Length) >= 3 && (a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+            bool pic = ToolKit.IsImagePath(f.Path), other = ToolKit.IsImagePath(named.Path);
+            if (pic || other) return pic && other;
+            return begins || !f.Model && !named.Model && Same(Ext(f.Name), Ext(named.Name));
+        }
+
+        static bool Whole(string text, string name) { return Regex.IsMatch(text ?? "", @"(?<![\w.-])" + Regex.Escape(name) + @"(?![\w-]|\.\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); }
+
+        static int End(List<MdBlock> blocks, int i)
+        {
+            bool leads = blocks[i].Runs.Count > 0 && Markdown.PlainText(blocks[i].Runs).TrimEnd().EndsWith(":", StringComparison.Ordinal);
+            if (blocks[i].Kind == MdKind.Item || leads && i + 1 < blocks.Count && blocks[i + 1].Kind == MdKind.Item) while (i + 1 < blocks.Count && blocks[i + 1].Kind == MdKind.Item) i++;
+            else if (leads && i + 1 < blocks.Count && (blocks[i + 1].Kind == MdKind.Table || blocks[i + 1].Kind == MdKind.Code)) i++;
+            return i;
         }
 
         static string Ext(string f) { return (System.IO.Path.GetExtension(f) ?? "").ToLowerInvariant(); }

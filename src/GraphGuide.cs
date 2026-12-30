@@ -44,7 +44,7 @@ options: bands [{from, to, name}] for a stretch of time, log, trend (true, or 2 
 Names that are dates (2026-03, 2026-03-14, 2026 Q1, March 2026) become a real time axis with gaps where data is missing.
 
 ## Then look at it
-Look at the picture as somebody who sees it for the first time. Is the finding visible without the title? Does anything touch or repeat? Would one series less say more? Fix it with a second call to the same file.
+Look at the picture as somebody who sees it for the first time. Is the finding visible without the title? Does anything touch or repeat? Would one series less say more? Fix it with a second call.
 
 For a page, a document or slides, take the colours, the ground and the typeface from the design (accent, ground, font), and the size of the place it goes to (width, height).
 ";

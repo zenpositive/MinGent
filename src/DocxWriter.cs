@@ -218,7 +218,8 @@ namespace MinGent
                 case DocKind.Picture:
                     {
                         DocPicture p = b.Picture;
-                        bool caption = p.Figure && (p.Alt ?? "").Trim().Length > 0;
+                        string words = p.Words ?? p.Alt ?? "";
+                        bool caption = p.Figure && words.Trim().Length > 0;
                         sb.Append("<w:p>").Append(PPr(caption ? "Figure" : null, caption, null, false, null, false, "center", null)).Append("<w:r>");
                         if (b.Chart != null) ChartFrame(sb, b.Chart, p, c);
                         else Picture(sb, p, c, 0.85);
@@ -226,7 +227,7 @@ namespace MinGent
                         if (caption)
                         {
                             List<DocSpan> cap = new List<DocSpan>();
-                            cap.Add(new DocSpan { Text = DocModel.Clean(p.Alt.Trim()) });
+                            cap.Add(new DocSpan { Text = DocModel.Clean(words.Trim()) });
                             bool capRtl = DocBidi.RtlSpans(cap);
                             sb.Append("<w:p>").Append(PPr("Caption", false, null, capRtl, null, false, "center", null));
                             Runs(sb, cap, c, false, capRtl);

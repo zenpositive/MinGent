@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 
 namespace MinGent
@@ -384,15 +385,23 @@ namespace MinGent
 
         static MusicTrack Listen(string path, double from, CancelToken ct, out string trouble)
         {
-            trouble = null;
             AudioInfo info = AudioFile.Load(path, 0, 720, ct, false, new AudioKeep { Seconds = 720 });
+            if (info.Error == null && info.Data != null) info.Data.Finish();
+            return Of(path, info, from, ct, out trouble);
+        }
+
+        public bool Loose { get { return Bpm <= 0 && beats != null && beats.Bpm > 0 && beats.Times.Count >= 16; } }
+        public double About { get { return beats == null ? 0 : beats.Bpm; } }
+
+        public static MusicTrack Of(string path, AudioInfo info, double from, CancelToken ct, out string trouble)
+        {
+            trouble = null;
             string name = System.IO.Path.GetFileName(path);
             if (info.Error != null || info.Data == null || info.Data.Frames == 0 || info.Data.Mix.Kept == null || info.Data.Mix.Kept.Count < 1000) { trouble = "no music could be read from " + name; return null; }
-            info.Data.Finish();
             MusicTrack m = new MusicTrack { Path = path };
             m.Lufs = AudioReport.Measure(info.Data).Integrated;
             if (double.IsNaN(m.Lufs) || double.IsInfinity(m.Lufs)) m.Lufs = -16;
-            AudioTrack t = AudioTrack.Build(info.Data.Mix.Kept.ToArray(), info.Data.Mix.DecRate, 0, false, ct);
+            AudioTrack t = AudioTrack.Build(info.Data.Mix.Kept.ToArray(), info.Data.Mix.DecRate, info.Start, false, ct);
             m.track = t;
             if (t.Count < 10) { trouble = "no music could be read from " + name; return null; }
             List<float> level = new List<float>(t.Level);
@@ -437,6 +446,59 @@ namespace MinGent
                 return at;
             }
             return start;
+        }
+
+        public string Shape(double shift, Func<double, string> clock)
+        {
+            int one = Math.Max(1, (int)Math.Round(track.Fps));
+            List<double[]> l = new List<double[]>();
+            for (int i = Math.Max(0, (int)((Start - track.Start) * track.Fps)), end = Math.Min(track.Count, (int)((End - track.Start) * track.Fps)); i + one / 2 < end; i += one)
+            {
+                double s = 0;
+                int n = 0;
+                for (int k = i; k < Math.Min(end, i + one); k++) { s += track.Level[k] * track.Level[k]; n++; }
+                l.Add(new[] { track.Time(i), track.Time(Math.Min(end, i + one)), 10 * Math.Log10(s / Math.Max(1, n) + 1e-9), n });
+            }
+            if (l.Count < 8) return "";
+            while (l.Count > 1)
+            {
+                int best = -1;
+                double least = double.MaxValue;
+                for (int i = 0; i + 1 < l.Count; i++)
+                {
+                    double shorter = Math.Min(l[i][1] - l[i][0], l[i + 1][1] - l[i + 1][0]), apart = Math.Abs(l[i][2] - l[i + 1][2]) * (shorter < 2.5 ? 0.35 : shorter < 4.5 ? 0.7 : 1);
+                    if (apart < least) { least = apart; best = i; }
+                }
+                if (least > 2.6 && l.Count <= 9) break;
+                double[] a = l[best], b = l[best + 1];
+                double all = a[3] + b[3];
+                l[best] = new[] { a[0], b[1], 10 * Math.Log10((Math.Pow(10, a[2] / 10) * a[3] + Math.Pow(10, b[2] / 10) * b[3]) / all), all };
+                l.RemoveAt(best + 1);
+            }
+            List<AudioHit> hits = AudioDetail.Hits(track);
+            double top = -99;
+            foreach (double[] s in l) top = Math.Max(top, s[2]);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < l.Count; i++)
+            {
+                if (i > 0 && l[i][2] - l[i - 1][2] > 2.4)
+                {
+                    AudioHit hard = null;
+                    foreach (AudioHit h in hits) if (Math.Abs(h.Time - l[i][0]) < 1.3 && (hard == null || h.Strength > hard.Strength)) hard = h;
+                    if (hard != null) l[i - 1][1] = l[i][0] = hard.Time;
+                }
+            }
+            for (int i = 0; i < l.Count; i++)
+            {
+                double down = top - l[i][2], rise = i == 0 ? 0 : l[i][2] - l[i - 1][2];
+                sb.Append(i == 0 ? "" : ", ").Append(clock(l[i][0] + shift)).Append(" to ").Append(clock(l[i][1] + shift)).Append(' ').Append(down < 1.6 ? "loudest" : down < 4 ? "loud" : down < 8 ? "half as loud" : down < 15 ? "quiet" : "almost silent");
+                if (rise > 5 && down < 4) sb.Append(" (it breaks open here)"); else if (rise < -6) sb.Append(" (it drops away here)");
+            }
+            hits.Sort(delegate(AudioHit a, AudioHit b) { return b.Strength.CompareTo(a.Strength); });
+            List<double> hard6 = new List<double>();
+            foreach (AudioHit h in hits) if (h.Time > Start + 0.5 && h.Time < End && hard6.Count < 8 && hard6.TrueForAll(delegate(double x) { return Math.Abs(x - h.Time) > 1.5; })) hard6.Add(h.Time);
+            hard6.Sort();
+            return "How it is built: " + sb + "." + (hard6.Count > 2 ? " Its hardest hits: " + string.Join(", ", hard6.ConvertAll<string>(delegate(double x) { return clock(x + shift); }).ToArray()) + "." : "");
         }
 
         public List<double> Grid(double seconds)

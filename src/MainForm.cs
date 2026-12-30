@@ -31,6 +31,7 @@ namespace MinGent
         public string AiAutoAllow = PermissionCategory.BalancedList;
         public string AiAutoLevel, AiAutoOwn;
         public bool AiCaptcha;
+        public bool AdBlock = true;
         public bool AiSandbox, AiConsoleFree;
         public bool AiOtherApps = true;
         public bool AiRestrictedApps;
@@ -38,7 +39,7 @@ namespace MinGent
         public bool AiWeb = true;
         public bool AiBrowser = true;
         public bool AiApps = true;
-        public bool AiSideBySide = true;
+        public bool AiSideBySide = true, StepsClosed;
         public bool AiMemory = true;
         public bool AiHelpers = true;
         public bool AiAutoReview = true;
@@ -60,15 +61,14 @@ namespace MinGent
         public int EngineContext;
         public string EngineKv = "q8_0";
         public bool UpdateCheck = true, Animations = true, BigCards = true;
+        public string ModelTold = "";
         public bool BrowserVisible;
         public int BrowserWidth = 560;
         public int BrowserConsoleHeight;
         public string ModelsFolder = "", ModelsOldFolders = "";
         public string CatNotes = "";
         public bool Offline, KeepNetLog, KeepErrorLog;
-        public bool GeminiWeb;
-        public string GeminiBrowser = "";
-        public string Dictation = "off", DictationModel = "", DictationCloud = "", DictationWords = "";
+        public string Dictation = "off", DictationModel = "", DictationCloud = "";
         public bool ReadAloud;
         public string Speech = "", SpeechVoice = "", SpeechLocal = "", SpeechCloud = "", SpeechVoices = "", SpeechPace = "";
         public string RouterRecent = "";
@@ -89,7 +89,7 @@ namespace MinGent
             "KeyAnthropic", "KeyOpenAi", "KeyGemini", "KeyOpenRouter", "KeyCustom", "KeyLmStudio", "CustomUrl", "CustomModel",
             "ModelsFolder", "ModelsOldFolders", "AiModel", "RouterRecent", "AiLastLmModel", "AiLastChat",
             "Bounds", "Maximized", "NotesVisible", "AgentVisible", "SidebarCollapsed", "NotesWidth", "BrowserWidth", "BrowserVisible", "BrowserConsoleHeight",
-            "CatNotes", "AiAutoExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted", "GeminiWeb", "GeminiBrowser" };
+            "CatNotes", "AiAutoExplained", "AiFullExplained", "AiInstructions", "AiMemory", "Offline", "OneDriveNoted" };
 
         public void ResetPreferences()
         {
@@ -104,11 +104,24 @@ namespace MinGent
         public void ApplyPrivacy()
         {
             Net.Offline = Offline;
+            MinGent.AdBlock.On = AdBlock;
             Net.KeepLog = KeepNetLog;
             Program.KeepErrorLog = KeepErrorLog;
             Native.Animations = Animations;
             ChatView.BigCards = BigCards;
-            GeminiHelper.Apply(GeminiWeb, GeminiBrowser);
+            DropOldHelper();
+        }
+
+        static void DropOldHelper()
+        {
+            try
+            {
+                string d = Path.Combine(Program.DataDir, "GeminiHelper"), models = Path.Combine(Program.DataDir, "GeminiModels.json");
+                if (Directory.Exists(d)) Directory.Delete(d, true);
+                if (File.Exists(models)) File.Delete(models);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         static string FilePath { get { return Path.Combine(Program.DataDir, "settings.ini"); } }
@@ -152,6 +165,7 @@ namespace MinGent
                         case "fontSize":
                             if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out fv) && fv >= 5 && fv <= 72) s.FontSize = fv;
                             break;
+                        case "volume": if (int.TryParse(v, out iv)) VideoPane.Loud = iv / 100f; break;
                         case "zoom": if (int.TryParse(v, out iv) && iv >= -20 && iv <= 60) s.Zoom = iv; break;
                         case "wrap": s.Wrap = v == "1"; break;
                         case "theme": if (v == "system" || v == "light" || v == "dark") s.ThemeName = v; break;
@@ -174,6 +188,8 @@ namespace MinGent
                         case "aiAutoLevel": if (v == "balanced" || v == "careful" || v == "own") s.AiAutoLevel = v; break;
                         case "aiAutoOwn": s.AiAutoOwn = v; break;
                         case "aiCaptcha": s.AiCaptcha = v == "1"; break;
+                        case "adBlock": s.AdBlock = v != "0"; break;
+                        case "adSites": MinGent.AdBlock.Open = v; break;
                         case "aiSandbox": s.AiSandbox = v == "1"; break;
                         case "aiConsoleFree": s.AiConsoleFree = v == "1"; break;
                         case "aiOpenApps": s.AiOtherApps = v == "1"; break;
@@ -183,6 +199,7 @@ namespace MinGent
                         case "aiBrowser": s.AiBrowser = v != "0"; break;
                         case "aiApps": s.AiApps = v != "0"; break;
                         case "aiSideBySide": s.AiSideBySide = v != "0"; break;
+                        case "stepsClosed": s.StepsClosed = v == "1"; break;
                         case "aiMemory": s.AiMemory = v != "0"; break;
                         case "aiHelpers": s.AiHelpers = v != "0"; break;
                         case "aiAutoReview": s.AiAutoReview = v != "0"; break;
@@ -206,12 +223,9 @@ namespace MinGent
                         case "keyOpenRouter": s.KeyOpenRouter = v; break;
                         case "keyCustom": s.KeyCustom = v; break;
                         case "keyLmStudio": s.KeyLmStudio = v; break;
-                        case "geminiWeb": s.GeminiWeb = v == "1"; break;
-                        case "geminiBrowser": s.GeminiBrowser = v; break;
                         case "dictation": s.Dictation = v == "local" || v == "cloud" ? v : "off"; break;
                         case "dictationModel": s.DictationModel = v; break;
                         case "dictationCloud": s.DictationCloud = v; break;
-                        case "dictationWords": s.DictationWords = v; break;
                         case "readAloud": s.ReadAloud = v == "1"; break;
                         case "speech": s.Speech = v; break;
                         case "speechVoice": s.SpeechVoice = v; break;
@@ -227,6 +241,7 @@ namespace MinGent
                         case "engineContext": if (int.TryParse(v, out iv) && (iv == 0 || (iv >= 2048 && iv <= 4194304))) s.EngineContext = iv; break;
                         case "engineKv": if (v == "f16" || v == "q8_0" || v == "q4_0") s.EngineKv = v; break;
                         case "updateCheck": s.UpdateCheck = v != "0"; break;
+                        case "modelTold": s.ModelTold = v; break;
                         case "animations": s.Animations = v != "0"; break;
                         case "bigCards": s.BigCards = v != "0"; break;
                         case "browserVisible": s.BrowserVisible = v == "1"; break;
@@ -285,6 +300,7 @@ namespace MinGent
                 w("font", FontName);
                 w("fontSize", FontSize.ToString(CultureInfo.InvariantCulture));
                 w("zoom", Zoom.ToString(CultureInfo.InvariantCulture));
+                w("volume", Math.Round(VideoPane.Loud * 100).ToString(CultureInfo.InvariantCulture));
                 w("wrap", Wrap ? "1" : "0");
                 w("theme", ThemeName);
                 w("accent", AccentName);
@@ -305,6 +321,8 @@ namespace MinGent
                 w("aiAutoLevel", AutoLevel);
                 if (AutoOwnList != null) w("aiAutoOwn", string.Join(",", AutoOwnList.ToArray()));
                 w("aiCaptcha", AiCaptcha ? "1" : "0");
+                w("adBlock", AdBlock ? "1" : "0");
+                w("adSites", MinGent.AdBlock.Open);
                 w("aiSandbox", AiSandbox ? "1" : "0");
                 w("aiConsoleFree", AiConsoleFree ? "1" : "0");
                 w("aiOpenApps", AiOtherApps ? "1" : "0");
@@ -314,6 +332,7 @@ namespace MinGent
                 w("aiBrowser", AiBrowser ? "1" : "0");
                 w("aiApps", AiApps ? "1" : "0");
                 w("aiSideBySide", AiSideBySide ? "1" : "0");
+                w("stepsClosed", StepsClosed ? "1" : "0");
                 w("aiMemory", AiMemory ? "1" : "0");
                 w("aiHelpers", AiHelpers ? "1" : "0");
                 w("aiAutoReview", AiAutoReview ? "1" : "0");
@@ -335,12 +354,9 @@ namespace MinGent
                 if (KeyOpenRouter.Length > 0) w("keyOpenRouter", KeyOpenRouter);
                 if (KeyCustom.Length > 0) w("keyCustom", KeyCustom);
                 if (KeyLmStudio.Length > 0) w("keyLmStudio", KeyLmStudio);
-                if (GeminiWeb) w("geminiWeb", "1");
-                if (GeminiBrowser.Length > 0) w("geminiBrowser", GeminiBrowser);
                 if (Dictation != "off") w("dictation", Dictation);
                 if (DictationModel.Length > 0) w("dictationModel", DictationModel);
                 if (DictationCloud.Length > 0) w("dictationCloud", DictationCloud);
-                if (DictationWords.Length > 0) w("dictationWords", DictationWords);
                 if (ReadAloud) w("readAloud", "1");
                 if (Speech.Length > 0) w("speech", Speech);
                 if (SpeechVoice.Length > 0) w("speechVoice", SpeechVoice);
@@ -356,6 +372,7 @@ namespace MinGent
                 w("engineContext", EngineContext.ToString(CultureInfo.InvariantCulture));
                 w("engineKv", EngineKv);
                 w("updateCheck", UpdateCheck ? "1" : "0");
+                w("modelTold", ModelTold);
                 w("animations", Animations ? "1" : "0");
                 w("bigCards", BigCards ? "1" : "0");
                 w("browserVisible", BrowserVisible ? "1" : "0");
@@ -504,7 +521,8 @@ namespace MinGent
 
         string updateTo;
         bool closedForGood;
-        string appUpdate;
+        string appUpdate, topModel;
+        volatile bool modelChecking;
         DateTime nextUpdateCheck = DateTime.MaxValue;
         volatile bool updateChecking;
         readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
@@ -518,10 +536,38 @@ namespace MinGent
             RefreshUpdateRow();
         }
 
+        void CheckForModel()
+        {
+            if (!settings.UpdateCheck || Net.Offline || modelChecking || topModel != null) return;
+            modelChecking = true;
+            string told = settings.ModelTold;
+            System.Threading.Thread t = new System.Threading.Thread(delegate ()
+            {
+                string name = null;
+                try { Hub.Newer(told, new CancelToken(), out name); }
+                catch (Exception) { }
+                modelChecking = false;
+                if (name != null) try { BeginInvoke(new Action(delegate { topModel = name; RefreshUpdateRow(); })); } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Name = "Best model for this PC";
+            t.Start();
+        }
+
+        string ModelNews { get { return topModel == null ? null : "New best model: " + topModel; } }
+
+        void ModelSeen(string row)
+        {
+            if (row == null || row != ModelNews || settings.ModelTold == topModel) return;
+            settings.ModelTold = topModel;
+            settings.Save();
+        }
+
         void CheckForUpdate()
         {
             nextUpdateCheck = DateTime.UtcNow.AddHours(12);
             EngineUpdates.CheckSoon();
+            CheckForModel();
             if (!settings.UpdateCheck || Net.Offline || updateChecking || appUpdate != null) return;
             updateChecking = true;
             System.Threading.Thread t = new System.Threading.Thread(delegate ()
@@ -566,11 +612,12 @@ namespace MinGent
             EngineRelease newer = EngineUpdates.Available;
             if (e.Installed && newer != null && Engine.TagNumber(newer.Tag) > Engine.TagNumber(Engine.BuildTag)) { sidebar.SetUpdate("Update the engine", null); return; }
             if (e.Installed && e.OlderThanTested) { sidebar.SetUpdate("Update the engine", null); return; }
-            sidebar.SetUpdate(null, null);
+            sidebar.SetUpdate(ModelNews, null);
         }
 
         void UpdateClicked()
         {
+            if (sidebar.UpdateText != null && sidebar.UpdateText == ModelNews) { ShowModelLibrary(); return; }
             if (UpdateJob.OfApp != null && UpdateJob.OfApp.Ready) { InstallUpdate(UpdateJob.OfApp.Offer.Version); return; }
             if (UpdateJob.OfApp == null && (UpdateJob.OfEngine != null || appUpdate == null)) { UpdateEngine(); return; }
             UpdateFlow.Run(this, theme, delegate (string version) { InstallUpdate(version); });
@@ -601,6 +648,7 @@ namespace MinGent
         {
             this.primary = primary;
             FontCare.Install();
+            AdBlock.Changed += delegate { if (settings != null) settings.Save(); };
             Text = Program.AppName;
             Font = UI.Font;
             AutoScaleMode = AutoScaleMode.None;
@@ -704,6 +752,7 @@ namespace MinGent
             sidebar.SetScheduled(Schedule.Load().Count);
             Schedule.Changed += OnScheduled;
             sidebar.UpdateClicked += delegate { UpdateClicked(); };
+            sidebar.UpdateSeen += ModelSeen;
             EngineUpdates.Changed += OnEngineUpdates;
             UpdateJob.Changed += OnEngineUpdates;
             Engine.InUse = delegate { foreach (AiPanel p in panels.ToArray()) if (p.OnEngine) return true; return false; };
@@ -837,7 +886,7 @@ namespace MinGent
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Item("Close tab", Keys.None, "Ctrl+W", delegate { CloseTab(active); }));
             m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
-            m.Show(anchor, new Point(anchor.Width, anchor.Height + UI.S(2)), ToolStripDropDownDirection.BelowLeft);
+            Menus.Drop(m, anchor, anchor.ClientRectangle, UI.S(2), true);
         }
 
         void BuildStatus()
@@ -1290,7 +1339,7 @@ namespace MinGent
             if (browser != null) browser.ResetSession();
         }
 
-        sealed class Sides { public bool Notes, Page; public BrowserPane Pane; public string Url; public DateTime Left; }
+        sealed class Sides { public bool Notes, Page; public BrowserPane Pane; public string Url, File; public int Line; public DateTime Left; }
 
         readonly Dictionary<string, Sides> sides = new Dictionary<string, Sides>(StringComparer.OrdinalIgnoreCase);
         const int PagesKept = 3;
@@ -1382,6 +1431,7 @@ namespace MinGent
                 if (page || shell.BrowserOn || notes != shell.NotesOn) shell.InOneGo(delegate { Beside(h, page, notes); }); else Beside(h, false, notes);
                 if (was != null && was != browser) { if (from != null && was.HasPage) Keep(from, was); else Discard(was); }
                 ChatWindows.Follow(h.Panel.WindowKey);
+                OpenKept(to);
             }
         }
 
@@ -1591,21 +1641,23 @@ namespace MinGent
             return b;
         }
 
-        BrowserPane searcher;
+        readonly BrowserPane[] searchers = new BrowserPane[3];
         DateTime searched;
         Timer searchRest;
 
-        BrowserPane Searcher()
+        BrowserPane Searcher(int which)
         {
             BrowserPane b = null;
             Invoke(new Action(delegate
             {
                 searched = DateTime.UtcNow;
-                if (searcher == null || searcher.IsDisposed)
+                if (searchers[which] == null || searchers[which].IsDisposed)
                 {
-                    searcher = NewPane();
-                    searcher.BackstageWanted = searcher.StudioWanted = searcher.SearcherWanted = null;
-                    if (theme != null) searcher.SetTheme(theme);
+                    BrowserPane s = NewPane();
+                    s.BackstageWanted = s.StudioWanted = null;
+                    s.SearcherWanted = null;
+                    if (theme != null) s.SetTheme(theme);
+                    searchers[which] = s;
                 }
                 if (searchRest == null)
                 {
@@ -1613,8 +1665,8 @@ namespace MinGent
                     searchRest.Tick += delegate { if (!AnyRunning() && (DateTime.UtcNow - searched).TotalMinutes > 4) DropSearcher(); };
                 }
                 searchRest.Start();
-                Park(searcher);
-                b = searcher;
+                Park(searchers[which]);
+                b = searchers[which];
             }));
             return b;
         }
@@ -1622,9 +1674,11 @@ namespace MinGent
         void DropSearcher()
         {
             if (searchRest != null) searchRest.Stop();
-            if (searcher == null) return;
-            searcher.Dispose();
-            searcher = null;
+            for (int i = 0; i < searchers.Length; i++)
+            {
+                if (searchers[i] != null) searchers[i].Dispose();
+                searchers[i] = null;
+            }
         }
 
         BrowserPane Studio()
@@ -1651,6 +1705,57 @@ namespace MinGent
             }));
         }
 
+        Rectangle unpinned;
+        FormWindowState pinnedFrom;
+        bool pinnedNotes, pinnedPage, pinnedLeft;
+
+        public bool Pinned { get; private set; }
+
+        Rectangle Corner(bool left)
+        {
+            Rectangle work = Screen.FromControl(this).WorkingArea;
+            int gap = UI.S(14), w = Math.Max(MinimumSize.Width, UI.S(430)), h = Math.Min(UI.S(760), work.Height - 2 * gap);
+            return new Rectangle(left ? work.Left + gap : work.Right - w - gap, work.Top + gap, w, h);
+        }
+
+        public void SwapCorner()
+        {
+            if (!Pinned) return;
+            pinnedLeft = !pinnedLeft;
+            Bounds = Corner(pinnedLeft);
+        }
+
+        public void Pin(bool on)
+        {
+            if (on == Pinned) return;
+            if (on)
+            {
+                pinnedFrom = WindowState;
+                unpinned = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                pinnedNotes = shell.NotesOn;
+                pinnedPage = shell.BrowserOn;
+                pinnedLeft = false;
+                if (shell.BrowserOn) ShowBrowser(false, false);
+                if (shell.NotesOn) ShowNotes(false, false);
+                if (!shell.AgentOn) ShowAgent(true, false);
+                settings.NotesVisible = pinnedNotes;
+                settings.BrowserVisible = pinnedPage;
+                Pinned = true;
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                Bounds = Corner(false);
+                TopMost = true;
+            }
+            else
+            {
+                Pinned = false;
+                TopMost = false;
+                Bounds = unpinned;
+                if (pinnedFrom == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+                if (pinnedNotes) ShowNotes(true, false);
+                if (pinnedPage) ShowBrowser(true, false);
+            }
+        }
+
         BrowserPane NewPane()
         {
             BrowserPane b = new BrowserPane();
@@ -1661,7 +1766,7 @@ namespace MinGent
             b.SearcherWanted = Searcher;
             b.ConsoleHeight = settings.BrowserConsoleHeight > 0 ? UI.S(settings.BrowserConsoleHeight) : 0;
             b.ConsoleHeightChanged += delegate (int h) { settings.BrowserConsoleHeight = (int)Math.Round(h / UI.Scale); };
-            b.ShowRequested += delegate { if (b == browser) ShowBrowser(true, false); else Park(b); };
+            b.ShowRequested += delegate { if (b == browser && !Pinned) ShowBrowser(true, false); else Park(b); };
             b.UnseenRequested += delegate { if (b != browser || !shell.BrowserOn) Park(b); };
             b.CloseRequested += delegate { if (b == browser) ShowBrowser(false, false); else { b.Visible = false; b.MarkClosed(); } };
             return b;
@@ -1748,10 +1853,12 @@ namespace MinGent
             AiPanel old = aiPanel;
             PanelHost nh = hosts[p];
             old.InFront = false;
+            old.OffScreen();
             p.InFront = true;
             aiPanel = p;
             bool agentOn = shell.AgentOn;
             shell.InOneGo(delegate { Swap(old, p, nh, agentOn); });
+            OpenKept(p.ActiveChatPath);
             asked.Remove(p);
             ChatWindows.Follow(p.WindowKey);
             sidebar.SetActive(p.ActiveChatPath, p.Running);
@@ -1810,9 +1917,11 @@ namespace MinGent
             }
             if (b.Parent != parking)
             {
+                Size stay = b.Parent == shell && b.Visible && b.Width >= UI.S(360) && b.Height >= UI.S(320) ? b.Size : ParkingForm.Room;
+                if (stay.Width > parking.ClientSize.Width || stay.Height > parking.ClientSize.Height) parking.ClientSize = new Size(Math.Max(stay.Width, parking.ClientSize.Width), Math.Max(stay.Height, parking.ClientSize.Height));
                 b.Visible = false;
                 b.Parent = parking;
-                b.SetBounds(0, 0, parking.ClientSize.Width, parking.ClientSize.Height);
+                b.SetBounds(0, 0, stay.Width, stay.Height);
             }
             b.Visible = true;
             b.ParentMoved();
@@ -1957,7 +2066,6 @@ namespace MinGent
         void StartErase(bool downloads, bool outputs)
         {
             if (Program.Erased) return;
-            string helperIn = GeminiHelper.SetUp ? GeminiHelper.BrowserName : null;
             Program.Erased = true;
             sessionTimer.Stop();
             if (library != null && !library.IsDisposed) { try { library.Hide(); } catch { } }
@@ -1981,7 +2089,6 @@ namespace MinGent
                 try { Engine.Instance.Stop(); } catch { }
                 try { Dictation.Shutdown(); } catch { }
                 foreach (BrowserPane b in Panes()) { try { b.Release(); } catch { } }
-                GeminiBridge.Stop();
                 try { FileTypes.RemoveAll(); } catch { }
                 List<string> roots = ModelLibrary.OwnRoots();
                 string outDir = outputs ? Eraser.OutputsFolder() : null;
@@ -2003,7 +2110,7 @@ namespace MinGent
                         {
                             done = true;
                             try { wait.Close(); } catch { }
-                            FinishErase(downloads, roots, result, helperIn);
+                            FinishErase(downloads, roots, result);
                         }));
                     }
                     catch { Eraser.AfterExit(result); Environment.Exit(0); }
@@ -2031,7 +2138,7 @@ namespace MinGent
             UpdateAiChip();
         }
 
-        void FinishErase(bool downloads, List<string> roots, EraseResult result, string helperIn)
+        void FinishErase(bool downloads, List<string> roots, EraseResult result)
         {
             Enabled = true;
             List<string> kept = downloads ? new List<string>() : Eraser.DownloadPlaces(roots);
@@ -2043,7 +2150,6 @@ namespace MinGent
                           (links.Length > 0 ? "\n\nThese were links to other folders. Mingent removed the links and left what they point to alone:" + links : "") +
                           (Eraser.KeepsProgram(Program.AppDir) ? "\n\nMingent runs from a git checkout, so its program files stay in " + Program.AppDir + "." :
                            "\n\nWhen Mingent closes, it removes itself from " + Program.AppDir + "." + (kept.Count > 0 || Directory.Exists(Program.FilesDir ?? "") ? " The folder stays with what you kept." : "")) +
-                          (helperIn != null ? "\n\nThe Gemini helper is still on the Extensions page of " + helperIn + ", now without its files. Remove it there." : "") +
                           "\n\nWindows keeps a few traces of any program you run, such as recent files in its Open and Save dialogs. Mingent can\u2019t remove those.";
             Alert.Show(this, theme, text, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Eraser.AfterExit(result);
@@ -2183,6 +2289,38 @@ namespace MinGent
             });
         }
 
+        static string Unfit(string full)
+        {
+            if (LooksBinary(full)) return "the notes open text files only. Pictures, PDFs, Word files and the like appear as a card under your answer, and the user opens them from there: nothing more to do";
+            try { if (new FileInfo(full).Length > 64L * 1024 * 1024) return "the file is too large to open in a tab"; } catch { }
+            return null;
+        }
+
+        public string OpenLater(string chat, string fullPath, int line)
+        {
+            return OnUi<string>(delegate ()
+            {
+                string full = FullOrNull(fullPath);
+                if (chat == null || DocByKey(fullPath) == null && (full == null || !File.Exists(full))) return "file not found: " + fullPath;
+                string bad = DocByKey(fullPath) == null ? Unfit(full) : null;
+                if (bad != null) return bad;
+                Sides s = SidesOf(chat);
+                s.File = fullPath;
+                s.Line = line;
+                s.Notes = true;
+                return null;
+            });
+        }
+
+        void OpenKept(string chat)
+        {
+            Sides s;
+            if (chat == null || !sides.TryGetValue(chat, out s) || s.File == null) return;
+            string file = s.File;
+            s.File = null;
+            if (s.Notes) OpenFile(file, s.Line);
+        }
+
         public string OpenFile(string fullPath, int line)
         {
             return OnUi<string>(delegate ()
@@ -2195,8 +2333,8 @@ namespace MinGent
                 if (d == null)
                 {
                     if (full == null || !File.Exists(full)) return "file not found: " + fullPath;
-                    if (LooksBinary(full)) return "the notes open text files only. Pictures, PDFs, Word files and the like appear as a card under your answer, and the user opens them from there: nothing more to do";
-                    try { if (new FileInfo(full).Length > 64L * 1024 * 1024) return "the file is too large to open in a tab"; } catch { }
+                    string bad = Unfit(full);
+                    if (bad != null) return bad;
                     OpenFile(full);
                     foreach (Document x in docs)
                         if (x.Path != null && string.Equals(FullOrNull(x.Path), full, StringComparison.OrdinalIgnoreCase)) { d = x; break; }
@@ -2605,12 +2743,13 @@ namespace MinGent
                 InstallUpdate(updateVersion);
                 return;
             }
-            if (!saved) { GeminiHelper.Apply(settings.GeminiWeb, settings.GeminiBrowser); return; }
-            bool wasOffline = Net.Offline;
+            if (!saved) return;
+            bool wasOffline = Net.Offline, wasAds = MinGent.AdBlock.On;
             settings.Save();
             settings.ApplyPrivacy();
             if (Net.Offline && !wasOffline) ModelDownloads.PauseAll();
             if (Net.Offline != wasOffline) foreach (BrowserPane b in Panes()) b.ApplyOffline();
+            else if (MinGent.AdBlock.On != wasAds) foreach (BrowserPane b in Panes()) b.ApplyAds();
             ModelLibrary.Apply(settings);
             Dictation.Apply(settings);
             EngineUpdates.CheckSoon();
@@ -2638,6 +2777,7 @@ namespace MinGent
 
         public void ShowModelLibrary()
         {
+            if (topModel != null) { ModelSeen(ModelNews); topModel = null; RefreshUpdateRow(); }
             if (library == null || library.IsDisposed)
             {
                 library = new ModelLibraryDialog(settings, theme);
@@ -3284,7 +3424,8 @@ namespace MinGent
             stLang.Text = d.Lang.Name;
             stEnc.Text = Document.EncNames[Math.Max(0, Math.Min(4, d.EncKind))];
             stEol.Text = d.Eol == "\n" ? "Unix (LF)" : d.Eol == "\r" ? "Macintosh (CR)" : "Windows (CRLF)";
-            stZoom.Text = ZoomPercent + "%";
+            string zoomed = ZoomPercent + "%";
+            if (stZoom.Text != zoomed) { if (editor.Focused && stZoom.Text.Length > 0) ZoomSign.Show(editor, theme, ZoomPercent); stZoom.Text = zoomed; }
             UpdateUndoButtons();
         }
 
@@ -4116,6 +4257,7 @@ namespace MinGent
         {
             if (m.Msg == 0x0231) sizing = true;
             else if (m.Msg == 0x0232) sizing = false;
+            else if (m.Msg == 0x0218) Slept(m.WParam.ToInt64());
             if (frame != null && frame.Before(ref m)) return;
             if (m.Msg == 0x0047) { Placed(ref m); return; }
             base.WndProc(ref m);
@@ -4136,6 +4278,19 @@ namespace MinGent
             else if (m.Msg == Native.WM_DWMCOLORIZATIONCOLORCHANGED || m.Msg == Native.WM_SYSCOLORCHANGE || m.Msg == Native.WM_THEMECHANGED)
             {
                 ScheduleThemeRefresh();
+            }
+        }
+
+        DateTime asleep;
+
+        void Slept(long what)
+        {
+            if (what == 4) asleep = DateTime.UtcNow;
+            else if (what == 0x12)
+            {
+                bool brief = asleep > DateTime.MinValue && (DateTime.UtcNow - asleep).TotalSeconds < 20;
+                asleep = DateTime.MinValue;
+                if (!brief) System.Threading.ThreadPool.QueueUserWorkItem(delegate { LlmBackend.Rejoin(); });
             }
         }
 
@@ -4361,11 +4516,12 @@ namespace MinGent
             Rectangle rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             Rectangle unsplit;
             bool wasMaximized;
-            if (AppHighlight.Before(this, out unsplit, out wasMaximized)) { rb = unsplit; settings.Maximized = wasMaximized; }
+            if (Pinned) { rb = unpinned; settings.Maximized = pinnedFrom == FormWindowState.Maximized; }
+            else if (AppHighlight.Before(this, out unsplit, out wasMaximized)) { rb = unsplit; settings.Maximized = wasMaximized; }
             if (rb.Width > 0 && rb.Height > 0) settings.Bounds = rb;
             foreach (AiPanel p in panels.ToArray()) if (p != aiPanel) { try { p.Shutdown(); p.SaveChat(); } catch { } }
             if (aiPanel != null) { try { aiPanel.Shutdown(); aiPanel.SaveChat(); } catch { } }
-            settings.NotesVisible = shell.NotesOn;
+            settings.NotesVisible = Pinned ? pinnedNotes : shell.NotesOn;
             settings.AgentVisible = shell.AgentOn;
             settings.SidebarCollapsed = shell.LeftCollapsed;
             settings.NotesWidth = (int)Math.Round(shell.NotesWidth / UI.Scale);
@@ -4389,7 +4545,6 @@ namespace MinGent
             try { Engine.Instance.Stop(); } catch { }
             try { Dictation.Shutdown(); } catch { }
             foreach (BrowserPane b in Panes()) { try { b.Shutdown(); } catch { } }
-            GeminiBridge.Stop();
             try { ModelCatalog.UnloadOurLmStudioModels(3000); } catch { }
             if (ipc != null) { try { ipc.DestroyHandle(); } catch { } ipc = null; }
             closedForGood = true;
@@ -4413,13 +4568,15 @@ namespace MinGent
 
     class ParkingForm : Form
     {
+        public static Size Room { get { return new Size(UI.S(1100), UI.S(820)); } }
+
         public ParkingForm()
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-32000, -32000);
-            ClientSize = new Size(UI.S(1100), UI.S(820));
+            ClientSize = Room;
             Text = "Mingent";
         }
 
@@ -4480,7 +4637,7 @@ namespace MinGent
         public List<TabInfo> Tabs(bool withText) { return Front ? main.Tabs(withText) : new List<TabInfo>(); }
         public TabInfo FindTab(string nameOrPath, bool withText) { return Front ? main.FindTab(nameOrPath, withText) : null; }
         public string SetTabText(string key, long expectedVersion, string newText, bool save, int runId) { return Front ? main.SetTabText(key, expectedVersion, newText, save, runId) : Away; }
-        public string OpenFile(string fullPath, int line) { return Front ? main.OpenFile(fullPath, line) : "Notes show another chat right now, so the file was not opened there. It is at " + fullPath + "."; }
+        public string OpenFile(string fullPath, int line) { return Front ? main.OpenFile(fullPath, line) : main.OpenLater(Panel.ActiveChatPath, fullPath, line); }
         public string NewTab(string title, string text, int runId) { return Front ? main.NewTab(title, text, runId) : Away; }
         public void FileChangedOnDisk(string fullPath) { main.FileChangedOnDisk(fullPath); }
         public string CloseNotes(bool userAsked) { return Front ? main.CloseNotes(userAsked) : "Notes show another chat right now, so they stay as they are."; }

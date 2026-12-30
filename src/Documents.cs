@@ -13,7 +13,8 @@ namespace MinGent
     {
         public string Kind = "", Text = "";
         public int Pages;
-        public bool Cut, NoText;
+        public bool Cut, NoText, Bare;
+        public readonly List<int> Pictured = new List<int>();
     }
 
     static class DocText
@@ -21,7 +22,7 @@ namespace MinGent
         const long MaxFile = 96L * 1024 * 1024;
         const long MaxPart = 32L * 1024 * 1024;
         const long MaxTotal = 256L * 1024 * 1024;
-        public const int MaxChars = 2000000;
+        public const int MaxChars = 12000000;
 
         static readonly string[] Exts = { ".pdf", ".docx", ".docm", ".dotx", ".xlsx", ".xlsm", ".xltx", ".pptx", ".pptm", ".ppsx", ".odt", ".ods", ".odp", ".rtf", ".epub" };
 
@@ -100,7 +101,8 @@ namespace MinGent
             lock (cacheGate)
             {
                 cache.Insert(0, new KeyValuePair<string, DocInfo>(key, d));
-                if (cache.Count > 4) cache.RemoveAt(cache.Count - 1);
+                long held = 0;
+                for (int i = 0; i < cache.Count; i++) { held += cache[i].Value.Text.Length; if (i > 0 && (held > 40000000 || i > 300)) { cache.RemoveRange(i, cache.Count - i); break; } }
             }
             return d;
         }
@@ -147,7 +149,7 @@ namespace MinGent
                 if (ext == ".pdf")
                 {
                     int pages;
-                    string err = PdfText.Extract(data, sb, MaxChars, ct, out pages);
+                    string err = PdfText.Extract(data, sb, MaxChars, ct, out pages, d);
                     d.Pages = pages;
                     if (err != null && sb.Length == 0) { error = err; return null; }
                 }
@@ -191,7 +193,40 @@ namespace MinGent
 
         class Budget
         {
-            public long Used;
+            public long Used, Rows;
+        }
+
+        sealed class Flow : Stream
+        {
+            readonly Stream from;
+            readonly Budget b;
+            public Flow(Stream s, Budget budget) { from = s; b = budget; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int n = from.Read(buffer, offset, count);
+                b.Rows += n;
+                if (b.Rows > MaxRowData) throw new LimitException("the file unpacks to more data than Mingent reads");
+                return n;
+            }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            protected override void Dispose(bool all) { if (all) from.Dispose(); base.Dispose(all); }
+        }
+
+        const long MaxRowData = 1500L * 1024 * 1024;
+
+        static Stream Stream(ZipArchive zip, string name, Budget b)
+        {
+            ZipArchiveEntry e = zip.GetEntry(name);
+            if (e == null) foreach (ZipArchiveEntry x in zip.Entries) if (string.Equals(x.FullName, name, StringComparison.OrdinalIgnoreCase)) { e = x; break; }
+            return e == null ? null : new Flow(e.Open(), b);
         }
 
         static byte[] Entry(ZipArchive zip, string name, Budget b)
@@ -695,11 +730,11 @@ namespace MinGent
         {
             XlsxBook book = new XlsxBook();
             List<string> shared = book.Shared;
-            byte[] ss = Entry(zip, "xl/sharedStrings.xml", b);
+            Stream ss = Stream(zip, "xl/sharedStrings.xml", b);
             if (ss != null)
             {
-                using (MemoryStream ms = new MemoryStream(ss))
-                using (XmlReader r = XmlReader.Create(ms, Safe()))
+                using (ss)
+                using (XmlReader r = XmlReader.Create(ss, Safe()))
                 {
                     StringBuilder cur = null;
                     bool inRph = false, held = false;
@@ -777,7 +812,7 @@ namespace MinGent
             foreach (KeyValuePair<string, string> sh in book.Sheets)
             {
                 if (ct != null && ct.IsCancelled) return;
-                byte[] data = Entry(zip, sh.Value, b);
+                Stream data = Stream(zip, sh.Value, b);
                 if (data == null) continue;
                 sb.Append("## Sheet: ").Append(sh.Key).Append('\n');
                 Sheet(data, book.Shared, book.DateStyle, book.PercentStyle, book.Date1904, sb);
@@ -796,7 +831,7 @@ namespace MinGent
                 XlsxBook book = OpenBook(zip, b);
                 foreach (KeyValuePair<string, string> sh in book.Sheets)
                 {
-                    byte[] data = Entry(zip, sh.Value, b);
+                    Stream data = Stream(zip, sh.Value, b);
                     if (data == null) continue;
                     int seen;
                     List<List<string>> kinds;
@@ -821,28 +856,29 @@ namespace MinGent
             return c - 1;
         }
 
-        static void Sheet(byte[] data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, StringBuilder sb)
+        static void Sheet(Stream data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, StringBuilder sb)
         {
-            const int MaxRows = 5000;
+            const int MaxRows = 400000;
             int rowsSeen;
             List<List<string>> kinds;
             List<List<string>> rows = SheetRows(data, shared, dateStyle, percentStyle, date1904, MaxRows, 60, out rowsSeen, out kinds);
             if (rows.Count == 0) { sb.Append("(empty)\n"); return; }
             int lastCol = rows[0].Count - 1;
             Table(rows, sb);
-            if (rowsSeen > rows.Count) sb.Append("(").Append(rowsSeen - rows.Count).Append(" more rows not shown)\n");
+            if (rowsSeen > rows.Count) sb.Append("(").Append(rowsSeen - rows.Count).Append(" more rows not shown: query_data reads them)\n");
             string holds = Holds(kinds, lastCol);
             if (holds != null) sb.Append(holds).Append('\n');
         }
 
 
-        static List<List<string>> SheetRows(byte[] data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, int MaxRows, int MaxCols, out int rowsSeen, out List<List<string>> kinds)
+        static List<List<string>> SheetRows(Stream data, List<string> shared, List<bool> dateStyle, List<int> percentStyle, bool date1904, int MaxRows, int MaxCols, out int rowsSeen, out List<List<string>> kinds)
         {
             List<List<string>> rows = new List<List<string>>();
             kinds = new List<List<string>>();
             rowsSeen = 0;
-            using (MemoryStream ms = new MemoryStream(data))
-            using (XmlReader r = XmlReader.Create(ms, Safe()))
+            MinGent.Workspace.Repeat[] often = new MinGent.Workspace.Repeat[Math.Min(MaxCols, 256)];
+            using (data)
+            using (XmlReader r = XmlReader.Create(data, Safe()))
             {
                 List<string> row = null, kindRow = null;
                 string type = null, cref = null, val = null, inline = null, formula = null;
@@ -891,6 +927,7 @@ namespace MinGent
                             {
                                 string shown = CellText(type, val, inline, style, shared, dateStyle, percentStyle, date1904);
                                 if (shown.Length == 0 && !string.IsNullOrEmpty(formula)) shown = "=" + formula;
+                                if (type != "s" && col < often.Length) shown = (often[col] ?? (often[col] = new MinGent.Workspace.Repeat())).One(shown);
                                 while (row.Count <= col) row.Add("");
                                 row[col] = shown;
                                 while (kindRow.Count <= col) kindRow.Add("");
@@ -905,7 +942,7 @@ namespace MinGent
                             if (any)
                             {
                                 rowsSeen++;
-                                if (rows.Count < MaxRows) { rows.Add(row); kinds.Add(kindRow); }
+                                if (rows.Count < MaxRows) { rows.Add(row); if (MaxRows <= 1000000) kinds.Add(kindRow); }
                             }
                             row = kindRow = null;
                         }

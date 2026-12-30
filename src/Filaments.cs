@@ -8,8 +8,8 @@ namespace MinGent.Workspace
 {
     public static class ColourNames
     {
-        static readonly string[] Names = { "black", "dark grey", "grey", "light grey", "white", "cream", "beige", "brown", "red", "dark red", "orange", "yellow", "gold", "light green", "green", "dark green", "turquoise", "light blue", "blue", "dark blue", "purple", "pink", "magenta" };
-        static readonly int[] Values = { 0x17181A, 0x4A4D50, 0x8C9196, 0xC4C8CC, 0xFAFAF8, 0xF3E9CF, 0xD6C2A0, 0x6B4428, 0xCB2A20, 0x7A1A1A, 0xEE7A22, 0xF7CB2D, 0xB68A35, 0x9BD39A, 0x2E9A4E, 0x1F4D33, 0x2FB3A8, 0x8FC3EA, 0x2563C9, 0x1B2E59, 0x6A3FB0, 0xEE9ABB, 0xC2307F };
+        static readonly string[] Names = { "black", "dark grey", "grey", "light grey", "white", "cream", "beige", "brown", "red", "dark red", "orange", "yellow", "gold", "light green", "green", "dark green", "turquoise", "light blue", "blue", "dark blue", "purple", "pink", "magenta", "pale blue", "pale green", "pale pink", "olive", "lilac", "light grey" };
+        static readonly int[] Values = { 0x17181A, 0x4A4D50, 0x8C9196, 0xC4C8CC, 0xFAFAF8, 0xF3E9CF, 0xD6C2A0, 0x6B4428, 0xCB2A20, 0x7A1A1A, 0xEE7A22, 0xF7CB2D, 0xB68A35, 0x9BD39A, 0x2E9A4E, 0x1F4D33, 0x2FB3A8, 0x8FC3EA, 0x2563C9, 0x1B2E59, 0x6A3FB0, 0xEE9ABB, 0xC2307F, 0xCFE4F2, 0xCFE8D3, 0xF4D5DC, 0x7E8645, 0xC5AEE0, 0xDADDE0 };
 
         static double Linear(int c) { double v = c / 255.0; return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
 
@@ -35,9 +35,18 @@ namespace MinGent.Workspace
         public static string Of(int rgb)
         {
             int best = 0;
-            for (int i = 1; i < Values.Length; i++) if (Apart(rgb, Values[i]) < Apart(rgb, Values[best])) best = i;
+            double least = double.MaxValue;
+            double[] p = Lab(rgb);
+            for (int i = 0; i < Values.Length; i++)
+            {
+                double[] q = Lab(Values[i]);
+                double d = 0.7 * (p[0] - q[0]) * (p[0] - q[0]) + 2 * ((p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]));
+                if (d < least) { least = d; best = i; }
+            }
             return Names[best];
         }
+
+        public static bool Pale(int rgb) { double[] p = Lab(rgb); return p[0] > 0.78 && Math.Sqrt(p[1] * p[1] + p[2] * p[2]) < 0.05; }
     }
 
     public sealed class Plastic
@@ -112,7 +121,7 @@ namespace MinGent.Workspace
             for (int k = 0; k < bodies.Count; k++)
             {
                 PartBody b = bodies[k];
-                Mesh.Ink ink = new Mesh.Ink { Name = b.Name };
+                Mesh.Ink ink = new Mesh.Ink { Name = b.Name, Own = b.Own == null ? null : b.Own.All() };
                 int plain = (b.Tint == 0 ? PartBody.Tints[0] : b.Tint) & 0xFFFFFF;
                 if (inked && b.Inks != null && b.Inks.Count > 1)
                     foreach (KeyValuePair<int, Solid> v in b.Inks) ink.Volumes.Add(new KeyValuePair<int, Mesh>(v.Key < 0 ? plain : v.Key, Moved(v.Value.ToMesh(), at[k])));
@@ -172,7 +181,12 @@ namespace MinGent.Workspace
             foreach (Mesh.Ink k in Parts) for (int i = 0; i < k.Volumes.Count; i++) k.Volumes[i] = new KeyValuePair<int, Mesh>(best, k.Volumes[i].Value);
         }
 
-        public string Colour(int c) { Plastic p = Plastic.Of(Material); return (p == null ? null : p.Called(c)) ?? ColourNames.Of(c); }
+        public string Colour(int c)
+        {
+            Plastic p = Plastic.Of(Material);
+            if (p == null && Regex.IsMatch(Material, @"translucent|transparent|\bclear\b", RegexOptions.IgnoreCase) && ColourNames.Pale(c)) return "clear";
+            return (p == null ? null : p.Called(c)) ?? ColourNames.Of(c);
+        }
 
         public string Names { get { return Plate.Listed(Parts.ConvertAll(delegate(Mesh.Ink p) { return p.Name; })); } }
 

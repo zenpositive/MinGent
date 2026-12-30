@@ -146,6 +146,7 @@ namespace MinGent
         public List<Msg> Messages = new List<Msg>();
         public List<ToolSpec> Tools = new List<ToolSpec>();
         public int MaxTokens = 8192;
+        public string Session;
         public string Effort;
         public bool ShowThinking = true, NoCalls;
     }
@@ -159,12 +160,13 @@ namespace MinGent
         public string Stop = "";
         public string Error;
         public int Status;
-        public bool ConnectFailed, Unauthorized, Retryable, ContextOverflow, Cancelled, Interrupted, SawEnd, EngineGone, ParseFailure, UsedWeb, NoCredit, Filtered, CreditHeld;
+        public bool ConnectFailed, Unauthorized, Retryable, ContextOverflow, Cancelled, Interrupted, SawEnd, EngineGone, ParseFailure, UsedWeb, NoCredit, Filtered, CreditHeld, Walled;
         public DateTime Again;
         public int InputTokens, OutputTokens, HiddenReasoningTokens;
         public int CachedTokens = -1;
         public string ServedBy, ServedNote, ServedFor;
         public bool Truncated { get { return Stop == "length"; } }
+        public bool Looped;
 
         public Msg ToMessage()
         {
@@ -209,6 +211,18 @@ namespace MinGent
         public string Provider = "";
         public abstract LlmResult Stream(LlmRequest req, IStreamSink sink, CancelToken ct);
         public virtual void KeepWarm() { }
+
+        internal static int SilentMs = 180000, HeadMs = 300000;
+        static readonly List<Action> open = new List<Action>();
+
+        int Quiet { get { return Provider == "openrouter" || Provider == "anthropic" ? SilentMs : Provider == "openai" || Provider == "gemini" ? 600000 : 0; } }
+
+        public static void Rejoin()
+        {
+            Action[] all;
+            lock (open) all = open.ToArray();
+            foreach (Action a in all) a();
+        }
 
         static long tightUntil;
 
@@ -279,18 +293,26 @@ namespace MinGent
         {
             LlmResult r = new LlmResult();
             HttpWebRequest req = null;
-            Action abort = null;
+            Action abort = null, slept = null;
+            bool woke = false;
+            int quiet = Quiet;
             try
             {
                 Dictionary<string, string> h = new Dictionary<string, string>(headers);
                 h["Content-Type"] = "application/json";
                 h["Accept"] = "text/event-stream";
                 req = Http.Create(url, "POST", timeoutMs, h);
+                if (quiet > 0)
+                {
+                    req.Timeout = Math.Min(timeoutMs, Math.Max(quiet, HeadMs));
+                    req.ReadWriteTimeout = Math.Min(timeoutMs, quiet);
+                }
                 req.AllowReadStreamBuffering = false;
                 req.AutomaticDecompression = DecompressionMethods.None;
                 HttpWebRequest captured = req;
                 abort = delegate { try { captured.Abort(); } catch { } };
                 ct.Register(abort);
+                if (quiet > 0) { slept = delegate { woke = true; abort(); }; lock (open) open.Add(slept); }
                 if (ct.IsCancelled) { r.Cancelled = true; r.Stop = "cancelled"; return r; }
                 byte[] b = Encoding.UTF8.GetBytes(body);
                 req.ContentLength = b.Length;
@@ -304,7 +326,12 @@ namespace MinGent
                         if (ctype.IndexOf("event-stream", StringComparison.OrdinalIgnoreCase) < 0)
                         {
                             string whole = Http.ReadText(s, 32 * 1024 * 1024, null);
-                            onEvent("__whole__", whole, r);
+                            if (whole.TrimStart().StartsWith("<", StringComparison.Ordinal))
+                            {
+                                r.Walled = r.ConnectFailed = quiet > 0;
+                                r.Error = quiet > 0 ? "a web page came back instead of an answer" : "The server answered with a web page, so this is probably not the address of its API. Check it in Settings > Models.";
+                            }
+                            else onEvent("__whole__", whole, r);
                             r.SawEnd = true;
                         }
                         else
@@ -337,13 +364,15 @@ namespace MinGent
                     r.Error = hr.Error;
                     r.Again = Http.Again(hr);
                     r.ConnectFailed = hr.ConnectFailed && r.Text.Length == 0;
-                    if (hr.Status == 0 && !hr.ConnectFailed) r.Retryable = true;
+                    r.Walled = quiet > 0 && (hr.Status == 511 || hr.Status == 0 && (wex.Status == WebExceptionStatus.TrustFailure || wex.Status == WebExceptionStatus.SecureChannelFailure));
+                    if (r.Walled) r.ConnectFailed = true;
+                    if (hr.Status == 0 && !hr.ConnectFailed && !r.Walled) r.Retryable = r.Interrupted = true;
                 }
             }
             catch (IOException ex)
             {
                 if (ct.IsCancelled) r.Cancelled = true;
-                else { r.Error = "The connection was interrupted: " + ex.Message; r.Retryable = true; }
+                else { r.Error = "The connection was interrupted: " + ex.Message; r.Retryable = r.Interrupted = true; }
             }
             catch (Exception ex)
             {
@@ -353,6 +382,13 @@ namespace MinGent
             finally
             {
                 if (abort != null) ct.Unregister(abort);
+                if (slept != null) lock (open) open.Remove(slept);
+            }
+            if (woke && !ct.IsCancelled)
+            {
+                r.Cancelled = r.ConnectFailed = r.Walled = false;
+                r.Error = "This PC was asleep, so the connection was lost.";
+                r.Retryable = r.Interrupted = true;
             }
             if (r.Cancelled) { r.Stop = "cancelled"; r.Error = null; }
             if (r.Stop == "__end__") r.Stop = "";
@@ -590,6 +626,7 @@ namespace MinGent
         public bool OfficialOpenAi;
         public bool Gemini, GeminiBudget;
         public bool OpenRouter;
+        bool routed;
         int affordable;
         public const string SkipSignature = "skip_thought_signature_validator";
         public bool SendUsage = true;
@@ -641,6 +678,7 @@ namespace MinGent
                 string body = BuildBody(req, eff, usage, triedNoTools, !tryWithoutExtras && !OfficialOpenAi, held);
                 r = StreamOnce(body, req, sink, ct);
                 if (r.Error == null || r.Cancelled || r.Text.Length > 0 || r.ToolCalls.Count > 0 || r.ContextOverflow) break;
+                if (routed && (r.Status == 400 || r.Status == 404) && Regex.IsMatch(r.Error, "provider|endpoint", RegexOptions.IgnoreCase) && Hosts.Stop(Model)) continue;
                 string low = r.Error.ToLowerInvariant();
                 if (OpenRouter && r.Status == 402)
                 {
@@ -844,6 +882,13 @@ namespace MinGent
             body["model"] = Model;
             body["messages"] = msgs;
             body["stream"] = true;
+            if (OpenRouter && !string.IsNullOrEmpty(req.Session)) body["session_id"] = req.Session;
+            routed = false;
+            if (OpenRouter && !ClaudeModel)
+            {
+                Dictionary<string, object> to = Hosts.Route(Model, req.Session);
+                if (to != null) { body["provider"] = to; routed = true; }
+            }
             if (req.Tools.Count > 0 && !noTools)
             {
                 List<object> tools = new List<object>();
@@ -954,7 +999,36 @@ namespace MinGent
             public readonly StringBuilder Reasoning = new StringBuilder();
             public readonly List<ToolCall> Calls = new List<ToolCall>();
             public readonly List<StringBuilder> Args = new List<StringBuilder>();
-            public string Finish;
+            public string Finish, Host = "";
+            public double First = -1, Cost;
+            public readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+            public bool Looped;
+            public Action Halt;
+            int looked;
+
+            public void Watch()
+            {
+                StringBuilder sb = Split.Thought.Length > Reasoning.Length ? Split.Thought : Reasoning;
+                if (Looped || sb.Length - looked < 1500) return;
+                looked = sb.Length;
+                if (!Circles(sb)) return;
+                Looped = true;
+                if (Halt != null) Halt();
+            }
+        }
+
+        internal static bool Circles(StringBuilder sb)
+        {
+            const int span = 4000;
+            if (sb.Length < span + 2000) return false;
+            string t = sb.ToString(sb.Length - span, span);
+            for (int p = 1; p <= span / 4; p++)
+            {
+                int i = span - 1;
+                while (i >= p && t[i] == t[i - p]) i--;
+                if (i < p) return true;
+            }
+            return false;
         }
 
         LlmResult StreamOnce(string body, LlmRequest req, IStreamSink sink, CancelToken ct)
@@ -964,8 +1038,15 @@ namespace MinGent
             Acc acc = new Acc();
             acc.Split = new ThinkSplitter(sink);
             if (Gemini) { acc.Split.Open = "<thought>"; acc.Split.Close = "</thought>"; }
-            LlmResult r = PostStream(BaseUrl.TrimEnd('/') + "/chat/completions", h, body, TimeoutMs, ct,
-                delegate (string ev, string data, LlmResult res) { OnData(ev, data, res, acc, sink); });
+            CancelToken own = new CancelToken();
+            Action link = own.Cancel;
+            acc.Halt = link;
+            if (ct != null) ct.Register(link);
+            LlmResult r;
+            try { r = PostStream(BaseUrl.TrimEnd('/') + "/chat/completions", h, body, TimeoutMs, own, delegate (string ev, string data, LlmResult res) { OnData(ev, data, res, acc, sink); acc.Watch(); }); }
+            finally { if (ct != null) ct.Unregister(link); }
+            if (OpenRouter && !ClaudeModel && r.Error == null) Hosts.Note(Model, req.Session, acc.Host, acc.First, r.InputTokens, r.CachedTokens, r.OutputTokens, acc.Cost);
+            if (acc.Looped && (ct == null || !ct.IsCancelled)) { r.Cancelled = r.Interrupted = false; r.Error = null; r.Looped = true; acc.Finish = "length"; }
             acc.Split.Finish();
             r.Text = acc.Split.Visible.ToString();
             if (OpenRouter && acc.Details.Count > 0) { r.RawProvider = RawTag; r.RawBlocks = acc.Details; }
@@ -1065,6 +1146,12 @@ namespace MinGent
                 return;
             }
             Usage(o, r);
+            if (OpenRouter)
+            {
+                if (acc.Host.Length == 0) acc.Host = Json.Str(o, "provider") ?? "";
+                object cost = Json.Get(o, "usage", "cost");
+                if (cost is double) acc.Cost = (double)cost;
+            }
             object pp = Json.Get(o, "prompt_progress");
             if (pp != null && sink != null)
             {
@@ -1080,6 +1167,7 @@ namespace MinGent
                 List<object> det = OpenRouter ? Json.List(delta, "reasoning_details") : null;
                 if (det != null) foreach (object d in det) MergeDetail(acc.Details, d);
                 if (string.IsNullOrEmpty(rz)) rz = DetailText(det);
+                if (acc.First < 0 && (!string.IsNullOrEmpty(rz) || !string.IsNullOrEmpty(Json.Str(delta, "content")) || Json.List(delta, "tool_calls") != null)) acc.First = acc.Clock.Elapsed.TotalSeconds;
                 if (!string.IsNullOrEmpty(rz)) { acc.Split.DropThought = true; acc.Reasoning.Append(rz); if (sink != null) sink.OnReasoning(rz); }
                 string content = Json.Str(delta, "content");
                 if (!string.IsNullOrEmpty(content)) acc.Split.Feed(content);
@@ -1361,7 +1449,7 @@ namespace MinGent
                         foreach (ImageData img in m.Images)
                             content.Add(Json.O("type", "image", "source", Json.O("type", "base64", "media_type", img.MediaType, "data", img.Base64)));
                     Dictionary<string, object> tr = Json.O("type", "tool_result", "tool_use_id", m.ToolCallId ?? "", "content", content);
-                    if (m.ToolError) tr["is_error"] = true;
+                    if (m.ToolError && content.Count == 1) tr["is_error"] = true;
                     pendingTool.Add(tr);
                     continue;
                 }

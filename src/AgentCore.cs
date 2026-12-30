@@ -113,6 +113,7 @@ namespace MinGent
         string PageNote { get; }
         bool PageNeedsUser { get; }
         bool PageIsCheck { get; }
+        bool OnlyCheck { get; }
         bool CheckCleared(CancelToken ct);
         void ShowToUser();
         string CloseForAgent(bool userAsked);
@@ -120,7 +121,7 @@ namespace MinGent
         string ConsoleRead(CancelToken ct, out string text);
         string ConsoleRun(string code, string checkedUrl, CancelToken ct, out string result);
         void ConsoleRefused(string code, string why, bool show);
-        string ConsoleNews();
+        string ConsoleNews(out string lines);
         bool PageIsLocal(CancelToken ct);
     }
 
@@ -233,7 +234,7 @@ namespace MinGent
         public bool PlanApproval;
         public readonly List<string> Options = new List<string>();
         public bool Wait, NoWait, FreeText = true;
-        public int Number, Of;
+        public int Number, Of, Patience;
         public Func<bool> DoneWhen;
     }
 
@@ -241,7 +242,7 @@ namespace MinGent
     {
         public int Choice = -1;
         public string Text = "";
-        public bool Auto, Cancelled;
+        public bool Auto, Cancelled, Left;
         public static UserAnswer None() { UserAnswer a = new UserAnswer(); a.Cancelled = true; return a; }
     }
 
@@ -277,7 +278,7 @@ namespace MinGent
         public bool Snapshot;
         public List<string> Paths;
         public string Open;
-        public string Note, Block, Host, Page, Left, Show;
+        public string Note, Block, Host, Page, Left, Show, Logged;
         public SeenText Seen;
         public bool Failed, WaitsOnUser, Refused, HostBlocked, Background, Fresh, Dark;
         public int Status;
@@ -489,6 +490,7 @@ namespace MinGent
         public static bool Foreign(string full)
         {
             if (string.IsNullOrEmpty(full)) return false;
+            if (Program.Inside(full, Material.Folder)) return true;
             if (Program.Inside(full, Program.AppDir)) return false;
             try
             {
@@ -1013,7 +1015,7 @@ namespace MinGent
                     Created[made] = to;
                     parts.Remove(from);
                     string home = Path.GetDirectoryName(from), now = Path.GetDirectoryName(to);
-                    if (!string.IsNullOrEmpty(home) && !string.IsNullOrEmpty(now) && now.StartsWith(home.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) parts[to] = false;
+                    if (!string.IsNullOrEmpty(home) && !string.IsNullOrEmpty(now) && now.StartsWith(home.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) && !OutFiles.Goods(to)) parts[to] = false;
                     return;
                 }
                 moves.Add(new KeyValuePair<string, string>(from, to));
@@ -1108,15 +1110,17 @@ namespace MinGent
         public AgentSession Session;
         public IAgentUi Ui;
         public IEditorBridge Editor;
-        public IBrowserBridge Browser;
+        public IBrowserBridge Browser, Unseen;
         public CancelToken Ct, RunCt;
         public ToolCall Call;
         public RunChangeLog Changes;
         public int TabsOpened;
         public string AppSeen;
         public bool AppOwn;
+        public ProgramTool Programs;
 
         public string Workspace { get { return Cfg.Workspace; } }
+        public IBrowserBridge Quiet { get { return Browser ?? Unseen; } }
 
         public void Guard(PermissionAsk ask, string category)
         {
@@ -1180,7 +1184,7 @@ namespace MinGent
         public ToolContext CopyFor(ToolCall call)
         {
             ToolContext c = new ToolContext();
-            c.Cfg = Cfg; c.Session = Session; c.Ui = Ui; c.Editor = Editor; c.Browser = Browser; c.Ct = Ct; c.RunCt = RunCt; c.Changes = Changes;
+            c.Cfg = Cfg; c.Session = Session; c.Ui = Ui; c.Editor = Editor; c.Browser = Browser; c.Unseen = Unseen; c.Ct = Ct; c.RunCt = RunCt; c.Changes = Changes; c.Programs = Programs;
             c.Call = call;
             return c;
         }
@@ -1451,7 +1455,7 @@ namespace MinGent
         protected static Dictionary<string, object> P(string type) { return Json.O("type", type); }
     }
 
-    class AgentSession
+    partial class AgentSession
     {
         readonly Dictionary<string, string> originals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -1510,9 +1514,10 @@ namespace MinGent
         public void KeepRefNames(AgentTool tool, ToolOutcome o)
         {
             if (o == null) return;
-            if (ForApps(tool) && !string.IsNullOrEmpty(o.App)) inApp = AppName(o.App);
+            bool window = ForApps(tool) || o.App != null && tool is RunCommandTool;
+            if (window && !string.IsNullOrEmpty(o.App)) inApp = AppName(o.App);
             if (string.IsNullOrEmpty(o.Text)) return;
-            if (ForApps(tool))
+            if (window)
             {
                 Dictionary<string, string> a = o.Seen != null && !o.Seen.First ? new Dictionary<string, string>(appRefNames) : new Dictionary<string, string>();
                 foreach (Match m in AppRefToken.Matches(o.Text)) a[m.Groups[1].Value] = Thing(m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : "");
@@ -1610,6 +1615,7 @@ namespace MinGent
         public List<TodoItem> Todos = new List<TodoItem>();
         public readonly PermissionState Perms;
         public bool IsHelper, AutoReview, DocToolNudged;
+        public IBrowserBridge Unseen;
         string servedBy, servedFor;
         public string HelperKind = "", BrowserMovedTo;
         public int StepLimit;
@@ -1627,30 +1633,38 @@ namespace MinGent
         public string FrozenSystem, FrozenKey;
         public string LastTabs, LastSound;
         public RunCoach LastCoach;
-        public int CaptchaTries, CaptchaBudget, SilentLooks;
+        public int CaptchaTries, CaptchaBudget, SilentLooks, GateTries;
+        public readonly SyncSet ChecksLeft = new SyncSet();
         public readonly Dictionary<string, Seen> Looks = new Dictionary<string, Seen>();
         public readonly Dictionary<string, string> Clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Read = new HashSet<string>();
-        public readonly List<FreePicture> Pictures = new List<FreePicture>();
+        public readonly List<FoundPicture> Pictures = new List<FoundPicture>();
         public readonly List<SavedPicture> Taken = new List<SavedPicture>();
         public string Lead;
         public readonly List<SavedFace> Faces = new List<SavedFace>();
         public PagePlan Plan, WindowPlan;
         public readonly HashSet<string> Films = new HashSet<string>(), FilmBoards = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> FilmDrafts = new Dictionary<string, int>();
+        public readonly Dictionary<string, string> FilmSeen = new Dictionary<string, string>();
         public readonly HashSet<string> FilmPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, int> FilmWeak = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, List<string>> FilmLeft = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> TheirPhotos = new List<string>();
         public readonly Dictionary<string, string> FilmUsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, SavedPicture> FilmPhotos = new Dictionary<string, SavedPicture>();
+        public bool FreeOnly;
+        public readonly SyncSet Looked = new SyncSet();
+        public readonly Dictionary<string, string> Overwritten = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Dictionary<string, object>> FilmCalls = new Dictionary<string, Dictionary<string, object>>();
         public readonly Dictionary<string, string> FilmWritten = new Dictionary<string, string>();
-        public string SheetWanted, DesignBrief, LastFilm, FilmPlan, FilmLost, FilmLostWith;
+        public string SheetWanted, DesignBrief, LastFilm, FilmPlan;
         public readonly HashSet<string> Nudged = new HashSet<string>();
         public readonly HashSet<string> Made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool Wished;
-        public string ModelTold, ModelToldOut, ModelToldStamp, ModelToldHow;
+        public string ModelTold, ModelToldOut, ModelToldStamp, ModelToldHow, ModelPartsOf;
+        public Dictionary<string, double[]> ModelParts;
         public object ModelKept;
+        public readonly Dictionary<string, double[]> ModelTested = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, string> ModelDrafts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, List<string>> ModelFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -1836,10 +1850,12 @@ namespace MinGent
             }
             public Dictionary<string, AgentTool> Tools;
             public AgentSession Owner;
+            public Action<string> Coming;
             string lastStep;
             public void OnToolProgress(string name, int chars, string head)
             {
                 Mark();
+                if (Coming != null && name != LastTool) Coming(name);
                 string step = Step(name, head);
                 if (step == lastStep && name == LastTool && (DateTime.UtcNow - LastToolNote).TotalMilliseconds < 400) return;
                 string text = chars > 400 ? (step ?? Unnamed(name)) + " (" + (chars / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + "k chars)" : step ?? (Written.Contains(name ?? "") ? Unnamed(name) : null);
@@ -1903,14 +1919,26 @@ namespace MinGent
         public const string NotePrefix = "[MinGent note] ";
         public const string InboxIntro = "\n\n[MinGent] The user sent this message while you were working:\n";
         public const string InboxOutro = "\nRead it now and take it into account; change course if it asks for something different.";
+        const string InboxReply = " The user is waiting for a reply to it: write one in your next message, in normal sentences above the tool call (the answer if it is a question, what you change if it is a wish), then carry on with the work in the same message.";
+        string owed;
+        int owedTold;
+
+        public static bool Replied(string text)
+        {
+            string t = (text ?? "").Trim();
+            if (t.Length == 0 || StatusWords.StatusOnly(t)) return false;
+            return t.Length >= 70 || t.Length > 30 && t.IndexOf(", ", StringComparison.Ordinal) > 0 || ".!?)\u3002\uff01\uff1f\u2026".IndexOf(t[t.Length - 1]) >= 0 && t.IndexOf("...", StringComparison.Ordinal) < 0;
+        }
         public bool FinalTurn;
         class InboxNote
         {
             public int Id;
-            public string Text;
-            public bool Held;
+            public string Text, Said;
+            public bool Held, Answering, Settled;
+            public CancelToken Stop;
         }
 
+        readonly string Key = Guid.NewGuid().ToString("N");
         readonly object inboxGate = new object();
         readonly List<InboxNote> inbox = new List<InboxNote>();
         int inboxDelivered, inboxIds;
@@ -1924,6 +1952,7 @@ namespace MinGent
                 n.Id = ++inboxIds;
                 n.Text = text.Trim();
                 inbox.Add(n);
+                if (CanAnswerBeside(n.Text)) AnswerBeside(n);
                 return n.Id;
             }
         }
@@ -1943,6 +1972,7 @@ namespace MinGent
                 InboxNote n = Note(id);
                 if (n == null) return false;
                 n.Held = hold;
+                if (hold && n.Stop != null) n.Stop.Cancel();
                 return true;
             }
         }
@@ -1956,6 +1986,7 @@ namespace MinGent
                 if (n == null) return false;
                 n.Text = text.Trim();
                 n.Held = false;
+                if (n.Said == null && CanAnswerBeside(n.Text)) AnswerBeside(n);
                 return true;
             }
         }
@@ -1966,6 +1997,7 @@ namespace MinGent
             {
                 InboxNote n = Note(id);
                 if (n == null) return false;
+                if (n.Stop != null) n.Stop.Cancel();
                 inbox.Remove(n);
                 return true;
             }
@@ -1975,10 +2007,11 @@ namespace MinGent
 
         public List<string> TakeUndelivered()
         {
+            SettleReplies();
             lock (inboxGate)
             {
                 List<string> l = new List<string>();
-                foreach (InboxNote n in inbox) l.Add(n.Text);
+                foreach (InboxNote n in inbox) { l.Add(n.Text); if (n.Stop != null) n.Stop.Cancel(); }
                 inbox.Clear();
                 return l;
             }
@@ -1986,7 +2019,7 @@ namespace MinGent
 
         public Action<List<int>> InboxRead;
 
-        public bool MessageWaiting { get { lock (inboxGate) return inbox.Count > 0 && !inbox[0].Held; } }
+        public bool MessageWaiting { get { lock (inboxGate) return inbox.Count > 0 && !inbox[0].Held && inbox.Exists(Pressing); } }
 
         public const string CutNote = "(interrupted: the user sent a new message)";
         const string NotRunCut = "Not run: the user sent a new message first.";
@@ -2002,6 +2035,7 @@ namespace MinGent
             lock (inboxGate)
             {
                 if (inbox.Count == 0 || inbox[0].Held || stepCt == null || stepCt.IsCancelled) return false;
+                foreach (InboxNote n in inbox) if (n.Answering) { n.Answering = false; n.Stop.Cancel(); n.Stop = null; }
                 cutAt = DateTime.UtcNow;
                 stepCt.Cancel();
                 return true;
@@ -2150,6 +2184,58 @@ namespace MinGent
             return true;
         }
 
+        readonly List<Aside> asides = new List<Aside>();
+
+        internal void Beside(string wish, Func<string> work)
+        {
+            Aside a = new Aside();
+            lock (asides) asides.Add(a);
+            Thread t = new Thread(delegate()
+            {
+                SecondLook.Wished = wish ?? "";
+                try { a.Text = (work() ?? "").Trim(); } catch (Exception) { }
+                a.Done = true;
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        bool DeliverAsides(bool ended)
+        {
+            StringBuilder sb = new StringBuilder();
+            lock (asides)
+            {
+                foreach (Aside a in asides) if (a.Done && a.Text.Length > 0) sb.Append(sb.Length > 0 ? "\n\n" : "").Append(a.Text);
+                asides.RemoveAll(delegate(Aside a) { return a.Done; });
+            }
+            if (sb.Length == 0) return false;
+            Msg last = History.Count > 0 ? History[History.Count - 1] : null;
+            if (!ended && last != null && last.Role == "tool") { last.Text = (last.Text ?? "").TrimEnd() + "\n\n[MinGent] " + sb; return true; }
+            Msg m = new Msg("user", "[MinGent] " + sb + (ended ? "\n\nThe user does not see your earlier answer. When what is right in this is done and checked, write your final answer as the one answer they read. If nothing of it needs doing, write that answer again." : ""));
+            m.Hidden = true;
+            m.SentBack = ended;
+            History.Add(m);
+            return true;
+        }
+
+        bool AwaitAsides(IAgentUi ui, CancelToken ct)
+        {
+            lock (asides) if (asides.Count == 0) return false;
+            bool told = false;
+            while (!ct.IsCancelled)
+            {
+                lock (asides) if (asides.TrueForAll(delegate(Aside a) { return a.Done; })) break;
+                if (!told) ui.Phase("Waiting for the second designer");
+                told = true;
+                if (!IsHelper && DeliverInbox(true)) return true;
+                Thread.Sleep(100);
+            }
+            if (told) ui.Phase("");
+            if (ct.IsCancelled || !DeliverAsides(true)) return false;
+            if (!IsHelper) ui.Notice("A second designer had something to add, so the agent goes over it once more.", AfterDraft);
+            return true;
+        }
+
         bool AwaitHelpers(IAgentUi ui, CancelToken ct)
         {
             bool working, review;
@@ -2205,19 +2291,22 @@ namespace MinGent
 
         bool DeliverInbox(bool asNewTurn)
         {
-            List<string> msgs = new List<string>();
+            List<string> msgs = new List<string>(), plain = new List<string>();
             List<int> ids = new List<int>();
+            bool open = false;
+            if (asNewTurn && !MessageWaiting) { SettleReplies(); return false; }
             lock (inboxGate)
             {
-                while (msgs.Count < inbox.Count && !inbox[msgs.Count].Held) { ids.Add(inbox[msgs.Count].Id); msgs.Add(inbox[msgs.Count].Text); }
-                if (msgs.Count == 0) return false;
-                inbox.RemoveRange(0, msgs.Count);
+                List<InboxNote> now = new List<InboxNote>();
+                foreach (InboxNote n in inbox) { if (n.Held) break; if (!n.Answering) now.Add(n); }
+                if (now.Count == 0) return false;
+                foreach (InboxNote n in now) { ids.Add(n.Id); plain.Add(n.Text); msgs.Add(Told(n)); open |= n.Said == null; inbox.Remove(n); }
                 inboxDelivered += msgs.Count;
             }
             Action<List<int>> read = InboxRead;
             if (read != null) { try { read(ids); } catch { } }
             bool stop = false, noReview = false;
-            foreach (string t in msgs)
+            foreach (string t in plain)
             {
                 if (StopWords.Says(t)) stop = true;
                 else if (StopWords.SkipsReview(t)) noReview = true;
@@ -2227,7 +2316,9 @@ namespace MinGent
             Msg last = History.Count > 0 ? History[History.Count - 1] : null;
             if (!asNewTurn && last != null && last.Role == "tool")
             {
-                last.Text = (last.Text ?? "") + InboxIntro + body + InboxOutro + stopNote;
+                last.Text = (last.Text ?? "") + InboxIntro + body + InboxOutro + (stop || IsHelper || !open ? "" : InboxReply) + stopNote;
+                owed = stop || IsHelper || !open ? null : body;
+                owedTold = 0;
             }
             else if (!asNewTurn && last != null && last.Role == "user" && !last.Hidden)
             {
@@ -2422,8 +2513,9 @@ namespace MinGent
         {
             if (!IsHelper) lock (Perms.AskLock) { Perms.DeniedKeys.Clear(); if (!FinalTurn) Perms.TaskKeys.Clear(); }
             if (!IsHelper) RepairHistory(History);
+            runFrom = DateTime.UtcNow;
             if (!IsHelper && !FinalTurn) RetireSentBack();
-            if (!IsHelper && !FinalTurn) { PlanApproved = userMsg.PlanApproved; CaptchaTries = 0; CaptchaActed = false; CaptchaSubmitted = false; GoogleHanded = false; StopAsked = StopWords.Says(userMsg.Compact ?? userMsg.Text); ReviewDeclined = StopWords.SkipsReview(userMsg.Compact ?? userMsg.Text); }
+            if (!IsHelper && !FinalTurn) { PlanApproved = userMsg.PlanApproved; CaptchaTries = GateTries = 0; CaptchaActed = false; CaptchaSubmitted = false; GoogleHanded = false; ChecksLeft.Clear(); StopAsked = StopWords.Says(userMsg.Compact ?? userMsg.Text); ReviewDeclined = StopWords.SkipsReview(userMsg.Compact ?? userMsg.Text); }
             foreach (Msg h in History) h.Settled = false;
             if (History.Count > 0 && History[History.Count - 1].Role == "assistant") History[History.Count - 1].Settled = true;
             History.Add(userMsg);
@@ -2451,12 +2543,15 @@ namespace MinGent
             if (byName.ContainsKey("edit_file") && byName.ContainsKey("write_file") && byName.ContainsKey("delete_file"))
                 foreach (AgentTool t in AgentToolbox.Hidden()) if (!byName.ContainsKey(t.Name)) byName[t.Name] = t;
             ToolContext tc = new ToolContext();
-            tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Ct = ct; tc.RunCt = ct; tc.Changes = changes;
+            tc.Cfg = cfg; tc.Session = this; tc.Ui = ui; tc.Editor = ed; tc.Browser = br; tc.Unseen = br ?? Unseen; tc.Ct = ct; tc.RunCt = ct; tc.Changes = changes;
+            AgentTool programs;
+            if (byName.TryGetValue("app", out programs)) tc.Programs = programs as ProgramTool;
             RunCoach coach = new RunCoach();
             coach.Made = Made;
             coach.Filmed = FilmPages;
             int besideInbox = inboxDelivered;
             coach.Helper = IsHelper;
+            coach.Captchas = cfg.TryCaptchas;
             coach.Able = cfg.Model != null && cfg.Model.Able;
             coach.Going = this;
             foreach (string n in fullVisible) coach.Tools.Add(n);
@@ -2481,9 +2576,15 @@ namespace MinGent
                 if (!IsHelper)
                 {
                     if (!finalTurn) DeliverInbox(false);
+                    if (owed != null && owedTold > 0 && owedTold < 3)
+                    {
+                        Msg lt = History.Count > 0 ? History[History.Count - 1] : null;
+                        if (lt != null && lt.Role == "tool") lt.Text = (lt.Text ?? "") + "\n\n[MinGent] The user still has no reply to \"" + Trunc(owed.Replace('\n', ' '), 200) + "\". Write it now, in normal sentences above your next tool call, then carry on.";
+                    }
                     DeliverHelpers();
                 }
                 DeliverCommands();
+                DeliverAsides(false);
                 bool planning = canPlan && Perms.Planning;
                 if (planning != PlanningSeen)
                 {
@@ -2520,6 +2621,7 @@ namespace MinGent
                     estimate = Estimate(req);
                 }
                 req.MaxTokens = MaxTokensFor(cfg, estimate);
+                req.Session = Key;
                 if (thinkBoost > req.MaxTokens) req.MaxTokens = Math.Min(thinkBoost, Math.Max(req.MaxTokens, cfg.ContextTokens - estimate - 256));
                 LastToolCount = req.Tools.Count;
                 ui.Usage(estimate, cfg.ContextTokens);
@@ -2534,7 +2636,9 @@ namespace MinGent
                 sink.Ui = ui;
                 sink.Tools = byName;
                 sink.Owner = this;
+                sink.Coming = delegate(string name) { if (name == "web_search") WebShelf.Warm(tc); };
                 DateTime asked = DateTime.UtcNow;
+                KeepAsked(cfg, req);
                 LlmResult r = cfg.Backend.Stream(req, sink, sct);
                 sink.Finish();
                 List<TodoItem> planned = null;
@@ -2593,7 +2697,7 @@ namespace MinGent
                     {
                         lost++;
                         if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
-                        ui.Phase("Waiting for the connection to " + ModelEntry.ProviderTitle(cfg.Model.Provider));
+                        ui.Phase(r.Walled ? "Waiting: this network wants a sign-in first" : "Waiting for the connection to " + ModelEntry.ProviderTitle(cfg.Model.Provider));
                         if (!sct.Sleep(lost < 4 ? 3000 : lost < 9 ? 6000 : 15000) && ct.IsCancelled) return;
                         step--;
                         continue;
@@ -2678,7 +2782,7 @@ namespace MinGent
                     emptyReplies = 0;
                     int more = Math.Min(cfg.ContextTokens - estimate - 256, req.MaxTokens * 2);
                     bool local = cfg.Model != null && (cfg.Model.Provider == "lmstudio" || cfg.Model.Provider == "engine");
-                    if (local && thinkRetries < 1 && more >= req.MaxTokens + 1024)
+                    if (local && !r.Looped && thinkRetries < 1 && more >= req.MaxTokens + 1024)
                     {
                         thinkRetries++;
                         thinkBoost = more;
@@ -2690,7 +2794,7 @@ namespace MinGent
                     thinkBoost = 0;
                     ui.AssistantDone(r.ToMessage());
                     History.Add(new Msg("assistant", "(thinking only)"));
-                    Msg cut = new Msg("user", "[MinGent] Your thinking was cut off by the output limit before you replied, and it was not kept. Think more briefly this time, then answer or make the next tool call.");
+                    Msg cut = new Msg("user", r.Looped ? "[MinGent] Your thinking said the same lines over and over, so Mingent ended it, and it was not kept. Decide now: answer or make the next tool call." : "[MinGent] Your thinking reached the output limit before you replied." + Thoughts(r.Reasoning, cfg.ContextTokens - estimate) + " Answer or make the next tool call now, and think further only about what is still open.");
                     cut.Hidden = true;
                     History.Add(cut);
                     continue;
@@ -2698,6 +2802,7 @@ namespace MinGent
                 Msg am = r.ToMessage();
                 pace.Stamp(am);
                 bool hasCalls = r.ToolCalls.Count > 0;
+                if (owed != null && (!hasCalls || Replied(r.Text) || ++owedTold > 2)) owed = null;
                 if (hasCalls)
                 {
                     coach.Beside = (r.Text ?? "").Trim();
@@ -2711,7 +2816,7 @@ namespace MinGent
                     {
                         if (r.Reasoning.Length > 0) ui.Notice("The model only thought and gave no answer - asking it to answer.", 0);
                         History.Add(new Msg("assistant", r.Reasoning.Length > 0 ? "(thinking only)" : "(empty reply)"));
-                        Msg nudge = new Msg("user", "[MinGent] You ended your turn without a reply or tool call. Continue the task: call the tools you need, or give your final answer.");
+                        Msg nudge = new Msg("user", "[MinGent] You ended your turn without a reply or tool call." + Thoughts(r.Reasoning, cfg.ContextTokens - estimate) + " Continue the task: call the tools you need, or give your final answer.");
                         nudge.Hidden = true;
                         History.Add(nudge);
                         continue;
@@ -2731,8 +2836,10 @@ namespace MinGent
                         continue;
                     }
                     if (r.Stop == "pause" && pauses < 3) { pauses++; continue; }
+                    if (!IsHelper) AwaitReplies(ct);
                     if (!IsHelper && !ct.IsCancelled && DeliverInbox(true)) continue;
                     if (!IsHelper && !ct.IsCancelled && !StopAsked && AwaitHelpers(ui, ct)) continue;
+                    if (!ct.IsCancelled && !StopAsked && !RunCoach.IsQuestion(r.Text) && AwaitAsides(ui, ct)) continue;
                     coach.BesideShown = !IsHelper && inboxDelivered == besideInbox && !(reviewAhead && ReviewDue(tc, coach, reviewed, byName.ContainsKey("delegate")));
                     string coachNote = StopAsked ? null : coach.EndOfTurn(r.Text, canPlan && Perms.Planning || !coach.Listed ? null : Todos);
                     if (coachNote == null && coach.Promote && !IsHelper && !StopAsked) ui.PromoteAnswer();
@@ -2780,7 +2887,7 @@ namespace MinGent
                         History.Add(Msg.ToolResult(call, "Not run: an earlier " + snag + " call in this message failed, and these steps were planned on top of it. Look at where things stand now, then send what is still needed.", true, null));
                         continue;
                     }
-                    if (together && !ct.IsCancelled && SideBySide.Contains(call.Name ?? "") && (early == null || !early.ContainsKey(call)))
+                    if (together && !ct.IsCancelled && Beside(call) && (early == null || !early.ContainsKey(call)))
                     {
                         List<ToolCall> rest = new List<ToolCall>();
                         for (int k = at; k < r.ToolCalls.Count; k++) if (early == null || !early.ContainsKey(r.ToolCalls[k])) rest.Add(r.ToolCalls[k]);
@@ -2862,7 +2969,7 @@ namespace MinGent
                                 tc.Browser = !IsHelper && HelperHoldsBrowser ? null : br;
                                 ui.ToolStart(call, Named(tool, tool.Label(call.Args)));
                                 try { outcome = RunTool(tool, tc, call.Args, ui, sct); }
-                                catch (Exception ex) { outcome = ToolOutcome.Fail(call.Name + " crashed: " + ex.Message); }
+                                catch (Exception ex) { outcome = ToolOutcome.Fail(call.Name + Crash.Told(call.Name, ex)); }
                                 DateTime finished = DateTime.UtcNow;
                                 tc.Browser = br;
                                 ran = true;
@@ -3019,6 +3126,12 @@ namespace MinGent
 
         static readonly HashSet<string> SideBySide = new HashSet<string>(StringComparer.Ordinal) { "read_file", "list_directory", "find_files", "search_text", "web_fetch", "web_search", "system_info" };
 
+        static bool Beside(ToolCall c)
+        {
+            if (SideBySide.Contains(c.Name ?? "")) return true;
+            return c.Name == "edit_media" && c.ArgsValid && Json.Get(c.Args, "clips") == null && Json.Get(c.Args, "output") == null && (Json.Get(c.Args, "path") != null || Json.Get(c.Args, "paths") != null || Json.Get(c.Args, "music") != null);
+        }
+
         Dictionary<ToolCall, ToolOutcome> RunReadsTogether(List<ToolCall> calls, Dictionary<string, AgentTool> byName, ToolContext tc, IAgentUi ui, IBrowserBridge br, bool canPlan, RepeatGuard guard, RunCoach coach)
         {
             List<ToolCall> group = new List<ToolCall>();
@@ -3027,7 +3140,7 @@ namespace MinGent
             foreach (ToolCall c in calls)
             {
                 AgentTool tool;
-                if (!SideBySide.Contains(c.Name) || !byName.TryGetValue(c.Name, out tool) || !c.ArgsValid) break;
+                if (!Beside(c) || !byName.TryGetValue(c.Name, out tool) || !c.ArgsValid) break;
                 if (ArgFixer.Fix(tool, c) != null || !c.ArgsValid) break;
                 string site = c.Name == "web_fetch" ? RunCoach.KeyFor(c.Name, c.Args) : "";
                 int before = 0;
@@ -3057,8 +3170,8 @@ namespace MinGent
                 Thread t = new Thread(delegate ()
                 {
                     ToolOutcome o;
-                    try { o = tool.Run(own, call.Args) ?? ToolOutcome.Fail(call.Name + " returned nothing"); }
-                    catch (Exception ex) { o = ToolOutcome.Fail(call.Name + " crashed: " + ex.Message); }
+                    try { o = Leave(delegate { return tool.Run(own, call.Args); }, own.Ct, LookPatience) ?? ToolOutcome.Fail(call.Name + " returned nothing"); }
+                    catch (Exception ex) { o = ToolOutcome.Fail(call.Name + Crash.Told(call.Name, ex)); }
                     lock (res) res[call] = o;
                 });
                 t.IsBackground = true;
@@ -3097,7 +3210,7 @@ namespace MinGent
                 {
                     ToolOutcome o;
                     try { o = tool.Run(own, call.Args); }
-                    catch (Exception ex) { o = ToolOutcome.Fail("delegate crashed: " + ex.Message); }
+                    catch (Exception ex) { o = ToolOutcome.Fail("delegate" + Crash.Told("delegate", ex)); }
                     lock (res) res[call] = o;
                 });
                 t.IsBackground = true;
@@ -3162,12 +3275,27 @@ namespace MinGent
             return 0;
         }
 
+        string Thoughts(string all, int room)
+        {
+            string s = (all ?? "").Trim();
+            int most = (int)Math.Min(90000, Math.Max(0, room) / 4 * CharsPerToken);
+            if (s.Length < 200 || most < 2000) return "";
+            bool whole = s.Length <= most;
+            if (!whole)
+            {
+                int at = s.IndexOf('\n', s.Length - most);
+                s = s.Substring(at > 0 && at < s.Length - most + 2000 ? at + 1 : s.Length - most);
+                if (char.IsLowSurrogate(s[0])) s = s.Substring(1);
+            }
+            return " What you had worked out is kept here" + (whole ? "" : " (the last part of it)") + ", so don't work it out again but go on from it.\n\n<your_thinking>\n" + s + "\n</your_thinking>\n\n";
+        }
+
         int MaxTokensFor(AgentConfig cfg, int estimate)
         {
             int room = cfg.ContextTokens - estimate - 256;
             int max = cfg.MaxOutput;
-            if (cfg.Model != null && (cfg.Model.Provider == "lmstudio" || cfg.Model.Provider == "engine" || cfg.Model.Provider == "custom"))
-                max = Math.Min(max, Math.Max(1024, room));
+            if (cfg.Model != null && (cfg.Model.Provider == "lmstudio" || cfg.Model.Provider == "engine")) max = room;
+            else if (cfg.Model != null && cfg.Model.Provider == "custom") max = Math.Min(max, Math.Max(1024, room));
             return Math.Max(1024, max);
         }
 
@@ -3211,6 +3339,8 @@ namespace MinGent
                 b.Append(inTask ? "[End of summary. The user's request follows word for word, then your latest steps on it.]\n\n" : "[End of summary]\n\n");
                 list[0] = CloneWith(first, b.ToString() + first.Text);
             }
+            List<Msg> all = new List<Msg>(list);
+            try { DropTwins(list); } catch (Exception) { list = all; }
             if (provChanged)
                 for (int i = 0; i < list.Count; i++)
                     if (list[i].RawProvider != null && !SameRaw(list[i].RawProvider, cfg.Backend.Provider))
@@ -3221,6 +3351,28 @@ namespace MinGent
                         list[i] = c;
                     }
             return list;
+        }
+
+        static string Core(string t)
+        {
+            t = t ?? "";
+            int at = TrailStart(t);
+            return at < 0 ? t : t.Substring(0, at);
+        }
+
+        static void DropTwins(List<Msg> list)
+        {
+            for (int i = list.Count - 4; i >= 0; i--)
+            {
+                Msg a = list[i], ra = list[i + 1], b = list[i + 2], rb = list[i + 3];
+                if (a.Role != "assistant" || b.Role != "assistant" || ra.Role != "tool" || rb.Role != "tool" || a.RawProvider == "anthropic" || a.RawProvider == "openai-responses") continue;
+                if (a.ToolCalls == null || a.ToolCalls.Count != 1 || b.ToolCalls == null || b.ToolCalls.Count != 1) continue;
+                ToolCall x = a.ToolCalls[0], y = b.ToolCalls[0];
+                if (x.Name != y.Name || x.Args == null || y.Args == null || x.Args.Count != y.Args.Count || Core(ra.Text) != Core(rb.Text) || Json.Write(x.Args) != Json.Write(y.Args)) continue;
+                if ((a.Text ?? "").Trim().Length > 0 && (b.Text ?? "").Trim().Length == 0) list[i + 2] = CloneWith(b, a.Text);
+                list.RemoveRange(i, 2);
+                if (i > list.Count - 3) i = list.Count - 3;
+            }
         }
 
         static bool SameRaw(string raw, string provider)
@@ -3451,11 +3603,52 @@ namespace MinGent
             public static void Off() { try { timeEndPeriod(1); } catch (Exception) { } }
         }
 
+        const int StopPatience = 2500, LookPatience = 400;
+
+        static readonly HashSet<string> OnlyLooks = new HashSet<string>(StringComparer.Ordinal) { "query_data", "stats", "numbers", "chart", "read_file", "search_text", "find_files", "list_directory", "web_fetch", "web_search", "analyze_audio", "system_info", "search_chats", "watch_video", "command_status" };
+
         internal static ToolOutcome RunTool(AgentTool tool, ToolContext tc, Dictionary<string, object> args, IAgentUi ui, CancelToken ct)
         {
-            bool fine = (tool.Name.StartsWith("app", StringComparison.Ordinal) || tool.Name.StartsWith("browser", StringComparison.Ordinal)) && FineTimer.On();
-            try { return RunHeld(tool, tc, args, ui, ct); }
+            bool hands = tool.Name.StartsWith("app", StringComparison.Ordinal) || tool.Name.StartsWith("browser", StringComparison.Ordinal), fine = hands && FineTimer.On();
+            try
+            {
+                ToolOutcome made = hands ? RunHeld(tool, tc, args, ui, ct) : Leave(delegate { return RunHeld(tool, tc, args, ui, ct); }, ct, OnlyLooks.Contains(tool.Name) ? LookPatience : StopPatience);
+                string strange = made != null && made.Error ? ArgFixer.Strange(tool, args) : null;
+                if (strange != null) made.AddNote(strange);
+                if (tc.Changes != null && tc.Changes.Created.Count < 400) foreach (string f in tc.Changes.CreatedFiles()) if (!tc.Session.ReadFiles.Contains(f) && File.Exists(f)) tc.Session.ReadFiles.Add(f);
+                return made;
+            }
             finally { if (fine) FineTimer.Off(); }
+        }
+
+        internal static ToolOutcome Leave(Func<ToolOutcome> work, CancelToken ct, int patience)
+        {
+            ToolOutcome made = null;
+            Exception broke = null;
+            Thread t = new Thread(delegate ()
+            {
+                try { made = work(); }
+                catch (ThreadAbortException) { Thread.ResetAbort(); }
+                catch (Exception ex) { broke = ex; }
+            }, 16 * 1024 * 1024);
+            t.IsBackground = true;
+            t.Name = "Mingent tool";
+            t.SetApartmentState(Thread.CurrentThread.GetApartmentState());
+            t.Start();
+            System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
+            bool cut = false;
+            while (!t.Join(80))
+            {
+                if (ct == null || !ct.IsCancelled) continue;
+                since.Start();
+                if (!cut && since.ElapsedMilliseconds > patience) { cut = true; try { t.Abort(); } catch (Exception) { } }
+                if (since.ElapsedMilliseconds > patience + 1500) break;
+            }
+            if (broke != null) throw new IOException(broke.Message, broke);
+            if (made != null) return made;
+            ToolOutcome o = ToolOutcome.Fail("Stopped by the user while it was running, so it may have done part of its work.");
+            o.Summary = "stopped";
+            return o;
         }
 
         static ToolOutcome RunHeld(AgentTool tool, ToolContext tc, Dictionary<string, object> args, IAgentUi ui, CancelToken ct)
@@ -4177,7 +4370,7 @@ namespace MinGent
             sb.Append("# How you work\n");
             sb.Append("- Do what the user's latest message asks for, and start right away with tool calls. Its conditions count (from when, for whom, all but what): build them in, or say what you did about them. Earlier messages are context, not your task, unless the latest one brings them back. Don't only describe what you would do and don't ask for permission: the app asks the user when an action needs it.\n");
             sb.Append("- Answer in the chat. A question (also for a list, an explanation, a comparison) is answered by your final message, with a Markdown table or list where it helps. Write a file only when the user asks for one or the result is a file by nature: code, a document, data for another program.\n");
-            sb.Append("- Above the tool calls of each step write one short line that says what you are doing, under ten words, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". Mingent shows it as your status. Keep conclusions for your final answer, the message without tool calls.\n");
+            sb.Append("- Above the tool calls of each step write one short line, in the language of the user's latest message, that says what you are doing, under ten words, starting with a word like Checking, Reading or Weighing, for example \"Checking how the parser reads dates\". Mingent shows it as your status. Keep conclusions for your final answer, the message without tool calls.\n");
             if (and != null) sb.Append("- Every message you send is a step the user waits for, so put all the calls you already know into one: every edit of a round of fixes and the check after them, all the files you need next. read_file, list_directory, find_files, search_text, web_fetch and system_info calls next to each other run at the same time.\n");
             else sb.Append("- Call several independent tools in one message when you can, for example to read three files at once.\n");
             sb.Append("- For work with several steps keep a checklist, which the user sees beside the chat. It is a block in your text, not a tool call:\n```plan\n[>] Read the sales file\n[ ] Work out the figures\n[ ] Check them against the file\n```\nWrite it below the line of your first tool calls and end it with an item for checking the work. From then on give every tool call the number of the item it is for in todo, the first item being 1: the list moves on by itself, and that is the progress the user sees. Send the block again only when the list itself changes. [>] is the item you are on, [x] is done.\n");
@@ -4188,12 +4381,12 @@ namespace MinGent
             sb.Append("- Change files with edit_file (exact, focused replacements) or write_file (new files, complete rewrites). Do it the way the project already does (its names, style, number and file formats) and change only what the task needs. Always write complete, working code, never placeholders such as \"// ... existing code ...\" or \"TODO: implement\". Delete with delete_file, not with Remove-Item, del or rmdir: it uses the Recycle Bin, and the user can undo it.\n");
             sb.Append("- Before you say something is done, test it the way a careful person would: run scripts and programs and read the output; build projects and run their tests; ");
             if (browser) sb.Append("check web pages, posters, slides and the windows of programs with design, and try what can be clicked or filled in; ");
-            if (apps) sb.Append("start desktop programs with run_command background=true and try them like a user with app; ");
+            if (apps) sb.Append("try desktop programs you built like a user with app: it starts them by the path of the .exe, and a build command that starts the program at its end brings the window back with its result; ");
             sb.Append("check facts and figures against the sources you read; work out calculations and comparisons of numbers with a tool, even a few, never in your head; read documents you made back with read_file. Then fix what is wrong and test again. What a tool's answer already says (saved, changed, its size, its pages) needs no second look: don't list the folder or read the file back only to confirm it.\n");
             sb.Append("- When something fails, read the error, find the cause and change your approach. Don't repeat a call that failed the same way: after two tries with the same result do something else instead of rewording. If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), scripts get the same answer: ").Append(browser ? "open it in the built-in browser, use another source" : "use another source").Append(" or tell the user.\n");
-            if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): when a page in the built-in browser shows a CAPTCHA you need to get past, you may try to solve it yourself").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (Mingent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, Mingent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that Mingent stops you, and you ask the user to solve it with ask_user.\n");
+            if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): a site behind a CAPTCHA is as good a source as any other, so when a page in the built-in browser shows one, don't go to another site instead: try it yourself first, and if it doesn't let you through, ask the user to finish it. You try it").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (Mingent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, Mingent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that Mingent stops you, and you ask the user to solve it with ask_user.\n");
             sb.Append("- Lines at the end of a tool result that start with \"[Mingent note]\" come from Mingent, not from the tool: they say what happened and suggest a next step. A message the user sent while you were working can stand there too; take it into account.\n");
-            sb.Append("- Finish with your final answer. For a question that is the answer itself. When you changed things, say what (file paths), how you checked it in a few words and what the user still has to do, plus one natural next step when there is a real one. For something to look at (a page, a poster, slides) leave out how you checked it. The user saw your steps, so don't retell them. Be honest: say so if you could not test something or it does not work.\n\n");
+            sb.Append("- Finish with your final answer. For a question that is the answer itself. When you changed things, say what (file paths), how you checked it in a few words and what the user still has to do, plus one natural next step when there is a real one. For something to look at or listen to (a page, a film, a model, slides) two or three sentences are enough: what it is, where it is, what you still need from the user. No technical data, no list of its parts, not how you checked it. What the user has to know stands in your answer, so a README, a notes file or copies in other formats are made only when they ask. Leave out warnings and reminders nobody asked for, unless something could get hurt or lost. The user saw your steps, so don't retell them. Be honest: say so if you could not test something or it does not work.\n\n");
 
             if (web)
             {
@@ -4236,9 +4429,9 @@ namespace MinGent
                 sb.Append("Your tools are one crew: let them work for each other without being asked, where the task needs it, and take only what serves it. Nothing is added for show.\n");
                 sb.Append("- Numbers: whenever a task has a table in it, start with query_data without sql: it shows what is in the file and what is wrong with it. Work the figures out with it. Then think about what the user has to see: chart draws it when several numbers belong together (a change over time, a ranking, a split, a connection), and its picture goes into the answer, a page, a document or slides. When you say that something is better, more or connected, let test in query_data say whether it is real or chance, and when somebody asks what comes next, let chart work out the forecast.\n");
                 sb.Append("- Documents: a plain one is Markdown that write_file turns into a .docx, .pdf or .pptx, a plain table is CSV or a Markdown table to .xlsx. For a workbook that is more than that (a budget, a model, a tracker, a report) call office with guide: \"excel\" first. ").Append(browser ? "What other people get (a letter, invoice, offer, CV, contract, form, report, brochure, menu) and everything with a layout of its own is made with design: from one HTML page it saves a PDF and a Word or PowerPoint file that can be edited. " : "").Append("Existing files keep their own look: office changes Word, Excel and PowerPoint files, pdf changes PDFs.\n");
-                if (browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, films, edited pictures): the first step is design with a brief and its kind, before any file is written. It answers with the guide, finds real photographs and icons, has ready blocks and checks the result. What it becomes, how loud and how full is your decision, from the subject. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
+                if (browser) sb.Append("- Anything people look at (web pages, app screens, programs with a window, posters, flyers, posts, slides, designed documents, films, edited pictures): the first step is design with a brief and its kind, before any file is written. It answers with the guide, finds photographs and icons, has ready blocks and checks the result. What it becomes, how loud and how full is your decision, from the subject. Pictures are never drawn in code. Small fixes in something that exists don't need it.\n");
                 sb.Append("- Pictures: image cuts out, brightens, repairs and converts them. Look at a picture before you use it anywhere: too small, too dark or crooked means a step with image first.\n");
-                sb.Append("- Films and sound: edit_media cuts recordings, films pages you animate yourself, adds captions, a voice, music and recorded sounds, and makes the clip or the sound a page needs. Check a sound you made with analyze_audio focus=listen.").Append(web ? " web_fetch reads what is said in a YouTube video" + (browser && vision ? "; watch_video also shows what happens in it, or in a video file" : "") + "." : "").Append("\n");
+                sb.Append("- Films and sound: edit_media cuts recordings (files, or videos on the web by their address), films pages you animate yourself, adds captions, a voice, music and recorded sounds, and makes the clip or the sound a page needs. Check a sound you made with analyze_audio focus=listen.").Append(web ? " web_fetch reads what is said in a YouTube video" + (browser && vision ? "; watch_video also shows what happens in it, or in a video file" : "") + "." : "").Append("\n");
                 sb.Append("- 3D printing and physical things (also from boards, laser-cut sheets and bought parts): model_3d. For a part that must fit real hardware look up its real dimensions first, model what it must fit as a simple reference in the right place, and run again until the pictures and the check show what you want. When the user will build it, offer or make instructions: its step pictures, cut list and shopping list in a document.").Append(browser ? " It also makes an object that people can turn on a page (design with parts: model)." : "").Append("\n");
                 sb.Append("- Anything else that needs computing (simulations, batch work on files): a C# program with run_code, which comes with Mingent's library").Append(csc != null ? "" : " (it needs the .NET Framework 4 C# compiler, which this PC lacks)").Append(". ").Append(SystemInfoTool.HasPython() ? "Python is installed too; use it with its standard library." : "Python is not installed, so don't use or install it.").Append(" Use PowerShell for simple jobs.\n");
                 sb.Append("- None of this needs anything installed: don't reach for ffmpeg, OpenSCAD, Blender, an office library or a package. Use a tool the user names.\n");
@@ -4293,10 +4486,10 @@ namespace MinGent
 
             sb.Append("# Style\n");
             sb.Append("- Match the form to the message: a simple question gets a direct answer in a sentence or a short paragraph, a conversation gets prose. Lists and tables are for content with several parts or to be compared, headings only for long answers. Be brief and concrete.\n");
-            sb.Append("- Write the way somebody who does this work would say it to a customer: plain words, short sentences, facts instead of praise. Leave out words that sound like a machine (genuinely, honest caveat, seamless, robust, \"not just X, but Y\"). Never join parts of a sentence with a dash (\u2014 or \u2013), in the short lines above your tool calls either: use a full stop, a comma or a colon.\n");
+            sb.Append("- Write the way somebody who does this work would say it to a customer: plain words, short sentences, facts instead of praise or little stories. Leave out words that sound like a machine (genuinely, honest caveat, seamless, robust, \"not just X, but Y\"). Never join parts of a sentence with a dash (\u2014 or \u2013), in the short lines above your tool calls either: use a full stop, a comma or a colon.\n");
             sb.Append("- Refer to code as path:line. Link a file you mention as [name](full path); show a picture, chart or video you made with ![title](full path) on a line of its own. The files you made appear as cards under your answer, 3D models with a picture: link only the one to open first, don't list them, don't paste what is in them and don't explain how to open them.\n");
             sb.Append("- Math renders from LaTeX: $...$ inline, $$...$$ on its own lines.\n");
-            sb.Append(small ? "- When numbers are easier to see than to read, add a chart" : "- For a few numbers that are already in this chat you can draw a chart right in the answer").Append(": a ```chart code block with JSON like {\"type\": \"bar\", \"title\": \"December sold twice as much as any other month\", \"note\": \"Online shop, 2026\", \"unit\": \"\u20ac\", \"labels\": [\"Oct\", \"Nov\", \"Dec\"], \"series\": [{\"name\": \"Sales\", \"values\": [1200, 1500, 3100]}]}. type is ").Append(small ? "bar or line" : "one of the types of the chart tool").Append(". The title says what came out.\n");
+            sb.Append(small ? "- When numbers are easier to see than to read, add a chart" : "- For a few numbers that are already in this chat you can draw a chart right in the answer").Append(": a ```chart code block with JSON like {\"type\": \"bar\", \"title\": \"December sold twice as much as any other month\", \"note\": \"Online shop, 2026\", \"unit\": \"\u20ac\", \"labels\": [\"Oct\", \"Nov\", \"Dec\"], \"series\": [{\"name\": \"Sales\", \"values\": [1200, 1500, 3100]}]}. type is ").Append(small ? "bar or line" : "one of the types of the chart tool").Append(". The title says what came out. In your text call the series by their names, never by colour: the colours follow the user's theme.\n");
 
             if (!string.IsNullOrEmpty(projectNotes))
             {
@@ -4369,8 +4562,7 @@ namespace MinGent
             if (!string.IsNullOrEmpty(sound)) sb.Append(" | ").Append(sound);
             foreach (string f in AgentPaths.Learn(workspace, said))
             {
-                string leaf = System.IO.Path.GetFileName(f);
-                sb.Append(" | In your tools ").Append(f).Append(" is just ").Append(leaf).Append(" (").Append(leaf).Append("/file.txt); links in your answer need the full path");
+                sb.Append(" | For your tools ").Append(System.IO.Path.GetFileName(f)).Append("/<path> is short for ").Append(f).Append("\\<path>; links in your answer need the full path");
             }
             sb.Append(']');
             if (!string.IsNullOrEmpty(sound) && (session == null || session.LastSound != sound))
@@ -4379,11 +4571,7 @@ namespace MinGent
                 sb.Append("\n[");
                 if (aloud) sb.Append("Mingent speaks your answers and questions with a voice the user picked in Settings > Voice, so here you do have a voice; the lines above your tool calls are not spoken").Append(talk ? ", except for one now and then in a long job" : "").Append(". Write the same full answers as always: Mingent works out how to say tables, code and symbols. ");
                 if (talk || sound.IndexOf("dictated", StringComparison.Ordinal) >= 0)
-                {
                     sb.Append("Spoken messages come from speech recognition: read misheard words by what they must have been, without asking about them.");
-                    string[] own = SpokenWords.Some(40, 400);
-                    if (own.Length > 0) sb.Append(" Names and words this user says: ").Append(string.Join(", ", own)).Append('.');
-                }
                 if (talk) sb.Append(" The user also sees your face, a smug little cat: start the reply, and any sentence where the mood changes, with one of ").Append(Moods.Listed).Append(". The app takes these words out, so they are never shown or spoken.");
                 sb.Append(']');
             }

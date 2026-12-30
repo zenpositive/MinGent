@@ -99,7 +99,7 @@ namespace MinGent
                     look["enum"] = Json.A("page", "picture", "both", "none");
                     l.AddRange(new object[] { "look", look, false });
                 }
-                l.AddRange(new object[] { "find", P("string", "Get only the parts of the page about this"), false, "part", P("integer", "The next part of a long page"), false, "links", P("boolean", "Show the addresses of links"), false });
+                l.AddRange(new object[] { "find", P("string", "Get only the parts of the page about this; name everything you need at once"), false, "part", P("integer", "The next part of a long page"), false, "links", P("boolean", "Show the addresses of links"), false });
                 return Obj(l.ToArray());
             }
         }
@@ -165,7 +165,7 @@ namespace MinGent
         sealed class Work
         {
             public ToolContext Ctx;
-            public string Look, Find, Sum;
+            public string Look, Find, Sum, Logged;
             public int Part = 1;
             public bool Links, Failed, Denied, Again;
             public readonly StringBuilder Said = new StringBuilder();
@@ -180,8 +180,15 @@ namespace MinGent
                 if (o.Denied) Denied = true;
                 if (first != null && !Notes.Contains(first)) Notes.Add(first);
                 foreach (string n in (o.Note ?? "").Split('\n')) if (n.Trim().Length > 0 && !Notes.Contains(n)) Notes.Add(n);
+                Log(o.Logged);
                 if (o.Images != null) Pictures.AddRange(o.Images);
                 if (o.Paths != null) { if (Paths == null) Paths = new List<string>(); Paths.AddRange(o.Paths); }
+            }
+
+            public void Log(string lines)
+            {
+                if (string.IsNullOrEmpty(lines) || Logged != null && Logged.Length > 1500) return;
+                Logged = Logged == null ? lines : Logged + "\n" + lines;
             }
         }
 
@@ -191,11 +198,13 @@ namespace MinGent
             if (p != null) p.PageBody = null;
         }
 
+        static readonly Regex PageStart = new Regex(@"(?:^|\n)Page: [^\n]*\nURL: ", RegexOptions.CultureInvariant);
+
         static string Lead(string text)
         {
             string t = text ?? "";
-            int cut = t.StartsWith("Page: ", StringComparison.Ordinal) ? 0 : t.IndexOf("\n\nPage: ", StringComparison.Ordinal);
-            if (cut >= 0) t = t.Substring(0, cut);
+            Match page = PageStart.Match(t);
+            if (page.Success) t = t.Substring(0, page.Index);
             t = t.Trim();
             return t.Length > 1500 ? t.Substring(0, 1500) + "..." : t;
         }
@@ -213,6 +222,13 @@ namespace MinGent
             object v;
             foreach (string k in Passed) if (from.TryGetValue(k, out v) && v != null) d[k] = v;
             return d;
+        }
+
+        static bool Shows(ToolContext ctx, string words)
+        {
+            string r;
+            int places;
+            return ctx.Browser.TextRef(words, ctx.Ct, out r, out places) == null;
         }
 
         static bool Gone(string err) { return err != null && err.IndexOf(" is no longer on the page", StringComparison.Ordinal) > 0; }
@@ -261,7 +277,7 @@ namespace MinGent
             string r = s.Ref, err;
             switch (s.Do)
             {
-                case "open": return open.Run(ctx, Json.O("url", s.Value));
+                case "open": return Opened(ctx, s.Value, out note);
                 case "close": return open.Run(ctx, Json.O("url", "close"));
                 case "click":
                 case "hover":
@@ -276,8 +292,26 @@ namespace MinGent
                     if (to.Length > 0) a["to_ref"] = to; else { a["to_x"] = s.ToX; a["to_y"] = s.ToY; }
                     return drag.Run(ctx, a);
                 case "type":
-                    if (s.HasInto && (err = Place(ctx, s.Into, true, patience, out r, out note)) != null) return ToolOutcome.Fail(err);
                     BrowserPane here = ctx.Browser as BrowserPane;
+                    if (s.HasInto && (err = Place(ctx, s.Into, true, patience, out r, out note)) != null)
+                    {
+                        string by = here != null && missing && PageManners.Searching.IsMatch(s.Into) ? here.Unfold(ctx.Ct, true) : null;
+                        if (by == null) return ToolOutcome.Fail(err);
+                        DateTime from = DateTime.UtcNow;
+                        while (Place(ctx, s.Into, true, 0, out r, out note) != null && !here.CanType(ctx.Ct) && (DateTime.UtcNow - from).TotalMilliseconds < 2000 && ctx.Ct.Sleep(80)) { }
+                        if (r.Length == 0 && !here.CanType(ctx.Ct)) return ToolOutcome.Fail(err);
+                        note = "The search field was folded away, so Mingent opened it with \u201C" + StepReader.Cut(by, 80) + "\u201D first.";
+                    }
+                    else if (s.HasInto && here != null && here.WeakField && StepReader.IsRef(s.Into) == null)
+                    {
+                        here.TurnDown(ctx.Ct);
+                        string by = here.Unfold(ctx.Ct), other = "", first = r, second;
+                        DateTime from = DateTime.UtcNow;
+                        bool found = false;
+                        while (!found && (DateTime.UtcNow - from).TotalMilliseconds < (by != null ? 1300 : 900) && ctx.Ct.Sleep(80)) found = Place(ctx, s.Into, true, 0, out other, out second) == null && !here.WeakField && !string.IsNullOrEmpty(other);
+                        if (found && by != null) note = "The search field was folded away, so Mingent opened it with \u201C" + StepReader.Cut(by, 40) + "\u201D first.";
+                        r = found ? other : first;
+                    }
                     if (!s.HasInto && here != null && !here.CanType(ctx.Ct))
                     {
                         int places;
@@ -317,6 +351,38 @@ namespace MinGent
                 case "gone": return Wait(ctx, s);
             }
             return ToolOutcome.Fail(s.Do + " is not something the browser does");
+        }
+
+        static string HeadLine(string head)
+        {
+            Match m = Regex.Match(head ?? "", @"^Page: (.+)$", RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        ToolOutcome Opened(ToolContext ctx, string url, out string note)
+        {
+            note = null;
+            ToolOutcome o = open.Run(ctx, Json.O("url", url));
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            if (o.Error || o.Denied || o.WaitsOnUser || o.HostBlocked || pane == null || pane.OwnPage) return o;
+            string at = pane.CurrentUrl ?? "";
+            if (!at.StartsWith("http", StringComparison.OrdinalIgnoreCase) || Net.IsLocal(at) || at.IndexOf('/', 9) < 0) return o;
+            string low = (url ?? "").Trim().ToLowerInvariant();
+            if (low == "back" || low == "forward" || low == "reload") return o;
+            int status = pane.PageStatus(ctx.Ct);
+            bool gone = status == 404 || status == 410;
+            if (!gone && (status == 0 || status >= 400 || !WebFetchTool.Gone(HeadLine(pane.PageHead), pane.PageBody ?? ""))) return o;
+            string closest, better = WebFetchTool.Instead(ctx, at, out closest);
+            string said = "There is no page at " + PageTrim.Brief(at) + (gone ? " (HTTP " + status + ")" : "");
+            if (better == null)
+            {
+                if (closest.Length > 0) note = said + ". On this site these come closest:" + closest;
+                return o;
+            }
+            ToolOutcome there = open.Run(ctx, Json.O("url", better));
+            if (there.Error || there.Denied) return o;
+            note = said + ", so Mingent opened the page of this site that fits it.";
+            return there;
         }
 
         static ToolOutcome Wait(ToolContext ctx, UseStep s)
@@ -359,8 +425,10 @@ namespace MinGent
             List<UseStep> steps = StepReader.Read(a, out wrong);
             if (wrong != null) return ToolOutcome.Fail(wrong);
             Work w = new Work { Ctx = ctx, Look = vision ? Look(a) : Look(a) == "none" ? "none" : "page", Find = (S(a, "find") ?? "").Trim(), Part = Math.Max(1, I(a, "part", 1)), Links = B(a, "links", false) };
+            if (w.Look == "none" && (w.Links || w.Find.Length > 0 || w.Part > 1)) w.Look = "page";
             BrowserPane asked = ctx.Browser as BrowserPane;
             if (asked != null) asked.Asked(steps.TrueForAll(delegate(UseStep x) { return x.Do == "wait"; }));
+            if (steps.Count == 0) Fresh(ctx);
             ToolOutcome last = null;
             int done = 0;
             for (int i = 0; i < steps.Count; i++)
@@ -378,21 +446,40 @@ namespace MinGent
                 Fresh(ctx);
                 string note;
                 if (pane != null && i > 0 && s.At && !steps[i - 1].At && s.Do != "scroll" && (steps[i - 1].Do == "click" || steps[i - 1].Do == "key" || steps[i - 1].Do == "type")) { bool soon; pane.WaitCalm(1.5, 200, ctx.Ct, out soon); }
-                if (pane != null) pane.Brisk = i + 1 < steps.Count && s.Do != "open";
+                if (pane != null) { pane.Brisk = i + 1 < steps.Count && s.Do != "open"; pane.Reading = i + 1 == steps.Count && w.Look != "picture" && w.Look != "both"; pane.Seeing = i + 1 == steps.Count && !pane.Reading; }
                 missing = false;
+                if (s.Maybe && s.Do == "click" && s.Words.Length > 0 && pane != null && PageManners.Cookies.IsMatch(s.Words) && !Shows(ctx, s.Words) && (pane.TurnDown(ctx.Ct) || pane.Refused || !ctx.Ct.Sleep(250) || !Shows(ctx, s.Words)))
+                {
+                    w.Said.Append(steps.Count > 1 ? (i + 1) + ". " : "").Append(pane.Refused ? "Skipped: the optional cookies are turned down already.\n" : "Skipped: no question about cookies is open.\n");
+                    last = ToolOutcome.Ok("Skipped", "Skipped, done already");
+                    done++;
+                    pane.Brisk = pane.Reading = pane.Seeing = false;
+                    continue;
+                }
                 try { last = Try(ctx, s, i > 0, out note); }
-                finally { if (pane != null) pane.Brisk = false; }
+                finally { if (pane != null) pane.Brisk = pane.Reading = pane.Seeing = false; }
+                if (last.Error && !last.Denied && pane != null && last.Text.IndexOf("is hidden behind another element", StringComparison.Ordinal) > 0 && pane.TurnDown(ctx.Ct))
+                {
+                    if (s.Maybe && PageManners.Cookies.IsMatch(s.Words)) last = ToolOutcome.Ok("Skipped: the optional cookies are turned down already.", "Turned down the optional cookies");
+                    else last = Try(ctx, s, true, out note);
+                }
+                if (last.Error && !last.Denied && !s.Maybe && missing && pane != null && pane.TurnDown(ctx.Ct)) last = Try(ctx, s, true, out note);
+                if (last.Error && !last.Denied && Gone(last.Text) && s.Do != "open")
+                {
+                    string ignore;
+                    if (ctx.Browser.Read(ctx.Ct, out ignore) == null)
+                    {
+                        string gone = Regex.Match(last.Text, @"\b(e\d+) is no longer on the page", RegexOptions.CultureInvariant).Groups[1].Value, now = pane == null || gone.Length == 0 ? null : pane.NewRef(gone);
+                        ToolOutcome again = Try(ctx, now == null ? s : s.Swap(gone, now), i > 0, out note);
+                        if (!again.Error) last = again;
+                    }
+                }
                 if (last.Error && !last.Denied && s.Maybe && (missing || Gone(last.Text)))
                 {
                     last = ToolOutcome.Ok("Skipped: it isn\u2019t there.", "Skipped, not there");
                     w.Said.Append(steps.Count > 1 ? (i + 1) + ". " : "").Append("Skipped: ").Append(s.Name("web")).Append(". It isn\u2019t there.\n");
                     done++;
                     continue;
-                }
-                if (last.Error && !last.Denied && Gone(last.Text) && s.Do != "open")
-                {
-                    string ignore;
-                    if (ctx.Browser.Read(ctx.Ct, out ignore) == null) { ToolOutcome again = Try(ctx, s, i > 0, out note); if (!again.Error) last = again; }
                 }
                 for (int k = 0; k < 26 && i > 0 && last.Error && BrowserPane.WasDisabled(Bare(last.Text)) && ctx.Ct.Sleep(150); k++) last = Try(ctx, s, true, out note);
                 w.Take(last, note);
@@ -406,6 +493,7 @@ namespace MinGent
                 }
                 done++;
                 string lead = Lead(last.Text);
+                if (lead.Length > 0 && s.Do == "open" && (last.Summary ?? "").StartsWith("Opened ", StringComparison.Ordinal) && !lead.StartsWith("Opened ", StringComparison.Ordinal)) lead = last.Summary + ". " + lead;
                 w.Said.Append(number).Append(lead.Length > 0 ? lead : last.Summary).Append('\n');
                 if (s.Do == "close") { ToolOutcome c = ToolOutcome.Ok(w.Said.ToString().Trim(), last.Summary); return c; }
                 if ((last.WaitsOnUser || last.HostBlocked) && i + 1 < steps.Count)
@@ -442,6 +530,17 @@ namespace MinGent
                 }
                 if (!stop) page = Page(w, pane, steps, out seen, out whole);
             }
+            bool anew = pane != null && pane.WantsPicture() && w.Failed && ctx.Cfg.Vision;
+            if (!stop && anew && w.Pictures.Count == 0)
+            {
+                ToolOutcome p = picture.Run(ctx, new Dictionary<string, object>());
+                if (!p.Error)
+                {
+                    w.Take(p, null);
+                    w.Said.Replace(BrowserPane.NewPicture, "A new one is below: use positions from it");
+                    w.Said.Append(Bare(p.Text)).Append('\n');
+                }
+            }
             if (!stop && (w.Look == "picture" || w.Look == "both") && !w.Failed && w.Pictures.Count == 0)
             {
                 ToolOutcome p = picture.Run(ctx, new Dictionary<string, object>());
@@ -451,10 +550,16 @@ namespace MinGent
                 if (p.Error) { w.Failed = true; w.Sum = p.Summary; }
                 else if (steps == 0) w.Sum = "Looked at the page";
             }
+            string down = pane != null ? pane.TurnedDown() : null;
+            if (down != null) w.Said.Append("Mingent turned down this site's optional cookies (\u201C").Append(down).Append("\u201D).\n");
             string said = w.Said.ToString().Trim(), at = pane != null ? PageTrim.Brief(pane.CurrentUrl ?? "") : "";
             if (at.Length > 0 && page.IndexOf("URL: " + at + "\n", StringComparison.Ordinal) >= 0) said = said.Replace(" The browser is now at " + at + ".", " That opened the page below.");
             ToolOutcome o = new ToolOutcome();
             o.Text = said + (said.Length > 0 && page.Length > 0 ? "\n\n" : "") + page;
+            string late = null;
+            if (ctx.Browser != null && !w.Denied) { string more = ctx.Browser.ConsoleNews(out late); if (more != null && !w.Notes.Contains(more)) w.Notes.Add(more); }
+            w.Log(late);
+            if (w.Logged != null) o.Text = o.Text.TrimEnd() + "\n\nThe page's console says:\n" + w.Logged;
             if (w.Failed && o.Text.Length > 0) o.Text = "Error: " + o.Text;
             o.Error = w.Failed;
             o.Denied = w.Denied;
@@ -552,7 +657,7 @@ namespace MinGent
                 l.Add(b);
             }
             int found;
-            string got = Passages.Find(l, find, 6000, 3, out found);
+            string got = Passages.Find(l, find, 6000, 3, 1500, out found);
             if (found > 0) return "The parts about \u201C" + find + "\u201D:\n" + got;
             string plan = Heads(body, 500);
             return "Nothing on the page is about \u201C" + find + "\u201D (" + body.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters)." + (plan.Length > 0 ? " Its headings: " + plan : "");

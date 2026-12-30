@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -35,7 +36,7 @@ namespace MinGent
             public List<Scene> Scenes = new List<Scene>();
             public MediaPlan Plan;
             public FilmMusic Music;
-            public bool Spoken, Aside, Upright, Shorter, Weak;
+            public bool Spoken, Aside, Upright, Shorter, Weak, Stills;
             public double Under = 1e9;
             public string Temp, Html, Name = "", Voice, Tone, Fonts, Size;
             public double Seconds, Fps, Most;
@@ -82,6 +83,7 @@ namespace MinGent
             if (a.TryGetValue("spelling", out right) && right is string) right = Json.TryParse((string)right);
             if (right is Dictionary<string, object>) foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)right) if (kv.Key.Trim().Length > 0 && kv.Value != null) job.Spelling[kv.Key.Trim()] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture).Trim();
             foreach (Dictionary<string, object> e in list) if (!a.ContainsKey("cut_pauses") && OfficeArgs.Bool(e, "cut_pauses")) job.Shorter = true;
+            if (a.ContainsKey("free")) ctx.Session.FreeOnly = OfficeArgs.Bool(a, "free") && DesignTool.FreeAsked(ctx);
             job.Ct = ctx.Ct;
             job.Stop = delegate { return ctx.Ct != null && ctx.Ct.IsCancelled; };
             job.Phase = delegate(string p) { ctx.Ui.Phase(p); };
@@ -89,6 +91,7 @@ namespace MinGent
             if (list.Count > 200) throw new MediaException("at most 200 clips");
             string kind = Path.GetExtension(output).ToLowerInvariant();
             job.Final = output;
+            job.Stills = WantsStills(ctx);
             job.Gif = kind == ".gif";
             job.Still = kind == ".jpg" || kind == ".jpeg" || kind == ".png";
             job.Most = Math.Max(0, Num(a, "max_mb", 0));
@@ -96,7 +99,9 @@ namespace MinGent
             BrowserPane pane = null, mine = ctx.Browser as BrowserPane;
             try
             {
-                Photographs(ctx, list, job.Size, job.Trouble);
+                Missing(ctx, a, list, job.Trouble);
+                if (job.Trouble.Count == 0) Photographs(ctx, list, job.Size, job.Trouble);
+                if (job.Trouble.Count == 0) FromWeb(ctx, a, list, job.Trouble);
                 if (job.Trouble.Count > 0) return Wrong(job);
                 for (int i = 0; i < list.Count; i++) job.Scenes.Add(ReadScene(ctx, list[i], i, list.Count, job.Trouble, plan.AudioOnly));
                 Owe(ctx, job);
@@ -145,7 +150,9 @@ namespace MinGent
                 bool first = ctx.Session.Films.Add(output.ToLowerInvariant()), draft = !plan.AudioOnly && (a.TryGetValue("draft", out asked) && asked != null ? OfficeArgs.Bool(a, "draft") : (first || ctx.Session.FilmBoards.Contains(output)) && Worth(job));
                 if (!draft) return Shoot(ctx, job, pane);
                 ctx.Session.FilmBoards.Add(output);
-                return Board(ctx, job, pane, a);
+                ToolOutcome board = Board(ctx, job, pane, a);
+                if (!board.Error && job.Html != null) ctx.Session.FilmSeen[job.Final.ToLowerInvariant()] = Alike(job);
+                return board;
             }
             finally
             {
@@ -154,6 +161,32 @@ namespace MinGent
                 try { if (job.Temp != null) Directory.Delete(job.Temp, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 ctx.Ui.Phase("");
             }
+        }
+
+        static void Missing(ToolContext ctx, Dictionary<string, object> a, List<Dictionary<string, object>> list, List<string> trouble)
+        {
+            List<KeyValuePair<string, string>> l = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i < list.Count; i++)
+                foreach (string k in new[] { "path", "page", "image" }) if (!list[i].ContainsKey("script")) l.Add(new KeyValuePair<string, string>("clip " + (i + 1) + ": ", list[i].ContainsKey(k) ? list[i][k] as string : null));
+            object m;
+            if (a.TryGetValue("music", out m) && m is Dictionary<string, object>) l.Add(new KeyValuePair<string, string>("music: ", Str((Dictionary<string, object>)m, "path", "file")));
+            foreach (Dictionary<string, object> e in Objects(a, "sounds")) l.Add(new KeyValuePair<string, string>("sound: ", Str(e, "path", "file")));
+            foreach (KeyValuePair<string, string> k in l)
+            {
+                if (string.IsNullOrEmpty(k.Value) || Material.Is(k.Value)) continue;
+                string lost = Material.Lost(k.Value), err, full = lost != null || !Regex.IsMatch(k.Value, @"\.\w{2,5}\s*$") ? null : AgentPaths.Resolve(k.Value.Trim(), ctx.Workspace, out err);
+                if (lost == null && full != null && !File.Exists(full) && !Directory.Exists(full)) lost = "file not found: " + full;
+                if (lost != null && !trouble.Contains(k.Key + lost)) trouble.Add(k.Key + lost);
+            }
+        }
+
+        static bool Piece(ToolContext ctx, FilmJob job)
+        {
+            string known = job.Final.ToLowerInvariant();
+            int turns;
+            ctx.Session.FilmDrafts.TryGetValue(known, out turns);
+            ctx.Session.FilmDrafts[known] = turns + 1;
+            return turns == 0 && job.Scenes.Count < 4 && job.Plan.Total < 12;
         }
 
         static ToolOutcome Wrong(FilmJob job) { return ToolOutcome.Fail(string.Join("\n", job.Trouble.ToArray()) + "\nPut this right and send the call again."); }
@@ -176,7 +209,14 @@ namespace MinGent
                 FilmSound s = new FilmSound { Path = Str(e, "path", "file"), Find = Str(e, "find", "search"), Name = Str(e, "name", "sound"), Volume = Math.Max(0, Math.Min(3, Num(e, "volume", 1))), FadeIn = Time(e, "fade_in", 0), FadeOut = Time(e, "fade_out", 0), From = Time(e, "from", 0), At = Time(e, "at", Time(e, "time", 0)) };
                 double to = Time(e, "to", -1), nr = Num(e, "scene", Num(e, "clip", 0));
                 s.Length = to > s.From ? to - s.From : Time(e, "seconds", -1);
-                if (s.Path != null) s.Path = FileFor(ctx, s.Path, job.Trouble, "sound " + s.Path + ": ");
+                if (Material.Is(s.Path))
+                {
+                    WebFile w = Material.Known(s.Path, "sound", s.From, s.From + Math.Max(0.5, s.Length)) ?? Material.Longest(s.Path, "sound", s.From);
+                    if (w == null) { job.Trouble.Add("sound " + s.Path + " could not be loaded"); continue; }
+                    s.Path = w.File;
+                    s.From = Math.Max(0, s.From - w.Shift);
+                }
+                else if (s.Path != null) s.Path = FileFor(ctx, s.Path, job.Trouble, "sound " + s.Path + ": ");
                 else if (s.Find == null && s.Name == null) { job.Trouble.Add("each sound needs path, find (what to hear) or name"); continue; }
                 if (nr < 0 || nr > job.Scenes.Count) { job.Trouble.Add("there is no clip " + nr + " for a sound; there are " + job.Scenes.Count); continue; }
                 s.Scene = (int)nr - 1;
@@ -187,10 +227,16 @@ namespace MinGent
             {
                 Dictionary<string, object> e = v as Dictionary<string, object>;
                 string words = v as string;
-                if (words != null) e = Regex.IsMatch(words.Trim(), @"\.(mp3|wav|m4a|aac|flac|ogg|opus|wma|mp4)$", RegexOptions.IgnoreCase) ? Json.O("path", words) : Json.O("find", words);
+                if (words != null) e = Material.Is(words) || Regex.IsMatch(words.Trim(), @"\.(mp3|wav|m4a|aac|flac|ogg|opus|wma|mp4)$", RegexOptions.IgnoreCase) ? Json.O("path", words) : Json.O("find", words);
                 string p = Str(e, "path", "file");
                 FilmMusic m = new FilmMusic { From = Time(e, "from", 0), Volume = Math.Max(0, Math.Min(2, Num(e, "volume", 1))), Find = Str(e, "find", "search", "style", "mood") };
-                if (p != null) m.Path = FileFor(ctx, p, job.Trouble, "music: ");
+                if (Material.Is(p))
+                {
+                    WebFile w = Material.Longest(p, "sound", m.From);
+                    if (w == null) job.Trouble.Add("music: " + p + " could not be loaded");
+                    else { m.Path = w.File; m.From = Math.Max(0, m.From - w.Shift); }
+                }
+                else if (p != null) m.Path = FileFor(ctx, p, job.Trouble, "music: ");
                 if (p != null || m.Find != null) job.Music = m;
                 else if (e != null && e.Count > 0) job.Trouble.Add("music needs path or find");
             }
@@ -1222,9 +1268,9 @@ namespace MinGent
                 if (s.Page == null) continue;
                 List<object> words = new List<object>();
                 if (s.Voice != null) foreach (SaidWord w in s.Voice.Words) words.Add(new List<object> { w.Text, Math.Round(w.From + s.Lead, 3), Math.Round(w.To + s.Lead, 3) });
-                docs.Add(Json.O("scene", i, "real", s.Script != null, "html", (s.Script == null ? Illustrated(ctx, File.ReadAllText(s.Page)) : File.ReadAllText(s.Page)) + (s.Script == null ? "" : "\n<script data-drive>(function(){" + Regex.Replace(s.Script, @"</(script)", "<\\/$1", RegexOptions.IgnoreCase) + "\n})();</script>"), "base", new Uri(Path.GetDirectoryName(s.Page) + Path.DirectorySeparatorChar).AbsoluteUri, "words", words));
+                docs.Add(Json.O("scene", i, "real", s.Script != null, "html", (s.Script == null ? FromPage(ctx, Illustrated(ctx, File.ReadAllText(s.Page))) : File.ReadAllText(s.Page)) + (s.Script == null ? "" : "\n<script data-drive>(function(){" + Regex.Replace(s.Script, @"</(script)", "<\\/$1", RegexOptions.IgnoreCase) + "\n})();</script>"), "base", new Uri(Path.GetDirectoryName(s.Page) + Path.DirectorySeparatorChar).AbsoluteUri, "words", words));
             }
-            for (int i = 0; i < job.Layers.Count; i++) docs.Add(Json.O("scene", job.Scenes.Count + i, "html", Illustrated(ctx, File.ReadAllText(job.Layers[i].Page)), "base", new Uri(Path.GetDirectoryName(job.Layers[i].Page) + Path.DirectorySeparatorChar).AbsoluteUri, "words", job.Layers[i].Words));
+            for (int i = 0; i < job.Layers.Count; i++) docs.Add(Json.O("scene", job.Scenes.Count + i, "html", FromPage(ctx, Illustrated(ctx, File.ReadAllText(job.Layers[i].Page))), "base", new Uri(Path.GetDirectoryName(job.Layers[i].Page) + Path.DirectorySeparatorChar).AbsoluteUri, "words", job.Layers[i].Words));
             job.Times = laid;
             plan.Total = job.Seconds = Json.Num(found, "seconds");
             job.Html = Path.Combine(job.Temp, "film.html");
@@ -1379,12 +1425,20 @@ namespace MinGent
             if (l.Count > 0) job.Faults.Add("nobody speaks in these pauses: clip " + Some(l) + ". cut_pauses: true takes them out, or lay another picture over them");
         }
 
-        static void Late(FilmJob job, ReelPage page)
+        static double Noted(object o) { List<object> l = o as List<object>; return l == null || l.Count == 0 ? 0 : Convert.ToDouble(l[0], CultureInfo.InvariantCulture); }
+
+        static void Late(FilmJob job, ReelPage page, List<object> others)
         {
-            foreach (object o in page.Get("Film.trouble()") as List<object> ?? new List<object>())
+            List<object> all = new List<object>(page.Get("Film.trouble()") as List<object> ?? new List<object>());
+            all.AddRange(others);
+            foreach (object o in all)
             {
                 int i = Json.Int(o, "scene");
-                foreach (object w in Json.List(o, "what") ?? new List<object>()) job.Faults.Add("clip " + job.No(i) + " (" + job.File(i) + "): " + w);
+                foreach (object w in Json.List(o, "what") ?? new List<object>())
+                {
+                    string s = "clip " + job.No(i) + " (" + job.File(i) + "): " + w;
+                    if (!job.Faults.Contains(s)) job.Faults.Add(s);
+                }
             }
         }
 
@@ -1400,6 +1454,83 @@ namespace MinGent
                     return job.Trouble.Count > 0 ? null : work(page, asked);
                 });
             }, job.Stop);
+        }
+
+        static List<Thread> More(ToolContext ctx, FilmJob job, int count, Action<ReelPage> work)
+        {
+            List<Thread> l = new List<Thread>();
+            BrowserPane mine = ctx.Browser as BrowserPane;
+            for (int i = 0; i < count && mine != null && job.Plan.Insets.Count == 0; i++)
+            {
+                Thread t = new Thread(delegate()
+                {
+                    BrowserPane own = null;
+                    try
+                    {
+                        own = mine.Studio;
+                        if (own == null) return;
+                        MediaThread.Run<string>(delegate
+                        {
+                            return own.Reel(job.Html, job.Plan.Width, job.Plan.Height, ctx.Ct, delegate(ReelPage p)
+                            {
+                                p.Get("Film.open()");
+                                p.Get("Film.begin([])");
+                                p.Get("Film.last([])");
+                                work(p);
+                                return null;
+                            });
+                        }, job.Stop);
+                    }
+                    catch (Exception) { }
+                    finally { if (own != null) own.Retire(); }
+                });
+                t.IsBackground = true;
+                t.Start();
+                l.Add(t);
+            }
+            return l;
+        }
+
+        static List<Bitmap> Stills(string file, List<double> times, Func<bool> stop)
+        {
+            Bitmap[] got = new Bitmap[times.Count];
+            double end = MediaThread.Run<double>(delegate { return Math.Max(0, MediaInfo.Probe(file).Seconds - 0.1); }, stop);
+            int next = -1;
+            ThreadStart work = delegate
+            {
+                try
+                {
+                    MediaThread.Run<bool>(delegate
+                    {
+                        for (int i = Interlocked.Increment(ref next); i < times.Count && !stop(); i = Interlocked.Increment(ref next))
+                        {
+                            double t = Math.Min(times[i], end);
+                            using (VideoSource v = new VideoSource(file, t, 0)) { Bitmap f = v.At(t); if (f != null) got[i] = Upright(f, 0, 640); }
+                        }
+                        return true;
+                    }, stop);
+                }
+                catch (MediaException) { }
+            };
+            List<Thread> hands = new List<Thread>();
+            for (int i = 1; i < Math.Min(4, Math.Min(Environment.ProcessorCount, times.Count)); i++) { Thread t = new Thread(work); t.IsBackground = true; t.Start(); hands.Add(t); }
+            work();
+            foreach (Thread t in hands) t.Join();
+            return new List<Bitmap>(Array.FindAll(got, delegate(Bitmap b) { return b != null; }));
+        }
+
+        static int Spare(int most) { return Math.Max(0, Math.Min(most, Environment.ProcessorCount / 4)); }
+
+        static string Alike(FilmJob job)
+        {
+            StringBuilder sb = new StringBuilder(File.ReadAllText(job.Html).Replace(Path.GetFileName(job.Temp), ""));
+            foreach (Scene s in job.Scenes)
+            {
+                MediaPlan.Clip c = s.Clip;
+                sb.Append('|').Append(Sec(s.At)).Append(' ').Append(Sec(s.Length)).Append(' ').Append(s.Cut);
+                if (c != null) sb.Append(' ').Append(c.Path).Append(' ').Append(Sec(c.From)).Append(' ').Append(Sec(c.Speed)).Append(' ').Append(Sec(c.Turn));
+            }
+            using (SHA256 h = SHA256.Create()) return Convert.ToBase64String(h.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString())));
         }
 
         static string Clock(double t) { return MediaSheet.Stamp(t); }
@@ -1550,27 +1681,42 @@ namespace MinGent
                 {
                     Dictionary<string, Blot> blots = new Dictionary<string, Blot>();
                     Dictionary<int, Ground> grounds = new Dictionary<int, Ground>();
-                    using (MediaRender.Composer comp = new MediaRender.Composer(plan))
-                    using (InsetFeed feed = plan.Insets.Count == 0 ? null : new InsetFeed(plan.Insets, page))
+                    Bitmap[] got = new Bitmap[times.Count];
+                    int next = -1;
+                    Action<ReelPage, bool> take = delegate(ReelPage p, bool main)
                     {
-                        double t = 0;
-                        for (int i = 0; i < times.Count; i++)
+                        using (MediaRender.Composer comp = new MediaRender.Composer(plan))
+                        using (InsetFeed feed = plan.Insets.Count == 0 ? null : new InsetFeed(plan.Insets, p))
                         {
-                            for (; page != null && t < times[i]; t += 0.2) page.Get("Film.look(" + Sec(t) + ")");
-                            if (job.Stop()) return "Stopped.";
-                            shots.Add(Moment(job, page, comp, feed, times[i]));
-                            if (page != null && Settled(job, times[i])) Look(job, page, comp, feed, times[i], shots[shots.Count - 1], blots, grounds);
+                            double t = 0;
+                            for (int i = Interlocked.Increment(ref next); i < times.Count && !job.Stop(); i = Interlocked.Increment(ref next))
+                            {
+                                for (; p != null && t < times[i]; t += 0.2) p.Get((main ? "Film.look(" : "Film.seek(") + Sec(t) + ")");
+                                Bitmap b = Moment(job, p, comp, feed, times[i]);
+                                if (p != null && Settled(job, times[i])) Look(job, p, comp, feed, times[i], b, blots, grounds);
+                                got[i] = b;
+                            }
+                            if (!main || p == null) return;
+                            for (; t < plan.Total - 0.05 && !job.Stop(); t += 0.2) p.Get("Film.look(" + Sec(t) + ")");
+                            Blank(job, p, comp, feed);
                         }
-                        for (; page != null && t < plan.Total - 0.05; t += 0.2) page.Get("Film.look(" + Sec(t) + ")");
-                        if (page != null) Blank(job, page, comp, feed);
-                    }
-                    if (page != null) { Measure(job, page.Get("Film.notes") as List<object>, null); Saw(job, blots, page.Get("Film.signs()") as List<object>, grounds); Slides(job, grounds); Stands(job, page); Stays(job, page, shots, times); Unreal(job); Late(job, page); }
+                    };
+                    List<Thread> more = page == null || times.Count < 6 ? new List<Thread>() : More(ctx, job, Spare(2), delegate(ReelPage p) { take(p, false); });
+                    try { take(page, true); }
+                    finally { foreach (Thread x in more) x.Join(); }
+                    if (job.Stop()) { foreach (Bitmap b in got) if (b != null) b.Dispose(); return "Stopped."; }
+                    if (Array.Exists(got, delegate(Bitmap b) { return b == null; }))
+                        using (MediaRender.Composer comp = new MediaRender.Composer(plan))
+                            for (int i = 0; i < got.Length; i++) if (got[i] == null) got[i] = Moment(job, page, comp, null, times[i]);
+                    shots.AddRange(got);
+                    if (page != null) { Measure(job, page.Get("Film.notes") as List<object>, null); Saw(job, blots, page.Get("Film.signs()") as List<object>, grounds); Slides(job, grounds); Stands(job, page); Stays(job, page, shots, times); Unreal(job); Late(job, page, new List<object>()); }
                     return null;
                 });
                 if (job.Trouble.Count > 0) return Wrong(job);
                 if (err != null) return ToolOutcome.Fail(err);
                 List<ImageData> pictures = Sheets(ctx, job, shots, names);
                 Joined(job);
+                Stands(job);
                 Hollow(job);
                 Dwells(job);
                 Missed(ctx, job);
@@ -1589,10 +1735,9 @@ namespace MinGent
                 reader.IsBackground = true;
                 reader.Start();
                 told += Wording.Note(Wording.Signs(words, ctx));
-                if (!whole && pictures.Count > 0 && SecondLook.Wanted(ctx, look))
+                if (!whole && pictures.Count > 0 && !Piece(ctx, job) && SecondLook.Wanted(ctx, look))
                 {
                     told += SecondLook.See(ctx, look, "the film", SecondLook.Critic("video"), SecondLook.CriticAsk("video"), "The storyboard of a film: for each clip its first moment, its middle and its end, with the time. Length " + Clock(plan.Total) + ".\n" + story + FlatCheck.Faults(job.Faults) + (string.IsNullOrEmpty(ctx.Session.FilmPlan) ? "" : "\nThe plan it comes from, which the maker was free to change:\n" + OfficeXml.Short(ctx.Session.FilmPlan, 2600)), pictures, pictures[0]);
-                    ctx.Session.FilmLostWith = Made(job);
                 }
                 while (!reader.Join(200)) if (job.Stop()) return ToolOutcome.Fail("Stopped.");
                 told += edit;
@@ -1616,9 +1761,6 @@ namespace MinGent
             MediaPlan plan = job.Plan;
             ToolOutcome fail;
             if (Output(ctx, job.Final, null, out fail) == null) return fail;
-            string lost = ctx.Session.FilmLost;
-            ctx.Session.FilmLost = null;
-            if (lost != null && ctx.Session.FilmLostWith == Made(job)) return ToolOutcome.Fail("Not filmed yet, because the best idea of your plan is still missing, and it is what people would remember. " + lost + (lost.Length > 0 && !lost.EndsWith(".", StringComparison.Ordinal) ? "." : "") + " Make that one page now (film.pile and data-cut give you real things in any number), put it where the plan has it, and send a storyboard. If the user asked for something plainer, send this call again as it is.");
             List<Bitmap> shots = new List<Bitmap>();
             List<string> names = new List<string>();
             double loud = -100;
@@ -1642,6 +1784,7 @@ namespace MinGent
                     Score(ctx, job, asked);
                     if (job.Trouble.Count > 0) return null;
                     FilmReel reel = null;
+                    List<Thread> more = new List<Thread>();
                     string how = null;
                     try
                     {
@@ -1651,8 +1794,12 @@ namespace MinGent
                             how = page.Get("Film.plan(" + Sec(plan.FpsNum / (double)plan.FpsDen) + "," + frames + ")") as string;
                             if (string.IsNullOrEmpty(how)) return "the film could not be planned";
                             Still(job, how);
-                            reel = plan.Reel = new FilmReel(page, how, plan.FpsNum / (double)plan.FpsDen, ctx.Ct, plan.Insets);
+                            List<double[]> spans = new List<double[]>();
+                            foreach (object place in job.Times) spans.Add(new[] { Json.Num(place, "from"), Json.Num(place, "to") });
+                            reel = plan.Reel = new FilmReel(page, how, plan.FpsNum / (double)plan.FpsDen, ctx.Ct, plan.Insets, spans);
+                            FilmReel all = reel;
                             reel.Start();
+                            more = More(ctx, job, Math.Min(Spare(2), reel.Shares - 1), delegate(ReelPage p) { all.Work(p, false); });
                         }
                         if (page == null && Straight(job)) { whole = true; if (job.Notes.RemoveAll(delegate(string n) { return n.StartsWith("HDR", StringComparison.Ordinal); }) > 0) job.Notes.Add("It is still an HDR video, like the recording."); return null; }
                         bool fits = job.Most > 0 && page == null && !job.Gif && !plan.Output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
@@ -1662,9 +1809,14 @@ namespace MinGent
                         if (page != null)
                         {
                             Dictionary<string, Blot> blots = new Dictionary<string, Blot>();
-                            List<object> notes = page.Get("Film.notes") as List<object>;
-                            job.Phase("Checking the film");
-                            using (MediaRender.Composer comp = new MediaRender.Composer(plan))
+                            reel.Rest();
+                            List<object> notes = page.Get("Film.notes") as List<object> ?? new List<object>();
+                            notes.AddRange(reel.Notes);
+                            notes.Sort(delegate(object x, object y) { return Noted(x).CompareTo(Noted(y)); });
+                            string was;
+                            bool seenIt = job.Html != null && ctx.Session.FilmSeen.TryGetValue(known, out was) && was == Alike(job);
+                            if (!seenIt) job.Phase("Checking the film");
+                            if (!seenIt) using (MediaRender.Composer comp = new MediaRender.Composer(plan))
                             using (InsetFeed feed = plan.Insets.Count == 0 ? null : new InsetFeed(plan.Insets, page))
                             {
                                 List<double> moments = new List<double>();
@@ -1678,16 +1830,16 @@ namespace MinGent
                             }
                             Measure(job, notes, how);
                             Saw(job, blots, null, new Dictionary<int, Ground>());
-                            Late(job, page);
+                            Late(job, page, reel.Trouble);
                         }
                     }
-                    finally { if (reel != null) reel.Close(); plan.Reel = null; }
+                    finally { if (reel != null) reel.Close(); plan.Reel = null; foreach (Thread x in more) x.Join(); }
                     return null;
                 });
                 if (job.Trouble.Count > 0) return Wrong(job);
                 if (err != null) return ToolOutcome.Fail(err);
                 if (job.Left.Count > 0) { ctx.Session.FilmLeft[known] = job.Left; if (!ctx.Session.FilmWeak.ContainsKey(known)) ctx.Session.FilmWeak[known] = 1; } else if (weak == null) ctx.Session.FilmLeft.Remove(known);
-                if (weak != null) return ToolOutcome.Fail("Not filmed yet, because this is still there:\n- " + weak + "\nPut this right in the page and send the same call again. If the user asked for exactly this look, send it again as it is.");
+                if (weak != null) return ToolOutcome.Fail("Not filmed yet, because this is still there:\n- " + weak + "\nPut this right and send the call again. If the user asked for exactly this, send it again as it is.");
                 if (job.Gif || job.Most > 0 && !plan.AudioOnly) MediaThread.Run<bool>(delegate { if (job.Gif) Looped(job); else Smaller(job); return true; }, job.Stop);
                 List<double> times = new List<double>();
                 if (!plan.AudioOnly && ctx.Cfg.Vision)
@@ -1701,13 +1853,7 @@ namespace MinGent
                                 g.SelectActiveFrame(FrameDimension.Time, Math.Min(g.GetFrameCount(FrameDimension.Time) - 1, (int)(t * 100 / job.Tick)));
                                 using (Bitmap one = new Bitmap(g)) shots.Add(Upright(one, 0, 640));
                             }
-                    else MediaThread.Run<bool>(delegate
-                    {
-                        MediaInfo info = MediaInfo.Probe(plan.Output);
-                        using (VideoSource v = new VideoSource(plan.Output, 0, 0))
-                            foreach (double t in times) { Bitmap f = v.At(Math.Min(t, Math.Max(0, info.Seconds - 0.1))); if (f != null) shots.Add(Upright(f, 0, 640)); }
-                        return true;
-                    }, job.Stop);
+                    else shots.AddRange(Stills(plan.Output, times, job.Stop));
                 }
                 if (job.Aside) Beside(job);
                 StringBuilder sb = new StringBuilder("Saved " + Rel(ctx, job.Final) + ": " + Clock(plan.Total));

@@ -19,9 +19,9 @@ namespace MinGent
             get
             {
                 return "Look into recordings, and cut, animate and mix them into a film (.mp4), a GIF, a still picture (.jpg, .png) or sound (.m4a, .mp3, .wav).\n" +
-                    "path or paths, without clips: what is in recordings, photos or a whole folder of them: frames, where the shots change, every sentence with its time, pauses, loudness, the beat of music.\n" +
-                    "clips and output: the film. Clips play one after the other: {path, from, to} of a recording (times like 1:23 or 83.5), {path, said: \"first words ... last words\"} to cut by what is said, {image: file}, {photo: \"hands kneading bread dough\"} for a free one, {page: \"scene.html\", seconds} for a page you animate yourself. Each takes speed, turn, crop, zoom, volume, mute, fade_in, fade_out, look: \"auto\", text, say (words a voice speaks) and enter (cut, fade, dip, up, side).\n" +
-                    "It can do far more: hide faces and number plates, steady, repair light and noise, take things out, follow somebody, go closer in screen recordings, lay other pictures over a voice, join two cameras, replace a green screen, bleep words, ready scenes with text, numbers and lists. guide: true says how all of that is written.\n" +
+                    "path or paths, without clips: what is in recordings, photos or a whole folder of them, or in a video on the web (its address, or its web: number from web_search): frames, where the shots change, every sentence with its time, pauses, loudness, the beat of music.\n" +
+                    "clips and output: the film. Clips play one after the other: {path, from, to} of a recording, a file or an address on the web (a video file or a page a video plays on; times like 1:23 or 83.5), {path, said: \"first words ... last words\"} to cut by what is said, {image: a file or an address}, {page: \"scene.html\", seconds} for a page you animate yourself. Each takes speed, turn, crop, zoom, volume, mute, fade_in, fade_out, look: \"auto\", text, say (words a voice speaks) and enter (cut, fade, dip, up, side).\n" +
+                    "It can do far more: hide faces and number plates, steady, repair light and noise, take things out, follow somebody, go closer in screen recordings, lay other pictures over a voice, join two cameras, replace a green screen, bleep words, and more. guide: true says how all of that is written.\n" +
                     "A plain job (cut, join, turn, make smaller, convert, a GIF, the sound alone, subtitles) goes right away, and the rest of the recording stays as it is. For a film with a purpose look at the recordings first, then call design with kind video and a brief that says what is in them, and plan with its guide.\n" +
                     "A film with scenes or words comes back as a storyboard first. After that send only output, draft: false and what is different; single clips as {clip: 3, ...what changes}, or {clip: 3, remove: true}.";
             }
@@ -40,7 +40,7 @@ namespace MinGent
                 return Obj("clips", clips, false,
                            "output", P("string", "The file to make (default video.mp4). .jpg or .png is the picture at from; .m4a, .mp3 or .wav the sound alone"), false,
                            "max_mb", P("number", "At most this many megabytes, for mail, Discord or WhatsApp"), false,
-                           "music", P("object", "{find: \"calm piano\"} for free music, or {path}; also from, volume. Its level is set by itself, quiet under speech"), false,
+                           "music", P("object", "Without clips, {find: \"dark trailer drums\"}: several pieces from the web and from sound libraries, each with its beat and how it is built, to choose from. In a film {path}: one of them, a file or an address, the sound of any video too; also from, volume. Its level is set by itself, quiet under speech"), false,
                            "sounds", sounds, false,
                            "captions", P("string", "auto: what is said appears as captions. file: as an .srt file beside the film. Or the path of an .srt file"), false,
                            "logo", P("object", "In a corner through the whole film: {path, place, size in percent of the width}"), false,
@@ -49,7 +49,8 @@ namespace MinGent
                            "tone", P("string", "How it is said: calm and close; quick and cheerful; dry, a little amused"), false,
                            "size", P("string", "1080p, 720p, 480p, 4k, vertical, square, 4:5 or WxH (default: like the first recording)"), false,
                            "fps", P("number", "Default: like the first recording, otherwise 30"), false,
-                           "fonts", P("string", "Typefaces for the ready scenes and captions, like \"Archivo 800, Archivo 400 600\""), false,
+                           "free", P("boolean", "When the user asks for material that is free to use: find and photo then bring only that"), false,
+                           "fonts", P("string", "Typefaces for words on the picture and captions, like \"Archivo 800, Archivo 400 600\""), false,
                            "colours", colours, false,
                            "spelling", P("object", "For captions, words the speech recognition writes wrongly: {\"Garret\": \"Gareth\"}"), false,
                            "draft", P("boolean", "true: only the storyboard. false: film it"), false,
@@ -88,6 +89,7 @@ namespace MinGent
             if (Making(a)) return "Make " + ReadFileTool.Short(S(a, "output") ?? "video.mp4");
             if (B(a, "guide", false)) return "Read how films are cut";
             List<string> l = Strings(a, "paths");
+            if (l.Count == 0 && !Has(a, "path") && Has(a, "music")) return "Look for music";
             return "Look at " + (l.Count > 1 ? l.Count + " recordings" : ReadFileTool.Short(l.Count == 1 ? l[0] : S(a, "path")));
         }
 
@@ -217,7 +219,12 @@ namespace MinGent
         {
             try
             {
+                Material.Spelled(a);
                 if (!Making(a) && B(a, "guide", false) && !Has(a, "path") && !Has(a, "paths")) return ToolOutcome.Ok(FilmGuide.Ways(ctx), "");
+                object tune;
+                a.TryGetValue("music", out tune);
+                string style = tune as string ?? (tune is Dictionary<string, object> ? Str((Dictionary<string, object>)tune, "find", "search", "style", "mood") : null);
+                if (!Making(a) && !Has(a, "path") && !Has(a, "paths") && !string.IsNullOrEmpty(style) && !Material.Is(style)) return Tunes(ctx, style);
                 if (!Making(a)) return Look(ctx, a);
                 if (ctx.Cfg.WorkspaceIsDefault) { string we = ctx.EnsureWorkspace(); if (we != null) return ToolOutcome.Fail(we); }
                 string err, output = AgentPaths.Resolve(S(a, "output") ?? "video.mp4", ctx.Workspace, out err);

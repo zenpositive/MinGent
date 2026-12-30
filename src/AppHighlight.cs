@@ -147,7 +147,7 @@ namespace MinGent
         {
             return OnUi(app, delegate
             {
-                if (!placed.Contains(app) || !IsZoomed(app)) return false;
+                if (!placed.Contains(app) || !IsZoomed(app) || AppControl.FullScreen(app)) return false;
                 seen.Remove(app);
                 return ArrangeNow(app, false);
             });
@@ -185,6 +185,16 @@ namespace MinGent
             Form main = invoker as Form ?? invoker.FindForm();
             if (main == null || !main.Visible || main.WindowState == FormWindowState.Minimized || !IsWindow(app) || !IsWindowVisible(app)) return false;
             seen.Add(app);
+            if (AppControl.FullScreen(app))
+            {
+                MainForm own = main as MainForm;
+                if (own == null || own.Pinned || !Screen.FromHandle(app).Bounds.IntersectsWith(main.Bounds)) return false;
+                own.Pin(true);
+                cornered = true;
+                if (!placed.Contains(app)) placed.Add(app);
+                Keep();
+                return true;
+            }
             IntPtr owner = GetWindow(app, 4);
             if (owner != IntPtr.Zero && IsWindowVisible(owner)) return false;
             int ex = GetWindowLong(app, -20);
@@ -225,6 +235,30 @@ namespace MinGent
             }
             if (!placed.Contains(app)) placed.Add(app);
             Lift(app);
+            Keep();
+            return true;
+        }
+
+        static bool cornered;
+
+        public static bool Dodge(int x, int y)
+        {
+            bool moved = false;
+            Control c = invoker;
+            if (c == null) return false;
+            OnUi(c.Handle, delegate
+            {
+                MainForm own = invoker as MainForm ?? invoker.FindForm() as MainForm;
+                Rectangle near = own == null ? Rectangle.Empty : own.Bounds;
+                near.Inflate(UI.S(12), UI.S(12));
+                if (own != null && own.Pinned && near.Contains(x, y)) { own.SwapCorner(); moved = true; }
+                return moved;
+            });
+            return moved;
+        }
+
+        static void Keep()
+        {
             misses = 0;
             if (watch == null)
             {
@@ -237,7 +271,6 @@ namespace MinGent
                 };
             }
             watch.Start();
-            return true;
         }
 
         static void Lift(IntPtr h)
@@ -306,9 +339,15 @@ namespace MinGent
         {
             placed.Clear();
             if (watch != null) watch.Stop();
+            Form main = invoker as Form ?? (invoker != null ? invoker.FindForm() : null);
+            if (cornered)
+            {
+                cornered = false;
+                MainForm own = main as MainForm;
+                if (own != null && !own.IsDisposed) own.Pin(false);
+            }
             if (!restorePending) return;
             restorePending = false;
-            Form main = invoker as Form ?? (invoker != null ? invoker.FindForm() : null);
             if (main == null || main.IsDisposed || main.WindowState != FormWindowState.Normal || main.Bounds != putBounds) return;
             main.Bounds = oldBounds;
             if (oldState == FormWindowState.Maximized) main.WindowState = FormWindowState.Maximized;

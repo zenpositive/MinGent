@@ -1658,7 +1658,7 @@ namespace MinGent
             return r;
         }
 
-        public static string Build(string name, AudioInfo info, Loudness loud)
+        public static string Build(string name, AudioInfo info, Loudness loud, MusicTrack music = null)
         {
             AudioCollector d = info.Data;
             MixAnalyzer mx = d.Mix;
@@ -1747,7 +1747,13 @@ namespace MinGent
             Spectrum(sb, mx);
             Pitch(sb, mx);
             AudioTempo tempo = AudioTempo.Find(mx.Flux, mx.FluxRate);
-            if (tempo.Bpm > 0 && tempo.Strength >= 1.8)
+            if (music != null && (music.Bpm > 0 || music.Loose && tempo.Strength >= 1.8))
+            {
+                sb.Append("Tempo: ").Append(music.Bpm > 0 ? "" : "about ").Append(Math.Round(music.About).ToString(CultureInfo.InvariantCulture)).Append(" BPM").Append(music.Bpm > 0 ? ", a steady beat" : ", but it drifts").Append(" (focus beats gives every beat and bar)\n");
+                string built = info.Data.Seconds >= 15 ? music.Shape(0, AudioTime.Clock) : "";
+                if (built.Length > 0) sb.Append(built.Trim()).Append('\n');
+            }
+            else if (tempo.Bpm > 0 && tempo.Strength >= 1.8)
             {
                 sb.Append("Tempo: about ").Append(Math.Round(tempo.Bpm).ToString(CultureInfo.InvariantCulture)).Append(" BPM");
                 if (tempo.Strength < 2.6) sb.Append(" (a weak beat; it may also be half or double that)");
@@ -2323,11 +2329,13 @@ namespace MinGent
         static ToolOutcome Measure(ToolContext ctx, string full, double start, double end, bool pictures)
         {
             string error;
-            AudioInfo info = Open(ctx, full, start, end, 0, null, out error);
+            AudioInfo info = Open(ctx, full, start, end, 0, new AudioKeep { Seconds = 720 }, out error);
             if (info == null) return ToolOutcome.Fail(error);
-            string name = Path.GetFileName(full);
+            string name = Path.GetFileName(full), none;
             AudioReport.Loudness loud = AudioReport.Measure(info.Data);
-            string report = AudioReport.Build(name, info, loud);
+            MusicTrack music = null;
+            if (info.Data.Seconds >= 8) try { music = MusicTrack.Of(full, info, Math.Max(0.001, info.Start), ctx.Ct, out none); } catch (Exception) { }
+            string report = AudioReport.Build(name, info, loud, music);
             double covered = info.Start + info.Data.Seconds;
             if (info.Data.Full && info.FileSeconds > covered + 1)
                 report += "This covers " + AudioTime.Clock(info.Start) + " to " + AudioTime.Clock(covered) + " of " + AudioTime.Clock(info.FileSeconds) + "; set start and end to analyze another part.\n";

@@ -113,7 +113,7 @@ namespace MinGent
                 {
                     case ".docx":
                         {
-                            DocModel m = DocModel.FromMarkdown(content, loader);
+                            DocModel m = DocModel.FromMarkdown(content, loader).Captioned();
                             r.Problems.AddRange(m.Problems);
                             r.Data = DocxWriter.Build(m);
                             r.Summary = "Word document" + Describe(m);
@@ -121,7 +121,7 @@ namespace MinGent
                         }
                     case ".pdf":
                         {
-                            DocModel m = DocModel.FromMarkdown(content, loader);
+                            DocModel m = DocModel.FromMarkdown(content, loader).Captioned();
                             r.Problems.AddRange(m.Problems);
                             int pages;
                             r.Data = PdfWriter.Build(m, r.Problems, out pages);

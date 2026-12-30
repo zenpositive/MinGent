@@ -52,7 +52,7 @@ namespace MinGent
             if (want.Count == 0) return;
             if (want.Count > 12) { trouble.Add("at most 12 photographs can be looked for in one film"); return; }
             if (Net.Offline) { trouble.Add(Net.OfflineMessage); return; }
-            string words = string.Join("; ", want.ConvertAll<string>(Plainly).ToArray()), no = WebAccess.Allow(ctx, "Look for free pictures of: " + words) ?? WebAccess.ExfilText(ctx, words, "Look for pictures with a very long query", "Sent to Wikimedia Commons, Openverse and museums");
+            string words = string.Join("; ", want.ConvertAll<string>(Plainly).ToArray()), no = WebAccess.Allow(ctx, "Look for pictures of: " + words) ?? WebAccess.ExfilText(ctx, words, "Look for pictures with a very long query", "Sent to the picture search");
             if (no != null) { trouble.Add(no); return; }
             int w, h;
             bool upright = Sized(size, out w, out h) && h > w * 1.05;
@@ -73,15 +73,15 @@ namespace MinGent
             for (int i = 0; i < bad.Length; i++) if (bad[i] != null) trouble.Add("photo \"" + Plainly(want[i]) + "\": " + bad[i]);
         }
 
-        static List<FreePicture> Filling(List<FreePicture> l, bool upright)
+        static List<FoundPicture> Filling(List<FoundPicture> l, bool upright)
         {
-            List<FreePicture> fit = l.FindAll(delegate(FreePicture p) { return p.Width == 0 || Math.Max(p.Width, p.Height) >= 1500 && (upright ? p.Height > p.Width * 0.9 && p.Height < p.Width * 2.2 || p.Height >= 1800 && p.Width < p.Height * 1.9 : p.Width > p.Height * 1.1 && p.Width < p.Height * 2.4); });
-            foreach (FreePicture p in l) if (!fit.Contains(p)) fit.Add(p);
+            List<FoundPicture> fit = l.FindAll(delegate(FoundPicture p) { return p.Width == 0 || Math.Max(p.Width, p.Height) >= 1500 && (upright ? p.Height > p.Width * 0.9 && p.Height < p.Width * 2.2 || p.Height >= 1800 && p.Width < p.Height * 1.9 : p.Width > p.Height * 1.1 && p.Width < p.Height * 2.4); });
+            foreach (FoundPicture p in l) if (!fit.Contains(p)) fit.Add(p);
             if (fit.Count > 12) fit.RemoveRange(12, fit.Count - 12);
             return fit;
         }
 
-        static int Pick(ToolContext ctx, string what, List<FreePicture> l, bool upright, bool loose, out string shows)
+        static int Pick(ToolContext ctx, string what, List<FoundPicture> l, bool upright, bool loose, out string shows)
         {
             shows = null;
             if (l.Count == 0) return -1;
@@ -98,7 +98,7 @@ namespace MinGent
             }
         }
 
-        static int Choose(ToolContext ctx, string what, List<FreePicture> l, bool upright, bool loose, out string shows)
+        static int Choose(ToolContext ctx, string what, List<FoundPicture> l, bool upright, bool loose, out string shows)
         {
             Dictionary<string, string> used = ctx.Session.FilmUsed;
             string me = Key(what);
@@ -106,7 +106,7 @@ namespace MinGent
             {
                 lock (used)
                 {
-                    List<FreePicture> free = l.FindAll(delegate(FreePicture p) { string by; return !used.TryGetValue(p.Page, out by) || by == me; });
+                    List<FoundPicture> free = l.FindAll(delegate(FoundPicture p) { string by; return !used.TryGetValue(p.Page, out by) || by == me; });
                     if (free.Count > 0 && free.Count < l.Count) { l.Clear(); l.AddRange(free); }
                 }
                 int n = Pick(ctx, what, l, upright, loose, out shows);
@@ -120,10 +120,10 @@ namespace MinGent
             }
         }
 
-        static List<FreePicture> Others(ToolContext ctx, string what, bool upright, bool cut)
+        static List<FoundPicture> Others(ToolContext ctx, string what, bool upright, bool cut)
         {
-            List<FreePicture> l = new List<FreePicture>();
-            string said = SecondLook.Ask(ctx, "You find photographs in free picture libraries, which search only by the words in titles and descriptions.", "There is no good photograph under: " + what + ". Under which other plain words could photographs be filed that show the same thing, or something that says the same at first sight? For a jar of coins that is: piggy bank, savings jar, tip jar, coins. " + (cut ? "The thing will be cut out, so it has to lie or stand alone on a plain ground. " : "") + "Answer only with three searches of one to three English words, the best first, separated by commas.", "", null, "Choosing the photographs", false, 1);
+            List<FoundPicture> l = new List<FoundPicture>();
+            string said = SecondLook.Ask(ctx, "You find photographs with a picture search, which goes by the words in titles and descriptions.", "There is no good photograph under: " + what + ". Under which other plain words could photographs be filed that show the same thing, or something that says the same at first sight? For a jar of coins that is: piggy bank, savings jar, tip jar, coins. " + (cut ? "The thing will be cut out, so it has to lie or stand alone on a plain ground. " : "") + "Answer only with three searches of one to three English words, the best first, separated by commas.", "", null, "Choosing the photographs", false, 1);
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int n = 0;
             foreach (string s in Regex.Split(said ?? "", @"[,;\n]+"))
@@ -132,8 +132,8 @@ namespace MinGent
                 if (q.Length < 3 || q.Length > 40 || q.Split(' ').Length > 5 || Key(q) == Key(what)) continue;
                 if (n++ == 3 || ctx.Ct.IsCancelled) break;
                 bool part;
-                List<FreePicture> some = PictureSearch.Find(q, false, ctx.Ct, out part);
-                some = cut ? PictureSearch.Lone(q, some, ctx.Ct) : Filling(some, upright);
+                List<FoundPicture> some = PictureSearch.Find(q, false, ctx.Ct, out part, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane);
+                some = cut ? PictureSearch.Lone(q, some, ctx.Ct, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane) : Filling(some, upright);
                 for (int i = 0; i < some.Count && i < 5; i++) if (seen.Add(some[i].Page)) l.Add(some[i]);
             }
             return l;
@@ -182,7 +182,7 @@ namespace MinGent
             }
         }
 
-        static List<int> Order(ToolContext ctx, string what, List<FreePicture> l)
+        static List<int> Order(ToolContext ctx, string what, List<FoundPicture> l)
         {
             List<int> order = new List<int>();
             if (ctx.Cfg.Vision && SecondLook.Able(ctx))
@@ -200,13 +200,13 @@ namespace MinGent
             return order;
         }
 
-        static string OneThing(ToolContext ctx, string what, out FreePicture best, out byte[] data)
+        static string OneThing(ToolContext ctx, string what, out FoundPicture best, out byte[] data)
         {
             bool part;
             best = null;
             data = null;
             int held = 0;
-            List<FreePicture> l = PictureSearch.Lone(what, PictureSearch.Find(what, Regex.IsMatch(what, @"\b\p{Lu}"), ctx.Ct, out part), ctx.Ct);
+            List<FoundPicture> l = PictureSearch.Lone(what, PictureSearch.Find(what, Regex.IsMatch(what, @"\b\p{Lu}"), ctx.Ct, out part, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane), ctx.Ct, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane);
             for (int round = 0; round < 2 && held < 4 && !ctx.Ct.IsCancelled; round++)
             {
                 if (round == 1) { if (held > 0 || !ctx.Cfg.Vision || !SecondLook.Able(ctx)) break; l = Others(ctx, what, false, true); }
@@ -227,27 +227,27 @@ namespace MinGent
                 }
             }
             if (ctx.Ct.IsCancelled) return "stopped";
-            return data != null ? null : l.Count == 0 && part ? "the picture libraries are busy, try once more in a minute" : "it could not be cut out cleanly of any free photograph. Name another single thing that says the same (seen whole, with a plain outline), or take the whole photograph without data-cut; film.pile lays whole photographs too, best with tidy: true";
+            return data != null ? null : l.Count == 0 && part ? "the picture libraries are busy, try once more in a minute" : "it could not be cut out cleanly of any photograph. Name another single thing that says the same (seen whole, with a plain outline), or take the whole photograph without data-cut; film.pile lays whole photographs too, best with tidy: true";
         }
 
-        static string Best(ToolContext ctx, string what, bool upright, out FreePicture best, out byte[] data, out string shows)
+        static string Best(ToolContext ctx, string what, bool upright, out FoundPicture best, out byte[] data, out string shows)
         {
             bool part;
             best = null;
             data = null;
-            List<FreePicture> l = Filling(PictureSearch.Find(what, Regex.IsMatch(what, @"\b\p{Lu}"), ctx.Ct, out part), upright);
+            List<FoundPicture> l = Filling(PictureSearch.Find(what, Regex.IsMatch(what, @"\b\p{Lu}"), ctx.Ct, out part, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane), upright);
             int pick = Choose(ctx, what, l, upright, false, out shows);
             if (pick < 0)
             {
-                List<FreePicture> more = Filling(PictureSearch.More(what, l, ctx.Ct), upright);
+                List<FoundPicture> more = Filling(PictureSearch.More(what, l, ctx.Ct, ctx.Session.FreeOnly, ctx.Quiet as BrowserPane), upright);
                 if (more.Count > 0) { l = more; pick = Choose(ctx, what, l, upright, false, out shows); }
             }
             if (pick < 0 && ctx.Cfg.Vision && SecondLook.Able(ctx) && !ctx.Ct.IsCancelled)
             {
-                List<FreePicture> others = Others(ctx, what, upright, false);
+                List<FoundPicture> others = Others(ctx, what, upright, false);
                 if (others.Count > 0) { l = others; pick = Choose(ctx, what, l, upright, true, out shows); }
             }
-            if (pick < 0) return l.Count == 0 ? part ? "the picture libraries are busy, try once more in a minute" : "there is no free photograph of it. Name the thing itself in one to three plain words, or do without a photograph here" : "none of the free photographs shows it. Name what can be seen in one to three other plain words, or do without a photograph here";
+            if (pick < 0) return l.Count == 0 ? part ? "the picture libraries are busy, try once more in a minute" : "there is no photograph of it. Name the thing itself in one to three plain words, or do without a photograph here" : "none of the photographs shows it. Name what can be seen in one to three other plain words, or do without a photograph here";
             best = l[pick].Copy();
             string told, trouble;
             data = PictureSearch.Fetch(best, upright ? 1700 : 2400, ctx.Ct, out told, out trouble);
@@ -284,7 +284,7 @@ namespace MinGent
         {
             bool cut = wish.StartsWith(Alone, StringComparison.Ordinal);
             string what = Plainly(wish), shows = null, no;
-            FreePicture best;
+            FoundPicture best;
             byte[] data;
             no = cut ? OneThing(ctx, what, out best, out data) : Best(ctx, wish, upright, out best, out data, out shows);
             if (no != null) return no;
@@ -340,6 +340,7 @@ namespace MinGent
                 }
                 if (!used) continue;
                 if (!p.Told && !string.IsNullOrEmpty(p.Shows)) { p.Told = true; seen.Add("\"" + OfficeXml.Short(Plainly(found.Key), 50) + "\" shows " + OfficeXml.Short(p.Shows.TrimEnd('.'), 90)); }
+                if (p.From.Rights.Length == 0 || !ctx.Session.FreeOnly) continue;
                 string told = p.From.Credit + ", " + p.From.Page;
                 if (p.From.Owed) { if (!job.Credits.Contains(told)) job.Credits.Add(told); }
                 else free.Add("\"" + OfficeXml.Short(p.From.Title, 50) + "\"" + (p.From.By.Length > 0 ? " by " + p.From.By : ""));
@@ -359,7 +360,7 @@ namespace MinGent
             lock (s.FilmPhotos)
                 foreach (KeyValuePair<string, SavedPicture> kv in s.FilmPhotos)
                 {
-                    FreePicture p = kv.Value.From;
+                    FoundPicture p = kv.Value.From;
                     photos.Add(Json.O("k", kv.Key, "f", Program.ToStored(kv.Value.File) ?? "", "s", kv.Value.Shows ?? "", "t", p.Title, "b", p.By, "r", p.Rights, "u", p.RightsUrl, "p", p.Page, "o", p.From));
                 }
             return calls.Count + photos.Count == 0 ? null : Json.O("calls", calls, "last", s.LastFilm ?? "", "photos", photos);
@@ -382,7 +383,7 @@ namespace MinGent
             {
                 string key = Json.Str(p, "k"), file = Program.FromStored(Json.Str(p, "f"));
                 if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(file)) continue;
-                lock (s.FilmPhotos) s.FilmPhotos[key] = new SavedPicture { File = file, Shows = Json.Str(p, "s"), Told = true, From = new FreePicture { Title = Json.Str(p, "t") ?? "", By = Json.Str(p, "b") ?? "", Rights = Json.Str(p, "r") ?? "", RightsUrl = Json.Str(p, "u") ?? "", Page = Json.Str(p, "p") ?? "", From = Json.Str(p, "o") ?? "" } };
+                lock (s.FilmPhotos) s.FilmPhotos[key] = new SavedPicture { File = file, Shows = Json.Str(p, "s"), Told = true, From = new FoundPicture { Title = Json.Str(p, "t") ?? "", By = Json.Str(p, "b") ?? "", Rights = Json.Str(p, "r") ?? "", RightsUrl = Json.Str(p, "u") ?? "", Page = Json.Str(p, "p") ?? "", From = Json.Str(p, "o") ?? "" } };
             }
         }
     }

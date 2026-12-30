@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -26,8 +26,10 @@ namespace MinGent
         public int Status;
         public bool Plain;
         public DateTime Started = DateTime.UtcNow;
+        public bool Acting;
         public double Seconds;
-        public PermissionAsk Ask;
+        public PermissionAsk Ask, AskSaid, AskFrom;
+        public string AskLang;
         public int Decision = -1;
         public Action<PermissionDecision> Decide;
         public UserQuestion Question;
@@ -44,6 +46,8 @@ namespace MinGent
         public List<Attachment> Attachments;
         public List<Rectangle> Tiles;
         public List<OutFile> Files;
+        public ChatItem Tray, Host;
+        public int TrayKey, Unnamed, Cards;
         public int MoreFiles;
         public Dictionary<string, string> Shots;
         public int TrayH;
@@ -97,7 +101,7 @@ namespace MinGent
         string monoName = "Consolas";
         int scrollY, contentH;
         bool stick = true;
-        readonly Timer anim = new Timer();
+        readonly Timer anim = new Timer(), play = new Timer();
         readonly Timer dragScroll = new Timer();
         bool layoutPending;
         int phase;
@@ -193,8 +197,10 @@ namespace MinGent
                 Beat();
                 if (playing == null) foreach (ChatItem a in Items.ToArray()) Turn(a);
                 if (layoutPending) { layoutPending = false; Relayout(); }
-                if (AnyRunning()) InvalidateRunning(); else anim.Stop();
+                if (AnyRunning()) { InvalidateRunning(); if (moving && !play.Enabled) play.Start(); } else { anim.Stop(); play.Stop(); }
             };
+            play.Interval = 33;
+            play.Tick += delegate { PlayIcons(); };
             gaze.Interval = 60;
             gaze.Tick += delegate { if (Items.Count > 0 || !Visible) gaze.Stop(); else Gaze(); };
             dragScroll.Interval = 50;
@@ -469,7 +475,7 @@ namespace MinGent
             {
                 StopVideo();
                 if (jump != null) jump.Dispose();
-                anim.Dispose(); dragScroll.Dispose(); gaze.Dispose(); tip.Dispose();
+                anim.Dispose(); play.Dispose(); if (spot != null) spot.Dispose(); dragScroll.Dispose(); gaze.Dispose(); tip.Dispose();
                 foreach (Tween t in heats.Values) t.Dispose();
                 heats.Clear();
                 if (fonts != null) fonts.Dispose();
@@ -575,7 +581,9 @@ namespace MinGent
         public void InvalidateItem(ChatItem it)
         {
             if (it == null || it.Hidden) return;
-            Invalidate(new Rectangle(0, it.Top - scrollY, Width, it.H + UI.S(4)));
+            int top, low;
+            Span(it, out top, out low);
+            Invalidate(new Rectangle(0, top - scrollY, Width, low - top + UI.S(4)));
             if (!anim.Enabled && AnyRunning()) anim.Start();
         }
 
@@ -589,6 +597,29 @@ namespace MinGent
             Relayout();
             if (!anim.Enabled && AnyRunning()) anim.Start();
             return it;
+        }
+
+        ChatItem landing;
+
+        public void AddResult(ChatItem foot)
+        {
+            landing = stick ? foot : null;
+            try { Add(foot); }
+            finally { landing = null; }
+        }
+
+        int Landing(int max)
+        {
+            ChatItem a = landing == null ? null : landing.Host;
+            if (a == null || landing.Tiles == null) return max;
+            int top = int.MaxValue, low = 0, above = a.Top;
+            foreach (Rectangle r in landing.Tiles) if (!r.IsEmpty && r.Y < top) { top = r.Y; low = r.Bottom; }
+            if (top == int.MaxValue) return max;
+            for (int i = Items.IndexOf(a) - 1; i >= 0; i--)
+                if (!Items[i].Hidden) { if (Items[i].Kind == ChatKind.Activity) above = Items[i].Top; break; }
+            int y = above - UI.S(16);
+            if (a.Top + low + UI.S(24) - y > ClientSize.Height) y = a.Top + top - UI.S(96);
+            return Math.Max(0, Math.Min(max, y));
         }
 
         public void AddUnder(ChatItem card, ChatItem it)
@@ -807,6 +838,8 @@ namespace MinGent
                     ChatItem it = Items[i];
                     if (it.Hidden) { it.Top = y; continue; }
                     int iw = w - IndentOf(it);
+                    if (it.Kind == ChatKind.Assistant) Pair(it, i);
+                    else if (it.Host != null && (it.Host.Tray != it || it.Host.Hidden)) { it.Host = null; it.LayoutW = -1; }
                     if (it.LayoutW != iw || it.LayoutVersion != it.Version)
                     {
                         if (it.Streaming && it.Kind == ChatKind.Assistant && it.LayoutW == iw && it.Md != null && it.LayoutVersion >= 0 &&
@@ -833,6 +866,7 @@ namespace MinGent
                             it.LayoutCostMs = (it.LastLayout - t0).TotalMilliseconds;
                         }
                     }
+                    if (it.Host != null && it.H == 0) { it.Top = y; continue; }
                     if (prev != null) y += Gap(prev, it);
                     it.Top = y;
                     y += it.H;
@@ -841,7 +875,9 @@ namespace MinGent
                 contentH = y + UI.S(24);
             }
             int max = Math.Max(0, contentH - ClientSize.Height);
-            if (stick) Glide(max, stir || Quiet || resized ? 0 : 220);
+            int goal = stick ? Landing(max) : max;
+            if (stick && goal < max) { stick = false; Glide(goal, stir || Quiet ? 0 : 220); }
+            else if (stick) Glide(max, stir || Quiet || resized ? 0 : 220);
             else if (scrollY > max) Glide(max, 0);
             if (hasSel && (pinA.Hidden || pinB.Hidden)) ClearSelection();
             PositionEditor();
@@ -859,7 +895,7 @@ namespace MinGent
             if (UserActions(a) && !(b.Kind == ChatKind.User && !b.MidRun)) return b.Kind == ChatKind.Activity ? UI.S(6) : UI.S(10);
             if (b.Kind == ChatKind.User && !b.MidRun) return UI.S(26);
             if (b.Kind == ChatKind.Activity) return UI.S(18);
-            if (b.Kind == ChatKind.Footer) return b.Files != null && !b.Undone && b.Files.Exists(Card) ? UI.S(22) : UI.S(14);
+            if (b.Kind == ChatKind.Footer) return b.Host != null ? UI.S(4) : b.Files != null && !b.Undone && b.Files.Exists(Card) ? UI.S(22) : UI.S(14);
             if ((b.Kind == ChatKind.Question || b.Kind == ChatKind.Permission) && b.Decision < 0) return UI.S(18);
             if (Row(a) && Row(b)) return 0;
             if (a.Kind == ChatKind.Activity && b.Group == a) return Row(b) ? 0 : UI.S(6);
@@ -979,7 +1015,10 @@ namespace MinGent
                         string text = it.Text;
                         if (text.Trim().Length == 0 && it.Streaming) { it.Md = new MdLayout(); it.Md.Height = f.LineH; it.H = f.LineH; break; }
                         Charts.Fresh = (it.Streaming || it.Arrives != null) && Motion.Allowed(this);
-                        it.Md = MdRenderer.Layout(g, Markdown.Parse(text), w, f, th, false);
+                        List<MdBlock> blocks = Markdown.Parse(text);
+                        List<KeyValuePair<int, List<Rectangle>>> cards = it.Tray == null ? null : Rooms(g, it.Tray, blocks, w);
+                        it.Md = MdRenderer.Layout(g, blocks, w, f, th, false);
+                        if (cards != null) Fill(it.Tray, cards, it.Md.Rooms);
                         Charts.Fresh = false;
                         Arrive(it);
                         it.H = it.Md.Height + (it.Streaming ? UI.S(4) : UI.S(2));
@@ -1198,7 +1237,7 @@ namespace MinGent
                 ChatItem it = Items[i];
                 if (it.Hidden) continue;
                 int y = it.Top - scrollY;
-                if (y > ClientSize.Height || y + it.H < 0) continue;
+                if (!Near(it, 0, ClientSize.Height)) continue;
                 int x = ItemX(it);
                 int w = ContentW - IndentOf(it);
                 GraphicsState gs = g.Save();
@@ -1324,7 +1363,7 @@ namespace MinGent
                             int ty = box.Y + UI.S(12);
                             if (!string.IsNullOrEmpty(it.ContextLabel))
                             {
-                                Glyphs.Draw("file", g, new Rectangle(bx - UI.S(2), ty, UI.S(14), f.SmallLineH), th.ChromeDim);
+                                Glyphs.Draw("file", g, new Rectangle(bx - UI.S(2), ty, UI.S(14), f.SmallLineH), th.ChromeFore);
                                 TextRenderer.DrawText(g, it.ContextLabel, f.Small, new Rectangle(bx + UI.S(16), ty, box.Width - UI.S(44), f.SmallLineH), th.ChromeDim,
                                     TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                                 ty += f.SmallLineH + UI.S(4);
@@ -1355,7 +1394,7 @@ namespace MinGent
                                 int sw = TextRenderer.MeasureText(g, sl, f.Small).Width + UI.S(30);
                                 Rectangle sr = new Rectangle(ax - sw - UI.S(2), ay, sw, ah);
                                 SetButton(it, sr, BtnQueueSendNow, y);
-                                Color si = Theme.Blend(th.ChromeDim, th.Fore, HeatOf(idx, BtnQueueSendNow));
+                                Color si = th.ChromeFore;
                                 Glyphs.Hover(g, th, th.ButtonHover, sr, UI.S(6), HeatOf(idx, BtnQueueSendNow), Down(idx, BtnQueueSendNow));
                                 Glyphs.Draw("send", g, new Rectangle(sr.X + UI.S(5), sr.Y, UI.S(16), sr.Height), si);
                                 TextRenderer.DrawText(g, sl, f.Small, new Rectangle(sr.X + UI.S(24), sr.Y, sr.Width - UI.S(24), sr.Height), si,
@@ -1367,7 +1406,7 @@ namespace MinGent
                                 if (id == BtnUserCopy && it.Text.Trim().Length == 0) { ax += aw; continue; }
                                 Rectangle r = new Rectangle(ax, ay, aw - UI.S(2), ah);
                                 Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6), HeatOf(idx, id), Down(idx, id));
-                                Glyphs.Draw(id == BtnUserCopy ? (copiedMsg == idx ? "check" : "copy") : id == BtnQueueEdit ? "pencil" : "trash", g, r, Theme.Blend(th.ChromeDim, th.Fore, HeatOf(idx, id)));
+                                Glyphs.Draw(id == BtnUserCopy ? (copiedMsg == idx ? "check" : "copy") : id == BtnQueueEdit ? "pencil" : "trash", g, r, th.ChromeFore);
                                 SetButton(it, r, id, y);
                                 ax += aw;
                             }
@@ -1387,7 +1426,7 @@ namespace MinGent
                                 Rectangle r = new Rectangle(ax, ay, aw - UI.S(2), ah);
                                 Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(6), HeatOf(idx, id), Down(idx, id));
                                 string glyph = id == BtnUserCopy ? (copiedMsg == idx ? "check" : "copy") : id == BtnUserEdit ? "pencil" : "trash";
-                                Glyphs.Draw(glyph, g, r, Theme.Blend(th.ChromeDim, th.Fore, HeatOf(idx, id)));
+                                Glyphs.Draw(glyph, g, r, th.ChromeFore);
                                 SetButton(it, r, id, y);
                                 ax += aw;
                             }
@@ -1419,7 +1458,7 @@ namespace MinGent
                     break;
                 case ChatKind.Notice:
                     {
-                        StepIcon(g, it.Level >= 1 ? "warning" : "dot", x, y, it.Level == 2 ? th.Error : th.ChromeDim, false);
+                        StepIcon(g, it.Level >= 1 ? "warning" : "dot", x, y, it.Level == 2 ? th.Error : th.ChromeFore);
                         PaintMd(g, it, idx, x, y, x + TextIn, y + (it.H - it.Md.Height) / 2, clip, false, -1, -1);
                         break;
                     }
@@ -1519,8 +1558,9 @@ namespace MinGent
             }
             if (running == null && phase != null) { step = phase; return mood; }
             double since = running == null && a.After != null ? (DateTime.UtcNow - a.AfterAt).TotalSeconds : 0;
-            if (since > 4) { step = since > 25 ? "Thinking it through" : a.After; return Thinks; }
             string task = (a.CurrentTask ?? "").Trim().Length > 0 ? StatusWords.One(StatusWords.Doing(a.CurrentTask)) : null;
+            if (since > 25 && task != null) { step = task; return Thinks; }
+            if (since > 4 && lang == "en") { step = a.After; return Thinks; }
             string recent = a.LastDoing, older = task;
             if (recent == null || task != null && a.TaskSeq > a.DoingSeq) { older = recent; recent = task; }
             if (recent != null && older != null && StatusWords.Telling(recent) == 0 && StatusWords.Telling(older) > 0) recent = older;
@@ -1773,17 +1813,26 @@ namespace MinGent
             it.Buttons.Add(new KeyValuePair<Rectangle, int>(local, id));
         }
 
-        static string QTitle(UserQuestion q) { string t = (q.Title ?? "").Trim(); return t.Length > 600 ? t.Substring(0, 600) + "..." : t; }
-        static string QDetail(UserQuestion q) { string t = (q.Detail ?? "").Trim(); return t.Length > 1500 ? t.Substring(0, 1500) + "..." : t; }
-        static string QOption(string s) { string t = (s ?? "").Trim(); return t.Length > 300 ? t.Substring(0, 300) + "..." : t; }
+        PermissionAsk AskOf(ChatItem it)
+        {
+            if (it.Ask == null || lang == "en") return it.Ask;
+            if (it.AskFrom != it.Ask || it.AskLang != lang) { it.AskSaid = AskWords.In(lang, it.Ask); it.AskFrom = it.Ask; it.AskLang = lang; }
+            return it.AskSaid;
+        }
 
-        static string QuestionText(ChatItem it)
+        static bool Ours(UserQuestion q) { return q.Wait || q.PlanApproval; }
+
+        string QTitle(UserQuestion q) { string t = (q.Title ?? "").Trim(); return t.Length > 600 ? t.Substring(0, 600) + "..." : Ours(q) ? AskWords.Title(lang, t) : t; }
+        string QDetail(UserQuestion q) { string t = (q.Detail ?? "").Trim(); return t.Length > 1500 ? t.Substring(0, 1500) + "..." : Ours(q) ? AskWords.Reason(lang, t) : t; }
+        string QOption(UserQuestion q, int i) { string t = (q.Options[i] ?? "").Trim(); return t.Length > 300 ? t.Substring(0, 300) + "..." : Ours(q) ? AskWords.Title(lang, t) : t; }
+
+        string QuestionText(ChatItem it)
         {
             UserQuestion q = it.Question;
             if (q == null) return it.Text;
             if (q.Wait) return it.Decision >= 0 ? it.Text : QTitle(q);
             StringBuilder sb = new StringBuilder(QTitle(q));
-            if (it.Decision < 0) for (int i = 0; i < q.Options.Count; i++) sb.Append('\n').Append(i + 1).Append(". ").Append(QOption(q.Options[i]));
+            if (it.Decision < 0) for (int i = 0; i < q.Options.Count; i++) sb.Append('\n').Append(i + 1).Append(". ").Append(QOption(q, i));
             else sb.Append('\n').Append(it.Decision >= 2 ? "(not answered)" : "Answer: " + it.Text);
             return sb.ToString();
         }
@@ -1804,8 +1853,10 @@ namespace MinGent
             {
                 string host = q.Host.Length > 0 ? " on " + q.Host : "";
                 if (a.Cancelled) { it.Decision = 3; it.Text = "Stopped waiting for the check" + host; }
+                else if (a.Left) { it.Picked = 1; it.Decision = 2; it.Text = "Nobody was here for the check" + host + ", so the work went on"; }
                 else if (a.Choice == 1) { it.Picked = 1; it.Decision = 2; it.Text = "Skipped the check" + host; }
                 else { it.Picked = Math.Max(0, a.Choice); it.Decision = a.Auto ? 1 : 0; it.Text = (a.Auto ? "Check completed" : "Finished the check") + host; }
+                it.Text = AskWords.Title(lang, it.Text);
             }
             else if (a.Cancelled) { it.Decision = 3; it.Text = "not answered"; }
             else
@@ -2063,6 +2114,7 @@ namespace MinGent
                 if (n == 0) return;
                 SetFonts(fontSize + n * 0.5f, monoName);
                 if (FontsChanged != null) FontsChanged(fontSize);
+                ZoomSign.Show(this, th, 100 * fontSize / Settings.ChatSize);
                 return;
             }
             int px = wheel.Take(e.Delta, fonts.LineH * 4);
@@ -2073,9 +2125,10 @@ namespace MinGent
 
         public void Zoom(int dir)
         {
-            float size = dir == 0 ? 10f : fontSize + dir * 0.5f;
+            float size = dir == 0 ? Settings.ChatSize : fontSize + dir * 0.5f;
             SetFonts(size, monoName);
             if (FontsChanged != null) FontsChanged(fontSize);
+            ZoomSign.Show(this, th, 100 * fontSize / Settings.ChatSize);
         }
 
         protected override bool IsInputKey(Keys keyData)
@@ -2282,6 +2335,7 @@ namespace MinGent
         int ItemAt(Point p)
         {
             int y = p.Y + scrollY;
+            for (int i = 0; i < Items.Count; i++) if (!Items[i].Hidden && OnCard(Items[i], new Point(p.X, y))) return i;
             for (int i = 0; i < Items.Count; i++)
             {
                 ChatItem it = Items[i];
@@ -2595,7 +2649,7 @@ namespace MinGent
             {
                 ChatItem it = Items[i];
                 int y = it.Top - scrollY;
-                if (it.Hidden || it.H <= 0 || y + it.H < 0 || y > ClientSize.Height) continue;
+                if (it.Hidden || it.H <= 0 && it.Host == null || !Near(it, 0, ClientSize.Height)) continue;
                 h = None;
                 h.Item = i;
                 bool row = it.Kind == ChatKind.Activity ? it.Members != null && it.Members.Count > 0 : it.Kind == ChatKind.Thinking ? !it.Streaming && it.Text.Trim().Length > 0 : it.Kind == ChatKind.Tool && Expandable(it);
@@ -2652,8 +2706,9 @@ namespace MinGent
                 case ChatKind.Tool: return (it.Label + "  " + it.Summary).Trim();
                 case ChatKind.Permission:
                     if (it.Ask == null) return it.Text.Trim();
-                    if (it.Decision >= 0) return it.Ask.Title + (it.Decision == (int)PermissionDecision.Deny ? ": denied" : ": allowed");
-                    return string.Join("\n", new List<string> { it.Ask.Title, it.Ask.Summary, it.Ask.About, it.Ask.Detail, it.Ask.Where, it.Ask.Reason }.FindAll(delegate(string s) { return !string.IsNullOrEmpty(s); }).ToArray());
+                    PermissionAsk said = AskOf(it);
+                    if (it.Decision >= 0) return Decided(it);
+                    return string.Join("\n", new List<string> { said.Title, said.Summary, said.About, said.Detail, said.Where, said.Reason }.FindAll(delegate(string s) { return !string.IsNullOrEmpty(s); }).ToArray());
                 case ChatKind.Question:
                     if (it.Question == null) return it.Text.Trim();
                     return (QTitle(it.Question) + (it.Decision >= 0 ? "\n" + it.Text : "\n" + QDetail(it.Question))).Trim();
@@ -2676,9 +2731,9 @@ namespace MinGent
             if (att != null) return "Open " + att.Name;
             switch (h.Button)
             {
-                case BtnAllow: return "Allow";
-                case BtnAlways: return "Allow for this chat";
-                case BtnDeny: return "Deny";
+                case BtnAllow: return AskWords.Title(lang, "Allow");
+                case BtnAlways: return AskWords.Title(lang, "Allow for this chat");
+                case BtnDeny: return AskWords.Title(lang, "Deny");
                 case BtnExpand: return Phrases.Get(Lang, it.Expanded ? Phrases.ShowLess : Phrases.ShowAll);
                 case BtnAction: return it.ActionLabel;
                 case BtnSecond: return it.SecondLabel;
@@ -2689,7 +2744,7 @@ namespace MinGent
                 case BtnEditSend: return it.Queued ? "Save" : "Send";
                 case BtnAnswerSend: return "Send the answer";
             }
-            if (h.Button >= BtnOption && h.Button < BtnAttach && it.Question != null && h.Button - BtnOption < it.Question.Options.Count) return QOption(it.Question.Options[h.Button - BtnOption]);
+            if (h.Button >= BtnOption && h.Button < BtnAttach && it.Question != null && h.Button - BtnOption < it.Question.Options.Count) return QOption(it.Question, h.Button - BtnOption);
             return ButtonTip(h.Button);
         }
 
@@ -3165,7 +3220,7 @@ namespace MinGent
             {
                 ChatItem it = Items[i];
                 string text = it.Kind == ChatKind.Tool ? (it.Label + (it.Summary.Length > 0 ? " - " + it.Summary : "") + (it.Detail.Length > 0 ? "\n" + it.Detail : it.Live.Length > 0 ? "\n" + it.Live : "") + (it.Report.Length > 0 ? "\n\n" + it.Report : ""))
-                            : it.Kind == ChatKind.Permission ? it.Ask.Title + (string.IsNullOrEmpty(it.Ask.Summary) ? "" : "\n" + it.Ask.Summary) + (string.IsNullOrEmpty(it.Ask.Reading) ? "" : "\n" + it.Ask.Reading) + "\n" + it.Ask.Detail
+                            : it.Kind == ChatKind.Permission ? AskOf(it).Title + (string.IsNullOrEmpty(AskOf(it).Summary) ? "" : "\n" + AskOf(it).Summary) + (string.IsNullOrEmpty(it.Ask.Reading) ? "" : "\n" + it.Ask.Reading) + "\n" + it.Ask.Detail
                             : it.Kind == ChatKind.Question ? QuestionText(it)
                             : it.Kind == ChatKind.Activity ? Summary(it) : it.Text;
                 string what = it.Kind == ChatKind.Assistant ? "Copy this reply (Markdown)" : it.Kind == ChatKind.User ? "Copy this message" : it.Kind == ChatKind.Error ? "Copy the error" : hasSel ? "Copy all of it" : "Copy";

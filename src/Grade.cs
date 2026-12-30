@@ -136,6 +136,22 @@ namespace MinGent
             red = r; green = g; blue = b;
         }
 
+        static void Tone(int[] line, int[] red, int[] green, int[] blue, int sat)
+        {
+            for (int i = 0; i < line.Length; i++)
+            {
+                int p = line[i], R = red[p >> 16 & 255], G = green[p >> 8 & 255], B = blue[p & 255];
+                if (sat != 256)
+                {
+                    int l = (R * 54 + G * 183 + B * 19) >> 8, s = sat;
+                    if (sat > 256) { int most = Math.Max(R, Math.Max(G, B)), least = Math.Min(R, Math.Min(G, B)); s = 256 + (sat - 256) * (320 - Math.Min(255, most - least)) / 320; }
+                    R = l + ((R - l) * s >> 8); G = l + ((G - l) * s >> 8); B = l + ((B - l) * s >> 8);
+                    if (((R | G | B) & ~255) != 0) { R = R < 0 ? 0 : R > 255 ? 255 : R; G = G < 0 ? 0 : G > 255 ? 255 : G; B = B < 0 ? 0 : B > 255 ? 255 : B; }
+                }
+                line[i] = R << 16 | G << 8 | B | -16777216;
+            }
+        }
+
         public void Apply(Bitmap f) { Apply(f, f); }
 
         public void Apply(Bitmap f, Bitmap to)
@@ -157,22 +173,11 @@ namespace MinGent
                         int y0 = h * q / parts, y1 = h * (q + 1) / parts;
                         WaitCallback work = delegate
                         {
-                            byte[] line = new byte[w * 4];
+                            int[] line = new int[w];
                             for (int y = y0; y < y1; y++)
                             {
                                 Marshal.Copy(new IntPtr(from.ToInt64() + (long)y * sa), line, 0, line.Length);
-                                for (int i = 0; i < line.Length; i += 4)
-                                {
-                                    int R = r[line[i + 2]], G = g[line[i + 1]], B = bl[line[i]];
-                                    if (sat != 256)
-                                    {
-                                        int l = (R * 54 + G * 183 + B * 19) >> 8, s = sat;
-                                        if (sat > 256) { int most = Math.Max(R, Math.Max(G, B)), least = Math.Min(R, Math.Min(G, B)); s = 256 + (sat - 256) * (320 - Math.Min(255, most - least)) / 320; }
-                                        R = l + ((R - l) * s >> 8); G = l + ((G - l) * s >> 8); B = l + ((B - l) * s >> 8);
-                                        if (((R | G | B) & ~255) != 0) { R = R < 0 ? 0 : R > 255 ? 255 : R; G = G < 0 ? 0 : G > 255 ? 255 : G; B = B < 0 ? 0 : B > 255 ? 255 : B; }
-                                    }
-                                    line[i] = (byte)B; line[i + 1] = (byte)G; line[i + 2] = (byte)R; line[i + 3] = 255;
-                                }
+                                Tone(line, r, g, bl, sat);
                                 Marshal.Copy(line, 0, new IntPtr(into.ToInt64() + (long)y * sb), line.Length);
                             }
                             if (Interlocked.Decrement(ref left) == 0) done.Set();

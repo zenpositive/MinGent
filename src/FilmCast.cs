@@ -163,7 +163,7 @@ namespace MinGent
                 s.Told = Label(s.Voice) + " (" + VoiceModels.Name(s.Model) + ", because " + VoiceModels.Name(set) + (VoiceModels.Speaks(set, lang) ? " isn't on this PC yet" : " doesn't speak " + Language(lang)) + ")";
                 return s;
             }
-            foreach (string id in new[] { VoiceModels.LocalIds[0], VoiceModels.LocalIds[1] })
+            foreach (string id in new[] { VoiceModels.LocalIds[0], VoiceModels.LocalIds[2], VoiceModels.LocalIds[1] })
             {
                 if (!LocalVoice.Speaks(id, lang) || !SpeechEngine.Installed(SpeechModels.Voice(id))) continue;
                 string v = ReadAloud.Fit(id, "", Plainly(w));

@@ -23,7 +23,7 @@ namespace MinGent
         public bool Able { get { return Cloud && Leading.IsMatch(Id ?? ""); } }
         public bool Cloud { get { return IsCloud(Provider) || (Provider == "custom" && !Http.IsLoopback(ModelCatalog.CustomUrl)); } }
 
-        public static bool IsCloud(string p) { return p == "anthropic" || p == "openai" || p == "gemini" || p == "openrouter" || p == GeminiWeb.Provider; }
+        public static bool IsCloud(string p) { return p == "anthropic" || p == "openai" || p == "gemini" || p == "openrouter"; }
 
         public static string ProviderTitle(string p)
         {
@@ -35,7 +35,6 @@ namespace MinGent
                 case "openai": return "OpenAI";
                 case "gemini": return "Gemini (Google)";
                 case "openrouter": return "OpenRouter";
-                case GeminiWeb.Provider: return GeminiWeb.Title;
                 case "custom": return "Custom server";
             }
             return p;
@@ -93,7 +92,6 @@ namespace MinGent
         public string CustomUrl = "", CustomModel = "";
         public int LmLoadContext;
         public int EngineContext;
-        public bool GeminiWeb;
     }
 
     static class ModelCatalog
@@ -142,7 +140,6 @@ namespace MinGent
                 cloud("openai", k.OpenAi, wOa, delegate(Probe p) { ProbeOpenAi(k.OpenAi, p.Found, p.State, ct); }),
                 cloud("gemini", k.Gemini, wGe, delegate(Probe p) { ProbeGemini(k.Gemini, p.Found, p.State, ct); }),
                 cloud("openrouter", k.OpenRouter, wOr, delegate(Probe p) { ProbeOpenRouter(k.OpenRouter, p.Found, p.State, ct); }),
-                new Probe(GeminiWeb.Provider, null, k.GeminiWeb ? delegate(Probe p) { if (includeCloud) GeminiWeb.Probe(p.Found, p.State, ct); else p.Found.AddRange(GeminiWeb.Entries(GeminiWeb.Known ?? GeminiHelper.LoadModels())); } : (Action<Probe>)null),
                 new Probe("custom", "No custom server set", string.IsNullOrEmpty(k.CustomUrl) ? (Action<Probe>)null : delegate(Probe p) { ProbeCustom(k, p.Found, p.State, ct); })
             };
             object gate = new object();
@@ -163,7 +160,7 @@ namespace MinGent
             List<Thread> threads = new List<Thread>();
             foreach (Probe p in all)
             {
-                if (p.Done || only != null && only != p.Provider || !includeCloud && ModelEntry.IsCloud(p.Provider) && p.Provider != GeminiWeb.Provider) continue;
+                if (p.Done || only != null && only != p.Provider || !includeCloud && ModelEntry.IsCloud(p.Provider)) continue;
                 Probe one = p;
                 threads.Add(Start(delegate
                 {
@@ -199,7 +196,7 @@ namespace MinGent
             List<object> l = new List<object>();
             foreach (ModelEntry m in s.Models)
             {
-                if (m.Provider == "lmstudio" || m.Provider == GeminiWeb.Provider || m.Id.Length == 0) continue;
+                if (m.Provider == "lmstudio" || m.Id.Length == 0) continue;
                 Dictionary<string, object> o = Json.O("p", m.Provider, "id", m.Id, "name", m.Display, "context", m.Context, "out", m.MaxOutput);
                 if (!string.IsNullOrEmpty(m.Detail)) o["detail"] = m.Detail;
                 if (!string.IsNullOrEmpty(m.Path)) o["path"] = m.Path;
@@ -994,13 +991,6 @@ namespace MinGent
                         b.Model = m.Id;
                         b.Provider = "openai";
                         b.Reasoning = m.ReasoningOptions != null;
-                        return b;
-                    }
-                case GeminiWeb.Provider:
-                    {
-                        GeminiWebBackend b = new GeminiWebBackend();
-                        b.Model = m.Id;
-                        b.Provider = GeminiWeb.Provider;
                         return b;
                     }
                 case "custom":

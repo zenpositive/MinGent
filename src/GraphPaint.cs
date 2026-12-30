@@ -489,12 +489,18 @@ namespace MinGent
         static string Hex(Color c) { return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2"); }
         static string X(string s) { return System.Security.SecurityElement.Escape(s ?? ""); }
 
-        public static string Svg(Graph g, int width, int height, string lang, List<string> told)
+        public static string Inks(Graph g)
+        {
+            GraphLook l = GraphLook.For(g);
+            return "accent " + Hex(l.Accent) + ", words " + Hex(l.Ink) + ", quiet words " + Hex(l.Soft) + ", ground " + Hex(l.Ground);
+        }
+
+        public static string Svg(Graph g, int width, int height, string lang, List<string> told, float room = 1.9f)
         {
             GraphLook look = GraphLook.For(g);
             using (PicturePen pen = new PicturePen(PicturePen.Base(width, height), Family(g)))
             {
-                GraphPlan p = GraphPlan.Make(g, pen, look, width, height, pen.Size(GraphPen.Label) * 1.9f, lang);
+                GraphPlan p = GraphPlan.Make(g, pen, look, width, height, pen.Size(GraphPen.Label) * room, lang);
                 if (told != null) told.AddRange(p.Told);
                 StringBuilder s = new StringBuilder();
                 s.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ").Append(N(p.W)).Append(' ').Append(N(p.H)).Append("\" width=\"").Append(N(p.W)).Append("\" height=\"").Append(N(p.H)).Append("\" role=\"img\" font-family=\"").Append(X(pen.Family == "Segoe UI Variable Text" || pen.Family == "Segoe UI" || pen.Family == "DejaVu Sans" ? "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif" : "'" + pen.Family + "', sans-serif")).Append("\" style=\"font-variant-numeric: tabular-nums\">\n");

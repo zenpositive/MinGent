@@ -22,7 +22,7 @@ namespace MinGent
             public MediaPlan.Clip Clip;
             public Spoken Voice;
             public double Length, At, Lead, Shows, Goes, Wished;
-            public string Name = "", Said, Cut = "cut", Top, Aimed, Speaker, Tone;
+            public string Name = "", Said, Cut = "cut", Top, Aimed, Speaker, Tone, Web;
             public bool Set, Joined, Quiet;
             public int No;
             public List<Over> Overs = new List<Over>();
@@ -154,10 +154,10 @@ namespace MinGent
             if (role.Length > 0) s.J["role"] = char.ToUpper(role[0], CultureInfo.CurrentCulture) + role.Substring(1);
         }
 
-        static string FileFor(ToolContext ctx, string path, List<string> trouble, string where)
+        static string FileFor(ToolContext ctx, string path, List<string> trouble, string where, string kind = "picture")
         {
             ToolOutcome fail;
-            string full = Input(ctx, path, out fail);
+            string full = Input(ctx, path, out fail, kind);
             if (full == null) trouble.Add(where + fail.Text);
             return full;
         }
@@ -194,11 +194,24 @@ namespace MinGent
             if (s.Kind == "clip")
             {
                 MediaPlan.Clip c = s.Clip = new MediaPlan.Clip { Kind = "video", Fit = "" };
-                c.Path = FileFor(ctx, video, trouble, where);
                 c.From = Time(e, "from", Time(e, "start", 0));
                 double to = Time(e, "to", Time(e, "end", -1));
                 if (to >= 0 && to <= c.From) trouble.Add(where + "to must come after from");
                 c.Length = to >= 0 ? to - c.From : s.Length > 0 ? s.Length : -1;
+                if (Material.Is(video))
+                {
+                    WebFile w = Material.Known(video, "video", c.From, Needs(e, c.From)) ?? Material.Known(video, "video", c.From, c.From + 0.3) ?? Material.Known(video, "video", 0, 0);
+                    if (w == null) trouble.Add(where + video + " could not be loaded");
+                    else
+                    {
+                        c.Path = w.File;
+                        s.Web = Material.Called(video);
+                        c.From = Math.Max(0, c.From - w.Shift);
+                        if (w.Until > 0 && Str(e, "said", "words", "quote") != null) trouble.Add(where + "said needs the whole recording; this one only plays on its page, so give from and to");
+                        if (w.Beside != null && !e.ContainsKey("sound") && !e.ContainsKey("mute")) c.Mic = w.Beside;
+                    }
+                }
+                else c.Path = FileFor(ctx, video, trouble, where, "video");
                 s.Said = Str(e, "said", "words", "quote");
                 c.Speed = Num(e, "speed", 1);
                 if (c.Speed < 0.1 || c.Speed > 20) { trouble.Add(where + "speed goes from 0.1 to 20"); c.Speed = 1; }
@@ -249,7 +262,7 @@ namespace MinGent
                     }
                     s.Overs.Add(v);
                 }
-                s.Name = c.Path == null ? "" : Path.GetFileName(c.Path);
+                s.Name = s.Web ?? (c.Path == null ? "" : Path.GetFileName(c.Path));
                 return s;
             }
             if (image != null) s.Image = Shown(ctx, image, trouble, where);

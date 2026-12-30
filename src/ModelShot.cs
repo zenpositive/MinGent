@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -88,7 +89,7 @@ namespace MinGent.Workspace
 
     sealed class ModelParts
     {
-        public readonly List<KeyValuePair<string, List<Vec3>>> Names = new List<KeyValuePair<string, List<Vec3>>>();
+        public readonly List<KeyValuePair<string, List<Vec3[]>>> Names = new List<KeyValuePair<string, List<Vec3[]>>>();
         public float[] X, Y, Z;
         public Box3 Box;
 
@@ -99,6 +100,13 @@ namespace MinGent.Workspace
             for (int i = 0; i < n; i++) root[i] = i;
             Func<int, int> find = delegate(int x) { while (root[x] != x) { root[x] = root[root[x]]; x = root[x]; } return x; };
             foreach (int[] t in m.Triangles) { int a = find(t[0]); root[find(t[1])] = a; root[find(t[2])] = a; }
+            bool told = m.Named.Count > 1;
+            for (int i = 0, g = -1, lead = -1; told && i < n; i++)
+            {
+                while (g + 1 < m.Named.Count && m.Named[g + 1].Key <= i) { g++; lead = -1; }
+                if (lead < 0) lead = i;
+                else root[find(i)] = find(lead);
+            }
             Dictionary<int, int> which = new Dictionary<int, int>();
             List<Mesh> meshes = new List<Mesh>();
             List<int> first = new List<int>();
@@ -117,7 +125,6 @@ namespace MinGent.Workspace
                 meshes[k].Triangles.Add(c);
             }
             if (meshes.Count < 2) return null;
-            bool told = m.Named.Count > 1;
             List<string> names = new List<string>();
             Dictionary<string, int> count = new Dictionary<string, int>();
             for (int k = 0; k < meshes.Count; k++)
@@ -141,10 +148,11 @@ namespace MinGent.Workspace
             r0.Box = new Box3(lo, hi);
             if (told)
                 foreach (Together.Stage s in t0.Stages)
-                {
-                    string name = Together.Named(s.Pieces);
-                    if (name.Trim().Length > 0) r0.Names.Add(new KeyValuePair<string, List<Vec3>>(name, s.Pieces.ConvertAll(delegate(Together.Piece p) { return p.Box.Center + p.Out; })));
-                }
+                    foreach (List<Together.Piece> set in Together.Sets(s.Pieces))
+                    {
+                        string name = Together.Named(set).Replace('_', ' ').Trim();
+                        if (name.Length > 0) r0.Names.Add(new KeyValuePair<string, List<Vec3[]>>(name, set.GetRange(0, Math.Min(8, set.Count)).ConvertAll(delegate(Together.Piece p) { return NameTags.Dots(p.Mesh, p.Out, 40); })));
+                    }
             return r0;
         }
     }
@@ -328,14 +336,72 @@ namespace MinGent.Workspace
 
         public void Take(ModelParts p, double much) { parts = p; pull = p == null ? 0 : (float)much; }
 
-        public PointF Spot(ModelView v, int w, int h, List<Vec3> any)
+        float[] deep;
+        int deepW, deepH, deepBy;
+
+        List<NameTags.Spot> Spots(ModelView v, int w, int h, List<Vec3[]> any, RectangleF area)
         {
             Lens l = new Lens(v.Yaw, v.Pitch);
-            Vec3 at = any[0];
-            foreach (Vec3 q in any) if (q.Dot(l.F) < at.Dot(l.F) - 1e-6) at = q;
-            Vec3 p = at - center - (parts == null ? new Vec3(0, 0, 0) : (parts.Box.Center - center) * pull);
-            double s = FitScale(w, h) * v.Zoom;
-            return new PointF((float)(w / 2.0 + v.X + p.Dot(l.R) * s), (float)(h / 2.0 + v.Y - p.Dot(l.U) * s));
+            Vec3 off = center + (parts == null ? new Vec3(0, 0, 0) : (parts.Box.Center - center) * pull);
+            double s = FitScale(w, h) * v.Zoom, slack = radius * 0.008;
+            bool known = deep != null && deepW == w * deepBy && deepH == h * deepBy;
+            List<NameTags.Spot> r = new List<NameTags.Spot>();
+            foreach (Vec3[] dots in any)
+            {
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = -float.MaxValue, y1 = -float.MaxValue;
+                List<PointF> seen = new List<PointF>();
+                foreach (Vec3 p in dots)
+                {
+                    Vec3 q = p - off;
+                    PointF at = new PointF((float)(w / 2.0 + v.X + q.Dot(l.R) * s), (float)(h / 2.0 + v.Y - q.Dot(l.U) * s));
+                    x0 = Math.Min(x0, at.X); y0 = Math.Min(y0, at.Y); x1 = Math.Max(x1, at.X); y1 = Math.Max(y1, at.Y);
+                    if (!area.Contains(at)) continue;
+                    if (known)
+                    {
+                        int x = (int)(at.X * deepBy), y = (int)(at.Y * deepBy);
+                        if (x < 0 || y < 0 || x >= deepW || y >= deepH || q.Dot(l.F) > deep[y * deepW + x] + slack) continue;
+                    }
+                    seen.Add(at);
+                }
+                if (seen.Count > 0) r.Add(new NameTags.Spot { Part = RectangleF.Intersect(area, RectangleF.FromLTRB(x0, y0, x1 + 1, y1 + 1)), Inner = seen, Seen = seen.Count });
+            }
+            return r;
+        }
+
+        NameTags.Ground Cover(int w, int h, int cell)
+        {
+            NameTags.Ground g = new NameTags.Ground(w, h, cell);
+            if (deep == null || deepW != w * deepBy || deepH != h * deepBy) return g;
+            int by = cell * deepBy;
+            for (int y = 0; y < g.H; y++)
+                for (int x = 0; x < g.W; x++)
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int px0 = x * by + (k % 2 == 0 ? by / 4 : by * 3 / 4), py0 = y * by + (k < 2 ? by / 4 : by * 3 / 4);
+                        if (px0 < deepW && py0 < deepH && !float.IsPositiveInfinity(deep[py0 * deepW + px0])) { g.Who[y * g.W + x] = 0; break; }
+                    }
+            return g;
+        }
+
+        public void Name(Bitmap b, ModelView v, ModelParts p, Font f, Color ink, Color paper, int alpha, float unit, Dictionary<string, int> last)
+        {
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                RectangleF area = new RectangleF(6 * unit, 6 * unit, b.Width - 12 * unit, b.Height - 12 * unit);
+                List<NameTags.Call> l = new List<NameTags.Call>();
+                foreach (KeyValuePair<string, List<Vec3[]>> n in p.Names)
+                {
+                    SizeF s = g.MeasureString(n.Key, f, PointF.Empty, StringFormat.GenericTypographic);
+                    NameTags.Call c = new NameTags.Call { Text = n.Key, Size = new SizeF(s.Width + 2 * unit, f.GetHeight(g)) };
+                    c.Spots.AddRange(Spots(v, b.Width, b.Height, n.Value, area));
+                    if (c.Spots.Count > 0) l.Add(c);
+                }
+                NameTags.Ground ground = Cover(b.Width, b.Height, 4);
+                NameTags.Beside(l, ground, area, 20 * unit, last);
+                NameTags.Put(g, l, ground, f, ink, paper, alpha, unit);
+            }
         }
 
         public Bitmap Live(ModelView v, int pw, int ph, bool smooth, Color tone, Color back)
@@ -408,6 +474,7 @@ namespace MinGent.Workspace
                     Fill(W, y0, y1, depth, lit, col, X[a], ya, D[a], light[i * 3], X[b], yb, D[b], light[i * 3 + 1], X[c], yc, D[c], light[i * 3 + 2], paint[i]);
                 }
             });
+            deep = depth; deepW = W; deepH = H; deepBy = ss;
             float[] dim = Hollows(W, pw, ph, ss, depth, l.S / ss);
             return Compose(W, pw, ph, ss, depth, lit, dim, col, Shade(l, pw, ph, ss, back), tone, back);
         }

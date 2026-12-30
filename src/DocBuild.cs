@@ -26,6 +26,7 @@ namespace MinGent
 
     class DocPicture
     {
+        public string Words;
         public byte[] Data;
         public bool Jpeg;
         public int Width, Height;
@@ -103,6 +104,27 @@ namespace MinGent
                     if (b.Level == 1) break;
                 }
             return m;
+        }
+
+        static readonly Regex Words = new Regex(@"^\s*(?:Figure|Fig|Figur|Figura|Figuur|Kuva|Kuvio|Bild|Abbildung|Abb|Afbeelding|Image|Illustration|Ilustra\p{L}+|Rysunek|Rys|Obr\p{L}*|\u0420\u0438\u0441\p{L}*|\u015eekil|Joonis|\u00c1bra|\u56fe|\u56f3|\u5716|\uadf8\ub9bc)\.?\s*\d{1,3}(?:[.\-]\d{1,3})?\s*[.:)\u2013\u2014-]?\s*\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        bool Says(int at)
+        {
+            return at >= 0 && at < Blocks.Count && Blocks[at].Kind == DocKind.Para && Blocks[at].Plain.Length <= 500 && Words.IsMatch(Blocks[at].Plain);
+        }
+
+        public DocModel Captioned()
+        {
+            for (int i = 0; i < Blocks.Count; i++)
+            {
+                if (Blocks[i].Kind != DocKind.Picture || !Blocks[i].Picture.Figure) continue;
+                int at = Says(i - 1) ? i - 1 : Says(i + 1) ? i + 1 : -1;
+                if (at < 0) continue;
+                Blocks[i].Picture.Words = Regex.Replace(Blocks[at].Plain, @"\s+", " ").Trim();
+                Blocks.RemoveAt(at);
+                if (at < i) i--;
+            }
+            return this;
         }
 
         static string Flat(string s)

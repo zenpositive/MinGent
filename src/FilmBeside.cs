@@ -117,7 +117,7 @@ namespace MinGent
                     string v2, i2;
                     Recorded(d, out v2, out i2);
                     MediaPlan.Clip b = k.Behind = new MediaPlan.Clip { Kind = v2 != null ? "video" : "image", Fit = "cover", Mute = true, From = Time(d, "from", 0) };
-                    b.Path = v2 != null ? FileFor(ctx, v2, trouble, where) : i2 != null ? Shown(ctx, i2, trouble, where) : null;
+                    b.Path = v2 != null ? FileFor(ctx, v2, trouble, where, "video") : i2 != null ? Shown(ctx, i2, trouble, where) : null;
                     if (v2 == null && i2 == null) trouble.Add(where + "behind is a picture, a recording or a colour");
                 }
             }
@@ -143,7 +143,7 @@ namespace MinGent
             if (v != null)
             {
                 Dictionary<string, object> d = v as Dictionary<string, object>;
-                c.Mic = FileFor(ctx, d == null ? Convert.ToString(v, CultureInfo.InvariantCulture) : Str(d, "path", "file") ?? "", trouble, where + "sound: ");
+                c.Mic = FileFor(ctx, d == null ? Convert.ToString(v, CultureInfo.InvariantCulture) : Str(d, "path", "file") ?? "", trouble, where + "sound: ", "sound");
                 if (d != null && d.ContainsKey("volume")) c.Volume = Math.Max(0, Math.Min(4, Num(d, "volume", 1)));
                 if (d != null) c.MicAt = Time(d, "from", -1);
             }

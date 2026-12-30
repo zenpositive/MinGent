@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -171,7 +172,8 @@ namespace MinGent
             th.Join();
             if (error is MediaException) throw error;
             if (error is OutOfMemoryException) throw new MediaException("ran out of memory; try a smaller size or shorter clips");
-            if (error != null) throw new MediaException(error.GetType().Name + ": " + error.Message);
+            if (error != null && Crash.Fault(error)) Program.LogError(error);
+            if (error != null) throw new MediaException(error.GetType().Name + ": " + error.Message + (Crash.Fault(error) ? Crash.Place(error) : ""));
             return result;
         }
     }
@@ -184,6 +186,7 @@ namespace MinGent
 
         readonly long wanted;
         readonly int soundBytes;
+        bool planes;
 
         public MediaWriter(string path, bool hasVideo, int width, int height, int fpsNum, int fpsDen, long wanted, int soundBytes)
         {
@@ -191,11 +194,22 @@ namespace MinGent
             string ext = Path.GetExtension(path).ToLowerInvariant();
             Exception last = null;
             foreach (bool hw in hasVideo ? new[] { true, false } : new[] { false })
-            {
-                try { Open(path, ext, hasVideo, hw); Hardware = hw; return; }
-                catch (MediaException e) { last = e; Close(); try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } }
-            }
+                foreach (bool flat in hasVideo && width % 2 == 0 && height % 2 == 0 ? new[] { true, false } : new[] { false })
+                {
+                    try { planes = flat; Open(path, ext, hasVideo, hw); Hardware = hw; return; }
+                    catch (MediaException e) { last = e; Close(); try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } }
+                }
             throw last;
+        }
+
+        bool Wide { get { return Math.Max(width, height) >= 1280 || Math.Min(width, height) >= 720; } }
+
+        void Colours(MfMediaType t)
+        {
+            t.SetUINT32(ref Mf.Primaries, 2);
+            t.SetUINT32(ref Mf.Transfer, 5);
+            t.SetUINT32(ref Mf.Matrix, Wide ? 1 : 2);
+            t.SetUINT32(ref Mf.Range, 2);
         }
 
         void Open(string path, string ext, bool hasVideo, bool hw)
@@ -224,17 +238,19 @@ namespace MinGent
                     o.SetUINT64(ref Mf.FrameRate, Mf.Pack(fpsNum, fpsDen));
                     o.SetUINT64(ref Mf.PixelAspect, Mf.Pack(1, 1));
                     o.SetUINT32(ref Mf.Profile, 100);
+                    if (planes) Colours(o);
                     Mf.Check(w.AddStream(o, out video), "Windows has no H.264 video encoder for this size");
                 }
                 finally { Mf.Release(o); }
-                MfMediaType i = Mf.Type(Mf.Video, Mf.Rgb32);
+                MfMediaType i = Mf.Type(Mf.Video, planes ? Mf.Nv12 : Mf.Rgb32);
                 try
                 {
+                    if (planes) Colours(i);
                     i.SetUINT32(ref Mf.Interlace, 2);
                     i.SetUINT64(ref Mf.FrameSize, Mf.Pack(width, height));
                     i.SetUINT64(ref Mf.FrameRate, Mf.Pack(fpsNum, fpsDen));
                     i.SetUINT64(ref Mf.PixelAspect, Mf.Pack(1, 1));
-                    i.SetUINT32(ref Mf.Stride, width * 4);
+                    i.SetUINT32(ref Mf.Stride, planes ? width : width * 4);
                     i.SetUINT32(ref Mf.Independent, 1);
                     Mf.Check(w.SetInputMediaType(video, i, null), "the video encoder does not take pictures of " + width + "x" + height);
                 }
@@ -267,9 +283,79 @@ namespace MinGent
             Mf.Check(w.BeginWriting(), "Windows could not start writing the file");
         }
 
+        static void Luma(int[] from, byte[] to, int kr, int kg, int kb, int up)
+        {
+            for (int x = 0; x < from.Length && x < to.Length; x++)
+            {
+                int q = from[x];
+                to[x] = (byte)((q >> 16 & 255) * kr + (q >> 8 & 255) * kg + (q & 255) * kb + up >> 16);
+            }
+        }
+
+        static void Chroma(int[] rb, int[] g, byte[] to, int ur, int ug, int half, int vg, int vb, int middle)
+        {
+            int left = rb[0], green = g[0];
+            for (int x = 0; x + 1 < rb.Length; x += 2)
+            {
+                int after = rb[x + 1], next = g[x + 1], s = left + rb[x] * 2 + after, t = green + g[x] * 2 + next, red = s >> 16, blue = s & 0xFFFF;
+                to[x] = (byte)(red * ur + t * ug + blue * half + middle >> 16);
+                to[x + 1] = (byte)(red * half + t * vg + blue * vb + middle >> 16);
+                left = after;
+                green = next;
+            }
+        }
+
+        void Planes(BitmapData bd, IntPtr p)
+        {
+            double kr = Wide ? 0.2126 : 0.299, kb = Wide ? 0.0722 : 0.114, kg = 1 - kr - kb, y = 219 / 255.0 * 65536, c = 224 / 255.0 * 8192;
+            int yr = (int)Math.Round(kr * y), yb = (int)Math.Round(kb * y), yg = (int)Math.Round(y) - yr - yb, yo = (16 << 16) + 32768;
+            int half = (int)Math.Round(c / 2), ur = -(int)Math.Round(kr / (2 * (1 - kb)) * c), ug = -half - ur, vb = -(int)Math.Round(kb / (2 * (1 - kr)) * c), vg = -half - vb, co = (128 << 16) + 32768;
+            long from = bd.Scan0.ToInt64(), luma = p.ToInt64(), chroma = luma + (long)width * height;
+            int n = width, stride = bd.Stride;
+            Scaler.Share(height / 2, delegate(int a, int b)
+            {
+                int[] one = new int[n], two = new int[n];
+                byte[] line = new byte[n];
+                for (int r = a; r < b; r++)
+                {
+                    Marshal.Copy(new IntPtr(from + r * 2L * stride), one, 0, n);
+                    Marshal.Copy(new IntPtr(from + (r * 2L + 1) * stride), two, 0, n);
+                    Luma(one, line, yr, yg, yb, yo);
+                    Marshal.Copy(line, 0, new IntPtr(luma + r * 2L * n), n);
+                    Luma(two, line, yr, yg, yb, yo);
+                    Marshal.Copy(line, 0, new IntPtr(luma + (r * 2L + 1) * n), n);
+                    for (int x = 0; x < one.Length; x++) { int u = one[x], d = two[x]; one[x] = (u & 0xFF00FF) + (d & 0xFF00FF); two[x] = (u >> 8 & 255) + (d >> 8 & 255); }
+                    Chroma(one, two, line, ur, ug, half, vg, vb, co);
+                    Marshal.Copy(line, 0, new IntPtr(chroma + (long)r * n), n);
+                }
+            });
+        }
+
+        void Wait(int size)
+        {
+            IntPtr s = Marshal.AllocHGlobal(112);
+            try
+            {
+                long had = -1;
+                Stopwatch idle = Stopwatch.StartNew();
+                while (true)
+                {
+                    Marshal.WriteInt32(s, 112);
+                    if (w.GetStatistics(video, s) < 0) return;
+                    long got = Marshal.ReadInt64(s, 48), made = Marshal.ReadInt64(s, 56);
+                    if ((got - made) * size < 400000000L) return;
+                    if (made != had) { had = made; idle.Restart(); }
+                    else if (idle.ElapsedMilliseconds > 4000) return;
+                    Thread.Sleep(3);
+                }
+            }
+            finally { Marshal.FreeHGlobal(s); }
+        }
+
         public void Frame(Bitmap canvas, long index)
         {
-            int size = width * height * 4;
+            int size = planes ? width * height * 3 / 2 : width * height * 4;
+            Wait(size);
             MfBuffer b;
             Mf.Check(Mf.MFCreateMemoryBuffer(size, out b), "out of memory for a video frame");
             MfSample s = null;
@@ -282,7 +368,8 @@ namespace MinGent
                 try
                 {
                     IntPtr row = new IntPtr(width * 4);
-                    for (int y = 0; y < height; y++)
+                    if (planes) Planes(bd, p);
+                    else for (int y = 0; y < height; y++)
                         Mf.Copy(new IntPtr(p.ToInt64() + (long)y * width * 4), new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), row);
                 }
                 finally { canvas.UnlockBits(bd); b.Unlock(); }
@@ -877,15 +964,57 @@ namespace MinGent
                     any = true;
                 }
                 if (!any) g.Clear(Color.Black);
-                if (page != null && used.Width > 0)
-                {
-                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                    g.PixelOffsetMode = PixelOffsetMode.Half;
-                    g.DrawImage(page, used, used, GraphicsUnit.Pixel);
-                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                }
+                if (page != null && used.Width > 0) Lay(page, used);
                 return Marked(canvas, t);
+            }
+
+            void Lay(Bitmap page, Rectangle used)
+            {
+                used.Intersect(new Rectangle(0, 0, Math.Min(page.Width, canvas.Width), Math.Min(page.Height, canvas.Height)));
+                if (used.Width <= 0 || used.Height <= 0) return;
+                g.Flush(FlushIntention.Sync);
+                BitmapData top = page.LockBits(used, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb), under = null;
+                try
+                {
+                    under = canvas.LockBits(used, ImageLockMode.ReadWrite, PixelFormat.Format32bppRgb);
+                    long from = top.Scan0.ToInt64(), into = under.Scan0.ToInt64();
+                    int a = top.Stride, b = under.Stride, w = used.Width;
+                    Scaler.Share(used.Height, delegate(int y0, int y1)
+                    {
+                        int[] ink = new int[w], ground = new int[w];
+                        for (int y = y0; y < y1; y++)
+                        {
+                            Marshal.Copy(new IntPtr(from + (long)y * a), ink, 0, w);
+                            if (Blank(ink)) continue;
+                            IntPtr row = new IntPtr(into + (long)y * b);
+                            Marshal.Copy(row, ground, 0, w);
+                            Mix(ink, ground);
+                            Marshal.Copy(ground, 0, row, w);
+                        }
+                    });
+                }
+                finally { page.UnlockBits(top); if (under != null) canvas.UnlockBits(under); }
+            }
+
+            static bool Blank(int[] ink)
+            {
+                for (int x = 0; x < ink.Length; x++) if (ink[x] != 0) return false;
+                return true;
+            }
+
+            static void Mix(int[] ink, int[] ground)
+            {
+                for (int x = 0; x < ink.Length && x < ground.Length; x++)
+                {
+                    int p = ink[x];
+                    if (p == 0) continue;
+                    int left = 255 - (p >> 24 & 255);
+                    if (left == 0) { ground[x] = p; continue; }
+                    int q = ground[x], rb = (q & 0xFF00FF) * left + 0x800080, green = (q >> 8 & 255) * left + 128;
+                    rb = rb + (rb >> 8 & 0xFF00FF) >> 8 & 0xFF00FF;
+                    green = green + (green >> 8) >> 8;
+                    ground[x] = p + (rb | green << 8) | -16777216;
+                }
             }
 
             static double[] Along(double[][] way, double t)

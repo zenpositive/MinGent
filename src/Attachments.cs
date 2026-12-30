@@ -286,7 +286,7 @@ namespace MinGent
             if (thumb == null)
             {
                 Glyphs.FillRound(g, th.HighContrast ? th.Back : th.Chrome, r, rad);
-                Glyphs.Draw("file", g, r, th.ChromeDim);
+                Glyphs.Draw("file", g, r, th.ChromeFore);
             }
             else
             {

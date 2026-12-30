@@ -77,6 +77,7 @@ namespace MinGent
             try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
             try { ServicePointManager.Expect100Continue = false; } catch { }
             try { if (ServicePointManager.DefaultConnectionLimit < 16) ServicePointManager.DefaultConnectionLimit = 16; } catch { }
+            try { ServicePointManager.SetTcpKeepAlive(true, 20000, 5000); } catch { }
         }
 
         public static void Init() { }
@@ -91,7 +92,7 @@ namespace MinGent
         {
             string off = Net.Check(url);
             if (off != null) throw new OfflineException(off);
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Net.Ascii(url));
             req.Method = method;
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
