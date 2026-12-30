@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 2.2.0. Report problems at
+This is version 2.3.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -110,7 +110,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-2.2.0.zip
+In PowerShell: Get-FileHash .\MinGent-2.3.0.zip
 
 
 THE WINDOW

@@ -1,6 +1,28 @@
 Mingent - what changed
 ======================
 
+Version 2.3.0
+- When the agent writes something long and then asks you a question, the steps
+  after your answer get their own list right under it. They went into the list
+  above the long text, so you had to scroll up to see what the agent was doing.
+  The list from before stays where it is and says how long it took. A plan in
+  Full auto works the same way.
+- A text above a question stays in the chat when you open the chat again. It was
+  hidden in the list of steps.
+- When you write something during the work, the final answer comes under the
+  list of steps. After a few quick steps it could end up above it.
+- Shops that turn simple requests away or leave them hanging, such as Amazon and
+  Zalando, are read in Mingent's own browser at once. The agent got an error
+  there, or waited 25 seconds for nothing.
+- Recorded sounds that are very quiet no longer win over a louder recording that
+  fits as well. They came out with a lot of hiss.
+- In a narrow chat the running time slid out of the edge for a moment each time
+  the text beside it changed.
+- The page with Google's check closes again after you solve or skip it, and the
+  page that was open before comes back.
+- While writing a document the agent could get the guide for websites on top of
+  the one for documents, about 5,000 tokens for nothing.
+
 Version 2.2.0
 - Mingent cleans up after itself. The overviews it makes to look at films and
   photos stayed in Windows' Temp folder for good, several MB for each look.
