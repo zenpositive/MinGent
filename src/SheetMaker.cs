@@ -337,6 +337,44 @@ namespace MinGent
             }
         }
 
+        static void Spilled(BookEdit be, SheetBook b, Func<SheetGrid, long, bool> own)
+        {
+            foreach (SheetGrid g in b.Calc.Sheets)
+                foreach (KeyValuePair<long, SheetCell> kv in new List<KeyValuePair<long, SheetCell>>(g.Cells))
+                {
+                    SheetCell c = kv.Value;
+                    if (!c.Dynamic || c.SpanCols * (long)c.SpanRows < 2 || !own(g, kv.Key)) continue;
+                    int col = (int)(kv.Key & 0xFFFFF), row = (int)(kv.Key >> 20);
+                    SheetNode from = SheetArrays.Source(c.Node);
+                    SheetArea a = from == null ? null : b.Calc.Area(g, col, row, from);
+                    for (int k = 0; k < c.SpanCols; k++)
+                    {
+                        string f = a == null || a.Wide != c.SpanCols ? Said(b, c) : null;
+                        for (int r = a == null ? 1 : a.R1; f == null && r <= Math.Min(a.R2, a.R1 + 60); r++)
+                        {
+                            SheetCell o = a.Sheet.At(a.C1 + k, r);
+                            if (o != null && o.Value is double) f = Said(b, o);
+                        }
+                        if (f == null || f == "General") continue;
+                        be.Style(Op("format", g.Name, "range", BookEdit.Name(col + k, row) + ":" + BookEdit.Name(col + k, row + c.SpanRows - 1), "format", f));
+                    }
+                }
+        }
+
+        static void Links(BookEdit be, SheetBook b, Func<SheetGrid, long, bool> own)
+        {
+            foreach (SheetGrid g in b.Calc.Sheets)
+            {
+                List<string> l = new List<string>();
+                foreach (KeyValuePair<long, SheetCell> kv in g.Cells)
+                    if (kv.Value.Node != null && kv.Value.Node.Kind == SheetNode.Call && kv.Value.Node.Text == "HYPERLINK" && own(g, kv.Key)) l.Add(BookEdit.Name((int)(kv.Key & 0xFFFFF), (int)(kv.Key >> 20)));
+                if (l.Count == 0) continue;
+                List<object> at = new List<object>();
+                foreach (string r in Blocks(l)) at.Add(r);
+                be.Style(Op("format", g.Name, "range", at, "color", "#0563C1", "underline", true));
+            }
+        }
+
         static readonly Regex Digits = new Regex(@"0(\.0+)?");
 
         static void Money(SheetGrid g, List<long> keys, Dictionary<SheetCell, string> given)
@@ -466,9 +504,13 @@ namespace MinGent
             SheetBook b = new SheetBook(p);
             if (b.Formulas)
             {
+                Func<SheetGrid, long, bool> own = delegate(SheetGrid g, long key) { return fresh || be.Fresh.Contains(g.Name) || be.New.Contains(g.Name + "!" + key.ToString(CultureInfo.InvariantCulture)); };
+                SheetArrays.Mark(b, delegate(SheetGrid g, long key) { return own(g, key) || be.Copied.Contains(g.Name + "!" + key.ToString(CultureInfo.InvariantCulture)); });
                 b.Calc.All();
                 b.Trust();
                 Shape(be, b, fresh);
+                Spilled(be, b, own);
+                Links(be, b, own);
                 check = SheetCheck.Say(SheetCheck.Look(b));
                 b.Keep();
             }

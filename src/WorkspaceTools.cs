@@ -10,10 +10,19 @@ namespace MinGent
 {
     abstract class FileJobTool : AgentTool
     {
-        protected static string Input(ToolContext ctx, string path, out ToolOutcome fail)
+        protected static string Input(ToolContext ctx, string path, out ToolOutcome fail, string kind = "picture")
         {
             fail = null;
             if (string.IsNullOrEmpty(path)) { fail = ToolOutcome.Fail("path is required"); return null; }
+            path = Material.Real(path);
+            if (Material.Is(path))
+            {
+                WebFile w;
+                string bad = Material.Get(ctx, path, kind, 0, 0, out w);
+                if (bad == null && w != null) return w.File;
+                fail = ToolOutcome.Fail(path.Trim() + ": " + (bad ?? "it could not be loaded"));
+                return null;
+            }
             string err;
             string full = AgentPaths.Resolve(path, ctx.Workspace, out err);
             if (full == null) { fail = ToolOutcome.Fail("invalid path: " + err); return null; }
@@ -729,6 +738,10 @@ namespace MinGent
             double[] box = doc.Box(0);
             bool lying = doc.Turn(0) % 180 != 0;
             sb.Append(Rel(ctx, input)).Append(": ").Append(pages).Append(pages == 1 ? " page" : " pages").Append(", page 1 is ").Append(Math.Round(lying ? box[3] - box[1] : box[2] - box[0])).Append(" x ").Append(Math.Round(lying ? box[2] - box[0] : box[3] - box[1])).Append(" points").Append(doc.F.Crypt != null ? ", protected" : "").Append('\n');
+            string wrong;
+            DocInfo text = new FileInfo(input).Length > 48L * 1024 * 1024 ? null : DocText.Read(input, ctx.Ct, out wrong);
+            if (text != null && text.NoText) sb.Append("No text in it, probably scanned: images shows its pages, ocr reads them.\n");
+            else if (text != null && text.Pictured.Count > 0) sb.Append(text.Pictured.Count == 1 ? "Page " : "Pages ").Append(ReadFileTool.Spans(text.Pictured)).Append(text.Pictured.Count == 1 ? " is" : " are").Append(" mostly a picture: images shows ").Append(text.Pictured.Count == 1 ? "it" : "them").Append(", ocr reads what stands there.\n");
             List<PdfField> fields = Pdf.Fields(input);
             if (fields.Count == 0) sb.Append("No form fields.\n");
             else
@@ -773,7 +786,7 @@ namespace MinGent
                            "view", view, false,
                            "sections", sections, false,
                            "look_from", Triple("Direction for an extra 3D view, like [-1, -1, 0.5] (from the front left, a little above)"), false,
-                           "photo", P("string", "wall or table: a photo-like picture of the finished thing in use, print=false parts in their own colours; a colour for the wall or table may follow, like wall #7c8f87, also how much to show and the light: table #d5d9db, 250 mm wide, light from the front left. empty leaves the print=false parts out"), false,
+                           "photo", P("string", "wall or table: a photo-like picture of the finished thing in use, print=false parts in their own colours; a colour for the wall or table may follow, like wall #dfe1e3, also how much to show and the light: table #c9ccd0, 250 mm wide, light from the front left. empty leaves the print=false parts out"), false,
                            "close_up", Triple("A point [x, y, z] to zoom in on, cut open there"), false,
                            "close_up_size", P("number", "In mm (default 20)"), false,
                            "compare", P("string", "A photo or sketch of what it should look like, shown next to the printed parts seen from look_from"), false,
@@ -782,7 +795,7 @@ namespace MinGent
                            "moves", MovesSpec(), false,
                            "assembly", AssemblySpec(), false,
                            "assembly_steps", StepsSpec(), false,
-                           "print_colors", P("boolean", "Only when the user wants it printed in several colours (an AMS or another multi-colour printer): every color() in a part becomes a filament of its own in the .3mf, matched to the colours Bambu Lab sells"), false,
+                           "print_colors", P("boolean", "When the user wants it printed in several colours, also when each part is to have a colour of its own: every color() becomes a filament of its own in the .3mf, matched to the colours Bambu Lab sells. Left out, all of it prints in one colour"), false,
                            "filament", P("string", "What it is printed with. Taken for granted: Bambu Lab PLA Basic with print_colors. Name another one the user has or the part needs, like PETG Basic, PLA Matte, ASA or Prusament PETG"), false,
                            "printer", P("string", "The user's 3D printer, only when the user said which one it is, like Bambu Lab H2S. With a Bambu Lab printer and Bambu Studio on this computer the .3mf becomes a project that opens ready to slice"), false,
                            "print_settings", PrintSpec(), false,
@@ -832,7 +845,7 @@ namespace MinGent
 
         static Dictionary<string, object> MovesSpec()
         {
-            Dictionary<string, object> d = P("array", "Check that named parts move without hitting the others: [{part, turn, axis, about, slide, snap, with, ignore}]. with: what moves at the same time, given the same way, like the wheel that a pinion drives; ignore: parts to leave out");
+            Dictionary<string, object> d = P("array", "Check that named parts move without hitting the others: [{part, turn, axis, about, slide, snap, with, ignore}]. about: a point on the axis, not needed for gears, wheels and other round parts (every copy then turns about its own middle) or a part that sits on a shaft or pin; with: what moves at the same time, given the same way, like the wheel that a pinion drives; there turn or slide can be \"driven\": the check works out by itself how the part is pushed along; ignore: parts to leave out");
             d["items"] = Json.O("type", "object");
             return d;
         }
@@ -915,7 +928,7 @@ namespace MinGent
         static void Sliced(StringBuilder sb, BambuProject.Made p, string name)
         {
             BambuProject.Trial t = p.Trial;
-            sb.Append(name).Append(" is ").Append(p.Said).Append(". The user opens it, looks at the plate and presses Slice.\n");
+            sb.Append(name).Append(" is ").Append(p.Said).Append(". The user opens it, looks at ").Append(p.On.Count > 1 ? "the plates" : "the plate").Append(" and presses Slice. This one file is all there is to print.\n");
             bool told = t != null && t.Wrong == null && t.Plates.Count == p.On.Count;
             for (int i = 0; i < p.On.Count; i++) sb.Append("- plate ").Append(i + 1).Append(": ").Append(p.On[i]).Append(told ? "; " + t.Plates[i] : "").Append('\n');
             if (told)
@@ -926,7 +939,8 @@ namespace MinGent
                 sb.Append("Sliced as a test: ").Append(BambuProject.Took(s)).Append(" and ").Append((g < 10 ? Math.Round(g, 1) : Math.Round(g)).ToString(CultureInfo.InvariantCulture)).Append(" g in all, so give these numbers.\n");
             }
             else if (t != null && !string.IsNullOrEmpty(t.Wrong)) sb.Append("Fix first: Bambu Studio can't slice it: ").Append(t.Wrong).Append('\n');
-            if (t != null) foreach (string w in t.Warnings) sb.Append("Bambu Studio warns: ").Append(w).Append('\n');
+            else if (t == null) sb.Append("Not sliced as a test yet: that comes once the points to fix first are done, or when you ask for the project again with the model as it is.\n");
+            if (t != null) foreach (string w in t.Warnings) sb.Append("Bambu Studio warns: ").Append(w).Append(Regex.IsMatch(w, "cantilever|floating|overhang|support", RegexOptions.IgnoreCase) ? " (It says that about any ceiling. The check below has measured every such place: a part it gives as \"no support needed\" prints as it is, so don't change the shape because of this.)" : "").Append('\n');
             foreach (string u in p.Unknown) sb.Append("print_settings: Bambu Studio has no setting ").Append(u).Append('\n');
         }
 
@@ -988,17 +1002,29 @@ namespace MinGent
                 j.Check.Shown = all;
             }
             else return;
-            j.Check.ShownThin = new bool[j.Check.Shown.Triangles.Count];
+            j.Check.Coloured();
         }
 
-        static bool Ready(Job job, List<FilamentSet> sets, PrintWish wish, string path, bool inked, Action<string> now, ToolContext ctx)
+        static bool Ready(Job job, List<FilamentSet> sets, PrintWish wish, string path, bool inked, Action<string> now, ToolContext ctx, bool known)
         {
-            now("Slicing it in Bambu Studio as a test");
+            bool trial = known || !Faulty(job);
+            now(trial ? "Slicing it in Bambu Studio as a test" : "Saving it for Bambu Studio");
             foreach (FilamentSet s in sets) if (!inked) s.Settle();
             if (!wish.Has("enable_support") && (job.Check.Support || job.Plate != null && job.Plate.Support)) wish.Set["enable_support"] = "1";
-            try { job.Project = BambuProject.Make(path, sets, wish, delegate() { return ctx.Ct != null && ctx.Ct.IsCancelled; }); }
+            try { job.Project = BambuProject.Make(path, sets, wish, delegate() { return ctx.Ct != null && ctx.Ct.IsCancelled; }, trial); }
             catch (Exception e) { job.Project = new BambuProject.Made { Wrong = Problem(e) }; }
             return job.Project.Wrong == null;
+        }
+
+        static void Tested(PrintWish w, double[] was)
+        {
+            if (!w.Has("wall_loops")) w.Set["wall_loops"] = Math.Round(was[0] / StrengthAsk.Line).ToString(CultureInfo.InvariantCulture);
+            if (!w.Has("sparse_infill_density")) w.Set["sparse_infill_density"] = Math.Round(was[1] * 100).ToString(CultureInfo.InvariantCulture) + "%";
+        }
+
+        static bool Faulty(Job job)
+        {
+            return job.Check != null && job.Check.Faults.Count > 0 || job.Plate != null && job.Plate.Faults.Count > 0 || job.Made.Count > 0 || job.Moves.Exists(delegate(MoveCheck m) { return m.Fault != null; }) || job.Strengths.Exists(delegate(Strength s) { return s.Fault != null; });
         }
 
         static Mesh Unscrewed(List<PartBody> bodies)
@@ -1024,6 +1050,7 @@ namespace MinGent
             public List<Strength> Strengths = new List<Strength>();
             public List<MoveCheck> Moves = new List<MoveCheck>();
             public string PartInfo;
+            public List<Drive.Loose> Loose;
             public List<PartBody> Bodies;
             public Plate Plate;
             public Stock Stock;
@@ -1175,12 +1202,14 @@ namespace MinGent
                 if (ordered == null) return ToolOutcome.Fail("assembly_steps should be a list of steps, each a list of part names");
                 if (build.Length == 0) build = "steps";
             }
+            string modelName = Path.GetFileNameWithoutExtension(path ?? S(a, "output") ?? "model") ?? "model";
+            foreach (StrengthAsk one in loads) if (one.Told) ctx.Session.ModelTested[modelName + (one.Part == null ? "" : "|" + one.Part)] = new[] { one.Walls, one.Infill };
             PrintWish wish = null;
             if (!string.IsNullOrEmpty(S(a, "printer")))
             {
                 wish = PrintWish.Read(S(a, "printer"), a.ContainsKey("print_settings") ? a["print_settings"] as Dictionary<string, object> : null);
-                if (!wish.Has("wall_loops") && loads.Count > 0) wish.Set["wall_loops"] = Math.Round(loads[0].Walls / StrengthAsk.Line).ToString(CultureInfo.InvariantCulture);
-                if (!wish.Has("sparse_infill_density") && loads.Count > 0) wish.Set["sparse_infill_density"] = Math.Round(loads[0].Infill * 100).ToString(CultureInfo.InvariantCulture) + "%";
+                double[] was;
+                if (ctx.Session.ModelTested.TryGetValue(modelName, out was)) Tested(wish, was);
             }
             string kind = Path.GetExtension(S(a, "output") ?? "").ToLowerInvariant();
             bool lay = (fromCode || inputExt == ".scad") && !together && (kind.Length == 0 || kind == ".stl" || kind == ".3mf");
@@ -1195,8 +1224,10 @@ namespace MinGent
             bool same = !fromCode && (told == ctx.Session.ModelTold || refPath == null && string.Equals(input, ctx.Session.ModelToldOut, StringComparison.OrdinalIgnoreCase) && RunChangeLog.Stamp(input) == ctx.Session.ModelToldStamp) && Shown(ctx, "\nsize ");
             List<string> wishes = new List<string>();
             if (wish != null) foreach (KeyValuePair<string, string> k in wish.Set) wishes.Add(k.Key + "=" + k.Value);
+            if (wish != null) foreach (KeyValuePair<string, double[]> k in ctx.Session.ModelTested) if (k.Key.StartsWith(modelName + "|", StringComparison.OrdinalIgnoreCase)) wishes.Add(k.Key + "=" + k.Value[0].ToString(CultureInfo.InvariantCulture) + "/" + k.Value[1].ToString(CultureInfo.InvariantCulture));
             wishes.Sort(StringComparer.Ordinal);
             string how = (wish == null ? "" : wish.Printer + "/" + wish.Layer.ToString(CultureInfo.InvariantCulture) + "/" + string.Join("/", wishes.ToArray())) + "|" + S(a, "filament") + "|" + inked + "|" + together + "|" + build, already = null;
+            if (!fromCode && inputExt == ".scad" && string.IsNullOrEmpty(S(a, "output")) && (wish != null || inked || !string.IsNullOrEmpty(S(a, "filament"))) && how != ctx.Session.ModelToldHow) a["output"] = Again(ctx, input);
             if (same && !string.IsNullOrEmpty(S(a, "output")))
             {
                 string bad, to = AgentPaths.Resolve(S(a, "output"), ctx.Workspace, out bad);
@@ -1223,6 +1254,7 @@ namespace MinGent
                     {
                         now("Building " + it + " in 3D");
                         j.Result = Scad.Run(scadCode, baseFolder, resolve, inked, S(a, "filament"));
+                        j.Made.AddRange(ScadAngles.Of(scadCode));
                         if (j.Result.Solid != null && !j.Result.Solid.IsEmpty)
                         {
                             j.Mesh = j.Result.Solid.ToMesh();
@@ -1243,7 +1275,7 @@ namespace MinGent
                             {
                                 Scad.Doing = "the parts";
                                 List<PartBody> bodies = PartBody.Of(j.Result.Solid, j.Result.Parts, j.Result.Ghosts);
-                                foreach (PartBody b in bodies) { j.Result.Of.TryGetValue(b.Name, out b.From); j.Result.Bought.TryGetValue(b.Name, out b.Bought); int lies; if (j.Result.Beds.TryGetValue(b.Name, out lies)) b.Lies = lies; j.Result.Filaments.TryGetValue(b.Name, out b.Filament); if (inks != null) inks.TryGetValue(j.Result.Parts.IndexOf(b.Name) + 1, out b.Inks); if (looks != null) looks.TryGetValue(j.Result.Parts.IndexOf(b.Name) + 1, out b.Look); }
+                                foreach (PartBody b in bodies) { Dictionary<string, object> set; b.Own = j.Result.Prints.TryGetValue(b.Name, out set) ? PrintWish.Read(null, set) : null; b.Soft = j.Result.Soft.Contains(b.Name); j.Result.Of.TryGetValue(b.Name, out b.From); j.Result.Bought.TryGetValue(b.Name, out b.Bought); int lies; if (j.Result.Beds.TryGetValue(b.Name, out lies)) b.Lies = lies; j.Result.Filaments.TryGetValue(b.Name, out b.Filament); if (inks != null) inks.TryGetValue(j.Result.Parts.IndexOf(b.Name) + 1, out b.Inks); if (looks != null) looks.TryGetValue(j.Result.Parts.IndexOf(b.Name) + 1, out b.Look); }
                                 if (!together) bodies = PartBody.Copies(bodies);
                                 List<PartBody> real = bodies.FindAll(delegate(PartBody b) { return !b.Ghost; }), printed = real.FindAll(delegate(PartBody b) { return b.Printed; });
                                 j.Bodies = bodies;
@@ -1257,9 +1289,21 @@ namespace MinGent
                                     Solid ghosts = Solid.UnionAll(bodies.FindAll(delegate(PartBody b) { return b.Ghost; }).ConvertAll(delegate(PartBody b) { return b.Solid; })), kept = Solid.UnionAll(real.ConvertAll(delegate(PartBody b) { return b.Solid; }));
                                     j.Mesh = kept.ToMesh();
                                     if (real.Count > 1 && kept.Shell != null) j.Mesh.Colors = kept.Shell.Painted(delegate(int id) { return PartBody.TintOf(id, j.Result.Parts, j.Result.Ghosts); });
-                                    if (refFull == null) j.Reference = ghosts.ToMesh();
+                                    if (refFull == null)
+                                    {
+                                        j.Reference = ghosts.ToMesh();
+                                        j.Reference.Drawn = true;
+                                        List<PartBody> firm = bodies.FindAll(delegate(PartBody b) { return b.Ghost && !b.Soft; });
+                                        j.Reference.Gives = bodies.Exists(delegate(PartBody b) { return b.Ghost && b.Soft; });
+                                        if (j.Reference.Gives && firm.Count > 0) j.Reference.Firm = Solid.UnionAll(firm.ConvertAll(delegate(PartBody b) { return b.Solid; })).ToMesh();
+                                    }
                                 }
-                                if (j.Result.Parts.Count > 0) j.PartInfo = PartBody.Report(bodies, j.Result.Parts, j.Plate, j.Plate != null ? j.Plate.Faults : j.Made);
+                                if (j.Result.Parts.Count > 0) 
+                                {
+                                    j.PartInfo = PartBody.Report(bodies, j.Result.Parts, j.Plate, j.Plate != null ? j.Plate.Faults : j.Made);
+                                    if (!together) { Scad.Doing = "what turns on what"; j.Loose = Drive.Find(bodies); string round = Drive.Says(j.Loose); if (round.Length > 0) j.PartInfo = j.PartInfo.TrimEnd() + "\n" + round.TrimEnd(); }
+                                }
+                                j.Made.AddRange(PartBody.Odd(bodies));
                                 if (j.Stock != null) j.Made.AddRange(j.Stock.Faults);
                                 if (real.Count > 1 && !together || !string.IsNullOrEmpty(build)) { Scad.Doing = "the building order"; j.Together = Together.Of(bodies); j.Made.AddRange(j.Together.Faults); }
                             }
@@ -1291,7 +1335,7 @@ namespace MinGent
                         }
                     }
                     if (moves.Count > 0 && j.Bodies != null) now("Testing how the parts of " + it + " move");
-                    if (j.Bodies != null) foreach (MoveAsk m in moves) { Scad.Doing = "the move of " + string.Join(" and ", m.Parts.ToArray()); j.Moves.Add(MoveCheck.Of(m, j.Bodies)); }
+                    if (j.Bodies != null) foreach (MoveAsk m in moves) { Scad.Doing = "the move of " + string.Join(" and ", m.Parts.ToArray()); MoveCheck c = MoveCheck.Of(m, j.Bodies); c.Slip = c.Problem != null ? null : Drive.Faults(c, j.Loose); j.Moves.Add(c); }
                     if (ordered != null && j.Bodies != null)
                     {
                         string wrong;
@@ -1304,11 +1348,22 @@ namespace MinGent
                     if (earlier != null) { }
                     else if (j.Mesh != null && j.Mixed) j.Check = ModelCheck.Whole(j.Mesh, j.Reference, j.Prints == null ? null : ModelCheck.Of(j.Prints, null, thin, true, true, false, null), Unscrewed(j.Bodies));
                     else if (j.Mesh != null && j.Mesh.Pieces > 1) j.Check = ModelCheck.Whole(j.Mesh, j.Reference, null);
-                    else if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin, j.Plate != null, j.Result != null, lay, together && j.Bodies != null ? delegate(Vec3 at) { return PartBody.At(j.Bodies, at); } : (Func<Vec3, string>)null, Lying(j));
+                    else if (j.Mesh != null) j.Check = ModelCheck.Of(j.Mesh, j.Reference, thin, j.Plate != null, j.Result != null, lay, together && j.Bodies != null ? delegate(Vec3 at) { return PartBody.At(j.Bodies, at); } : (Func<Vec3, string>)null, Lying(j), j.Bodies != null && j.Bodies.FindAll(delegate(PartBody b) { return !b.Ghost; }).Count > 1 ? delegate(Vec3 at, double near) { return PartBody.On(j.Bodies, at, near); } : (Func<Vec3, double, string>)null);
                     if (earlier == null && j.Mesh != null) Dressed(j);
-                    if (earlier == null && j.Mesh != null && !j.Mixed && Water.Matters(scadCode + " " + S(a, "output"))) j.Water = Water.Of(j.Mesh).Says();
+                    if (earlier == null && j.Mesh != null && !j.Mixed && Water.Matters(scadCode + " " + S(a, "output"))) j.Water = Water.Told(j.Mesh, scadCode);
+                    if (j.Bodies != null && j.Result != null)
+                        foreach (PartBody b in j.Bodies)
+                        {
+                            string of = b.Kin ?? b.Name;
+                            Dictionary<string, object> set;
+                            double[] was;
+                            b.Own = j.Result.Prints.TryGetValue(of, out set) ? PrintWish.Read(null, set) : null;
+                            if (b.Printed && ctx.Session.ModelTested.TryGetValue(modelName + "|" + of, out was)) Tested(b.Own ?? (b.Own = new PrintWish()), was);
+                        }
                     if (j.Mesh != null) foreach (StrengthAsk load in loads)
                     {
+                        PartBody mine = j.Bodies == null ? null : load.Part != null ? j.Bodies.Find(delegate(PartBody b) { return b.Name == load.Part || b.Kin == load.Part; }) : j.Bodies.FindAll(delegate(PartBody b) { return b.Printed; }).Count == 1 ? j.Bodies.Find(delegate(PartBody b) { return b.Printed; }) : null;
+                        load.Like(mine == null ? null : mine.Own, wish);
                         Scad.Doing = "the strength check";
                         now("Testing how much weight " + it + " holds");
                         j.Strengths.Add(Strength.Of(j.Mesh, j.Bodies, load, delegate(PartBody b) { return j.Plate != null ? b == null ? 0 : j.Plate.DownOf(b) : j.Mixed || j.Check == null ? 0 : j.Check.Side; }));
@@ -1390,7 +1445,7 @@ namespace MinGent
                 else if (!job.Mixed)
                 {
                     PartBody one = job.Bodies != null ? job.Bodies.Find(delegate(PartBody b) { return b.Printed; }) : null;
-                    sets = FilamentSet.Of(new List<PartBody> { new PartBody { Name = one != null ? one.Name : Path.GetFileNameWithoutExtension(outFull), Mesh = job.Mesh, Inks = one != null ? one.Inks : job.Inks, Filament = one != null ? one.Filament : null } }, new List<Mat4> { Plate.LaidBy(job.Mesh, job.Check.Side) }, inked, inked ? S(a, "filament") ?? Plastic.Basic.Name : S(a, "filament"));
+                    sets = FilamentSet.Of(new List<PartBody> { new PartBody { Name = one != null ? one.Name : Path.GetFileNameWithoutExtension(outFull), Mesh = job.Mesh, Inks = one != null ? one.Inks : job.Inks, Filament = one != null ? one.Filament : null, Own = one != null ? one.Own : null } }, new List<Mat4> { Plate.LaidBy(job.Mesh, job.Check.Side) }, inked, inked ? S(a, "filament") ?? Plastic.Basic.Name : S(a, "filament"));
                 }
                 for (int i = 0; sets != null && i < (BambuProject.Knows(wish) ? 1 : sets.Count); i++)
                 {
@@ -1486,7 +1541,7 @@ namespace MinGent
                     {
                         if (twoD) job.Shape.Save(outFull);
                         else if (partFiles.Count > 0) for (int i = 0; i < partFiles.Count; i++) job.Plate.Sheets[i].Mesh.SaveStl(partFiles[i]);
-                        else if (sets != null && BambuProject.Knows(wish) && Ready(job, sets, wish, outFull, inked, now, ctx)) { }
+                        else if (sets != null && BambuProject.Knows(wish) && Ready(job, sets, wish, outFull, inked, now, ctx, same)) { }
                         else if (sets != null)
                             for (int i = 0; i < setFiles.Count; i++)
                                 if (inked) Mesh.SaveInks(setFiles[i], sets[i].Parts);
@@ -1500,7 +1555,7 @@ namespace MinGent
                             if (down.TrueForAll(delegate(int d) { return d == down[0]; }) && (down.Count == 1 || down[0] == 1)) Mesh.NoteSide(outFull, down[0]);
                         }
                         if (wholeFile != null) Together3mf(wholeFile, job.Bodies);
-                        if (fromCode && !twoD && Path.GetExtension(outFull).ToLowerInvariant() == ".stl") Leftovers(ctx, outFull, partFiles, wholeFile, cutFiles);
+                        if (!twoD && (fromCode || inputExt == ".scad") && Regex.IsMatch(Path.GetExtension(outFull), @"^\.(?:stl|3mf)$", RegexOptions.IgnoreCase)) Leftovers(ctx, outFull, partFiles.Count > 0 ? partFiles : setFiles, wholeFile, cutFiles);
                     }
                     if (cutsFile != null)
                     {
@@ -1520,6 +1575,7 @@ namespace MinGent
                     if (scadFull != null) File.WriteAllText(scadFull, code.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
                     if (viewsFile != null)
                     {
+                        Scad.Doing = "the pictures from all sides";
                         System.Drawing.Bitmap b;
                         if (twoD) b = Render3D.Shape(job.Shape, out shapeInfo);
                         else if (view == "all") b = Render3D.Views(job.Check.Shown, job.Reference, job.Check.ShownThin, 1600, 1200, xray);
@@ -1532,8 +1588,10 @@ namespace MinGent
                             if (compareFull == null) b.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
                             else using (System.Drawing.Bitmap c = Render3D.SideBySide(compareFull, b)) c.Save(lookFile, System.Drawing.Imaging.ImageFormat.Png);
                         }
+                    Scad.Doing = "the picture of the strength test";
                     if (loadFiles.Count > 0) using (System.Drawing.Bitmap b = Render3D.Tiled(drawn.Count, delegate(int i) { return Render3D.Strength(drawn[i]); })) b.Save(loadFiles[0], System.Drawing.Imaging.ImageFormat.Png);
                     if (wholeLook != null) using (System.Drawing.Bitmap b = Render3D.Look(job.Check.Shown, hasLook ? lookFrom : new Vec3(1, -1.25, 0.95), null, 0, false, null, null, 800, 600)) b.Save(wholeLook, System.Drawing.Imaging.ImageFormat.Png);
+                    Scad.Doing = "the picture of the moves";
                     if (moveFiles.Count > 0) using (System.Drawing.Bitmap b = Render3D.Tiled(gone.Count, delegate(int i) { return Render3D.Moves(gone[i], hasLook && compareFull == null ? (Vec3?)lookFrom : null); })) b.Save(moveFiles[0], System.Drawing.Imaging.ImageFormat.Png);
                     for (int i = 0; i < sectionFiles.Count; i++)
                     {
@@ -1544,6 +1602,7 @@ namespace MinGent
                     }
                     if (photoFile != null)
                     {
+                        Scad.Doing = "the photo";
                         now("Taking a photo of " + it);
                         List<PartBody> seen = job.Bodies == null || job.Bodies.Count == 0 ? new List<PartBody> { new PartBody { Name = "model", Mesh = job.Mesh, Look = job.Look } } : new List<PartBody>(job.Bodies);
                         if (refFull != null && job.Reference != null) seen.Add(new PartBody { Name = "reference", Mesh = job.Reference, Ghost = true });
@@ -1572,6 +1631,11 @@ namespace MinGent
             StringBuilder sb = new StringBuilder();
             ToolOutcome o = ToolOutcome.Ok("", "");
             o.Paths = new List<string>();
+            bool draft = fromCode && outFull != null && !Shown(ctx, "Saved " + Path.GetFileNameWithoutExtension(outFull));
+            bool test = job.Bodies != null && job.Bodies.Count > 0 && !job.Bodies.Exists(delegate(PartBody b) { return !b.Ghost; });
+            string judged = fromCode ? outFull : inputExt == ".scad" && job.Mesh != null && Fresh(ctx, input) ? Path.ChangeExtension(input, ".3mf") : null;
+            string second = twoD || test || judged == null || Trying.IsMatch(Path.GetFileNameWithoutExtension(judged)) || !SecondLook.Wanted(ctx, judged) ? "" : Judged(ctx, job, judged, fromCode ? code : Said(input), viewsFile, plateFile);
+            if (job.Project != null) job.Project.Wait();
             bool look = job.Mixed && job.Plate == null;
             string stepped = stepFiles.Count == 0 ? "" : Rel(ctx, stepFiles[0]) + " to " + Path.GetFileName(stepFiles[stepFiles.Count - 1]) + " (one picture per building step, without words, for instructions)" + (doneFile == null ? "" : ", " + Rel(ctx, doneFile) + " (the finished thing on white)");
             if (outFull != null)
@@ -1616,9 +1680,10 @@ namespace MinGent
             if (already != null) sb.Append(Rel(ctx, already)).Append(" is saved exactly like this already, so it wasn't written again.\n");
             if (same) sb.Append("The model is the one you had the report for, so here is only what is new:\n");
             if (!same) ctx.Session.ModelTold = told;
-            if (!same || outFull != null) { ctx.Session.ModelToldOut = outFull; ctx.Session.ModelToldStamp = outFull == null ? null : RunChangeLog.Stamp(outFull); ctx.Session.ModelToldHow = how; }
+            if (!same || outFull != null) { ctx.Session.ModelToldOut = outFull; ctx.Session.ModelToldStamp = outFull == null ? null : RunChangeLog.Stamp(outFull); ctx.Session.ModelToldHow = job.Project != null && job.Project.Wrong == null && job.Project.Trial == null ? null : how; }
             if (!twoD && !same)
             {
+                sb.Append(SinceLast.Says(ctx.Session, fromCode ? "code" : input, job.Bodies, job.Mesh));
                 List<string> first = new List<string>(job.Check.Faults);
                 if (job.Plate != null) first.AddRange(job.Plate.Faults);
                 first.AddRange(job.Made);
@@ -1628,13 +1693,12 @@ namespace MinGent
                 int less = job.Result == null ? 0 : job.Result.Warnings.FindAll(delegate(string s) { return Lesser.IsMatch(s); }).Count;
                 if (less > 0) also.Add(less == 1 ? "one rounding or chamfer came out smaller than asked or not at all, see the warning" : less + " roundings or chamfers came out smaller than asked or not at all, see the warnings");
                 if (job.Check.ThinArea > 5 && !first.Exists(delegate(string s) { return s.Contains("a wall thinner"); })) also.Add("some walls are thinner than " + ModelCheck.Mm(job.Check.ThinLimit) + " mm, see walls");
+                foreach (MoveCheck m in job.Moves) if (m.Snug != null && !also.Contains(m.Snug)) also.Add(m.Snug);
                 if (first.Count > 0) sb.Append("Fix first: ").Append(string.Join("; ", first.ToArray())).Append(".\n");
                 if (also.Count > 0) sb.Append(first.Count > 0 ? "Then look at: " : "Nothing is broken, but look at: ").Append(string.Join("; ", also.ToArray())).Append(".\n");
                 else if (first.Count == 0) sb.Append("The checks found nothing that has to be fixed.\n");
                 if (job.Check.Support || job.Plate != null && job.Plate.Support) sb.Append("Whatever stays like that prints only with support. Then say so in your answer, and don't tell the user to turn a part over: every file already lies on the side that works best.\n");
             }
-            bool draft = fromCode && outFull != null && !Shown(ctx, "Saved " + Path.GetFileNameWithoutExtension(outFull));
-            string second = twoD || !fromCode || outFull == null || !SecondLook.Wanted(ctx, outFull) ? "" : Judged(ctx, job, outFull, code ?? "", viewsFile, plateFile);
             if (draft && job.Plate != null && !job.Mixed && moves.Count == 0 && !B(a, "print_in_place", false))
             {
                 Vec3 whole = job.Mesh.Bounds.Size;
@@ -1678,6 +1742,19 @@ namespace MinGent
                 o.Images = Show(ctx, pictures, 6, 1200);
             }
             sb.Append(second);
+            const string Rest = "The model is the one you had the report for, so here is only what is new:";
+            if (same && outFull != null && sb.ToString().TrimEnd().EndsWith(Rest, StringComparison.Ordinal))
+            {
+                string kept = sb.ToString().TrimEnd();
+                sb.Length = 0;
+                sb.Append(kept.Substring(0, kept.Length - Rest.Length)).Append("The model itself hasn't changed since its report.\n");
+            }
+            if (same && outFull == null && sb.ToString().TrimEnd().EndsWith(Rest, StringComparison.Ordinal))
+            {
+                string kept = already ?? (ctx.Session.ModelToldOut != null && File.Exists(ctx.Session.ModelToldOut) ? ctx.Session.ModelToldOut : null);
+                sb.Length = 0;
+                sb.Append("Nothing here is new: the model hasn't changed since its report").Append(kept != null ? ", and it is saved as " + Rel(ctx, kept) : "").Append(". Another printer, colours, filament or output saves it again; view, look_from, close_up, photo and assembly draw it; strength and moves test it.\n");
+            }
             if (fromCode && ctx.Cfg.ContextTokens >= 16000 && !ModelGuide.Known(ctx)) sb.Append("\nYou haven't read the design guide in this chat, so here it is. Check this version against it and improve it before you answer.\n\n").Append(ModelGuide.For(code)).Append(ModelExamples.Near(Path.GetFileNameWithoutExtension(output ?? "") + " " + Remarks(code), null));
             o.Text = sb.ToString();
             if (twoD) o.Summary = "2D shape";
@@ -1693,6 +1770,15 @@ namespace MinGent
             }
             return o;
         }
+
+        static readonly Regex Trying = new Regex(@"(?:^|[_\-\s])(?:tests?|checks?|probe|trial|try|te?mp)\d*(?:[_\-\s]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static bool Fresh(ToolContext ctx, string file)
+        {
+            return file != null && ctx.Changes != null && ctx.Changes.WasMade(file);
+        }
+
+        static string Said(string file) { try { return File.ReadAllText(file); } catch (Exception) { return ""; } }
 
         static string Judged(ToolContext ctx, Job job, string file, string code, string views, string plate)
         {
@@ -1715,7 +1801,7 @@ namespace MinGent
             }
             List<PartBody> printed = job.Bodies == null ? new List<PartBody>() : job.Bodies.FindAll(delegate(PartBody b) { return b.Printed; });
             string it = printed.Count == 1 && Regex.IsMatch(printed[0].Name, @"^[\p{L} ]{3,30}$") && !Regex.IsMatch(printed[0].Name, @"^(?:the )?(?:model|part|body|main|base|rest|piece|thing|object)$", RegexOptions.IgnoreCase) ? Called(printed[0].Name) : Called(file);
-            return SecondLook.See(ctx, file, it, who, ask, about, pictures, face);
+            return SecondLook.Beside(ctx) ? SecondLook.Soon(ctx, file, it, who, ask, about, pictures, null) : SecondLook.See(ctx, file, it, who, ask, about, pictures, face);
         }
 
         static List<ImageData> Sides(Job job, string views, string plate)
@@ -1782,6 +1868,7 @@ namespace MinGent
             if (e.Line >= 1 && e.Line <= lines.Length)
                 for (int i = Math.Max(1, e.Line - 1); i <= Math.Min(lines.Length, e.Line + 1); i++)
                     sb.Append('\n').Append(i == e.Line ? "> " : "  ").Append(i).Append(" | ").Append(lines[i - 1]);
+            foreach (string a in ScadAngles.Of(code)) sb.Append('\n').Append(a);
             return sb.ToString();
         }
     }

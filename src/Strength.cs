@@ -139,6 +139,21 @@ namespace MinGent.Workspace
 
         double Part(Vec3 v) { return axis == 0 ? v.X : axis == 1 ? v.Y : v.Z; }
 
+        internal string Nearest(Vec3[] at0, bool[] rim)
+        {
+            if (at0.Length == 0) return "";
+            if (axis >= 0)
+            {
+                double low = double.MaxValue, high = double.MinValue;
+                foreach (Vec3 v in at0) { low = Math.Min(low, Part(v)); high = Math.Max(high, Part(v)); }
+                return ". Along " + "xyz"[axis] + " it goes from " + ModelCheck.Mm(low) + " to " + ModelCheck.Mm(high);
+            }
+            Vec3 mid = (lo + hi) * 0.5, best = at0[0];
+            double near = double.MaxValue;
+            for (int i = 0; i < at0.Length; i++) if (rim[i] && (at0[i] - mid).Length < near) { near = (at0[i] - mid).Length; best = at0[i]; }
+            return ". The nearest of it is " + ModelCheck.Mm(Math.Round(near, 1)) + " mm away, at " + ModelCheck.P(best) + (radius >= 0 ? "; if that is the middle of a hole, a radius of " + ModelCheck.Mm(Math.Ceiling(near + 0.5)) + " takes its wall" : "");
+        }
+
         internal int[] Faces(Mesh mesh, double near)
         {
             Box3 b = mesh.Bounds;
@@ -208,6 +223,8 @@ namespace MinGent.Workspace
         public StrengthMaterial Material = StrengthMaterial.All[0];
         public double Walls = ModelCheck.WallShell, Infill = ModelCheck.Infill;
         public string Part;
+        public bool Told;
+        internal string Key;
 
         internal static bool Number(object o, out double v)
         {
@@ -229,10 +246,24 @@ namespace MinGent.Workspace
             return true;
         }
 
+        internal void Like(PrintWish own, PrintWish all)
+        {
+            if (Told) return;
+            double n;
+            string s;
+            foreach (PrintWish w in new[] { all, own })
+            {
+                if (w == null) continue;
+                if (w.Set.TryGetValue("wall_loops", out s) && Number(s, out n)) Walls = Math.Max(1, n) * Line;
+                if (w.Set.TryGetValue("sparse_infill_density", out s) && Number(s, out n)) Infill = Math.Max(0, Math.Min(1, n / 100));
+            }
+            Key += "|" + Walls.ToString(CultureInfo.InvariantCulture) + "|" + Infill.ToString(CultureInfo.InvariantCulture);
+        }
+
         public static StrengthAsk Read(Dictionary<string, object> a, out string problem)
         {
             problem = null;
-            StrengthAsk r = new StrengthAsk();
+            StrengthAsk r = new StrengthAsk { Key = Json.Write(a) };
             object o;
             if (a.TryGetValue("part", out o) && o is string && ((string)o).Trim().Length > 0) r.Part = ((string)o).Trim();
             if (!a.TryGetValue("hold", out o) || o == null) { problem = "strength needs hold: where the part is held, like \"back\", \"z=0\" or [x, y, z, radius] for a screw"; return null; }
@@ -291,8 +322,8 @@ namespace MinGent.Workspace
                 r.Material = StrengthMaterial.Find(name);
                 if (r.Material == null) { problem = "unknown material \"" + name + "\": use one of " + StrengthMaterial.Names; return null; }
             }
-            if (a.TryGetValue("walls", out o) && Number(o, out n)) r.Walls = Math.Max(1, n) * Line;
-            if (a.TryGetValue("infill", out o) && Number(o, out n)) r.Infill = Math.Max(0, Math.Min(1, n > 1 ? n / 100 : n));
+            if (a.TryGetValue("walls", out o) && Number(o, out n)) { r.Walls = Math.Max(1, n) * Line; r.Told = true; }
+            if (a.TryGetValue("infill", out o) && Number(o, out n)) { r.Infill = Math.Max(0, Math.Min(1, n > 1 ? n / 100 : n)); r.Told = true; }
             return r;
         }
 
@@ -1597,6 +1628,7 @@ namespace MinGent.Workspace
         MeshIndex index;
 
         string alone;
+        bool among;
         bool glued;
 
         public static Strength Of(Mesh mesh, StrengthAsk ask, int budget = 25000, Func<bool> stop = null)
@@ -1616,11 +1648,15 @@ namespace MinGent.Workspace
         {
             List<PartBody> own = new List<PartBody>();
             if (bodies != null) foreach (PartBody b in bodies) if (!b.Ghost && b.Mesh != null && b.Mesh.Triangles.Count > 0) own.Add(b);
+            if (bodies != null && ask.Part != null && !own.Exists(delegate(PartBody b) { return Same(b.Name, ask.Part) || Same(b.Kin, ask.Part); }))
+            {
+                PartBody bought = bodies.Find(delegate(PartBody b) { return b.Ghost && b.Mesh != null && b.Mesh.Triangles.Count > 0 && (Same(b.Name, ask.Part) || Same(b.Kin, ask.Part)); });
+                if (bought != null) return new Strength { Material = ask.Material, ask = ask, alone = bought.Name, among = true, Up = 2 }.Worked(bought.Mesh, bought.Mesh.Bounds);
+            }
             if (own.Count < 2)
             {
                 Strength lone = new Strength { Material = ask.Material, ask = ask, Up = UpOf(down, own.Count == 1 ? own[0] : null) };
-                lone.Work(mesh, mesh.Bounds, 25000);
-                return lone;
+                return lone.Worked(mesh, mesh.Bounds);
             }
             Strength s = new Strength { Material = ask.Material, ask = ask };
             PartBody one = null;
@@ -1643,16 +1679,32 @@ namespace MinGent.Workspace
             if (ask.Part != null && one == null)
             {
                 List<string> names = new List<string>();
-                foreach (PartBody b in own) if (!names.Contains(b.Name)) names.Add(b.Name);
+                foreach (PartBody b in bodies) if (!names.Contains(b.Name)) names.Add(b.Name);
                 s.Problem = "there is no part called " + ask.Part + "; the parts are " + string.Join(", ", names.ToArray());
                 return s;
             }
             s.alone = fit == 1 ? one.Name : null;
+            s.among = fit == 1 && own.Count > 1;
             s.glued = fit != 1;
             if (fit == 1) s.Up = UpOf(down, one);
             Mesh m = fit == 1 ? one.Mesh : mesh;
-            s.Work(m, ask.Part == null ? mesh.Bounds : m.Bounds, 25000);
-            return s;
+            return s.Worked(m, ask.Part == null ? mesh.Bounds : m.Bounds);
+        }
+
+        Strength Worked(Mesh mesh, Box3 box)
+        {
+            if (ask.Key == null) { Work(mesh, box, 25000); return this; }
+            Mark key = Mark.Of(400);
+            key.Add(ask.Key);
+            key.Add(alone);
+            key.Add(glued);
+            key.Add(Up);
+            key.Add(box.Min);
+            key.Add(box.Max);
+            key.Add(mesh.Vertices.Count);
+            foreach (Vec3 v in mesh.Vertices) key.Add(v);
+            foreach (int[] t in mesh.Triangles) { key.Add(t[0]); key.Add(t[1]); key.Add(t[2]); }
+            return ShapeShelf.Take(key, delegate { Work(mesh, box, 25000); return this; }, delegate(Strength s) { return 40000 + mesh.Triangles.Count; });
         }
 
         static bool Same(string a, string b) { return a != null && string.Equals(a.Trim(), b, StringComparison.OrdinalIgnoreCase); }
@@ -1698,14 +1750,14 @@ namespace MinGent.Workspace
             foreach (StrengthPlace p in ask.Held)
             {
                 List<int> l = p.Nodes(g.Place, g.Weight, box, g.Cell, g.Rim);
-                if (l.Count == 0) { Problem = "nothing of the part is at " + p.Text + ", so it can't be held there"; return; }
+                if (l.Count == 0) { Problem = "nothing of the part is at " + p.Text + ", so it can't be held there" + p.Nearest(g.Place, g.Rim); return; }
                 foreach (int i in l) held.Add(i);
             }
             bool[] safe = g.Reached(held);
             foreach (StrengthLoad q in ask.Loads)
             {
                 List<int> l = q.Where.Nodes(g.Place, g.Weight, box, g.Cell, g.Rim);
-                if (l.Count == 0) { Problem = "nothing of the part is at " + q.Where.Text + ", so nothing can push there"; return; }
+                if (l.Count == 0) { Problem = "nothing of the part is at " + q.Where.Text + ", so nothing can push there" + q.Where.Nearest(g.Place, g.Rim); return; }
                 foreach (int i in l) if (!safe[i]) { Problem = "the pushed place " + q.Where.Text + " and the held place are on separate pieces; join them, or hold the piece that is pushed too"; return; }
             }
             if (Array.IndexOf(safe, false) >= 0) g.Keep(safe);
@@ -2006,7 +2058,7 @@ namespace MinGent.Workspace
         void Weigh(Mesh mesh)
         {
             double low = mesh.Bounds.Min.Z;
-            if (Pins.Count == 0 || Pins.Exists(delegate(Vec3 p) { return p.Z > low + 0.6 * Cell + 0.02; }) || ask.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) return;
+            if (among || Pins.Count == 0 || Pins.Exists(delegate(Vec3 p) { return p.Z > low + 0.6 * Cell + 0.02; }) || ask.Loads.Exists(delegate(StrengthLoad q) { return q.Move.Length > 0; })) return;
             Balance b = Balance.Of(mesh);
             if (b.Foot.Count < 3) return;
             double grams = mesh.Volume / 1000 * (Material.Kind == "metal" ? (Material.Name == "steel" ? 7.85 : 2.7) : Material.Name == "plywood" ? 0.68 : 1.24);
@@ -2032,7 +2084,7 @@ namespace MinGent.Workspace
             get
             {
                 if (Problem != null) return null;
-                string s = Safety < 1 ? "it breaks under the load" : Safety < (Material.Kind == "metal" ? 1.5 : 2) && ask.Loads[0].Move.Length == 0 ? "it holds only " + Safety.ToString("0.0", CultureInfo.InvariantCulture) + " times the load" : null;
+                string s = Safety < 1 ? (alone ?? "it") + " breaks under the load" : Safety < (Material.Kind == "metal" ? 1.5 : 2) && ask.Loads[0].Move.Length == 0 ? (alone ?? "it") + " holds only " + Safety.ToString("0.0", CultureInfo.InvariantCulture) + " times the load" : null;
                 if (Material.Printed && Stands != null && Stands.Contains("tip over")) s = (s == null ? "" : s + "; ") + "standing free it tips over under the load";
                 return s;
             }
@@ -2059,6 +2111,11 @@ namespace MinGent.Workspace
             s.Append(". Weakest spot ").Append(ModelCheck.P(SafetyAt)).Append(": ").Append(ModelCheck.Mm(Pull)).Append(" MPa, ");
             s.Append(AcrossLayers ? "pulling the layers apart (" + Material.Name + " holds about " + ModelCheck.Mm(Material.Across) + " MPa between layers, " + ModelCheck.Mm(Material.Holds) + " along them)" : "and " + Material.Name + " holds about " + ModelCheck.Mm(Material.Holds) + " MPa" + (Material.Printed ? " along the layers" : ""));
             if (Sharp) s.Append("; it sits at a sharp inside corner: round that corner");
+            if (Safety < brief && Safety > 0.02 && !move && !knock)
+            {
+                double lack = 1.05 * brief / Safety, less = Math.Pow(lack, 1 / 3.0), more = Math.Sqrt(lack);
+                s.Append(". To hold ").Append(ModelCheck.Mm(brief)).Append(" times the load it has to be about ").Append(less.ToString("0.0", CultureInfo.InvariantCulture)).Append(more - less > 0.1 ? " to " + more.ToString("0.0", CultureInfo.InvariantCulture) : "").Append(" times as thick there");
+            }
             s.Append(". It bends ").Append(ModelCheck.Mm(Bend)).Append(" mm, most at ").Append(ModelCheck.P(BendAt)).Append('.');
             if (Behind != null && Safety < 8) s.Append(" Only the held places carried it here: if its ").Append(Behind).Append(" lies against a wall or a table, add rest: [\"").Append(Behind).Append("\"], which often changes the result a lot.");
             if (Material.Printed)

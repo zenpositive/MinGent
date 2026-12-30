@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -15,6 +15,7 @@ namespace MinGent
     {
         const int Version = 1;
         static readonly Regex HasMain = new Regex(@"\bstatic\s+(?:void|int)\s+Main\s*\(", RegexOptions.CultureInvariant);
+        static readonly Regex Parted = new Regex(@"\A(?:\s*(?://[^\n]*\n|using\s+(?:static\s+)?[A-Za-z_][\w.]*\s*(?:=\s*[\w.<>, ]+)?;))+", RegexOptions.CultureInvariant);
         static readonly Regex LeadingUsing = new Regex(@"^\s*using\s+(?:static\s+)?[A-Za-z_][\w.]*\s*(?:=\s*[\w.<>, ]+)?;\s*$", RegexOptions.CultureInvariant);
         static readonly string[] Defaults = { "System", "System.Collections.Generic", "System.Globalization", "System.IO", "System.Linq", "System.Text", "System.Text.RegularExpressions", "MinGent.Workspace" };
         static readonly string[] Refs = { "System.dll", "System.Core.dll", "System.Drawing.dll", "System.Xml.dll", "System.Xml.Linq.dll", "System.Data.dll", "System.Numerics.dll", "System.IO.Compression.dll", "System.IO.Compression.FileSystem.dll", "System.Net.Http.dll", "System.Windows.Forms.dll", "Microsoft.CSharp.dll", "System.Web.Extensions.dll" };
@@ -35,7 +36,7 @@ namespace MinGent
         static string Wrap(string code, HashSet<string> inside, List<OldSharp.Moved> moved, out bool script)
         {
             script = !HasMain.IsMatch(code);
-            string[] lines = code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            string[] lines = Parted.Replace(code.Replace("\r\n", "\n").Replace('\r', '\n'), delegate(Match m) { return Regex.Replace(m.Value, @";[ \t]*(?=using\s)", ";\n"); }).Split('\n');
             List<string> usings = new List<string>(Defaults);
             List<string> verbatim = new List<string>();
             int i = 0;
@@ -287,7 +288,7 @@ static class MinGentRun
         static readonly Regex ShowMark = new Regex("\u0001show:([^\r\n]+)\r?\n?");
 
         public override string Name { get { return "run_code"; } }
-        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: whether a difference is real or luck (topic stats), solving equations, optimisation, simulations, unit conversion, signal analysis, image and PDF work, text recognition, QR codes and barcodes, file processing. Windows' C# compiler builds it, with Mingent's library in namespace MinGent.Workspace (Db and Table with SQL; Stats; Chart; Picture; Pdf; Ocr; Solid, Shape2D and Scad; Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine, and pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
+        public override string Description { get { return "Run a C# program on the user's PC for anything that needs computing: whether a difference is real or luck (topic stats), solving equations, optimisation, simulations, unit conversion, signal analysis, image and PDF work, text recognition, QR codes and barcodes, file processing. Windows' own C# compiler builds it (C# 5; Mingent translates most newer syntax, but not tuples or pattern matching), with Mingent's library in namespace MinGent.Workspace (Db and Table with SQL; Stats; Chart; Picture; Pdf; Ocr; Solid, Shape2D and Scad; Expr, Solve, Matrix, Optimize, LinearProgram, CurveFit, Calculus, Fft and Units; Codes). Send plain statements, or a whole program with a static Main. It runs in the workspace; print results with Console.WriteLine, and pictures it saves there are shown to you. Before you use a part of the library for the first time, call run_code with only topic to read its reference and examples."; } }
 
         public override Dictionary<string, object> Schema
         {
@@ -313,13 +314,31 @@ static class MinGentRun
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
+            ToolOutcome o = Go(ctx, a);
+            string topic = S(a, "topic");
+            if (string.IsNullOrEmpty(topic) || (S(a, "code") ?? "").Trim().Length == 0 || o.Denied || ctx.Session == null || !ctx.Session.Nudged.Add("topic " + topic)) return o;
+            ToolOutcome d = Go(ctx, new Dictionary<string, object> { { "topic", topic } });
+            if (!d.Error) o.Text = (o.Text ?? "").TrimEnd() + "\n\n" + d.Text;
+            return o;
+        }
+
+        ToolOutcome Go(ToolContext ctx, Dictionary<string, object> a)
+        {
             string code = S(a, "code"), topic = S(a, "topic");
             if (string.IsNullOrEmpty(code) || code.Trim().Length == 0)
             {
                 if (string.IsNullOrEmpty(topic)) return ToolOutcome.Fail("send code to run, or topic to read the library reference (" + string.Join(", ", WorkspaceDocs.Topics) + ")");
-                string doc = WorkspaceDocs.Get(topic);
-                if (doc == null) return ToolOutcome.Fail("unknown topic \"" + topic + "\". Topics: " + string.Join(", ", WorkspaceDocs.Topics));
-                return ToolOutcome.Ok(doc, "Read the " + topic + " reference");
+                StringBuilder docs = new StringBuilder();
+                List<string> read = new List<string>();
+                foreach (string one in topic.Split(new[] { ',', ';', ' ', '+', '/', '[', ']', '"' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string doc = one == "and" || read.Contains(one) ? null : WorkspaceDocs.Get(one);
+                    if (doc == null) { if (one != "and" && !read.Contains(one)) return ToolOutcome.Fail("unknown topic \"" + one + "\". Topics: " + string.Join(", ", WorkspaceDocs.Topics)); continue; }
+                    if (docs.Length > 0) docs.Append("\n\n");
+                    docs.Append(doc);
+                    read.Add(one);
+                }
+                return ToolOutcome.Ok(docs.ToString(), "Read the " + string.Join(" and ", read.ToArray()) + " reference");
             }
             if (code.Length > 200000) return ToolOutcome.Fail("the program is too long; split the work into smaller programs");
             string bad = CommandSafety.Invisible(code);

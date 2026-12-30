@@ -3,9 +3,63 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MinGent.Workspace
 {
+    static class ScadAngles
+    {
+        const string Rad = @"(?:\*\s*\(?\s*(?:PI|3\.14\d*)\s*/\s*180(?:\.0*)?\b|/\s*180(?:\.0*)?\s*\*\s*(?:PI\b|3\.14\d*)|(?:\bPI|\b3\.14\d*)\s*/\s*180(?:\.0*)?\s*\*)";
+
+        static string Bare(string code)
+        {
+            char[] c = (code ?? "").ToCharArray();
+            for (int i = 0; i < c.Length; i++)
+            {
+                char q = c[i], n = i + 1 < c.Length ? c[i + 1] : '\0';
+                if (q == '"') { for (i++; i < c.Length && c[i] != '"'; i++) { if (c[i] == '\\' && i + 1 < c.Length) c[i++] = ' '; if (c[i] != '\n') c[i] = ' '; } }
+                else if (q == '/' && n == '/') for (; i < c.Length && c[i] != '\n'; i++) c[i] = ' ';
+                else if (q == '/' && n == '*') { for (; i < c.Length && !(c[i] == '*' && i + 1 < c.Length && c[i + 1] == '/'); i++) if (c[i] != '\n') c[i] = ' '; if (i + 1 < c.Length) { c[i] = ' '; c[++i] = ' '; } }
+            }
+            return new string(c);
+        }
+
+        static int Close(string s, int open)
+        {
+            int deep = 0;
+            for (int i = open; i < s.Length; i++) if (s[i] == '(') deep++; else if (s[i] == ')' && --deep == 0) return i;
+            return -1;
+        }
+
+        public static List<string> Of(string code)
+        {
+            List<string> said = new List<string>();
+            string s = Bare(code);
+            Func<int, int> line = delegate(int at) { int n = 1; for (int i = 0; i < at; i++) if (s[i] == '\n') n++; return n; };
+            HashSet<string> turned = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match m in Regex.Matches(s, @"(?<![\w$])(\w+)\s*(?:\([^()]*\)\s*)?=\s*([^;,=]*?)" + Rad, RegexOptions.CultureInvariant)) turned.Add(m.Groups[1].Value);
+            foreach (Match m in Regex.Matches(s, @"(?<![\w$])(sin|cos|tan)\s*\(", RegexOptions.CultureInvariant))
+            {
+                int open = m.Index + m.Length - 1, close = Close(s, open);
+                if (close < 0) continue;
+                string inner = s.Substring(open + 1, close - open - 1);
+                Match name = Regex.Match(inner, @"^\s*[-+]?\s*(\w+)\s*(?:$|[-+)(])");
+                bool known = name.Success && turned.Contains(name.Groups[1].Value);
+                if (!known && !Regex.IsMatch(inner, Rad)) continue;
+                said.Add("line " + line(m.Index) + ": sin, cos and tan take degrees in this language, but " + (known ? name.Groups[1].Value : inner.Trim()) + " is in radians (times PI / 180), so every angle comes out 57 times too small and the shape shrinks to a sliver: give them the degrees themselves");
+                break;
+            }
+            foreach (Match m in Regex.Matches(s, @"(?<![\w$])(asin|acos|atan2?)\s*\(", RegexOptions.CultureInvariant))
+            {
+                int close = Close(s, m.Index + m.Length - 1);
+                if (close < 0 || !Regex.IsMatch(s.Substring(close + 1, Math.Min(40, s.Length - close - 1)), @"^\s*\*\s*\(?\s*180(?:\.0*)?\s*/\s*(?:PI\b|3\.14)")) continue;
+                said.Add("line " + line(m.Index) + ": " + m.Groups[1].Value + " already gives degrees in this language, so times 180 / PI makes it 57 times too large");
+                break;
+            }
+            return said;
+        }
+    }
+
     public sealed class ScadResult
     {
         public Solid Solid;
@@ -14,6 +68,8 @@ namespace MinGent.Workspace
         public List<string> Warnings = new List<string>();
         public List<string> Parts = new List<string>();
         public readonly List<string> Ghosts = new List<string>();
+        public readonly HashSet<string> Soft = new HashSet<string>();
+        public readonly Dictionary<string, Dictionary<string, object>> Prints = new Dictionary<string, Dictionary<string, object>>();
         public readonly Dictionary<string, string> Of = new Dictionary<string, string>(), Bought = new Dictionary<string, string>(), Filaments = new Dictionary<string, string>();
         public List<int> Dyes;
         public Dictionary<int, int> Matched;
@@ -666,6 +722,7 @@ namespace MinGent.Workspace
         public Dictionary<string, ScadEnv> FuncHome, ModuleHome;
         public List<SStmt> Children;
         public ScadEnv ChildEnv;
+        public int Called;
 
         public ScadEnv(ScadEnv parent, ScadEnv dyn) { Parent = parent; Dyn = dyn; }
 
@@ -761,6 +818,8 @@ namespace MinGent.Workspace
             ScadEnv lib = new ScadEnv(null, null);
             Block(Library, lib);
             ScadEnv top = new ScadEnv(lib, null);
+            libEnv = lib;
+            topEnv = top;
             top.Vars["$fn"] = 0.0;
             top.Vars["$fa"] = Geo.DefaultFa;
             top.Vars["$fs"] = Geo.DefaultFs;
@@ -768,11 +827,60 @@ namespace MinGent.Workspace
             top.Vars["$preview"] = false;
             top.Vars["PI"] = Math.PI;
             List<Geom> g = Block(prog, top);
+            foreach (KeyValuePair<int, string> k in missed) if (!cutting.Contains(k.Key)) Warn(k.Value, k.Key);
             if (rootFound) g = rootGeom;
             Combine(g, out result.Solid, out result.Shape);
             if (result.Solid != null && !result.Solid.IsEmpty && result.Shape != null && !result.Shape.IsEmpty)
                 Warn("the top level mixes 2D and 3D shapes; only the 3D shapes are kept", 0);
             return result;
+        }
+
+        ScadEnv libEnv, topEnv;
+        readonly SortedDictionary<int, string> missed = new SortedDictionary<int, string>();
+        readonly HashSet<int> cutting = new HashSet<int>();
+
+        int LineOf(int line, ScadEnv env)
+        {
+            while (env != null)
+            {
+                ScadEnv e = env, call = null;
+                while (e != null && e != libEnv && e != topEnv) { if (e.Called > 0 && call == null) call = e; e = e.Parent; }
+                if (e != libEnv || call == null) return line;
+                line = call.Called;
+                env = call.Dyn;
+            }
+            return line;
+        }
+
+        static double Beside(double lo, double hi, double from, double to) { return Math.Max(from - hi, lo - to); }
+
+        static string Missed(string axis, double lo, double hi, double from, double to)
+        {
+            bool after = from - hi >= lo - to;
+            double by = after ? from - hi : lo - to;
+            string where = axis + " " + NumStr(Math.Round(after ? hi : lo, 3));
+            return "this cut takes nothing away: it " + (by < 0.001 ? "only touches the shape it should cut, at " + where : "lies " + NumStr(Math.Round(by, 2)) + " mm beside the shape it should cut, which " + (after ? "ends" : "starts") + " at " + where + " while the cut " + (after ? "starts" : "ends") + " at " + axis + " " + NumStr(Math.Round(after ? from : to, 3)));
+        }
+
+        void Reaches(Geom of, Geom cut, int line)
+        {
+            if (line <= 0 || cutting.Contains(line)) return;
+            string said = null;
+            if (of.S != null && cut.S != null && !of.S.IsEmpty && !cut.S.IsEmpty)
+            {
+                Box3 a = of.S.Bounds, b = cut.S.Bounds;
+                double x = Beside(a.Min.X, a.Max.X, b.Min.X, b.Max.X), y = Beside(a.Min.Y, a.Max.Y, b.Min.Y, b.Max.Y), z = Beside(a.Min.Z, a.Max.Z, b.Min.Z, b.Max.Z), most = Math.Max(x, Math.Max(y, z));
+                if (most > -1e-6) said = most == x ? Missed("x", a.Min.X, a.Max.X, b.Min.X, b.Max.X) : most == y ? Missed("y", a.Min.Y, a.Max.Y, b.Min.Y, b.Max.Y) : Missed("z", a.Min.Z, a.Max.Z, b.Min.Z, b.Max.Z);
+            }
+            else if (of.P != null && cut.P != null && !of.P.IsEmpty && !cut.P.IsEmpty)
+            {
+                Vec2 lo = of.P.Min, hi = of.P.Max, from = cut.P.Min, to = cut.P.Max;
+                double x = Beside(lo.X, hi.X, from.X, to.X), y = Beside(lo.Y, hi.Y, from.Y, to.Y);
+                if (Math.Max(x, y) > -1e-6) said = x >= y ? Missed("x", lo.X, hi.X, from.X, to.X) : Missed("y", lo.Y, hi.Y, from.Y, to.Y);
+            }
+            else return;
+            if (said == null) cutting.Add(line);
+            else if (!missed.ContainsKey(line)) missed[line] = said;
         }
 
         void Combine(List<Geom> g, out Solid solid, out Shape2D shape)
@@ -802,7 +910,7 @@ namespace MinGent.Workspace
             if (++steps > 20000000) throw new ScadException("the code runs too long (an endless loop or recursion?)", line);
         }
 
-        List<Geom> Block(List<SStmt> stmts, ScadEnv env, bool grouped = false)
+        List<Geom> Block(List<SStmt> stmts, ScadEnv env, bool grouped = false, List<int> at = null)
         {
             Dictionary<string, SExpr> assigns = new Dictionary<string, SExpr>();
             Dictionary<string, int> lines = new Dictionary<string, int>();
@@ -853,6 +961,7 @@ namespace MinGent.Workspace
                 Shape2D shape;
                 Combine(made, out solid, out shape);
                 r.Add(new Geom { S = solid, P = shape });
+                if (at != null) at.Add(s.Line);
             }
             return r;
         }
@@ -909,6 +1018,7 @@ module yflip_copy() { children(); mirror([0,1,0]) children(); }
 module zflip_copy() { children(); mirror([0,0,1]) children(); }
 module rot_copies(n=2, v=[0,0,1]) for (i=[0:1:n-1]) rotate(a=i*360/n, v=v) children();
 module zrot_copies(n=2, r=0) for (i=[0:1:n-1]) rotate([0,0,i*360/n]) translate([r,0,0]) children();
+module gear_copies(mod=1, teeth=20, around=20, n=1, angle=0, helical=0) for (i=[0:1:n-1]) let(p = angle + i*360/n) rotate([0,0,p]) translate([mod*(teeth+around)/2/cos(helical),0,0]) rotate([0,0,180-180/teeth+p*around/teeth]) children();
 module arc_copies(n=2, r=1, sa=0, ea=360) for (i=[0:1:n-1]) let(a = sa + (ea - sa) * i / ((ea - sa) % 360 == 0 ? n : max(n-1,1))) translate([r*cos(a), r*sin(a), 0]) rotate([0,0,a]) children();
 module line_copies(spacing, n, l, p1, p2) {
   k = is_undef(n) ? (is_undef(l) || is_undef(spacing) ? 2 : floor(l/norm(spacing))+1) : n;
@@ -1139,9 +1249,33 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             yield return v;
         }
 
+        sealed class Noted : IEqualityComparer<string>
+        {
+            public readonly List<string> Seen = new List<string>();
+            public Dictionary<string, object> Of;
+            public bool Equals(string a, string b) { return string.Equals(a, b, StringComparison.Ordinal); }
+            public int GetHashCode(string s) { if (Of != null && !Seen.Contains(s)) Seen.Add(s); return s.GetHashCode(); }
+        }
+
+        readonly Dictionary<List<SArg>, Noted> noted = new Dictionary<List<SArg>, Noted>();
+        static readonly string[] Quiet = { "convexity", "slices", "style", "atype", "cp", "center", "language", "script", "direction", "layer", "name" };
+
+        void Unused(SCall c)
+        {
+            Noted n;
+            if (!noted.TryGetValue(c.Args, out n)) return;
+            noted.Remove(c.Args);
+            List<string> left = new List<string>(), took = new List<string>();
+            foreach (string k in n.Of.Keys) if (!n.Seen.Contains(k) && Array.IndexOf(Quiet, k) < 0) left.Add(k);
+            if (left.Count == 0) return;
+            foreach (string k in n.Seen) if (!n.Of.ContainsKey(k) && k.Length > 0 && k[0] != '$' && took.Count < 24) took.Add(k);
+            Warn(c.Name + " made no use of " + string.Join(", ", left.ToArray()) + (took.Count == 0 ? "" : ". What it looked for: " + string.Join(", ", took.ToArray())), c.Line);
+        }
+
         Dictionary<string, object> Bind(List<SArg> args, string[] names, ScadEnv env, ScadEnv target)
         {
-            Dictionary<string, object> r = new Dictionary<string, object>();
+            Noted keep = args.Exists(delegate(SArg x) { return x.Name != null && !x.Name.StartsWith("$", StringComparison.Ordinal); }) ? new Noted() : null;
+            Dictionary<string, object> r = keep == null ? new Dictionary<string, object>() : new Dictionary<string, object>(keep);
             int pos = 0;
             foreach (SArg a in args)
             {
@@ -1154,6 +1288,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                 else if (a.Name.StartsWith("$")) target.Vars[a.Name] = v;
                 else r[a.Name] = v;
             }
+            if (keep != null) { keep.Of = r; noted[args] = keep; }
             return r;
         }
 
@@ -1167,6 +1302,8 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                 if (!a.ContainsKey(same[i + 1])) a[same[i + 1]] = v;
             }
             string[] known = names.Split(' ');
+            Noted n = a.Comparer as Noted;
+            if (n != null) n.Seen.AddRange(a.Keys);
             foreach (string k in a.Keys)
                 if (Array.IndexOf(known, k) < 0)
                     Warn(c.Name + " takes " + names.Replace(" ", ", ") + ", so " + k + " was left out" + ((c.Name == "cube" || c.Name == "cylinder") && Array.IndexOf(Placing, k) >= 0 ? " (" + (c.Name == "cube" ? "cuboid" : "cyl") + " knows it)" : ""), c.Line);
@@ -1181,7 +1318,9 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
             Warn(what + " leaves nothing of this shape: it is only " + ModelCheck.Mm(Math.Round(2 * lo, 1)) + " mm wide, so stay below " + ModelCheck.Mm(Math.Floor(lo * 10) / 10), line);
         }
 
-        static readonly string[] PartWords = { "name", "print", "of", "material", "bought", "buy", "bed", "filament" };
+        static readonly string[] PartWords = { "name", "print", "of", "material", "bought", "buy", "bed", "filament", "soft", "walls", "infill", "layer", "supports", "brim", "print_settings" };
+
+        static readonly System.Text.RegularExpressions.Regex Yielding = new System.Text.RegularExpressions.Regex(@"\b(?:tpu|tpe|silicone|rubber|foam|felt|sponge|neoprene|latex|o-?rings?|gaskets?|elastic|cushions?)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         static readonly string[] Placing = { "anchor", "spin", "orient", "rounding", "rounding1", "rounding2", "chamfer", "chamfer1", "chamfer2", "edges", "except" };
 
@@ -1284,7 +1423,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                 bool whole = j != null && (ud != null ? !Shifts.Contains(n) : Wholes.Contains(n));
                 List<Geom> r;
                 if (whole) joint = null;
-                try { r = ud != null ? UserModule(ud, home, c, env) : Made(n, c, env, local); }
+                try { r = ud != null ? UserModule(ud, home, c, env) : Made(n, c, env, local); if (ud == null) Unused(c); else noted.Remove(c.Args); }
                 finally { joint = j; }
                 Frame f = placed;
                 if (ud == null && f != null && f.Of == c) r = Attached(r, f, c.Children, env, local);
@@ -1323,7 +1462,9 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                     case "intersection":
                         {
                             Bind(c.Args, new string[0], env, local);
-                            List<Geom> ch = Block(c.Children, new ScadEnv(env, local), true);
+                            List<int> at = new List<int>();
+                            List<Geom> ch = Block(c.Children, new ScadEnv(env, local), true, at);
+                            if (n == "difference" && LineOf(c.Line, env) == c.Line) for (int i = 1; i < ch.Count; i++) Reaches(ch[0], ch[i], at[i]);
                             return new List<Geom> { Boolean(ch, n == "difference", c.Line) };
                         }
                     case "cube":
@@ -1422,7 +1563,9 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             Dictionary<string, object> a = Bind(c.Args, new[] { "v" }, env, local);
                             Vec3 v = V3(Get(a, "v"), 0, c.Line, "translate");
                             Mat4 m = Mat4.Translate(v.X, v.Y, v.Z);
-                            return Transform(Children(c, env, local), m);
+                            List<Geom> kids = Children(c, env, local);
+                            if (Math.Abs(v.Z) > 0.005 && kids.Exists(delegate(Geom g) { return g.P != null && !g.P.IsEmpty; })) Warn("a flat shape has no height, so moving it by z " + NumStr(v.Z) + " does nothing; move what linear_extrude makes of it instead", LineOf(c.Line, env));
+                            return Transform(kids, m);
                         }
                     case "rotate":
                         {
@@ -1738,7 +1881,9 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                         {
                             Dictionary<string, object> a = Bind(c.Args, new[] { "name", "print" }, env, local);
                             object nv = Get(a, "name"), pv = Get(a, "print"), of = Get(a, "of") ?? Get(a, "material"), buy = Get(a, "bought") ?? Get(a, "buy");
-                            foreach (string k in a.Keys) if (Array.IndexOf(PartWords, k) < 0) Warn("part() takes name, print, bed, filament, of and bought, so " + k + " was left out", c.Line);
+                            List<string> odd = new List<string>();
+                            foreach (string k in a.Keys) if (Array.IndexOf(PartWords, k) < 0) { odd.Add(k); Get(a, k); }
+                            if (odd.Count > 0) Warn("part() takes name, print, bed, filament, of, bought, soft, walls, infill, layer, supports and brim, so " + string.Join(" and ", odd.ToArray()) + (odd.Count > 1 ? " were" : " was") + " left out" + (odd.Contains("printer") ? ": the printer is named in the call, beside path" : ""), c.Line);
                             string name = nv == null ? "part " + (result.Parts.Count + 1) : nv as string ?? Str(nv);
                             int id = result.Parts.IndexOf(name);
                             if (id < 0) { result.Parts.Add(name); id = result.Parts.Count - 1; }
@@ -1747,9 +1892,16 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                             if (of != null) result.Of[name] = of as string ?? Str(of);
                             object fil = Get(a, "filament");
                             if (fil != null) result.Filaments[name] = fil as string ?? Str(fil);
+                            Dictionary<string, object> how = new Dictionary<string, object>();
+                            foreach (string k in new[] { "walls", "infill", "layer", "supports", "brim" }) { object v = Get(a, k); if (v != null) how[k] = v; }
+                            List<object> pairs = Get(a, "print_settings") as List<object>;
+                            if (pairs != null) foreach (object o in pairs) { List<object> pair = o as List<object>; if (pair != null && pair.Count == 2 && pair[0] is string) how[(string)pair[0]] = pair[1]; }
+                            if (how.Count > 0) result.Prints[name] = how;
                             object down = Get(a, "bed");
                             if (down != null) result.Beds[name] = SideOf(down, c.Line);
                             if (buy is string || buy != null && Truthy(buy)) result.Bought[name] = buy as string ?? "";
+                            object gives = Get(a, "soft");
+                            if (gives != null ? Truthy(gives) : Yielding.IsMatch(name.Replace('_', ' ')) || of is string && Yielding.IsMatch((string)of) || fil is string && Yielding.IsMatch((string)fil) || buy is string && Yielding.IsMatch((string)buy)) result.Soft.Add(name);
                             Plastic usual = Solid.Shades;
                             if (fil != null && Solid.Dyes != null) Solid.Shades = Plastic.Of(result.Filaments[name]);
                             List<Geom> ch;
@@ -1887,6 +2039,7 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                 if (!e.Vars.ContainsKey(kv.Key)) Warn("module " + ud.Name + " has no parameter " + kv.Key, c.Line);
             e.Children = c.Children;
             e.ChildEnv = env;
+            e.Called = Math.Max(1, c.Line);
             int count = 0;
             foreach (SStmt s in c.Children) if (!(s is SAssign || s is SModuleDef || s is SFuncDef)) count++;
             e.Vars["$children"] = (double)count;
@@ -2700,8 +2853,35 @@ function spherical_to_xyz(r, theta, phi) = [r*sin(phi)*cos(theta), r*sin(phi)*si
                 default:
                     object extra;
                     if (MoreFunc(n, a, named, c, env, out extra)) return extra;
+                    if (Outlined(n, c, env, out extra)) return extra;
                     throw new ScadException("unknown function " + n + "()", c.Line);
             }
+        }
+
+        bool Outlined(string n, ECall c, ScadEnv env, out object value)
+        {
+            value = null;
+            ScadEnv home;
+            if (env.Module(n, out home) == null) return false;
+            Joint j = joint;
+            Frame f = placed;
+            List<Geom> drawn;
+            joint = null;
+            try { drawn = Call(new SCall { Name = n, Args = c.Args, Children = new List<SStmt>(), Line = c.Line }, env); }
+            finally { joint = j; placed = f; }
+            Solid solid;
+            Shape2D flat;
+            Combine(drawn, out solid, out flat);
+            if (flat == null || flat.IsEmpty) throw new ScadException(n + "() is a module: it draws " + (solid == null ? "nothing" : "a solid") + " and gives no value back. Where a value is needed, write a function: function " + n + "(...) = ...;", c.Line);
+            List<object> rings = new List<object>();
+            foreach (List<Vec2> r in flat.Rings)
+            {
+                List<object> one = new List<object>();
+                foreach (Vec2 p in r) one.Add(new List<object> { p.X, p.Y });
+                rings.Add(one);
+            }
+            value = rings.Count == 1 ? rings[0] : rings;
+            return true;
         }
 
         static double Trig(double deg, int which)

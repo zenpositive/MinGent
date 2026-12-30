@@ -22,11 +22,13 @@ namespace MinGent
     sealed class SheetCell
     {
         public object Value;
-        public string Formula, Problem;
+        public string Formula, Problem, Blocked;
         public SheetNode Node;
         public int State, Style, SpanCols = 1, SpanRows = 1;
-        public bool Array, Spilled;
+        public bool Array, Dynamic, Spilled;
         public object Cached, Was;
+        public SheetCell Of;
+        public int[] Old;
     }
 
     sealed class SheetGrid
@@ -308,7 +310,7 @@ namespace MinGent
 
         public void All()
         {
-            System.Threading.Thread t = new System.Threading.Thread(delegate() { foreach (SheetGrid s in Sheets) foreach (KeyValuePair<long, SheetCell> kv in new List<KeyValuePair<long, SheetCell>>(s.Cells)) Settle(s, (int)(kv.Key & 0xFFFFF), (int)(kv.Key >> 20), kv.Value); }, 256 * 1024 * 1024);
+            System.Threading.Thread t = new System.Threading.Thread(Rounds, 256 * 1024 * 1024);
             t.IsBackground = true;
             t.Start();
             t.Join();
@@ -347,10 +349,15 @@ namespace MinGent
                 object[,] grid = v as object[,];
                 SheetArea area = v as SheetArea;
                 if (area != null) { if (c.Array || area.Wide * (long)area.High == 1) grid = area.Wide * (long)area.High == 1 ? null : Grid(area); v = area.Wide * (long)area.High == 1 ? Read(area.Sheet, area.C1, area.R1) : c.Array ? null : Cross(area); }
+                if (c.Dynamic)
+                {
+                    XlError full = Spread(s, col, row, c, grid);
+                    if (full != null) { v = full; grid = null; }
+                }
                 if (grid != null)
                 {
                     int h = grid.GetLength(0), w = grid.GetLength(1);
-                    if (c.Array)
+                    if (c.Array && !c.Dynamic)
                     {
                         int sr = c.SpanRows, sc = c.SpanCols;
                         for (int r = 0; r < sr; r++) for (int k = 0; k < sc; k++)
@@ -371,6 +378,75 @@ namespace MinGent
             catch (InvalidCastException) { c.Value = XlError.Value; }
             finally { here = was; hc = wc; hr = wr; c.State = 2; }
             return c.Value;
+        }
+
+        static XlError Spread(SheetGrid s, int col, int row, SheetCell c, object[,] grid)
+        {
+            if (c.Old == null) c.Old = new[] { c.SpanRows, c.SpanCols };
+            for (int r = 0; r < c.SpanRows; r++) for (int k = 0; k < c.SpanCols; k++)
+                {
+                    SheetCell o = r == 0 && k == 0 ? null : s.At(col + k, row + r);
+                    if (o == null || o.Formula != null || o.Of != c && o.Of != null) continue;
+                    if (o.Of == null) o.Was = o.Value;
+                    o.Spilled = true;
+                    o.Of = c;
+                    o.Value = null;
+                }
+            c.SpanRows = c.SpanCols = 1;
+            c.Blocked = null;
+            if (grid == null) return null;
+            int h = grid.GetLength(0), w = grid.GetLength(1);
+            if (h * (long)w > 1000000) return XlError.Num;
+            for (int r = 0; r < h; r++) for (int k = 0; k < w; k++)
+                {
+                    SheetCell o = r == 0 && k == 0 ? null : s.At(col + k, row + r);
+                    if (o != null && o.Of != c && (o.Formula != null || o.Value != null)) { c.Blocked = "It needs " + BookEdit.Name(col, row) + ":" + BookEdit.Name(col + w - 1, row + h - 1) + " and " + BookEdit.Name(col + k, row + r) + " isn't empty"; return XlError.Spill; }
+                }
+            for (int r = 0; r < h; r++) for (int k = 0; k < w; k++)
+                {
+                    if (r == 0 && k == 0) continue;
+                    SheetCell o = s.Put(col + k, row + r);
+                    o.Spilled = true;
+                    o.Of = c;
+                    o.Value = Fixed(grid[r, k] ?? 0.0);
+                }
+            c.SpanRows = h;
+            c.SpanCols = w;
+            return null;
+        }
+
+        void Every() { foreach (SheetGrid s in Sheets) foreach (KeyValuePair<long, SheetCell> kv in new List<KeyValuePair<long, SheetCell>>(s.Cells)) Settle(s, (int)(kv.Key & 0xFFFFF), (int)(kv.Key >> 20), kv.Value); }
+
+        long Spills()
+        {
+            long sum = 0;
+            foreach (SheetGrid s in Sheets) foreach (KeyValuePair<long, SheetCell> kv in s.Cells) if (kv.Value.Dynamic && kv.Value.SpanRows * (long)kv.Value.SpanCols > 1) sum = unchecked(sum * 31 + kv.Key * 7 + kv.Value.SpanRows * 1009L + kv.Value.SpanCols);
+            return sum;
+        }
+
+        void Rounds()
+        {
+            Every();
+            long was = Spills();
+            for (int i = 0; i < 3 && was != 0; i++)
+            {
+                foreach (SheetGrid s in Sheets) foreach (SheetCell c in s.Cells.Values) if (c.Formula != null) { c.State = 0; c.Cached = null; c.Problem = null; }
+                Every();
+                long now = Spills();
+                if (now == was) break;
+                was = now;
+            }
+        }
+
+        public SheetArea Area(SheetGrid s, int col, int row, SheetNode n)
+        {
+            SheetGrid was = here;
+            int wc = hc, wr = hr;
+            here = s; hc = col; hr = row;
+            try { return Eval(n) as SheetArea; }
+            catch (FormulaException) { return null; }
+            catch (InvalidCastException) { return null; }
+            finally { here = was; hc = wc; hr = wr; }
         }
 
         static object Fixed(object v)

@@ -11,15 +11,16 @@ namespace MinGent.Workspace
         public sealed class Piece
         {
             public string Name;
-            public Mesh Mesh;
+            public Mesh Mesh, Dyed;
             public int Tint;
+            public bool Own;
             public int Way = -1;
             public Vec3 Out;
             public string Caught;
             public Box3 Box;
             public double Size;
             public string Kin;
-            public bool Fix;
+            public bool Fix, Soft;
             internal readonly int[] Cells = new int[3];
             internal readonly HashSet<int> Next = new HashSet<int>();
             internal readonly Dictionary<int, double[]> Slides = new Dictionary<int, double[]>();
@@ -88,11 +89,15 @@ namespace MinGent.Workspace
                 bool fix = Fixes(b);
                 List<Mesh> l = Stock.Split(b.Mesh);
                 if (l.Count > 60) l = new List<Mesh> { b.Mesh };
+                int own = b.Colour();
                 for (int i = 0; i < l.Count; i++)
                 {
-                    Piece p = t.Add(l.Count > 1 ? b.Name + " " + (i + 1) : b.Name, l[i], fix ? 0x8A939F : b.Tint);
+                    Piece p = t.Add(l.Count > 1 ? b.Name + " " + (i + 1) : b.Name, l[i], own != 0 ? own : fix ? 0x8A939F : b.Tint);
                     if (p == null) continue;
+                    p.Own = own != 0;
+                    if (l.Count == 1 && b.Look != null && b.Look.Count > 1) p.Dyed = b.Dyed;
                     p.Fix = fix;
+                    p.Soft = b.Soft;
                     p.Kin = l.Count > 1 ? b.Name : b.Kin;
                 }
             }
@@ -297,7 +302,7 @@ namespace MinGent.Workspace
                     a.Cells[axis] = Math.Max(1, cells);
                     for (int j = 0; j < Pieces.Count; j++)
                     {
-                        if (j == i) continue;
+                        if (j == i || a.Soft || Pieces[j].Soft) continue;
                         Box3 b = Pieces[j].Box;
                         if (b.Max[ua] <= a.Box.Min[ua] || b.Min[ua] >= a.Box.Max[ua] || b.Max[va] <= a.Box.Min[va] || b.Min[va] >= a.Box.Max[va]) continue;
                         other.Cast(Pieces[j].Mesh, axis, u0, v0, cell);
@@ -611,6 +616,19 @@ namespace MinGent.Workspace
             if (stem.Length > 1 && l.TrueForAll(delegate(Piece p) { return Stem(p.Name) == stem; })) return l.Count + " x " + stem;
             List<string> names = l.ConvertAll(delegate(Piece p) { return p.Name; });
             return names.Count > 5 ? string.Join(", ", names.GetRange(0, 4).ToArray()) + " and " + (names.Count - 4) + " more" : string.Join(", ", names.GetRange(0, names.Count - 1).ToArray()) + " and " + names[names.Count - 1];
+        }
+
+        public static List<List<Piece>> Sets(List<Piece> l)
+        {
+            List<List<Piece>> sets = new List<List<Piece>>();
+            foreach (Piece p in l)
+            {
+                string stem = p.Kin ?? Stem(p.Name);
+                List<Piece> had = stem.Length < 2 ? null : sets.Find(delegate(List<Piece> x) { return (x[0].Kin ?? Stem(x[0].Name)) == stem; });
+                if (had == null) sets.Add(had = new List<Piece>());
+                had.Add(p);
+            }
+            return sets;
         }
 
         public static string Coming(Stage s)

@@ -30,6 +30,7 @@ namespace MinGent
         public Color Ground, Lit, Edge, EdgeTop, Shine, InputTop, Said;
 
         public Color Caption, CaptionText, WindowBorder;
+        public Color Mark { get { return Dark && !HighContrast ? Good : Accent; } }
         public Color[] Syn = new Color[Tk.Count];
 
         void StatusLikeChrome()
@@ -114,7 +115,7 @@ namespace MinGent
             t.Card = C(0x292A29); t.CardBorder = C(0x343634); t.CardHover = C(0x303230);
             t.Ctl = C(0x353735); t.CtlHover = C(0x3E413E); t.CtlBorder = C(0x434643);
             t.Well = C(0x1C1D1C); t.WellBorder = C(0x767976); t.Track = C(0x1A1B1A);
-            t.OnAccent = OnTop(accent); t.Good = C(0x3DDC84);
+            t.OnAccent = OnTop(accent); t.Good = C(0x4ADE80);
             t.StatusLikeChrome();
             t.Caption = t.Ground; t.CaptionText = t.ChromeFore; t.WindowBorder = Color.Empty; t.FindBorder = Color.Empty;
             int[] s = { 0xD4D4D4, 0x569CD6, 0x4EC9B0, 0xB5CEA8, 0xCE9178, 0x6A9955, 0xC586C0,
@@ -414,22 +415,24 @@ namespace MinGent
                 else if (!it.Enabled) c = t.MenuDisabled;
                 else if (HoverFore(it)) c = t.MenuHoverFore;
                 else c = detail ? t.ChromeDim : t.MenuFore;
+                Rectangle box = e.TextRectangle;
+                if (!detail && it.Owner is ThemedMenu) box.X += UI.S(6);
                 Font font = detail ? Fonts.Note : e.TextFont ?? it.Font;
                 TextFormatFlags fl = (detail ? TextFormatFlags.Right | TextFormatFlags.NoPrefix : (e.TextFormat & ~(TextFormatFlags.Top | TextFormatFlags.Bottom | TextFormatFlags.WordBreak)) | TextFormatFlags.EndEllipsis) | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
                 if (meter != null)
                 {
-                    if (detail) meter.TextRight = e.TextRectangle.Right - MeterMenuItem.Inset(font, fl, true);
-                    else meter.TextLeft = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
+                    if (detail) meter.TextRight = box.Right - MeterMenuItem.Inset(font, fl, true);
+                    else meter.TextLeft = box.X + MeterMenuItem.Inset(font, fl, false);
                 }
-                int left = e.TextRectangle.X + MeterMenuItem.Inset(font, fl, false);
+                int left = box.X + MeterMenuItem.Inset(font, fl, false);
                 if (choice != null) choice.TextLeft = left;
                 if (((ToolStripMenuItem)it).Checked && !detail)
                 {
-                    Rectangle row = Content(it, e.TextRectangle);
+                    Rectangle row = Content(it, box);
                     int edge = (it.Owner is ThemedMenu ? UI.S(6) : UI.S(3)) - it.Bounds.X, size = UI.S(16);
                     Tick(e.Graphics, new Rectangle(edge + (left - edge - size) / 2, row.Y + (row.Height - size) / 2, size, size), HoverFore(it));
                 }
-                TextRenderer.DrawText(e.Graphics, e.Text, font, Content(it, e.TextRectangle), c, fl);
+                TextRenderer.DrawText(e.Graphics, e.Text, font, Content(it, box), c, fl);
                 return;
             }
             if (it is ToolStripStatusLabel) e.TextColor = t.StatusFore;
@@ -455,7 +458,7 @@ namespace MinGent
         {
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen p = new Pen(hot ? t.MenuHoverFore : t.HighContrast ? t.MenuFore : t.Accent, Math.Max(1.6f, r.Height / 9f)))
+            using (Pen p = new Pen(hot ? t.MenuHoverFore : t.HighContrast ? t.MenuFore : t.Mark, Math.Max(1.6f, r.Height / 9f)))
             {
                 g.DrawLines(p, new PointF[] {
                     new PointF(r.Left + r.Width * 0.22f, r.Top + r.Height * 0.52f),

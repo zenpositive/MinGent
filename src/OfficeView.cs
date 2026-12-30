@@ -309,7 +309,7 @@ namespace MinGent
                 sizes.Sort();
                 if (sizes.Count > 0)
                     for (int i = 0; i < 4; i++) zoom = Math.Max(.6, Math.Min(4, sizes[sizes.Count / 2] / PicturePen.Base((int)Math.Round(w / zoom), (int)Math.Round(h / zoom))));
-                svg = GraphPaint.Svg(g, (int)Math.Round(w / zoom), (int)Math.Round(h / zoom), "en", null);
+                svg = GraphPaint.Svg(g, (int)Math.Round(w / zoom), (int)Math.Round(h / zoom), "en", null, 0.3f);
             }
             catch (Exception) { return ""; }
             Charts++;

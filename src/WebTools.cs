@@ -76,9 +76,9 @@ namespace MinGent
 
         static int Count(List<string> words, Term t) { int n = 0; foreach (string w in words) foreach (string k in t.Keys) if (Hits(w, k)) { n++; break; } return n; }
 
-        public static string Find(List<WebBlock> blocks, string what, int most, out int found) { return Find(blocks, what, most, 1, out found); }
+        public static string Find(List<WebBlock> blocks, string what, int most, out int found) { return Find(blocks, what, most, 1, 0, out found); }
 
-        public static string Find(List<WebBlock> blocks, string what, int most, int near, out int found)
+        public static string Find(List<WebBlock> blocks, string what, int most, int near, int least, out int found)
         {
             found = 0;
             List<Term> terms = Terms(what);
@@ -107,7 +107,7 @@ namespace MinGent
                 if (!paths.TryGetValue(at, out head))
                 {
                     head = new double[terms.Count];
-                    List<string> w = Words(at);
+                    List<string> w = Words(Regex.Replace(at, @"\]\([^()]*\)", "]"));
                     for (int k = 0; k < terms.Count; k++) if (Count(w, terms[k]) > 0) head[k] = 1;
                     paths[at] = head;
                 }
@@ -138,7 +138,7 @@ namespace MinGent
             int used = 0;
             foreach (int i in order)
             {
-                if (score[i] < top * .34 || used > most * .92) break;
+                if (score[i] < top * .34 && used >= least || used > most * .92) break;
                 if (!Take(blocks, i, terms, pick, ref used, most, words)) continue;
                 found++;
                 if (blocks[i].Kind == 'h') for (int k = i + 1; k < n && k <= i + 2 && blocks[k].Kind != 'h'; k++) Take(blocks, k, terms, pick, ref used, most, words);
@@ -278,12 +278,14 @@ namespace MinGent
 
     sealed class WebDoc
     {
-        public string Url = "", Why, Block, Text = "", Html, Final;
+        public string Url = "", Why, Block, Text = "", Html, Final, Instead, Near;
         public bool Ok, IsFile, Drawn;
         public int Status, Hidden;
         public WebPage Page;
         public List<WebBlock> Blocks = new List<WebBlock>();
         public DateTime At;
+
+        public WebDoc Copy() { return (WebDoc)MemberwiseClone(); }
 
         public string Head()
         {
@@ -339,15 +341,55 @@ namespace MinGent
 
     static class WebShelf
     {
-        static readonly object pane = new object();
+        static readonly bool[] taken = new bool[3];
+        [ThreadStatic] static List<int> mine;
 
-        public static bool TakePane(CancelToken ct)
+        public static bool TakePane(CancelToken ct) { return TakePane(1, ct); }
+
+        public static bool TakePane(int among, CancelToken ct)
         {
-            while (!Monitor.TryEnter(pane, 120)) if (ct != null && ct.IsCancelled) return false;
-            return true;
+            if (mine == null) mine = new List<int>();
+            if (mine.Count > 0) { mine.Add(mine[mine.Count - 1]); return true; }
+            lock (taken)
+                while (true)
+                {
+                    for (int i = 0; i < Math.Min(among, taken.Length); i++) if (!taken[i]) { taken[i] = true; mine.Add(i); return true; }
+                    Monitor.Wait(taken, 60);
+                    if (ct != null && ct.IsCancelled) return false;
+                }
         }
 
-        public static void LeavePane() { Monitor.Exit(pane); }
+        public static void LeavePane()
+        {
+            int i = mine[mine.Count - 1];
+            mine.RemoveAt(mine.Count - 1);
+            if (mine.Count == 0) lock (taken) { taken[i] = false; Monitor.PulseAll(taken); }
+        }
+
+        static int warming;
+
+        public static void Warm(ToolContext ctx)
+        {
+            BrowserPane b = ctx.Quiet as BrowserPane;
+            if (b == null || !WebFetchTool.Paned(ctx) || Net.Offline || Interlocked.Exchange(ref warming, 1) == 1) return;
+            Thread t = new Thread(delegate()
+            {
+                try { for (int i = 0; i < 2 && !ctx.Ct.IsCancelled; i++) { BrowserPane p = b.Asides(i) as BrowserPane; if (p != null && p != b) p.Prepare(ctx.Ct); } }
+                catch (Exception) { }
+                finally { Interlocked.Exchange(ref warming, 0); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public static IBrowserBridge Pane(ToolContext ctx) { return Pane(ctx.Quiet); }
+
+        public static IBrowserBridge Pane(IBrowserBridge quiet)
+        {
+            BrowserPane b = quiet as BrowserPane;
+            int i = mine == null || mine.Count == 0 ? 0 : mine[mine.Count - 1];
+            return b == null ? quiet.Aside : b.Asides(i);
+        }
 
         static readonly Dictionary<string, WebDoc> kept = new Dictionary<string, WebDoc>(StringComparer.Ordinal);
 
@@ -386,7 +428,7 @@ namespace MinGent
 
         public static WebDoc ByClick(ToolContext ctx, Web.Hit h)
         {
-            if (!TakePane(ctx.Ct)) return new WebDoc { Url = h.Address, Why = "stopped" };
+            if (!TakePane(3, ctx.Ct)) return new WebDoc { Url = h.Address, Why = "stopped" };
             bool was = BrowserPane.OutOfSight;
             BrowserPane.OutOfSight = true;
             try { return Clicked(ctx, h); }
@@ -398,7 +440,7 @@ namespace MinGent
             WebDoc d = new WebDoc { Url = h.Address };
             string html, final, said, r = null;
             int places;
-            IBrowserBridge br = ctx.Browser.Aside;
+            IBrowserBridge br = WebShelf.Pane(ctx);
             string err = br.CurrentUrl == h.From ? null : br.OpenSearch(h.From, ctx.Ct, out html, out final);
             if (err == null) err = br.TextRef(h.Title, ctx.Ct, out r, out places);
             if (err == null) err = br.ClickElement(r, new MouseSpec(), ctx.Ct, out said);
@@ -419,16 +461,32 @@ namespace MinGent
             return d;
         }
 
+        static readonly Dictionary<string, DateTime> shut = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public static bool Shut(string url)
+        {
+            string host = BlockCheck.HostOf(url);
+            DateTime until;
+            lock (shut) return host != null && shut.TryGetValue(host, out until) && until > DateTime.UtcNow;
+        }
+
         public static WebDoc FromPane(ToolContext ctx, string url, bool links)
+        {
+            WebDoc d = FromPaneNow(ctx, url, links);
+            if (d.Block == "bot") { string host = BlockCheck.HostOf(url); if (host != null) lock (shut) shut[host] = DateTime.UtcNow.AddMinutes(10); }
+            return d;
+        }
+
+        static WebDoc FromPaneNow(ToolContext ctx, string url, bool links)
         {
             WebDoc d = Kept(url);
             if (d != null && d.Drawn && !links) return d;
             d = new WebDoc { Url = url };
             string html, final;
-            if (ctx.Browser == null || !ctx.Browser.Available) { d.Why = "only a browser can open it, and there is none here"; return d; }
-            if (!TakePane(ctx.Ct)) { d.Why = "stopped"; return d; }
+            if (!WebFetchTool.Paned(ctx)) { d.Why = "only a browser can open it, and there is none here"; return d; }
+            if (!TakePane(3, ctx.Ct)) { d.Why = "stopped"; return d; }
             string err;
-            try { err = ctx.Browser.Aside.OpenSearch(url, ctx.Ct, out html, out final); }
+            try { err = WebShelf.Pane(ctx).OpenSearch(url, ctx.Ct, out html, out final); }
             finally { LeavePane(); }
             if (err != null || string.IsNullOrEmpty(html)) { d.Why = err ?? "the page stayed empty"; return d; }
             return Drawn(d, html, final, links);
@@ -450,8 +508,8 @@ namespace MinGent
             {
                 d.Why = w.Block == "bot" ? u.Host + " blocks automated requests (bot protection" + (w.Status > 0 ? ", HTTP " + w.Status : "") + ")"
                       : w.Block == "limited" ? u.Host + " is limiting requests (HTTP 429, too many requests)"
-                      : w.Block == "refused" ? "the server refused the request (HTTP 403 Forbidden" + (w.Title.Length > 0 ? ", page title \"" + w.Title + "\"" : "") + ")"
-                      : w.Block == "notfound" ? "the page does not exist (HTTP " + w.Status + ")" : w.Error ?? "no answer";
+                      : w.Block == "refused" ? "the server refused the request (HTTP 403 Forbidden" + (w.Title.Length > 0 ? ", page title \"" + w.Title + "\"" : "") + ")" + (w.Said == null ? "" : ": " + w.Said)
+                      : w.Block == "notfound" ? "the page does not exist (HTTP " + w.Status + ")" + (w.Said == null ? "" : ": " + w.Said) : w.Error ?? "no answer";
                 return d;
             }
             if (w.Block == "bot") { d.Why = u.Host + " showed a bot-protection page" + (w.Title.Length > 0 ? " (\"" + w.Title + "\")" : "") + " instead of the content"; return d; }
@@ -605,7 +663,85 @@ namespace MinGent
             return l;
         }
 
-        public static bool Paned(ToolContext ctx) { return ctx.Browser != null && ctx.Browser.Available && (ctx.Session == null || !ctx.Session.IsHelper); }
+        static readonly HashSet<string> refusers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static class Refusers
+        {
+            public static bool Contains(string host) { lock (refusers) return refusers.Contains(host); }
+            public static void Add(string host) { lock (refusers) { if (refusers.Count > 300) refusers.Clear(); refusers.Add(host); } }
+            public static void Drop(string host) { lock (refusers) refusers.Remove(host); }
+        }
+
+        static readonly Regex NoPage = new Regex(@"\b404\b|not found|can(?:'|\u2019)t be found|no longer (?:exists|available)|sivua ei l\u00f6y|ei valitettavasti (?:en\u00e4\u00e4 )?l\u00f6y|sidan (?:finns inte|hittades inte|kunde inte hittas)|seite (?:wurde )?nicht gefunden|page (?:introuvable|non trouv\u00e9e)|p\u00e1gina no encontrada|pagina non trovata|siden (?:blev|ble) ikke fundet|siden finnes ikke|niet gevonden|nie znaleziono|\u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static bool Missing(WebDoc d)
+        {
+            if (!d.Ok) return d.Block == "notfound";
+            return !d.IsFile && d.Page != null && d.Text.Length < 2500 && NoPage.IsMatch(d.Page.Title + "\n" + (d.Text.Length > 200 ? d.Text.Substring(0, 200) : d.Text));
+        }
+
+        static WebDoc Further(ToolContext ctx, string url, WebDoc d, bool links, out string instead)
+        {
+            instead = null;
+            bool known = d == null;
+            if (Web.IsShort(url) || Net.IsLocal(url) || ctx.Ct.IsCancelled) return d ?? WebShelf.Open(url, ctx.Ct, Net.IsLocal(url), links, 25000, true);
+            if (!known && d.Ok && !d.Drawn && d.Page != null && d.Page.Hollow && Paned(ctx))
+            {
+                WebDoc full = WebShelf.FromPane(ctx, url, links);
+                return full.Ok && full.Text.Length > d.Text.Length * 0.8 ? full : d;
+            }
+            if (known || !d.Ok && (d.Block == "limited" || d.Block == "refused" || d.Block == "bot"))
+            {
+                WebDoc live = Paned(ctx) && !WebShelf.Shut(url) ? WebShelf.FromPane(ctx, url, links) : null;
+                if (live != null && live.Ok && live.Text.Length > 200) { Refusers.Add(ShortHost(url)); return live; }
+                if (known) { Refusers.Drop(ShortHost(url)); return WebShelf.Open(url, ctx.Ct, false, links, 25000, true); }
+                return d;
+            }
+            if (!Missing(d)) return d;
+            List<WebNear.Link> near = WebNear.Find(url, ctx.Ct);
+            if ((near.Count == 0 || near[0].Fit < 0.75) && Paned(ctx)) near = Asking(ctx, url, near);
+            if (near.Count == 0) return d;
+            WebNear.Link top = near[0];
+            string gone = "There is no page at " + url + (d.Ok ? "" : " (HTTP " + (d.Status > 0 ? d.Status : 404) + ")");
+            if (top.Same || top.Fit > 0.9 && (near.Count == 1 || top.Fit - near[1].Fit > 0.08))
+            {
+                WebDoc there = WebShelf.Open(top.Url, ctx.Ct, false, links, 15000, true);
+                if (there.Ok && there.Text.Length > 200 && !Missing(there)) { instead = gone + ". Mingent read the page of this site that fits it instead: " + top.Url; return there; }
+            }
+            StringBuilder sb = new StringBuilder();
+            foreach (WebNear.Link l in near) sb.Append("\n- ").Append(l.Text.Length > 0 ? l.Text + ", " : "").Append(l.Url);
+            WebDoc no = new WebDoc { Url = url, Status = d.Status, Block = "notfound", Why = "the page does not exist" + (d.Ok ? "" : " (HTTP " + (d.Status > 0 ? d.Status : 404) + ")"), Near = sb.ToString() };
+            return no;
+        }
+
+        public static bool Gone(string title, string text) { return text.Length < 2500 && NoPage.IsMatch(title + "\n" + (text.Length > 200 ? text.Substring(0, 200) : text)); }
+
+        public static string Instead(ToolContext ctx, string url, out string closest)
+        {
+            closest = "";
+            List<WebNear.Link> near = WebNear.Find(url, ctx.Ct);
+            if ((near.Count == 0 || near[0].Fit < 0.75) && Paned(ctx)) near = Asking(ctx, url, near);
+            if (near.Count == 0) return null;
+            if (near[0].Same || near[0].Fit > 0.9 && (near.Count == 1 || near[0].Fit - near[1].Fit > 0.08)) return near[0].Url;
+            StringBuilder sb = new StringBuilder();
+            foreach (WebNear.Link l in near) sb.Append("\n- ").Append(l.Text.Length > 0 ? l.Text + ", " : "").Append(l.Url);
+            closest = sb.ToString();
+            return null;
+        }
+
+        static List<WebNear.Link> Asking(ToolContext ctx, string url, List<WebNear.Link> near)
+        {
+            string ask = WebNear.Question(url), state;
+            if (ask == null || DateTime.UtcNow < Web.SecondRest || !WebShelf.TakePane(3, ctx.Ct)) return near;
+            List<Web.Hit> hits = new List<Web.Hit>();
+            int n;
+            try { Web.BrowserSearch(WebShelf.Pane(ctx).OpenSearch, null, ask, "", ctx.Ct, hits, "Bing", out n, out state); }
+            catch (Exception) { return near; }
+            finally { WebShelf.LeavePane(); }
+            return WebNear.Join(near, hits, url);
+        }
+
+        public static bool Paned(ToolContext ctx) { return ctx.Quiet != null && ctx.Quiet.Available; }
 
         static string ShortHost(string url)
         {
@@ -639,6 +775,18 @@ namespace MinGent
             string[] refused = new string[urls.Count];
             for (int i = 0; i < urls.Count; i++) refused[i] = May(ctx, urls[i]);
             WebDoc[] docs = Load(ctx, urls, refused, links, 20000, true);
+            List<Thread> more1 = new List<Thread>();
+            for (int i = 0; i < docs.Length; i++)
+            {
+                if (docs[i] == null || refused[i] != null || docs[i].Ok && !Missing(docs[i]) && !(docs[i].Page != null && docs[i].Page.Hollow && !docs[i].Drawn)) continue;
+                int k = i;
+                Thread t = new Thread(delegate() { try { string w; WebDoc other = Further(ctx, urls[k], docs[k], links, out w); if (w != null) { other = other.Copy(); other.Instead = w; } docs[k] = other; } catch (Exception) { } });
+                t.IsBackground = true;
+                t.Start();
+                more1.Add(t);
+            }
+            DateTime late = DateTime.UtcNow.AddSeconds(14);
+            foreach (Thread t in more1) while (t.IsAlive && DateTime.UtcNow < late && !ctx.Ct.IsCancelled) t.Join(40);
             int room = Math.Max(3000, (find.Length > 0 ? 15000 : 30000) / urls.Count), good = 0;
             StringBuilder sb = new StringBuilder(more);
             for (int i = 0; i < urls.Count; i++)
@@ -677,7 +825,12 @@ namespace MinGent
             int longest = timeout + (draw ? 28000 : 2000);
             while (clock.ElapsedMilliseconds < longest && !ctx.Ct.IsCancelled && all.Exists(delegate(Thread t) { return t.IsAlive; }))
             {
-                if (enough > 0 && clock.ElapsedMilliseconds > 3000 && Array.FindAll(docs, delegate(WebDoc d) { return d != null && d.Ok && d.Text.Length > 600; }).Length >= (clock.ElapsedMilliseconds > 5000 ? enough / 2 : enough)) break;
+                if (enough > 0 && clock.ElapsedMilliseconds > 900)
+                {
+                    int good = Array.FindAll(docs, delegate(WebDoc d) { return d != null && d.Ok && d.Text.Length > 600; }).Length;
+                    long ms = clock.ElapsedMilliseconds;
+                    if (good >= enough || good >= enough - 1 && ms > 2200 || good >= 2 && ms > 3500 || good >= 1 && ms > 5000) break;
+                }
                 Thread.Sleep(30);
             }
             WebDoc[] ready = (WebDoc[])docs.Clone();
@@ -689,7 +842,7 @@ namespace MinGent
         {
             if (text.Length <= Math.Min(room, 2600)) return text;
             int found;
-            string got = Passages.Find(blocks, find, room, out found);
+            string got = Passages.Find(blocks, find, room, 1, Math.Min(2400, room / 2), out found);
             string size = text.Length.ToString("N0", CultureInfo.InvariantCulture);
             if (found > 0) return "The passages about \u201C" + find + "\u201D, out of " + size + " characters:\n\n" + got;
             string plan = Passages.Outline(blocks, 0, 700), start = text.Length > 1200 ? text.Substring(0, 1200).TrimEnd() + "..." : text;
@@ -711,7 +864,9 @@ namespace MinGent
                 return v;
             }
             bool local = Net.IsLocal(url);
-            WebDoc d = ready ?? (Web.IsShort(url) ? WebShelf.Shortened(url, ctx.Ct, links, 25000) : WebShelf.Open(url, ctx.Ct, local, links, 25000, true));
+            string instead = null;
+            WebDoc d = ready ?? Further(ctx, url, Refusers.Contains(ShortHost(url)) ? null : Web.IsShort(url) ? WebShelf.Shortened(url, ctx.Ct, links, 25000) : WebShelf.Open(url, ctx.Ct, local, links, 25000, true), links, out instead);
+            if (ready != null) instead = ready.Instead;
             if (ready == null && d.Ok && d.Block == "js" && !d.Drawn && !local && QuietBrowser.Exe() == null && Paned(ctx))
             {
                 WebDoc live = WebShelf.FromPane(ctx, url, links);
@@ -730,7 +885,7 @@ namespace MinGent
             }
             if (!d.Ok)
             {
-                ToolOutcome bad = ToolOutcome.Ok("Could not read " + url + ": " + d.Why + ".", d.Block == "bot" ? "Blocked by bot protection" : d.Block == "limited" ? "Too many requests (HTTP 429)" : d.Block == "refused" ? "Refused (HTTP 403)" : d.Block == "notfound" ? "Page not found (HTTP " + d.Status + ")" : "Could not read the page");
+                ToolOutcome bad = ToolOutcome.Ok("Could not read " + url + ": " + d.Why + "." + (d.Near != null ? " On this site these come closest:" + d.Near : ""), d.Block == "bot" ? "Blocked by bot protection" : d.Block == "limited" ? "Too many requests (HTTP 429)" : d.Block == "refused" ? "Refused (HTTP 403)" : d.Block == "notfound" ? "Page not found (HTTP " + d.Status + ")" : "Could not read the page");
                 bad.Error = true;
                 bad.Untrusted = true;
                 bad.Block = d.Block;
@@ -738,7 +893,7 @@ namespace MinGent
                 bad.Host = BlockCheck.HostOf(url);
                 return bad;
             }
-            StringBuilder sb = new StringBuilder(d.Head()).Append('\n');
+            StringBuilder sb = new StringBuilder(instead != null ? instead + "\n" : "").Append(d.Head()).Append('\n');
             string note = null;
             if (find.Length > 0) sb.Append(About(find, d.Blocks, d.Text, room, true)).Append('\n');
             else
@@ -777,7 +932,7 @@ namespace MinGent
             {
                 return (inBrowser ? "Search the web in the built-in browser pane (Google; Bing or DuckDuckGo when Google has nothing or its check is skipped). " : "Search the web (DuckDuckGo, or Bing when DuckDuckGo has nothing). ") +
                        "Give read and Mingent also opens the best results at once and brings back the passages that answer it, with address and date: the quickest way to find something out, and more reliable than snippets. " +
-                       "Without read you get titles, addresses and short snippets. For news, versions, prices and whatever changes, set recent or put the year in the query.";
+                       "Without read you get titles, addresses and short snippets. show finds pictures or videos. For news, versions, prices and whatever changes, set recent or put the year in the query.";
             }
         }
 
@@ -787,8 +942,11 @@ namespace MinGent
             {
                 Dictionary<string, object> r = P("string", "Only results from the past day, week, month or year");
                 r["enum"] = Json.A("day", "week", "month", "year");
+                Dictionary<string, object> show = P("string", "pictures or videos: comes back as a numbered sheet to look at, each with its address");
+                show["enum"] = Json.A("pictures", "videos");
                 return Obj("query", P("string", "Search words. Up to 4 different searches at once, one on each line"), true,
                            "read", P("string", "What you want to know, as a question"), false,
+                           "show", show, false,
                            "recent", r, false);
             }
         }
@@ -809,7 +967,8 @@ namespace MinGent
         {
             List<string> q = Queries(a);
             string first = q.Count == 0 ? "" : q[0].Length > 70 ? q[0].Substring(0, 70) + "\u2026" : q[0];
-            return "Search the web for \u201C" + first + "\u201D" + (q.Count > 1 ? " and " + (q.Count - 1) + " more" : "") + ((S(a, "read") ?? "").Trim().Length > 0 ? " and read the best pages" : "");
+            string show = (S(a, "show") ?? "").Trim().ToLowerInvariant();
+            return (show.Length == 0 ? "Search the web for \u201C" : Regex.IsMatch(show, "video|film|clip|record") ? "Search for videos of \u201C" : "Search for pictures of \u201C") + first + "\u201D" + (q.Count > 1 ? " and " + (q.Count - 1) + " more" : "") + ((S(a, "read") ?? "").Trim().Length > 0 ? " and read the best pages" : "");
         }
 
         public override bool Untrusted { get { return true; } }
@@ -835,79 +994,47 @@ namespace MinGent
             if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
             string ex = WebAccess.ExfilText(ctx, all, "Search the web with a very long query", "Sent to the search engine");
             if (ex != null) { ToolOutcome d2 = ToolOutcome.Fail(ex); d2.Denied = true; return d2; }
-            string recent = (S(a, "recent") ?? "").Trim().ToLowerInvariant();
+            string recent = (S(a, "recent") ?? "").Trim().ToLowerInvariant(), show = (S(a, "show") ?? "").Trim().ToLowerInvariant();
             if (recent.Length > 0 && recent != "day" && recent != "week" && recent != "month" && recent != "year") return ToolOutcome.Fail("recent must be day, week, month or year");
+            if (show.Length > 0) return Seen(ctx, queries, Regex.IsMatch(show, "video|film|clip|record"), recent);
             List<List<Web.Hit>> found = new List<List<Web.Hit>>(), side = new List<List<Web.Hit>>();
             StringBuilder said = new StringBuilder();
             string state = "ok", res = null, bad = null;
             int total = 0;
             bool pane = inBrowser && WebFetchTool.Paned(ctx), alone = queries.Count == 1;
-            Thread other = null;
             List<string> heads = new List<string>();
-            if (pane && (Web.Shortens || read.Length > 0)) other = Beside(queries, recent, side, ctx.Ct);
-            foreach (string q in queries)
+            Asked[] asks = new Asked[queries.Count];
+            for (int i = 0; i < asks.Length; i++) asks[i] = new Asked { Query = queries[i] };
+            if (pane) Together(ctx, asks, recent, read.Length > 0 || Web.Shortens || queries.Count < 3);
+            foreach (Asked k in asks)
             {
-                int n = 0;
-                res = null;
-                List<Web.Hit> hits = new List<Web.Hit>();
-                if (pane && WebShelf.TakePane(ctx.Ct))
+                if (pane)
                 {
-                    try
-                    {
-                        if (DateTime.UtcNow < handsOff) state = "browser";
-                        else
-                        {
-                            IBrowserBridge br = ctx.Browser.Aside;
-                            res = Web.BrowserSearch(br.OpenSearch, delegate (CancelToken c) { return GoogleCheck(ctx, br.CurrentUrl); }, q, recent, ctx.Ct, hits, out n, out state);
-                        }
-                        if (state == "captcha") handsOff = DateTime.UtcNow.AddSeconds(90);
-                    }
-                    finally { WebShelf.LeavePane(); }
-                    if (state == "stopped")
-                    {
-                        ToolOutcome st = ToolOutcome.Fail("Stopped.");
-                        st.Summary = "Stopped";
-                        return st;
-                    }
-                    if (state == "captcha") return HandCheck(ctx, res);
-                    if (n == 0 && state == "browser") res = null;
+                    state = k.State;
+                    if (state == "stopped" || ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.").Brief("Stopped");
+                    if (state == "captcha") return HandCheck(ctx, k.Said);
+                }
+                res = k.Said;
+                int n = k.Count;
+                if (n == 0 && k.Beside.Count > 0)
+                {
+                    k.Hits.AddRange(k.Beside);
+                    n = k.Hits.Count;
+                    res = "Results for \"" + k.Query + "\" from Bing:\n";
                 }
                 heads.Add(n > 0 ? res : null);
-                if (res == null) { hits.Clear(); res = Web.Search(q, recent, ctx.Ct, hits, out n, out state); }
+                if (res == null) { k.Hits.Clear(); res = Web.Search(k.Query, recent, ctx.Ct, k.Hits, out n, out state); }
                 if (n == 0 || alone && heads[0] == null) said.Append(said.Length > 0 ? "\n" : "").Append(res);
                 if (n == 0) bad = state;
                 total += n;
-                found.Add(hits);
+                found.Add(k.Hits);
                 if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.").Brief("Stopped");
-            }
-            if (total > 0 && pane && found.Exists(delegate (List<Web.Hit> l) { return l.Exists(delegate (Web.Hit h) { return h.Closed; }); }))
-            {
-                Web.Shortens = true;
-                if (other == null) other = Beside(queries, recent, side, ctx.Ct);
-                if (!other.Join(3500)) { List<List<Web.Hit>> sofar; lock (side) sofar = new List<List<Web.Hit>>(side); side = sofar; }
-                for (int i = 0; i < found.Count && i < side.Count; i++) Web.Addresses(found[i], side[i]);
-                for (int i = 0, tries = 0; read.Length > 0 && i < found.Count && tries < 2 && !ctx.Ct.IsCancelled; i++)
-                {
-                    int open = i < side.Count ? Web.OnTopic(queries[i], side[i]).Count : 0;
-                    if (open + found[i].FindAll(delegate (Web.Hit h) { return !h.Closed; }).Count >= (alone ? 5 : 3) || DateTime.UtcNow < Web.SecondRest) continue;
-                    tries++;
-                    List<Web.Hit> second = new List<Web.Hit>();
-                    int m;
-                    string s1;
-                    if (!WebShelf.TakePane(ctx.Ct)) break;
-                    try { if (DateTime.UtcNow >= Web.SecondRest) Web.BrowserSearch(ctx.Browser.Aside.OpenSearch, null, queries[i], recent, ctx.Ct, second, false, out m, out s1); }
-                    finally { WebShelf.LeavePane(); }
-                    if (second.Count == 0) Web.SecondRest = DateTime.UtcNow.AddMinutes(10);
-                    Web.Addresses(found[i], second);
-                    while (side.Count <= i) side.Add(new List<Web.Hit>());
-                    side[i].AddRange(second);
-                }
-                for (int i = 0; read.Length > 0 && i < found.Count && i < side.Count; i++)
-                {
-                    HashSet<string> have = new HashSet<string>();
-                    foreach (Web.Hit h in found[i]) have.Add(Same(h.Url));
-                    foreach (Web.Hit h in Web.OnTopic(queries[i], side[i])) if (have.Add(Same(h.Url))) found[i].Add(h);
-                }
+                Web.Shortens |= k.Hits.Exists(delegate (Web.Hit h) { return h.Closed; });
+                Web.Addresses(k.Hits, k.Beside);
+                if (read.Length == 0) continue;
+                HashSet<string> have = new HashSet<string>();
+                foreach (Web.Hit h in k.Hits) have.Add(Same(h.Url));
+                foreach (Web.Hit h in Web.OnTopic(k.Query, k.Beside)) if (have.Add(Same(h.Url))) k.Hits.Add(h);
             }
             if (alone && heads[0] != null) said.Append(heads[0]).Append(Web.Format(found[0].GetRange(0, Math.Min(10, found[0].Count))));
             if (total == 0)
@@ -936,20 +1063,119 @@ namespace MinGent
 
         static DateTime handsOff = DateTime.MinValue;
 
-        static Thread Beside(List<string> queries, string recent, List<List<Web.Hit>> into, CancelToken ct)
+        sealed class Asked
         {
-            Thread t = new Thread(delegate ()
+            public string Query, Said, State = "browser";
+            public int Count;
+            public readonly List<Web.Hit> Hits = new List<Web.Hit>(), Beside = new List<Web.Hit>(), Late = new List<Web.Hit>();
+            public volatile bool Done;
+        }
+
+        static void Together(ToolContext ctx, Asked[] asks, string recent, bool both)
+        {
+            List<Action> jobs = new List<Action>();
+            object gate = new object();
+            bool told = false, asker = ctx.Browser != null && (ctx.Session == null || !ctx.Session.IsHelper);
+            Web.CheckAnswer answer = Web.CheckAnswer.Skipped;
+            both &= DateTime.UtcNow >= Web.SecondRest;
+            foreach (Asked x in asks)
             {
-                foreach (string q in queries)
+                Asked k = x;
+                jobs.Add(delegate
                 {
-                    List<Web.Hit> l = new List<Web.Hit>();
-                    try { int m; string s; if (!ct.IsCancelled) Web.Search(q, recent, ct, l, out m, out s); } catch (Exception) { }
-                    lock (into) into.Add(l);
-                }
-            });
-            t.IsBackground = true;
-            t.Start();
-            return t;
+                    try
+                    {
+                        if (DateTime.UtcNow < handsOff) return;
+                        IBrowserBridge br = WebShelf.Pane(ctx);
+                        string state;
+                        int n;
+                        List<Web.Hit> hits = new List<Web.Hit>();
+                        string res = Web.BrowserSearch(br.OpenSearch, !asker ? (Web.GoogleCheck)null : delegate(CancelToken c)
+                        {
+                            string at = br.CurrentUrl;
+                            lock (gate) { if (!told) { answer = GoogleCheck(ctx, at); told = true; } return answer; }
+                        }, k.Query, recent, ctx.Ct, hits, out n, out state);
+                        if (state == "captcha") handsOff = DateTime.UtcNow.AddSeconds(90);
+                        k.Hits.AddRange(hits);
+                        k.Count = n;
+                        k.State = state;
+                        k.Said = n == 0 && state == "browser" ? null : res;
+                    }
+                    finally { k.Done = true; }
+                });
+                if (both) jobs.Add(delegate
+                {
+                    string state;
+                    int n;
+                    List<Web.Hit> hits = new List<Web.Hit>();
+                    Web.BrowserSearch(WebShelf.Pane(ctx).OpenSearch, null, k.Query, recent, ctx.Ct, hits, "Bing", out n, out state);
+                    if (state == "refused") Web.SecondRest = DateTime.UtcNow.AddMinutes(10);
+                    lock (k.Late) k.Late.AddRange(hits);
+                });
+            }
+            int next = 0;
+            List<Thread> lanes = new List<Thread>();
+            for (int i = 0; i < Math.Min(3, jobs.Count); i++)
+            {
+                Thread t = new Thread(delegate()
+                {
+                    if (!WebShelf.TakePane(3, ctx.Ct)) return;
+                    try
+                    {
+                        while (true)
+                        {
+                            int k = Interlocked.Increment(ref next) - 1;
+                            if (k >= jobs.Count || ctx.Ct.IsCancelled) break;
+                            try { jobs[k](); } catch (Exception) { }
+                        }
+                    }
+                    finally { WebShelf.LeavePane(); }
+                });
+                t.IsBackground = true;
+                t.Start();
+                lanes.Add(t);
+            }
+            Stopwatch since = null;
+            while (lanes.Exists(delegate(Thread t) { return t.IsAlive; }) && !ctx.Ct.IsCancelled)
+            {
+                Thread.Sleep(20);
+                if (!Array.TrueForAll(asks, delegate(Asked k) { return k.Done; })) continue;
+                if (since == null) since = Stopwatch.StartNew();
+                if (since.ElapsedMilliseconds > 1500) break;
+            }
+            foreach (Asked k in asks) lock (k.Late) k.Beside.AddRange(k.Late);
+        }
+
+        static void Drawn(ToolContext ctx, List<Web.Hit> more, int most, List<Web.Hit> open, List<WebDoc> all, List<Web.Hit> rest)
+        {
+            if (more.Count == 0) return;
+            if (ctx.Ui != null) ctx.Ui.Phase("Reading " + more.Count + (more.Count == 1 ? " more page" : " more pages"));
+            WebDoc[] docs = new WebDoc[more.Count];
+            List<Thread> lanes = new List<Thread>();
+            for (int i = 0; i < docs.Length; i++)
+            {
+                int k = i;
+                Thread t = new Thread(delegate()
+                {
+                    try { docs[k] = more[k].Closed ? WebShelf.ByClick(ctx, more[k]) : WebShelf.FromPane(ctx, more[k].Address, false); }
+                    catch (Exception) { }
+                });
+                t.IsBackground = true;
+                t.Start();
+                lanes.Add(t);
+            }
+            Stopwatch clock = Stopwatch.StartNew();
+            foreach (Thread t in lanes) while (t.IsAlive && clock.ElapsedMilliseconds < most && !ctx.Ct.IsCancelled) t.Join(30);
+            WebDoc[] now = (WebDoc[])docs.Clone();
+            for (int i = 0; i < now.Length; i++)
+            {
+                if (now[i] == null || !now[i].Ok) continue;
+                rest.Remove(more[i]);
+                more[i].Snippet = more[i].Snippet.Replace("(could not be opened) ", "");
+                open.Add(more[i]);
+                all.Add(now[i]);
+            }
+            if (ctx.Ui != null) ctx.Ui.Phase("");
         }
 
         ToolOutcome Read(ToolContext ctx, List<Web.Hit> hits, string what, string asked, string notes)
@@ -965,8 +1191,8 @@ namespace MinGent
                 else if (open.Count < 7 && n < 2 && host.Length > 0 && !Unread.IsMatch(host) && !Net.IsLocal(h.Url)) { hosts[host] = n + 1; open.Add(h); }
                 else rest.Add(h);
             }
-            if (open.Count == 0) return null;
-            if (ctx.Ui != null) ctx.Ui.Phase("Reading " + open.Count + (open.Count == 1 ? " page" : " pages"));
+            if (open.Count == 0 && !WebFetchTool.Paned(ctx)) return null;
+            if (ctx.Ui != null && open.Count > 0) ctx.Ui.Phase("Reading " + open.Count + (open.Count == 1 ? " page" : " pages"));
             WebDoc[] docs = WebFetchTool.Load(ctx, open.ConvertAll(delegate(Web.Hit h) { return h.Address; }), null, false, 5500, false, 4);
             if (ctx.Ui != null) ctx.Ui.Phase("");
             if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.").Brief("Stopped");
@@ -977,22 +1203,30 @@ namespace MinGent
             HashSet<string> said = new HashSet<string>();
             List<string> twice = new List<string>();
             List<WebDoc> all = new List<WebDoc>(docs);
-            Stopwatch clock = Stopwatch.StartNew();
-            for (int i = 0, clicks = 0; i < open.Count || good < 2 && clicks < 3 && clock.ElapsedMilliseconds < (good == 0 ? 11000 : 5000); i++)
+            List<Web.Hit> later = new List<Web.Hit>();
+            bool again = false;
+            for (int i = 0; ; i++)
             {
                 if (i >= open.Count)
                 {
-                    int k = rest.FindIndex(delegate(Web.Hit x) { return x.Closed && x.From != null && !Unread.IsMatch(x.Host) && !open.Contains(x); });
-                    if (k < 0 || !WebFetchTool.Paned(ctx) || ctx.Ct.IsCancelled) break;
-                    clicks++;
-                    open.Add(rest[k]);
-                    rest.RemoveAt(k);
-                    all.Add(WebShelf.ByClick(ctx, open[i]));
+                    if (again || good >= 2 || !WebFetchTool.Paned(ctx) || ctx.Ct.IsCancelled) break;
+                    again = true;
+                    List<Web.Hit> more = later.GetRange(0, Math.Min(3, later.Count));
+                    foreach (Web.Hit x in rest) if (more.Count < 3 && x.Closed && x.From != null && !Unread.IsMatch(x.Host) && !open.Contains(x) && !more.Contains(x)) more.Add(x);
+                    Drawn(ctx, more, good == 0 ? 7000 : 4000, open, all, rest);
+                    if (i >= open.Count) break;
                 }
                 WebDoc d = all[i];
                 Web.Hit h = open[i];
                 int found = 0;
                 string got = null;
+                if (!again && !h.Closed && (d.Ok ? !d.Drawn && d.Page != null && d.Page.Hollow && !d.Page.Facts.Exists(delegate(string x) { return x.StartsWith("Product", StringComparison.Ordinal); }) : d.Block == "limited" || d.Block == "refused" || d.Block == "bot"))
+                {
+                    if (!WebShelf.Shut(h.Address)) later.Add(h);
+                    rest.Insert(Math.Min(at++, rest.Count), h);
+                    if (!d.Ok) h.Snippet = "(could not be opened) " + h.Snippet;
+                    continue;
+                }
                 if (d.Ok && !read.Add(Same(d.Final ?? d.Url))) continue;
                 if (d.Ok && good < 5 && d.Text.Length > 150) { got = d.Text.Length < 1500 ? d.Text : Passages.Find(d.Blocks, what, good < 2 ? 1900 : 1300, out found); if (d.Text.Length >= 1500 && found == 0) got = null; }
                 string link = h.Closed ? d.Final ?? d.Url : h.Url;

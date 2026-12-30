@@ -133,30 +133,15 @@ namespace MinGent
             try { BeginInvoke(new Action(delegate { hover = -1; glow.To(null); Invalidate(); })); } catch (Exception) { }
         }
 
+        readonly Dictionary<string, int> places = new Dictionary<string, int>();
+        int lastShrink = 1;
+
         void Name(Bitmap b, ModelView v, ModelParts p, double much, int shrink)
         {
-            if (p == null || p.Names.Count == 0 || much < 0.55) return;
-            int a = (int)(255 * Math.Min(1, (much - 0.55) / 0.45));
-            using (Graphics g = Graphics.FromImage(b))
+            if (p == null || p.Names.Count == 0 || much < 0.55) { places.Clear(); return; }
+            if (shrink != lastShrink) { places.Clear(); lastShrink = shrink; }
             using (Font f = new Font(Fonts.Semi.FontFamily, Math.Max(6, Fonts.Semi.SizeInPoints * 96f / 72f * UI.S(100) / 100f / shrink), Fonts.Semi.Style, GraphicsUnit.Pixel))
-            using (SolidBrush ink = new SolidBrush(Color.FromArgb(a, th.Fore)))
-            using (SolidBrush plate = new SolidBrush(Color.FromArgb(a * 200 / 255, th.Back)))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-                List<RectangleF> taken = new List<RectangleF>();
-                float padX = UI.S(8) / (float)shrink, padY = UI.S(3) / (float)shrink;
-                foreach (KeyValuePair<string, List<Vec3>> n in p.Names)
-                {
-                    PointF at = scene.Spot(v, b.Width, b.Height, n.Value);
-                    SizeF s = g.MeasureString(n.Key, f);
-                    RectangleF r = new RectangleF(at.X - s.Width / 2 - padX, at.Y - s.Height / 2 - padY, s.Width + 2 * padX, s.Height + 2 * padY);
-                    for (int i = 0; i < 24 && taken.Exists(delegate(RectangleF o) { return o.IntersectsWith(r); }); i++) r.Y += r.Height * 0.55f;
-                    taken.Add(r);
-                    using (GraphicsPath gp = Glyphs.RoundF(r, UI.S(6) / shrink)) g.FillPath(plate, gp);
-                    g.DrawString(n.Key, f, ink, r.X + padX, r.Y + padY);
-                }
-            }
+                scene.Name(b, v, p, f, th.Fore, th.Back, (int)(255 * Math.Min(1, (much - 0.55) / 0.45)), UI.S(100) / 100f * 0.85f / shrink, places);
         }
 
         void Work()
@@ -289,6 +274,15 @@ namespace MinGent
             return new Rectangle(ClientSize.Width - UI.S(14) - (Icons.Length - i) * (s + UI.S(2)), ClientSize.Height - s - UI.S(14), s, s);
         }
 
+        List<AccPart> AccParts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            for (int i = 0; i < Icons.Length; i++) { int k = i; l.Add(new AccPart(IconRect(i), TipOf(i), AccessibleRole.PushButton, delegate { Do(k); })); }
+            return l;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
         int IconAt(Point p)
         {
             for (int i = 0; i < Icons.Length; i++) if (IconRect(i).Contains(p)) return i;
@@ -336,7 +330,7 @@ namespace MinGent
             {
                 Rectangle r = IconRect(i);
                 Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8), glow[Icons[i]], push[Icons[i]]);
-                Glyphs.Draw(Icons[i], g, r, Theme.Blend(th.ChromeDim, th.Fore, glow[Icons[i]]));
+                Glyphs.Draw(Icons[i], g, r, th.ChromeFore);
             }
         }
 

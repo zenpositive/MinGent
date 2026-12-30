@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MinGent
 {
@@ -61,7 +63,7 @@ The kinds
 - Form: a label above each field, 8 mm of height to write by hand, boxes to tick, who gets it at the end. With real <input>, <textarea>, <select> and checkboxes the PDF and the Word file can be filled in on the screen; both come from this one page. One answer out of several, yes or no too, takes radio buttons with the same name, so that only one can be ticked. No example text inside the fields: it is in the way on paper.
 
 How it is made
-- One HTML file in the work folder of this chat. It is your draft: only the finished files (PDF, Word) go where the user wants to have them. Save typefaces with fonts, begin with the part paper (page, sizes, headings, tables, figures), add letter, invoice, cv, clauses, contents, blanks or chart where it fits, and write the rest yourself. Everything in one file, pictures beside it.
+- One HTML file in the work folder of this chat. It is your draft: only the finished files (PDF, Word) go where the user wants to have them. Begin with kind document, headline, path and, when you know them, fonts, line, facts and list (one entry per line, cells with |): that writes the paper with its page, typefaces, sizes and tables. Add letter, invoice, cv, clauses, contents, blanks or chart where it fits, and write the rest yourself. Everything in one file, pictures beside it.
 - Check it with path: that shows its pages. Look at page breaks, the last page, half-empty pages and the foot of each page.
 - save_as gives the finished file from the same page: .pdf to send, print or sign; .docx when somebody goes on writing in it, with styles, real lists, tables, page numbers and typefaces; .pptx for slides. Save both when the user may need both. A quick note for the user alone needs none of this: Markdown written to a .docx or .pdf file is enough.
 - A file the user already has stays what it is: change a .docx or .pptx with the office tool and a PDF with the pdf tool, in its own style, and don't set it new unless they want that.";
@@ -73,8 +75,142 @@ How it is made
         }
     }
 
+    static class PaperStart
+    {
+        static readonly string[][] Pairs =
+        {
+            new[] { "Libre Franklin", "Libre Franklin" }, new[] { "Source Serif 4", "Libre Franklin" }, new[] { "Public Sans", "Public Sans" }, new[] { "Literata", "Literata" },
+            new[] { "IBM Plex Sans", "IBM Plex Sans" }, new[] { "STIX Two Text", "IBM Plex Sans" }, new[] { "Commissioner", "Commissioner" }, new[] { "Gentium Book Plus", "Gentium Book Plus" }
+        };
+        static readonly Regex Serif = new Regex(@"\bserif\b|literata|stix|spectral|alegreya(?! sans)|gentium|slab|garamond|\blora\b|merriweather(?! sans)|newsreader|crimson|caslon|baskerville|petrona|vollkorn|cardo|bitter|playfair|fraunces", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Figure = new Regex(@"^[^\p{L}\d]*\d[\d\s.,'\u2019\u00a0\u202f:/\u2212\u2013-]*(?:\s?(?:%|\u20ac|\$|\u00a3|kr|EUR|USD|kg|g|t|h|min|km|m|cm|mm|kWh|pcs|kpl))?[^\p{L}\d]*$", RegexOptions.CultureInvariant);
+
+        static string E(string s) { return (s ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;"); }
+
+        static string Table(List<string[]> rows, string[] heads)
+        {
+            int wide = heads == null ? 0 : heads.Length;
+            foreach (string[] r in rows) wide = Math.Max(wide, r.Length);
+            bool[] num = new bool[wide];
+            for (int c = 1; c < wide; c++)
+            {
+                bool any = false, all = true;
+                foreach (string[] r in rows) if (c < r.Length && r[c].Length > 0) { any = true; all &= Figure.IsMatch(r[c]); }
+                num[c] = any && all;
+            }
+            StringBuilder sb = new StringBuilder("<figure><table>");
+            if (heads != null)
+            {
+                sb.Append("<thead><tr>");
+                for (int c = 0; c < wide; c++) sb.Append(num[c] ? "<th class=\"n\">" : "<th>").Append(E(c < heads.Length ? heads[c] : "")).Append("</th>");
+                sb.Append("</tr></thead>");
+            }
+            sb.Append("<tbody>\n");
+            foreach (string[] r in rows)
+            {
+                sb.Append("<tr>");
+                for (int c = 0; c < wide; c++) sb.Append(num[c] ? "<td class=\"n\">" : "<td>").Append(E(c < r.Length ? r[c] : "")).Append("</td>");
+                sb.Append("</tr>\n");
+            }
+            return sb.Append("</tbody></table></figure>\n").ToString();
+        }
+
+        static string Set(string text, string[] heads)
+        {
+            StringBuilder sb = new StringBuilder();
+            List<string[]> rows = new List<string[]>();
+            List<string> points = new List<string>();
+            Action close = delegate
+            {
+                if (rows.Count > 0) { sb.Append(Table(rows, heads != null && heads.Length == rows[0].Length ? heads : null)); rows.Clear(); }
+                if (points.Count == 1 || points.Count > 0 && points.Exists(delegate(string p) { return p.Length > 160; })) foreach (string p in points) sb.Append("<p>").Append(E(p)).Append("</p>\n");
+                else if (points.Count > 0) { sb.Append("<ul>\n"); foreach (string p in points) sb.Append("<li>").Append(E(p)).Append("</li>\n"); sb.Append("</ul>\n"); }
+                points.Clear();
+            };
+            foreach (string raw in (text ?? "").Replace("\r", "").Split('\n'))
+            {
+                string l = raw.Trim().TrimStart('-', '*').Trim();
+                if (l.Length == 0) { close(); continue; }
+                string[] cells = Array.ConvertAll(l.Split('|'), delegate(string c) { return c.Trim(); });
+                if (l.StartsWith("#", StringComparison.Ordinal) || cells.Length == 1 && l.EndsWith(":", StringComparison.Ordinal) && l.Length < 80) { close(); sb.Append("<h2>").Append(E(l.Trim('#', ':', ' '))).Append("</h2>\n"); }
+                else if (cells.Length == 1) { if (rows.Count > 0) close(); points.Add(l); }
+                else if (cells.Length == 2 && cells[1].Length > 60) { close(); sb.Append("<h3>").Append(E(cells[0])).Append("</h3>\n<p>").Append(E(cells[1])).Append("</p>\n"); }
+                else { if (points.Count > 0) close(); rows.Add(cells); }
+            }
+            close();
+            return sb.ToString();
+        }
+
+        static string One(Dictionary<string, object> o, string k)
+        {
+            object v;
+            if (!o.TryGetValue(k, out v) || v == null) return "";
+            List<object> l = v as List<object>;
+            if (l == null) return Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+            return string.Join("\n", l.ConvertAll(delegate(object x)
+            {
+                List<object> cells = x as List<object>;
+                Dictionary<string, object> named = x as Dictionary<string, object>;
+                if (cells == null && named != null) cells = new List<object>(named.Values);
+                return cells == null ? Convert.ToString(x, CultureInfo.InvariantCulture) : string.Join(" | ", cells.ConvertAll(delegate(object c) { return Convert.ToString(c, CultureInfo.InvariantCulture); }).ToArray());
+            }).ToArray());
+        }
+
+        static List<string> Names(string fonts)
+        {
+            List<string> l = new List<string>();
+            foreach (string part in Regex.Split(fonts ?? "", "[,;\n]+"))
+            {
+                string n = Regex.Replace(part, @"\b(?:[1-9]00|italics?|wide(?:st)?|and|with|throughout|for \w+.*)\b", " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                n = Regex.Replace(n, @"\s+", " ").Trim(' ', '"', '\'', '+');
+                if (n.Length > 0 && !l.Contains(n)) l.Add(n);
+            }
+            return l;
+        }
+
+        public static ToolOutcome Begin(ToolContext ctx, Dictionary<string, object> o, string path, string fonts)
+        {
+            string title = One(o, "headline").TrimEnd('.'), err;
+            if (title.Length == 0) return ToolOutcome.Fail("headline is missing: what this document is, as people would call it.");
+            string wants = Path.GetExtension(path ?? "").ToLowerInvariant(), full = AgentPaths.Resolve(string.IsNullOrEmpty(path) ? "document.html" : path, ctx.Workspace, out err);
+            if (full == null) return ToolOutcome.Fail(err);
+            if (wants != ".html" && wants != ".htm") full = Path.ChangeExtension(full, ".html");
+            int sum = 0;
+            foreach (char c in title) sum += c;
+            string[] pair = Pairs[sum % Pairs.Length];
+            List<string> faces = Names(fonts);
+            string text = faces.Count == 0 ? pair[0] : faces.Find(delegate(string n) { return faces.Count > 1 && Serif.IsMatch(n); }) ?? faces[faces.Count - 1], head = faces.Count == 0 ? pair[1] : faces.Find(delegate(string n) { return n != text; }) ?? text;
+            ToolOutcome fail;
+            string target = FileJobTool.Output(ctx, full, null, out fail);
+            if (target == null) return fail;
+            string note = "", want = !string.IsNullOrEmpty(fonts) ? fonts : text == head ? text + " 400 400 italic 600 700" : text + " 400 600, " + head + " 400 600 700";
+            if (string.IsNullOrEmpty(fonts)) want = want.Replace("400 400 italic", "400");
+            ToolOutcome got = WebFonts.Save(ctx, want, Path.Combine(Path.GetDirectoryName(target), "fonts"));
+            if (got.Error) { if (!string.IsNullOrEmpty(fonts)) return got; note = "\nThe typefaces could not be saved, so it stands in the ones of this computer: name others with fonts."; }
+            string line = One(o, "line"), lang = One(o, "lang"), size = One(o, "size");
+            string[] heads = One(o, "columns").Length == 0 ? null : Array.ConvertAll(One(o, "columns").Split(One(o, "columns").IndexOf('|') >= 0 ? '|' : ','), delegate(string c) { return c.Trim(); });
+            string body = "<h1>" + E(title) + "</h1>\n" + (line.Length > 0 ? "<p class=\"lead\">" + E(line) + "</p>\n" : "") + Set(One(o, "facts"), heads) + Set(One(o, "list"), heads), html = DesignParts.Paper;
+            html = Regex.Replace(html, @"<body>[\s\S]*</body>", delegate(Match m) { return "<body>\n" + body + "</body>"; });
+            html = html.Replace("[What it is, as people would call the file]", E(title)).Replace("<html lang=\"en\">", "<html lang=\"" + (Regex.IsMatch(lang, "^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$") ? lang : "en") + "\">");
+            string kind = Serif.IsMatch(text) ? "serif" : "sans-serif";
+            html = Regex.Replace(html, @"--text: ([^;]*?)""Text face"", sans-serif", delegate(Match m) { return "--text: " + m.Groups[1].Value + "\"" + text + "\", " + kind; });
+            html = html.Replace("\"Text face\"", "\"" + head + "\"");
+            if (Serif.IsMatch(head)) html = html.Replace("\"" + head + "\", sans-serif", "\"" + head + "\", serif");
+            if (head != text) html = html.Replace("table { width: 100%;", "table, small, figcaption { font-family: \"" + head + "\", sans-serif; }\ntable { width: 100%;");
+            if (Regex.IsMatch(size + " " + One(o, "format"), @"\bletter\b", RegexOptions.IgnoreCase)) html = html.Replace("size: A4;", "size: letter;").Replace("210mm", "8.5in");
+            File.WriteAllText(target, html, new UTF8Encoding(false));
+            string said = FileJobTool.Rel(ctx, target) + " is written as paper: an " + (html.Contains("size: letter") ? "8.5 x 11 in" : "A4") + " page with margins, page numbers, sizes for headings, lists, tables and figures, and " + (text == head ? text : text + " with " + head + " for headings and tables") + ". What you gave stands in it; the rest is yours to write and to order.\nThe body is exactly this now, so go on with edit_file without reading it first:\n" +
+                (body.Length > 6000 ? body.Substring(0, 6000) + "\n(and so on)" : body) +
+                "Classes that are ready: .lead, .n (figures on the right), .note (a pale ground for the one thing that must be found), .page (begins a new page), figure with figcaption. A real chart: parts chart with this path. For a letter, an invoice, a CV, clauses, a contents list or fields to fill in take that part. Then check it with path, and save_as makes the " + (wants == ".docx" ? "Word file" : "PDF or the Word file") + " from it." + note;
+            ToolOutcome r = ToolOutcome.Ok(said, "Wrote " + Path.GetFileName(target));
+            r.Paths = new List<string> { target };
+            return r;
+        }
+    }
+
     static partial class DesignParts
     {
+        internal static string Paper { get { return Papers[0][2]; } }
         internal static readonly string[] PaperNames = { "paper", "letter", "invoice", "cv", "clauses", "contents", "blanks" };
 
         static readonly string[][] Papers =

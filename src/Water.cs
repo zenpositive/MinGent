@@ -27,6 +27,22 @@ namespace MinGent.Workspace
 
         public static bool Matters(string text) { return Wetted.IsMatch(text ?? ""); }
 
+        static readonly Regex Hangs = new Regex(@"\bwall[- ]?(?:mount\w*|screws?|plugs?|hung|box)\b|\b(?:on|to|against|onto|from) (?:the|a|an|your)(?: outside| outdoor| house| garage)? wall\b|\boutside wall\b|\bhangs?\b|\bhanging\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static string Told(Mesh m, string text)
+        {
+            int back = Hangs.IsMatch(text ?? "") ? ModelPhoto.Back(new List<PartBody> { new PartBody { Name = "model", Mesh = m } }) : 2;
+            if (back != 5 && back != 4) return Of(m).Says("as it stands here", delegate(Vec3 p) { return p; });
+            Mesh hung = ModelPhoto.Hung(m, back), wall;
+            Box3 b = hung.Bounds;
+            wall = Solid.Cube(b.Size.X + 20, 4, b.Size.Z + 20, true).ToMesh();
+            Vec3 to = new Vec3(b.Center.X, b.Max.Y + 2, b.Center.Z) - wall.Bounds.Center;
+            int from = hung.Vertices.Count;
+            foreach (Vec3 v in wall.Vertices) hung.Vertices.Add(v + to);
+            foreach (int[] t in wall.Triangles) hung.Triangles.Add(new[] { t[0] + from, t[1] + from, t[2] + from });
+            return Of(hung).Says("hanging on the wall by its flat back at z=" + ModelCheck.Mm(back == 5 ? m.Bounds.Min.Z : m.Bounds.Max.Z) + ", +y up,", delegate(Vec3 p) { return back == 5 ? new Vec3(p.X, p.Z, -p.Y) : new Vec3(-p.X, p.Z, p.Y); });
+        }
+
         public static Water Of(Mesh m)
         {
             Water w = new Water();
@@ -162,12 +178,13 @@ namespace MinGent.Workspace
 
         static string Ml(double mm3) { double v = mm3 / 1000; return (v < 10 ? Math.Round(v, 1) : Math.Round(v)).ToString(CultureInfo.InvariantCulture) + " ml"; }
 
-        public string Says()
+        public string Says(string how, Func<Vec3, Vec3> home)
         {
-            if (Puddles.Count == 0) return "water poured over it as it stands here all runs off, nothing stays";
+            int drops = Puddles.RemoveAll(delegate(Puddle p) { return p.Volume < 500; });
+            if (Puddles.Count == 0) return "water poured over it " + how + (drops == 0 ? " all runs off, nothing stays" : " runs off, only drops stay");
             List<string> l = new List<string>();
-            foreach (Puddle p in Puddles) if (l.Count < 4) l.Add(Ml(p.Volume) + ", up to " + ModelCheck.Mm(p.Deep) + " mm deep, around " + ModelCheck.P(p.At));
-            return "water poured over it as it stands here stays in " + (Puddles.Count == 1 ? "one place: " : Puddles.Count + " places: ") + string.Join("; ", l.ToArray()) + (Puddles.Count > l.Count ? "; and smaller ones" : "") + ". The rest runs off";
+            foreach (Puddle p in Puddles) if (l.Count < 4) l.Add(Ml(p.Volume) + ", up to " + ModelCheck.Mm(p.Deep) + " mm deep, around " + ModelCheck.P(home(p.At)));
+            return "water poured over it " + how + " stays in " + (Puddles.Count == 1 ? "one place: " : Puddles.Count + " places: ") + string.Join("; ", l.ToArray()) + (Puddles.Count > l.Count ? "; and smaller ones" : "") + ". The rest runs off";
         }
     }
 }

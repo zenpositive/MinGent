@@ -23,7 +23,8 @@ namespace MinGent
         public string Path, Title = "", By = "", Rights = "", Page = "", Credit = "";
         public double Seconds;
         public bool Owed;
-        public string Told { get { return Title + (By.Length > 0 ? " by " + By : "") + ", " + Rights; } }
+        public string Called { get { return Title + (By.Length > 0 ? " by " + By : ""); } }
+        public string Told(bool free) { return free ? Called + ", " + Rights : Called; }
     }
 
     static class SoundSearch
@@ -61,6 +62,7 @@ namespace MinGent
         public static KeptSound Get(string what, bool music, double seconds, int turn, CancelToken ct, Func<string> allowed, out string trouble)
         {
             trouble = null;
+            if (string.IsNullOrEmpty(what) || what.Trim().Length == 0) { trouble = "say in a few words what it should sound like (find)"; return null; }
             lock (one)
             {
                 List<FreeSound> l = Mine(what, music, seconds);
@@ -105,7 +107,7 @@ namespace MinGent
                     if (!sure) File.WriteAllText(Path.Combine(Folder, Hash(Asked(what, music)) + ".json"), note, new UTF8Encoding(false));
                     return Known(key);
                 }
-                trouble = "the free " + (music ? "music" : "recordings") + " found for \"" + what + "\" can't be used (" + why + "). Try other words, or give a file with path";
+                trouble = "the " + (music ? "music" : "recordings") + " found for \"" + what + "\" can't be used (" + why + "). Try other words, or give a file with path";
                 return null;
             }
         }

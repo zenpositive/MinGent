@@ -8,45 +8,9 @@ namespace MinGent
 {
     static class SpokenWords
     {
-        const int Most = 200;
-        static volatile string[] mine = new string[0];
-
-        public static string[] Mine { get { return mine; } }
-
-        public static void Apply(Settings s) { mine = Parse(s.DictationWords); }
-
-        public static string[] Parse(string text)
-        {
-            List<string> l = new List<string>();
-            foreach (string raw in (text ?? "").Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string w = Regex.Replace(raw, @"\s+", " ").Trim();
-                if (w.Length < 2 || w.Length > 60 || l.Count >= Most) continue;
-                if (!l.Exists(delegate(string x) { return x.Equals(w, StringComparison.OrdinalIgnoreCase); })) l.Add(w);
-            }
-            return l.ToArray();
-        }
-
-        public static string[] Some(int count, int chars)
-        {
-            List<string> l = new List<string>();
-            string[] all = mine;
-            for (int i = all.Length - 1; i >= 0 && l.Count < count && chars > 0; i--) { l.Insert(0, all[i]); chars -= all[i].Length + 2; }
-            return l.ToArray();
-        }
-
-        public static string Key(string s)
-        {
-            StringBuilder sb = new StringBuilder();
-            foreach (char c in (s ?? "").ToLowerInvariant().Normalize(NormalizationForm.FormD))
-                if (char.IsLetterOrDigit(c) && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) sb.Append(c);
-            return sb.ToString();
-        }
-
         public static string Tidy(string text)
         {
-            if (string.IsNullOrEmpty(text)) return text;
-            return Known(Fillers(text), mine);
+            return string.IsNullOrEmpty(text) ? text : Fillers(text);
         }
 
         const string Always = @"uhm+|umm+|uh+|uhh+|erm+|hmm+|\u00f6h+|\u00f6\u00f6+h*|\u00e4\u00e4+h*|\u00e4h+m*|\u00f6hm+|euh+|ehm+";
@@ -81,7 +45,7 @@ namespace MinGent
 
         public static string Fillers(string text)
         {
-            if (text.Length < 6 && Key(text) == "um") return "";
+            if (text.Length < 6 && Regex.IsMatch(text, @"^\W*um\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return "";
             bool strange, english = English(text, out strange);
             string t = (english ? InEnglish : Filler).Replace((english || !strange ? Aside : AsideToo).Replace(text, " "), "");
             if (!english) t = strange ? t : Um.Replace(t, "");
@@ -96,41 +60,6 @@ namespace MinGent
             while (first < text.Length && !char.IsLetter(text[first])) first++;
             if (first < text.Length && char.IsUpper(text[first]) && char.IsLower(t[0])) t = char.ToUpper(t[0]) + t.Substring(1);
             return Regex.Replace(t, @"(?<=[.!?]\s)(\p{Ll})", delegate(Match m) { return text.IndexOf(". " + m.Value, StringComparison.Ordinal) >= 0 ? m.Value : m.Value.ToUpperInvariant(); });
-        }
-
-        static readonly Regex Token = new Regex(@"\S+", RegexOptions.CultureInvariant);
-        static readonly Regex Core = new Regex(@"^([^\p{L}\p{N}]*)(.*?)((?:['\u2019]s)?[^\p{L}\p{N}]*)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-
-        public static string Known(string text, string[] words)
-        {
-            if (words.Length == 0 || text.Length == 0) return text;
-            Dictionary<string, string> by = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string w in words) { string k = Key(w); if (k.Length > 1) by[k] = w; }
-            MatchCollection t = Token.Matches(text);
-            StringBuilder sb = new StringBuilder();
-            int copied = 0;
-            for (int i = 0; i < t.Count; i++)
-                for (int n = Math.Min(4, t.Count - i); n > 0; n--)
-                {
-                    int from = t[i].Index, to = t[i + n - 1].Index + t[i + n - 1].Length;
-                    Match m = Core.Match(text.Substring(from, to - from));
-                    string core = m.Groups[2].Value, key = Key(core), right;
-                    if (n > 1 && (key.Length < 5 || Regex.IsMatch(core, @"[.,;:!?]\s"))) continue;
-                    if (!by.TryGetValue(key, out right))
-                    {
-                        if (n > 1 || key.Length < 6 || !char.IsUpper(core[0]) || i == 0 || ".!?:\u2026".IndexOf(t[i - 1].Value[t[i - 1].Length - 1]) >= 0) continue;
-                        string code = Sound(key);
-                        foreach (KeyValuePair<string, string> kv in by)
-                            if (kv.Key.Length > 5 && kv.Value.IndexOf(' ') < 0 && Math.Abs(kv.Key.Length - key.Length) < 2 && Apart(kv.Key, key) == 1 && Sound(kv.Key) == code) { right = kv.Value; break; }
-                    }
-                    if (right == null || right == core) continue;
-                    if (n == 1 && right.IndexOf(' ') >= 0 && key.Length < 5) continue;
-                    sb.Append(text, copied, from - copied).Append(m.Groups[1].Value).Append(right).Append(m.Groups[3].Value);
-                    copied = to;
-                    i += n - 1;
-                    break;
-                }
-            return copied == 0 ? text : sb.Append(text, copied, text.Length - copied).ToString();
         }
 
         static readonly Dictionary<string, string> Orders = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -154,98 +83,6 @@ namespace MinGent
             }
             string order;
             return Orders.TryGetValue(Regex.Replace(sb.ToString(), " +", " ").Trim(), out order) ? order : null;
-        }
-
-        static string Sound(string key)
-        {
-            StringBuilder sb = new StringBuilder();
-            char last = '\0';
-            foreach (char c in key)
-            {
-                char s = "bfpvw".IndexOf(c) >= 0 ? '1' : "cgjkqsxz".IndexOf(c) >= 0 ? '2' : c == 'd' || c == 't' ? '3' : c == 'l' ? '4' : c == 'm' || c == 'n' ? '5' : c == 'r' ? '6' : char.IsDigit(c) ? c : '\0';
-                if (s != '\0' && s != last) sb.Append(s);
-                last = s;
-            }
-            return sb.ToString();
-        }
-
-        static int Apart(string a, string b)
-        {
-            int[] was = new int[b.Length + 1];
-            for (int j = 0; j <= b.Length; j++) was[j] = j;
-            for (int i = 1; i <= a.Length; i++)
-            {
-                int[] now = new int[b.Length + 1];
-                now[0] = i;
-                for (int j = 1; j <= b.Length; j++) now[j] = Math.Min(Math.Min(now[j - 1], was[j]) + 1, was[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-                was = now;
-            }
-            return was[b.Length];
-        }
-
-        static double Alike(string a, string b)
-        {
-            a = Key(a);
-            b = Key(b);
-            if (a.Length == 0 || b.Length == 0) return 0;
-            double letters = 1 - (double)Apart(a, b) / Math.Max(a.Length, b.Length);
-            string x = Sound(a), y = Sound(b);
-            double sound = x.Length < 2 || y.Length < 2 ? 0 : 0.9 * (1 - (double)Apart(x, y) / Math.Max(x.Length, y.Length));
-            return Math.Max(letters, sound);
-        }
-
-        static string Bare(string token) { return Core.Match(token).Groups[2].Value; }
-
-        static bool Special(string word, bool begins)
-        {
-            string[] parts = word.Split(' ');
-            for (int i = 0; i < parts.Length; i++)
-            {
-                string p = parts[i];
-                if (p.Length < 2) continue;
-                bool letter = false, digit = false;
-                foreach (char c in p) { if (char.IsLetter(c)) letter = true; if (char.IsDigit(c)) digit = true; }
-                if (letter && digit) return true;
-                for (int k = 1; k < p.Length; k++) if (char.IsUpper(p[k]) || k < p.Length - 1 && ".-_".IndexOf(p[k]) >= 0) return true;
-                if (char.IsUpper(p[0]) && !(begins && i == 0)) return true;
-            }
-            return false;
-        }
-
-        public static List<string> Learn(string heard, string sent)
-        {
-            List<string> learned = new List<string>();
-            string[] a = (heard ?? "").Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries), b = (sent ?? "").Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            if (a.Length == 0 || b.Length == 0 || a.Length > 600 || b.Length > 600) return learned;
-            string[] x = Array.ConvertAll(a, delegate(string s) { return Bare(s); }), y = Array.ConvertAll(b, delegate(string s) { return Bare(s); });
-            int[,] same = new int[a.Length + 1, b.Length + 1];
-            for (int i = a.Length - 1; i >= 0; i--)
-                for (int j = b.Length - 1; j >= 0; j--)
-                    same[i, j] = x[i] == y[j] ? same[i + 1, j + 1] + 1 : Math.Max(same[i + 1, j], same[i, j + 1]);
-            if (same[0, 0] * 2 < Math.Min(a.Length, b.Length)) return learned;
-            int p = 0, q = 0;
-            while (p < a.Length || q < b.Length)
-            {
-                if (p < a.Length && q < b.Length && x[p] == y[q]) { p++; q++; continue; }
-                int p0 = p, q0 = q;
-                while (p < a.Length || q < b.Length)
-                {
-                    if (p < a.Length && q < b.Length && x[p] == y[q]) break;
-                    if (q < b.Length && (p >= a.Length || same[p, q + 1] >= same[p + 1, q])) q++; else p++;
-                }
-                int gone = p - p0, come = q - q0;
-                if (gone < 1 || gone > 3 || come < 1 || come > 3) continue;
-                string old = string.Join(" ", x, p0, gone).Trim(), now = string.Join(" ", y, q0, come).Trim();
-                if (now.Length < 2 || now.Length > 50 || old.Length == 0) continue;
-                bool begins = q0 == 0 || ".!?:".IndexOf(b[q0 - 1][b[q0 - 1].Length - 1]) >= 0;
-                if (!Special(now, begins) || !Regex.IsMatch(now, @"^[\p{L}\p{N}][\p{L}\p{N} .+\-_'\u2019]*$")) continue;
-                if (Alike(old, now) < 0.45) continue;
-                string key = Key(now);
-                if (Array.Exists(mine, delegate(string w) { return Key(w) == key; }) || learned.Exists(delegate(string w) { return Key(w) == key; })) continue;
-                learned.Add(now);
-                if (learned.Count == 3) break;
-            }
-            return learned;
         }
     }
 }

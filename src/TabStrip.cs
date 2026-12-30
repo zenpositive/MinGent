@@ -508,7 +508,7 @@ namespace MinGent
             bool overClose = hov && hoverClose;
             Glyphs.Hover(g, th, act ? Theme.Blend(th.ButtonHover, th.Fore, 0.1) : th.ButtonHover, cr, UI.S(6), cross["t" + i], push["x" + i]);
             if (s.Doc.Modified && !overClose) Glyphs.Dot(g, cr, ink, UI.S(8));
-            else if (act || hov) Glyphs.X(g, cr, ink, UI.S(4));
+            else if (act || hov) Glyphs.X(g, cr, Theme.Blend(th.Pane, th.ChromeFore, s.A), UI.S(4));
         }
 
         void UpdateTip()

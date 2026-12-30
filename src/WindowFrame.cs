@@ -379,7 +379,7 @@ namespace MinGent
                 Rectangle r = Spot(i);
                 float heat = glow[Key(i)], press = push[Key(i)];
                 bool close = i == 2 && !th.HighContrast;
-                Color ink = Theme.Blend(awake ? Theme.Blend(th.ChromeFore, th.Pane, 0.22) : th.ChromeDim, close ? Color.White : th.ChromeFore, heat);
+                Color ink = Theme.Blend(awake ? th.ChromeFore : th.ChromeDim, close ? Color.White : th.ChromeFore, heat);
                 if (close) Glows.Shrink(g, r, press, delegate { Glyphs.Hover(g, th, Theme.Blend(Color.FromArgb(0xD1, 0x34, 0x38), Color.Black, 0.16 * press), r, Relief.Round, heat); });
                 else Glyphs.Hover(g, th, th.TabHover, r, Relief.Round, heat, press);
                 int s = UI.S(10), x = r.X + (r.Width - s) / 2, y = r.Y + (r.Height - s) / 2;

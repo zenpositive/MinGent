@@ -665,7 +665,8 @@ namespace MinGent
                         double k = Math.Min(1.0, Math.Min(c.Width / w, (c.Bottom - c.Top) * 0.85 / h));
                         w *= k; h *= k;
                         string res = c.Picture(p);
-                        bool caption = p.Figure && (p.Alt ?? "").Trim().Length > 0;
+                        string words = p.Words ?? p.Alt ?? "";
+                        bool caption = p.Figure && words.Trim().Length > 0;
                         Unit u = new Unit();
                         u.Before = 4;
                         u.H = h + (caption ? 6 : 12);
@@ -676,7 +677,7 @@ namespace MinGent
                         if (caption)
                         {
                             List<DocSpan> cap = new List<DocSpan>();
-                            cap.Add(new DocSpan { Text = DocModel.Clean(p.Alt.Trim()) });
+                            cap.Add(new DocSpan { Text = DocModel.Clean(words.Trim()) });
                             LayStyle cs = Base(9.5, Muted, false, true);
                             List<LayGlyph> glyphs = c.Fonts.Shape(Runs(cap, cs));
                             foreach (LayLine ln in LayFonts.Break(glyphs, c.Width, 0))

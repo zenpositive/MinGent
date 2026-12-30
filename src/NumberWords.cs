@@ -72,6 +72,18 @@ namespace MinGent
             return w;
         }
 
+        static readonly string[] Out = W("nollasta yhdestä kahdesta kolmesta neljästä viidestä kuudesta seitsemästä kahdeksasta yhdeksästä kymmenestä sadasta"), Into = W("nollaan yhteen kahteen kolmeen neljään viiteen kuuteen seitsemään kahdeksaan yhdeksään kymmeneen sataan");
+
+        static string Bent(int n, string[] w)
+        {
+            if (n <= 10) return w[n];
+            if (n < 20) return w[n - 10] + "toista";
+            if (n < 100) return w[n / 10] + w[10] + (n % 10 == 0 ? "" : w[n % 10]);
+            return (n < 200 ? "" : w[n / 100]) + w[11] + (n % 100 == 0 ? "" : Bent(n % 100, w));
+        }
+
+        public static string FromTo(int a, int b) { return a < 0 || b > 999 || a >= b ? null : Bent(a, Out) + " " + Bent(b, Into); }
+
         public static bool Knows(string lang) { return Small.ContainsKey(lang) || lang == "ja" || lang == "zh" || lang == "ko"; }
 
         static string Two(int n, string lang)
@@ -441,8 +453,12 @@ namespace MinGent
             bool en = lang == "en" || lang.Length == 0;
             s = Regex.Replace(s, @"(?<![\p{L}\p{Nd}.])([A-Z])\.(?=\d{2,4}(?![\d.]))", "$1", O);
             s = Regex.Replace(s, @"(?<=(?<![\p{L}\p{Nd}])[A-Z]{2,4})-(?=[A-Z]{2,4}(?![\p{L}\p{Nd}]))", " ", O);
+            string all = s;
             return Regex.Replace(Token.Replace(s, delegate(Match m)
             {
+                int from = m.Index, to = m.Index + m.Length;
+                bool tied = from > 1 && "'\u2019".IndexOf(all[from - 1]) >= 0 && char.IsLetter(all[from - 2]) || to + 1 < all.Length && "'\u2019".IndexOf(all[to]) >= 0 && char.IsLetter(all[to + 1]);
+                if (tied && m.Value.Substring(1) != m.Value.Substring(1).ToUpperInvariant()) return m.Value;
                 if (Regex.IsMatch(m.Value, @"^\d+(?:st|nd|rd|th|er|e|s)$", O)) return m.Value;
                 MatchCollection g = Groups.Matches(m.Value);
                 if (g.Count == 1) return Group(m.Value, en, true);

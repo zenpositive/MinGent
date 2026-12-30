@@ -27,12 +27,15 @@ namespace MinGent.Workspace
             List<object> l = v as List<object>;
             if (l == null || l.Count == 0 || !(l[0] is List<object>)) throw new ScadException(what + " needs a list of points", line);
             List<Vec3> r = new List<Vec3>(l.Count);
+            int flat = 0;
             foreach (object p in l)
             {
                 List<object> q = p as List<object>;
+                if (q != null && q.Count == 2) flat++;
                 if (q == null || q.Count < 2 || !(q[0] is double) || !(q[1] is double)) throw new ScadException(what + ": every point should be [x, y] or [x, y, z]", line);
                 r.Add(new Vec3((double)q[0], (double)q[1], q.Count > 2 && q[2] is double ? (double)q[2] : 0));
             }
+            if (flat > 0 && flat < l.Count) Warn(what + " mixes [x, y] and [x, y, z]: " + flat + " of its " + l.Count + " points have no z, so they lie at z 0", line);
             return r;
         }
 
@@ -204,18 +207,20 @@ namespace MinGent.Workspace
                 double far = mod * teeth / 2 / Math.Sin(cone * Math.PI / 180);
                 Solid b = Forms.Bevel(mod, teeth, cone, First(a, far / 3, "face_width", "thickness"), pa, clearance, backlash, First(a, 0, "shaft_diam"), First(a, mod * 2, "backing"));
                 double bs = First(a, 0, "gear_spin");
+                if (Truthy(Get(a, "mate")) && mate % 2 == 0) bs += 180.0 / teeth;
                 if (bs != 0) b = b.Rotate(0, 0, bs);
+                if (string.Equals(Get(a, "anchor") as string, "apex", StringComparison.OrdinalIgnoreCase)) return One(b.Translate(0, 0, -Forms.BevelTip(mod, teeth, cone, pa, clearance, backlash, First(a, mod * 2, "backing"))));
                 Box3 bb = b.Bounds;
                 return One(Place(b.Translate(0, 0, -bb.Size.Z / 2), bb.Size, a, new Vec3(0, 0, -1), c.Line));
             }
-            List<Vec2> outline = Forms.Gear(mt, teeth, pt, shift, clearance, backlash, ring);
+            List<Vec2> outline = Forms.Gear(mt, teeth, pt, shift, clearance, backlash, ring, ring ? (int)Math.Round(First(a, Math.Min(17, teeth / 2), "planet")) : 0);
             double rp = mt * teeth / 2, tip = 0, twist = 0;
             foreach (Vec2 q in outline) tip = Math.Max(tip, q.Length);
             Shape2D gear = Shape2D.Polygon(outline);
             double outer = tip;
             if (ring)
             {
-                outer = Radius(a, tip + First(a, mod * 2, "backing", "width"), "or", "od");
+                outer = Radius(a, tip + First(a, mod * 2, "backing", "width", "rim_width", "rim", "wall"), "or", "od");
                 if (outer <= tip) throw new ScadException("ring_gear's outside must be larger than its teeth: above " + NumStr(Math.Round(2 * tip, 2)) + " mm across", c.Line);
                 gear = Shape2D.Circle(outer, Math.Max(64, Frags(local, outer))).Difference(gear);
             }
@@ -225,6 +230,12 @@ namespace MinGent.Workspace
                 if (bore > 0) gear = gear.Difference(Shape2D.Circle(bore / 2, Math.Max(24, Frags(local, bore / 2))));
             }
             double spin = First(a, 0, "gear_spin");
+            if (ring && a.ContainsKey("planet"))
+            {
+                int planet = (int)Math.Round(First(a, 0, "planet")), sun = teeth - 2 * planet;
+                if (planet < 4 || sun < 4) throw new ScadException("ring_gear with " + teeth + " teeth and planets with " + planet + " leaves " + sun + " teeth for the sun: ring = sun + 2 * planet", c.Line);
+                if (planet % 2 == 0) spin += 180.0 / teeth;
+            }
             if (spin != 0) gear = gear.Rotate(spin);
             if (flat) return new List<Geom> { Wrap(gear) };
             Solid s;

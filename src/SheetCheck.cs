@@ -105,7 +105,7 @@ namespace MinGent
                     if (e != null)
                     {
                         if (passed) follow++;
-                        else { List<string> q; if (!wrong.TryGetValue(e.Code, out q)) wrong[e.Code] = q = new List<string>(); q.Add(at + " =" + (s.Formula.Length > 60 ? s.Formula.Substring(0, 59) + "\u2026" : s.Formula)); }
+                        else { List<string> q; if (!wrong.TryGetValue(e.Code, out q)) wrong[e.Code] = q = new List<string>(); q.Add(at + " =" + (s.Formula.Length > 60 ? s.Formula.Substring(0, 59) + "\u2026" : s.Formula) + (s.Blocked == null ? "" : " (" + s.Blocked + ")")); }
                     }
                     if (s.Node.Kind == SheetNode.Call && (s.Node.Text == "SUM" || s.Node.Text == "SUBTOTAL") && s.Node.Args.Length > 0)
                     {
@@ -160,7 +160,7 @@ namespace MinGent
                 }
             }
             foreach (KeyValuePair<string, List<string>> kv in wrong)
-                said.Add(kv.Key + " in " + List(kv.Value, 5) + "." + (kv.Key == "#DIV/0!" ? " Something is divided by an empty cell or by 0: catch it with IF." : kv.Key == "#REF!" ? " It points to a cell or sheet that isn't there." : kv.Key == "#NAME?" ? " A name in it isn't known." : kv.Key == "#N/A" ? " The value looked for isn't in the list." : kv.Key == "#VALUE!" ? " It calculates with text." : ""));
+                said.Add(kv.Key + " in " + List(kv.Value, 5) + "." + (kv.Key == "#DIV/0!" ? " Something is divided by an empty cell or by 0: catch it with IF." : kv.Key == "#REF!" ? " It points to a cell or sheet that isn't there." : kv.Key == "#SPILL!" ? " The formula fills several cells: clear what is in the way or move one of them." : kv.Key == "#CALC!" ? " Nothing matches, so there is nothing to show: FILTER takes a third argument for that." : kv.Key == "#NAME?" ? " A name in it isn't known." : kv.Key == "#N/A" ? " The value looked for isn't in the list." : kv.Key == "#VALUE!" ? " It calculates with text." : ""));
             if (follow > 0) said.Add(follow + (follow == 1 ? " more cell shows" : " more cells show") + " an error only because of that.");
             foreach (KeyValuePair<string, List<string>> kv in cannot) said.Add("Not worked out here, Excel does it on opening: " + List(kv.Value, 4) + " (" + kv.Key + ").");
             if (loops.Count > 0) said.Add("Circular: " + List(loops, 6) + (loops.Count == 1 ? " refers" : " refer") + " to " + (loops.Count == 1 ? "itself" : "themselves") + ", directly or through other cells.");

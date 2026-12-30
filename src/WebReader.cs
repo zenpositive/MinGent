@@ -252,6 +252,7 @@ namespace MinGent
     {
         public string Url = "", Title = "", Site = "", Author = "", Published = "", Modified = "", About = "", Language = "";
         public List<string> Facts = new List<string>();
+        public bool Hollow;
         public List<WebBlock> Blocks = new List<WebBlock>();
         public int Whole, Hidden;
 
@@ -288,6 +289,7 @@ namespace MinGent
     static class WebReader
     {
         static readonly HashSet<string> Never = new HashSet<string> { "script", "style", "template", "svg", "canvas", "iframe", "object", "embed", "noscript", "button", "select", "input", "textarea", "head", "audio", "video", "map", "datalist", "progress", "meter", "dialog", "link", "meta", "noembed", "noframes", "rt", "rp" };
+        static readonly Regex Shell = new Regex(@"\bplaceholder\b|\bskeleton\b|^[\s\-*\d.]*(?:loading|ladataan|laddar|wird geladen|chargement|cargando)\b.{0,60}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly HashSet<string> Inlines = new HashSet<string> { "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "br", "cite", "code", "data", "del", "dfn", "em", "font", "i", "img", "ins", "kbd", "label", "mark", "math", "nobr", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr", "picture", "source" };
         static readonly Regex Strong = new Regex(@"cookie|consent|gdpr|onetrust|didomi|newsletter|subscri(?:be|ption)-?(?:box|form|cta)|share-?(?:bar|button|link|tool|icon)|sharing|sharedaddy|addtoany|social|advert|adsbygoogle|\bads?\b|\bad-|outbrain|taboola|breadcrumb|skip-?(?:link|to|nav)|sr-only|screen-?reader|visually-?hidden|mw-editsection|mw-jump|navbox|noprint|print-?only|related-?(?:posts?|articles?|content|links|stories|products|news|topics)|recommended|recirc|read-?(?:more|next|also)|yarpp|jp-|post-?navigation|nav-links|pager\b|pagination|popup|modal|paywall|promo|sponsor|trending|most-?(?:read|popular)|tag-?(?:s|list|cloud)|post-tags|author-?(?:box|bio|card)|byline-?share|comment-?(?:respond|form)|disqus|livefyre|back-to-top|toolbar|feedback|rating-form|login|sign-?(?:in|up)|site-?(?:header|footer|nav)|footer|masthead|lang(?:uage)?-(?:switch|select)|widget-area|rss", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Weak = new Regex(@"menu|nav|sidebar|side-bar|\baside\b|related|recommend|\btoc\b|table-of-contents|header|banner|topbar|widget|teaser|meta\b|entry-meta|category|categories|\btags?\b|more-|download-?box|infobox-nav|carousel|slider|gallery-nav|author|comments?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -327,7 +329,58 @@ namespace MinGent
             p.Blocks = best;
             foreach (WebBlock b in best) p.Hidden += b.Dropped;
             Tidy(p);
+            int words = 0;
+            foreach (WebBlock b in p.Blocks) if (b.Kind != 'n' && b.Kind != 'h' && b.Links < 0.5) foreach (string line in b.Text.Split('\n')) if (Regex.Replace(line, @"\[[^\]]*\]\([^)]*\)", "").Trim().Length > 45) words += line.Length;
+            int shells = 0;
+            foreach (WebBlock b in p.Blocks) if (b.Text.Length < 400 && Shell.IsMatch(b.Text)) shells++;
+            p.Hollow = (words < 400 || shells > 3) && html.Length > 25000 && html.IndexOf("<script", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!Goods(p) && !p.Facts.Exists(delegate(string x) { return x.StartsWith("Product", StringComparison.Ordinal) && x.IndexOf("price", StringComparison.Ordinal) > 0; })) Prices(html, root, p);
             return p;
+        }
+
+        static bool Goods(WebPage p)
+        {
+            List<string> all = p.Facts.FindAll(delegate(string x) { return x.StartsWith("Product: ", StringComparison.Ordinal); });
+            if (all.Count < 7) return false;
+            p.Facts.RemoveAll(delegate(string x) { return x.StartsWith("Product: ", StringComparison.Ordinal); });
+            StringBuilder text = new StringBuilder(), sb = new StringBuilder();
+            foreach (WebBlock b in p.Blocks) text.Append(b.Text).Append('\n');
+            string have = Regex.Replace(text.ToString().ToLowerInvariant(), @"[^\p{L}\p{N}]+", "");
+            int new1 = 0;
+            foreach (string f in all.GetRange(0, Math.Min(40, all.Count)))
+            {
+                string s = f.Substring(9), name = Regex.Replace(Regex.Replace(s, @", (?:brand|price|model) .*$", "").ToLowerInvariant(), @"[^\p{L}\p{N}]+", "");
+                if (have.IndexOf(name, StringComparison.Ordinal) < 0) new1++;
+                sb.Append("- ").Append(s.Replace(", price ", ", ")).Append('\n');
+            }
+            p.Hollow = false;
+            if (new1 * 3 < Math.Min(40, all.Count)) return true;
+            p.Blocks.Insert(0, new WebBlock { Kind = 'h', Level = 2, Text = "Products on this page", Path = "" });
+            p.Blocks.Insert(1, new WebBlock { Kind = 'l', Text = sb.ToString().TrimEnd(), Path = "Products on this page" });
+            return true;
+        }
+
+        static void Prices(string html, HtmlNode root, WebPage p)
+        {
+            Match coin = Regex.Match(p.Facts.Find(delegate(string x) { return x.StartsWith("Price: ", StringComparison.Ordinal); }) ?? "", @"\b[A-Z]{3}\b");
+            List<WebPrices.Item> items = WebPrices.In(html, root, coin.Value);
+            if (items.Count == 0) return;
+            WebPrices.Item main = WebPrices.Main(items, p.Title);
+            if (main != null) p.Facts.Insert(0, "Product: " + WebPrices.Line(main) + " (from the page's own data)");
+            StringBuilder sb = new StringBuilder();
+            int prose = 0;
+            foreach (WebBlock b in p.Blocks) { sb.Append(b.Text).Append('\n'); if (b.Kind == 'p' && b.Links < .4 && b.Text.Length > 80) prose += b.Text.Length; }
+            int had = sb.Length;
+            if (main == null && (prose > 1800 || items.Count < 3 && items.TrueForAll(delegate(WebPrices.Item x) { return !Regex.IsMatch(x.Price, @"[A-Z]{3}|\p{Sc}"); }))) return;
+            if (main != null) items.RemoveAll(delegate(WebPrices.Item x) { return x == main || x.Name == main.Name; });
+            if (main != null && items.Count > 8) items.RemoveRange(8, items.Count - 8);
+            string said = WebPrices.Say(items, sb.ToString());
+            if (said == null || main != null && items.Count < 2) return;
+            string name = main != null ? "Other products on this page" : "Products and prices in this page's data";
+            int at = main == null && (items.Count > 5 || had < 1500) ? 0 : p.Blocks.Count;
+            p.Blocks.Insert(at, new WebBlock { Kind = 'h', Level = 2, Text = name, Path = "" });
+            p.Blocks.Insert(at + 1, new WebBlock { Kind = 'l', Text = said, Path = name });
+            if (main == null && items.Count > 2) p.Hollow = false;
         }
 
         static int Count(List<WebBlock> l) { int n = 0; foreach (WebBlock b in l) n += b.Text.Length; return n; }
@@ -340,7 +393,7 @@ namespace MinGent
             if (n.Tag == "html" || n.Tag == "body" || n.Tag == "main" || n.Tag == "article") return false;
             string st = n.Get("style");
             bool out0 = n.Has("hidden") && n.Get("hidden") != "until-found" || n.Get("aria-hidden") == "true" || st.Length > 0 && Folded.IsMatch(st);
-            if (!out0) return false;
+            if (!out0 || (n.Tag == "ins" || n.Tag == "del") && !n.Has("hidden")) return false;
             if (Inlines.Contains(n.Tag) || Closed.IsMatch(n.Get("class") + " " + n.Get("id") + " " + n.Get("role"))) return true;
             int text = 0, links = 0;
             foreach (HtmlNode k in n.All())
@@ -356,9 +409,11 @@ namespace MinGent
         static readonly Regex Folded = new Regex(@"display\s*:\s*none|visibility\s*:\s*hidden", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Closed = new Regex(@"modal|popup|pop-up|overlay|paywall|premium|cookie|consent|gdpr|dialog|lightbox|menu|nav|mobile|print|tooltip|dropdown|login|signup|newsletter|search|share|toast|banner|error|loading|template|clone", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        static readonly Regex Cash = new Regex(@"[$\u20ac\u00a3\u00a5]\s?\d|\d[\d.,\u00a0\u202f ]*\s?(?:\u20ac|eur\b|usd\b|gbp\b|kr\b|z\u0142|\u00a3|\$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         static int[] Measure(HtmlNode n, Dictionary<HtmlNode, int[]> size, bool link)
         {
-            int text = 0, links = 0, inner = 0, paras = 0;
+            int text = 0, links = 0, inner = 0, paras = 0, cash = 0;
             if (n.Text != null)
             {
                 bool space = true;
@@ -377,12 +432,14 @@ namespace MinGent
                         links += m[1];
                         inner += m[2];
                         paras += m[3];
+                        cash += m[4];
                         if (k.Text != null || Inlines.Contains(k.Tag) && m[3] == 0) loose += m[0] - m[1];
                     }
                 if (n.Tag == "a") inner++;
                 if (!Inlines.Contains(n.Tag) && loose > 60) paras += loose;
+                if (cash == 0 && text > 1 && text < 40 && Cash.IsMatch(n.Plain())) cash = 1;
             }
-            int[] r = { text, links, inner, paras };
+            int[] r = { text, links, inner, paras, cash };
             size[n] = r;
             return r;
         }
@@ -500,9 +557,10 @@ namespace MinGent
             readonly List<WebBlock> blocks = new List<WebBlock>();
             StringBuilder line = new StringBuilder();
             string mark = "";
-            int indent, quote, linked, held;
+            int indent, quote, linked, held, prose;
 
             readonly bool every, wiki;
+            readonly Dictionary<string, int> kinds = new Dictionary<string, int>(StringComparer.Ordinal);
             int dropped;
 
             public Writer(Uri at, Dictionary<HtmlNode, int[]> size, bool clean, bool every)
@@ -530,6 +588,8 @@ namespace MinGent
 
             public List<WebBlock> Write(HtmlNode top)
             {
+                int[] whole;
+                prose = size != null && size.TryGetValue(top, out whole) ? whole[3] : 0;
                 Block(top, 0, true);
                 Flush('p', 0);
                 return blocks;
@@ -547,6 +607,11 @@ namespace MinGent
                 t = Linked(t, letters > 0 && links < letters * .4);
                 int gone = dropped;
                 dropped = 0;
+                if (leads.Length > 0 && kind == 'p' && t.Length < leads.Length + 60)
+                {
+                    Match again = Whole.Match(t);
+                    if (again.Success && again.Groups[1].Value == leads) return;
+                }
                 if (mark.Length == 0 && kind == 'p' && Regex.IsMatch(t, @"^[\W_]*$")) return;
                 string pad = new string(' ', Math.Max(0, indent - 1) * 2);
                 if (mark.Length > 0 || indent > 0)
@@ -573,10 +638,18 @@ namespace MinGent
                 if (n.Attr == null || Inlines.Contains(n.Tag) && n.Tag != "span") return false;
                 string id = n.Get("class") + " " + n.Get("id") + " " + n.Get("data-testid");
                 if (id.Length < 4 || n.Tag == "body" || n.Tag == "main" || n.Tag == "article" || n.Tag == "table" && z[1] * 2 < z[0]) return false;
-                Match m = Strong.Match(id);
-                if (m.Success && z[3] < 1500 && (z[3] < 260 || dense > .3) && !(Hold.IsMatch(id) && z[3] > 200)) return true;
-                return Weak.IsMatch(id) && (dense > .5 && z[2] > 1 && z[3] < 500 || z[0] < 25 && z[2] > 0);
+                bool strong = z[3] < 1500 && (z[3] < 260 || dense > .3), weak = dense > .5 && z[2] > 1 && z[3] < 500 || z[0] < 25 && z[2] > 0;
+                if (!strong && !weak) return false;
+                int kind;
+                if (!kinds.TryGetValue(id, out kind)) kinds[id] = kind = (Strong.IsMatch(id) ? 1 : 0) + (Weak.IsMatch(id) ? 2 : 0) + (Hold.IsMatch(id) ? 4 : 0);
+                bool drop = (kind & 1) != 0 && strong && !((kind & 4) != 0 && z[3] > 200) || (kind & 2) != 0 && weak;
+                if (!drop) return false;
+                if (prose > 4000) return true;
+                if (z[0] > 80 && z[2] > 2 && z[4] > 3) return false;
+                int[] near;
+                return !(z[0] < 80 && z[4] > 0 && n.Up != null && size.TryGetValue(n.Up, out near) && near[4] == z[4]);
             }
+
 
             void Block(HtmlNode n, int depth, bool top)
             {
@@ -597,7 +670,10 @@ namespace MinGent
                             string t = Regex.Replace(line.ToString(), @"\s+", " ").Trim().TrimEnd('\u00b6', '#').Trim();
                             line.Length = 0;
                             linked = held = 0;
-                            t = Linked(t, false);
+                            string card = t.Length > 0 && t.IndexOf('\uE010') < 0 && t.IndexOf("](", StringComparison.Ordinal) < 0 ? Card(n) : null;
+                            t = card != null ? "[" + t + "](" + card + ")" : Linked(t, false);
+                            Match goes = Whole.Match(t);
+                            leads = goes.Success ? goes.Groups[1].Value : "";
                             dropped = 0;
                             if (t.Length > 0) blocks.Add(new WebBlock { Kind = 'h', Level = n.Tag[1] - '0', Text = t });
                             mark = was;
@@ -667,6 +743,16 @@ namespace MinGent
                 Flush('p', 0);
                 Kids(n, depth);
                 Flush('p', 0);
+            }
+
+            static readonly Regex Whole = new Regex(@"^(?:- )?\[[^\[\]]{1,200}\]\(([^()\s]+)\)$", RegexOptions.CultureInvariant);
+            string leads = "";
+
+            string Card(HtmlNode n)
+            {
+                int k = 0;
+                for (HtmlNode u = n.Up; u != null && k < 8; u = u.Up, k++) if (u.Tag == "a") return Address(u.Get("href"));
+                return null;
             }
 
             static bool Holds(HtmlNode n)
@@ -986,7 +1072,7 @@ namespace MinGent
                 if (p.Modified.Length == 0) p.Modified = Day(Json.Str(t, "dateModified"));
                 if (p.Author.Length == 0 && t.ContainsKey("author")) p.Author = Short(Names(t["author"]), 80);
                 string f = Fact(t);
-                if (f != null && p.Facts.Count < 6 && !p.Facts.Contains(f)) p.Facts.Add(f);
+                if (f != null && p.Facts.Count < (f.StartsWith("Product", StringComparison.Ordinal) ? 60 : 6) && !p.Facts.Contains(f)) p.Facts.Add(f);
             }
             string price = of(new[] { "product:price:amount", "og:price:amount" });
             if (price.Length > 0 && !p.Facts.Exists(delegate(string f) { return f.StartsWith("Product", StringComparison.Ordinal); })) p.Facts.Add("Price: " + price + " " + of(new[] { "product:price:currency", "og:price:currency" }));

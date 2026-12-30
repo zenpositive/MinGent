@@ -580,7 +580,7 @@ namespace MinGent
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : th.Chrome);
             Glyphs.Hover(g, th, th.ButtonHover, ClientRectangle, Height / 2, glow.Value, push.Value);
-            Glyphs.X(g, ClientRectangle, Theme.Blend(th.ChromeDim, th.Fore, glow.Value), UI.S(5));
+            Glyphs.X(g, ClientRectangle, th.ChromeFore, UI.S(5));
         }
     }
 }

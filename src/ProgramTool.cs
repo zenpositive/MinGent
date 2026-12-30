@@ -6,7 +6,9 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Text.RegularExpressions;
+using MinGent.Workspace;
 
 namespace MinGent
 {
@@ -50,7 +52,7 @@ namespace MinGent
         {
             get
             {
-                return "Use a desktop program like a person: open it, read its window, click, type and press keys. For programs you built (start them with run_command background=true) and the ones on this PC, which it opens by name" +
+                return "Use a desktop program like a person: open it, read its window, click, type and press keys. For programs you built, by the path of the .exe, and the ones on this PC, by name; it starts them itself" +
                        (Others ? "; for one the user already has open it asks them first" : "") + ". Does several steps in one call, in order, and stops at the first that fails; send every step you already know together. Each step waits by itself until the window is ready, so leave out fixed waits. " +
                        "You get the window's controls with refs like a5, then only what changed.";
             }
@@ -82,6 +84,7 @@ namespace MinGent
                     "by", P("string", "With hover, for games: move the mouse by dx,dy"),
                     "drag", P("string", "Like click"),
                     "to", P("string", "With drag: where"),
+                    "size", P("string", "Make the window this big, like 850x620, or maximized"),
                     "wait", P("string", "Words to wait for in the window, or seconds for something slow"),
                     "gone", P("string", "Words to wait for until they disappear"));
                 Dictionary<string, object> steps = P("array", "One action each, with its options, like {\"type\": \"Oslo\", \"field\": \"City\", \"enter\": true}");
@@ -169,11 +172,130 @@ namespace MinGent
 
         static readonly Regex Command = new Regex(@"^\s*""?(?<exe>[^""]+?\.exe)""?(?:\s+(?<rest>\S.*?))?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Dictionary<int, string> startedWith = new Dictionary<int, string>();
+        static readonly Regex Named = new Regex(@"(?<name>[^\\/""'\s=:]+)\.exe[""']?(?:[ \t]+(?<rest>[^;|&\r\n]*))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Unquoted(string s)
+        {
+            int first = s.IndexOf('"');
+            return first < 0 ? s : first == s.LastIndexOf('"') || first == 0 && s.IndexOf('"', 1) == s.Length - 1 ? s.Trim('"').Trim() : s;
+        }
+
+        static string Fault(string file, DateTime since, CancelToken ct)
+        {
+            string name = Path.GetFileName(file);
+            for (int k = 0; k < 10; k++)
+            {
+                try
+                {
+                    using (System.Diagnostics.EventLog log = new System.Diagnostics.EventLog("Application"))
+                    {
+                        System.Diagnostics.EventLogEntryCollection all = log.Entries;
+                        for (int i = all.Count - 1; i >= 0 && i > all.Count - 40; i--)
+                        {
+                            System.Diagnostics.EventLogEntry e = all[i];
+                            if (e.TimeGenerated.ToUniversalTime() < since.AddSeconds(-2)) break;
+                            string said = e.Source == ".NET Runtime" ? e.Message ?? "" : "";
+                            if (said.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            int at = said.IndexOf("Exception Info:", StringComparison.Ordinal);
+                            return StepReader.Cut(Regex.Replace(at < 0 ? said : said.Substring(at + 15), @"\s*\r?\n\s*", "\n").Trim(), 1400);
+                        }
+                    }
+                }
+                catch (InvalidOperationException) { return null; }
+                catch (System.ComponentModel.Win32Exception) { return null; }
+                catch (System.Security.SecurityException) { return null; }
+                catch (ArgumentException) { }
+                catch (IOException) { return null; }
+                if (!ct.Sleep(200)) return null;
+            }
+            return null;
+        }
+
+        static string Ended(string name, DateTime from) { return name + " started and ended again after " + (DateTime.UtcNow - from).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s without showing a window"; }
+
+        static bool HasWindows(string file)
+        {
+            try
+            {
+                using (FileStream s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    byte[] b = new byte[4];
+                    s.Position = 0x3C;
+                    if (s.Read(b, 0, 4) < 4) return false;
+                    s.Position = BitConverter.ToInt32(b, 0) + 24 + 68;
+                    return s.Read(b, 0, 2) == 2 && BitConverter.ToInt16(b, 0) == 2;
+                }
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        ToolOutcome Shown(ToolContext ctx, System.Diagnostics.Process p, string file, string name, out string ended)
+        {
+            ended = null;
+            if (!HasWindows(file)) return null;
+            DateTime from = DateTime.UtcNow;
+            while ((DateTime.UtcNow - from).TotalSeconds < 6)
+            {
+                List<AppWindow> all = All(ctx);
+                AppWindow mine = all.Find(delegate(AppWindow x) { return !x.Veiled && x.Pid == p.Id; });
+                if (mine != null)
+                {
+                    bool soon;
+                    Settled(ctx, mine, 1.5, 200, out soon);
+                    ToolOutcome o = Run(ctx, Json.O("app", mine.Ref(All(ctx)), "look", vision ? "both" : "controls"));
+                    return o.Error ? null : o;
+                }
+                if (p.HasExited)
+                {
+                    int code = p.ExitCode;
+                    string why = code == -532462766 ? Fault(file, from, ctx.Ct) : null;
+                    ended = Ended(name, from) + " (exit code " + code + (code == -532462766 ? ", an exception nobody caught" : "") + ")." + (why == null ? "" : " Windows noted:\n" + why);
+                    return null;
+                }
+                if (!ctx.Ct.Sleep(100)) return null;
+            }
+            return null;
+        }
+
+        public static string Opened(ToolContext ctx, string command, DateTime since, out ToolOutcome window)
+        {
+            window = null;
+            if (string.IsNullOrEmpty(ctx.Workspace) || string.IsNullOrEmpty(command) || Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+            foreach (Match m in Named.Matches(command))
+                foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcessesByName(m.Groups["name"].Value))
+                    using (p)
+                        try
+                        {
+                            string file = AppControl.ExePath(p.Id), rest = Regex.Replace(m.Groups["rest"].Value, @"\s*(?:-PassThru|-Wait|-WindowStyle \S+).*$", "").Trim().Trim('"', '\'');
+                            if (file == null || p.StartTime.ToUniversalTime() < since.AddSeconds(-1) || !AgentPaths.IsInside(file, ctx.Workspace)) continue;
+                            Match given = Regex.Match(rest, @"^-ArgumentList\s+(.+)$", RegexOptions.IgnoreCase);
+                            if (given.Success) rest = given.Groups[1].Value.Trim().Trim('"', '\'');
+                            lock (startedWith) startedWith[p.Id] = rest;
+                            string name = Path.GetFileName(file), use = name + (rest.Length > 0 ? " " + rest : ""), ended = null;
+                            if (ctx.Programs != null) window = ctx.Programs.Shown(ctx, p, file, name, out ended);
+                            if (ended != null) return ended;
+                            if (window != null) return name + " is running, and this is its window. To use it, take the app tool with app: " + use + ". That starts it too when it isn't running. When you build it again, start it in the same command: its window comes back with the result.\n\n" + window.Text.Trim();
+                            return name + " is running now. To see it or use it, take the app tool with app: " + use + ". It finds this window and doesn't start a second one, and later it starts the program by itself when it isn't running.";
+                        }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
+            return null;
+        }
+
+        static bool Same(string a, string b) { return a == b || Regex.Replace(a, @"[""'\s]+", " ").Trim() == Regex.Replace(b, @"[""'\s]+", " ").Trim(); }
 
         static bool With(int pid, string rest)
         {
             string had;
-            lock (startedWith) return rest.Length == 0 || startedWith.TryGetValue(pid, out had) && had == rest;
+            lock (startedWith) return rest.Length == 0 || startedWith.TryGetValue(pid, out had) && Same(had, rest);
+        }
+
+        static bool Coming(string file, string rest)
+        {
+            List<int> pids = new List<int>();
+            lock (startedWith) foreach (KeyValuePair<int, string> kv in startedWith) if (Same(kv.Value, rest)) pids.Add(kv.Key);
+            return pids.Exists(delegate(int p) { return string.Equals(AppControl.ExePath(p), file, StringComparison.OrdinalIgnoreCase); });
         }
 
         static string FileOf(ToolContext ctx, string app, out string rest)
@@ -188,28 +310,98 @@ namespace MinGent
             return File.Exists(full) ? full : null;
         }
 
+        static HashSet<int> Running(string file)
+        {
+            HashSet<int> r = new HashSet<int>();
+            foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file)))
+                using (p)
+                    try { if (string.Equals(AppControl.ExePath(p.Id), file, StringComparison.OrdinalIgnoreCase)) r.Add(p.Id); }
+                    catch (InvalidOperationException) { }
+            return r;
+        }
+
+        static string[] faults;
+
+        static string[] FaultWords()
+        {
+            if (faults != null) return faults;
+            string[] r = { "Unhandled exception has occurred", "Unhandled exception has occurred" };
+            try
+            {
+                System.Resources.ResourceManager m = new System.Resources.ResourceManager("System.Windows.Forms", typeof(System.Windows.Forms.Form).Assembly);
+                string[] names = { "ExDlgContinueErrorText", "ExDlgErrorText" };
+                for (int i = 0; i < 2; i++)
+                {
+                    string s = (m.GetString(names[i]) ?? "").Trim();
+                    if (s.Length > 20) r[i] = s.Substring(0, Math.Min(s.Length, 32));
+                }
+            }
+            catch (System.Resources.MissingManifestResourceException) { }
+            return faults = r;
+        }
+
+        void Unfold(ToolContext ctx, Work w)
+        {
+            List<AppWindow> all = All(ctx);
+            AppWindow at = Current(ctx, w.Window), over = at == null ? null : AppControl.BlockingDialog(at, all);
+            if (over != null) at = over;
+            if (at == null || at.Rect.Height * 2 > at.Rect.Width || !OwnWork(ctx, at)) return;
+            AppSession st = State(ctx);
+            string text = st.Body, where = at.Ref(all);
+            if (text == null)
+            {
+                ToolOutcome r = read.Run(ctx, Json.O("window", where));
+                if (r.Error) { st.Body = null; return; }
+                text = st.Body ?? r.Text ?? "";
+            }
+            string[] words = FaultWords();
+            if (text.IndexOf(words[0], StringComparison.OrdinalIgnoreCase) < 0 && text.IndexOf(words[1], StringComparison.OrdinalIgnoreCase) < 0) return;
+            foreach (KeyValuePair<string, AppElement> kv in new List<KeyValuePair<string, AppElement>>(st.Refs))
+            {
+                if (AppControl.RoleName(kv.Value.Role) != "button") continue;
+                string wrong, note;
+                List<UseStep> click = StepReader.Read(Json.O("steps", new List<object> { Json.O("click", kv.Key) }), out wrong);
+                if (wrong == null && click.Count == 1) Try(ctx, click[0], where, false, "", out note);
+                w.Window = where;
+                break;
+            }
+            st.Body = null;
+        }
+
         string Start(ToolContext ctx, string file, string rest, Work w, out ToolOutcome stop)
         {
             stop = null;
             string name = Path.GetFileName(file);
             HashSet<IntPtr> before = new HashSet<IntPtr>();
             foreach (AppWindow x in All(ctx)) before.Add(x.Hwnd);
+            HashSet<int> had = Running(file);
             RunCommandTool runner = new RunCommandTool { Sandboxed = Sandboxed };
             ToolOutcome o = runner.Run(ctx, Json.O("command", "Start-Process -FilePath '" + file.Replace("'", "''") + "'" + (rest.Length > 0 ? " -ArgumentList '" + rest.Replace("'", "''") + "'" : "") + " -WorkingDirectory '" + Path.GetDirectoryName(file).Replace("'", "''") + "'", "background", true, "description", "Start " + name));
             if (o.Denied || o.Error || (o.Text ?? "").StartsWith("Not run yet", StringComparison.Ordinal)) { stop = o; return null; }
-            DateTime until = DateTime.UtcNow.AddSeconds(15);
+            DateTime from = DateTime.UtcNow, until = from.AddSeconds(15);
+            bool ran = false;
             while (DateTime.UtcNow < until && !ctx.Ct.IsCancelled)
             {
+                HashSet<int> now = Running(file);
+                now.ExceptWith(had);
+                bool runs = now.Count > 0;
+                ran |= runs;
                 List<AppWindow> all = All(ctx);
                 AppWindow mine = all.Find(delegate(AppWindow x) { return !x.Veiled && !before.Contains(x.Hwnd) && string.Equals(AppControl.ExePath(x.Pid), file, StringComparison.OrdinalIgnoreCase); });
                 if (mine != null)
                 {
                     ctx.Ct.Sleep(250);
                     lock (startedWith) startedWith[mine.Pid] = rest;
-                    w.Said.Append("Started ").Append(name).Append(rest.Length > 0 ? " " + rest : "").Append(".\n");
+                    w.Said.Append("Started ").Append(name).Append(rest.Length > 0 ? " " + rest : "").Append(w.Look == "none" || w.Look == "picture" ? ": window " + mine.Ref(all) + " \"" + mine.Title + "\"" : "").Append(".\n");
                     w.Sum = "Started " + name;
                     State(ctx).Opened = mine.Hwnd;
                     return mine.Ref(all);
+                }
+                if (!runs && (ran || (DateTime.UtcNow - from).TotalSeconds > 1))
+                {
+                    string why = ran ? Fault(file, from, ctx.Ct) : null;
+                    stop = ToolOutcome.Fail(Ended(name, from) + "." + (why != null ? " Windows noted:\n" + why : " If it only started another program, app without anything lists the windows there are."));
+                    return null;
                 }
                 ctx.Ct.Sleep(200);
             }
@@ -227,7 +419,16 @@ namespace MinGent
             AppWindow hit = all.Count > 0 ? AppControl.Pick(all, app, ctx.Cfg.OtherApps, out err) : null;
             if (hit == null) hit = all.Find(delegate(AppWindow x) { return !x.Veiled && string.Equals(x.Process, app, StringComparison.OrdinalIgnoreCase); });
             string rest = "", file = hit == null ? FileOf(ctx, app, out rest) : null;
-            if (file != null && !second) hit = all.Find(delegate(AppWindow x) { return !x.Veiled && With(x.Pid, rest) && string.Equals(AppControl.ExePath(x.Pid), file, StringComparison.OrdinalIgnoreCase); });
+            if (file != null && !second)
+            {
+                DateTime until = DateTime.UtcNow.AddSeconds(Coming(file, rest) ? 8 : 0);
+                do
+                {
+                    hit = all.Find(delegate(AppWindow x) { return !x.Veiled && With(x.Pid, rest) && string.Equals(AppControl.ExePath(x.Pid), file, StringComparison.OrdinalIgnoreCase); });
+                    if (hit != null || DateTime.UtcNow >= until || !Coming(file, rest) || !ctx.Ct.Sleep(100)) break;
+                    all = All(ctx);
+                } while (true);
+            }
             AppWindow asks = hit != null && acts ? AppControl.BlockingDialog(hit, all) : null;
             if (asks != null)
             {
@@ -293,6 +494,17 @@ namespace MinGent
             return o.Error && window.Length > 0 && !All(ctx).Exists(delegate(AppWindow x) { return x.Ref(All(ctx)) == window; }) ? read.Run(ctx, new Dictionary<string, object>()) : o;
         }
 
+        void Find(ToolContext ctx, string r, string window)
+        {
+            AppSession st = State(ctx);
+            AppElement el;
+            if (r.Length == 0 || st.Get(r, out el)) return;
+            List<AppWindow> all = All(ctx);
+            IntPtr home = st.HomeOf(r);
+            AppWindow at = all.Find(delegate(AppWindow x) { return x.Hwnd == home && !x.Veiled; });
+            if (at != null || st.Knew(r)) Again(ctx, at != null ? at.Ref(all) : window);
+        }
+
         [ThreadStatic] static bool missing;
 
         string Place(ToolContext ctx, string words, bool field, string window, int patience, out string r, out string note)
@@ -303,7 +515,7 @@ namespace MinGent
             r = StepReader.IsRef(words) ?? "";
             if (r.Length > 0)
             {
-                if (!st.Refs.ContainsKey(r) && st.Knew(r)) Again(ctx, window);
+                Find(ctx, r, window);
                 return null;
             }
             DateTime until = DateTime.UtcNow.AddMilliseconds(patience);
@@ -335,6 +547,8 @@ namespace MinGent
             object v;
             foreach (string k in new[] { "button", "double", "clicks", "modifiers", "hold_ms", "right", "repeat", "notches" }) if (from.TryGetValue(k, out v) && v != null) a[k] = v;
             string r = s.Ref, err;
+            Find(ctx, r, window);
+            if (r.Length == 0) Find(ctx, s.ToRef, window);
             int patience = s.Maybe ? later ? 1500 : 500 : later ? 6000 : 0;
             switch (s.Do)
             {
@@ -373,14 +587,49 @@ namespace MinGent
                     return key.Run(ctx, a);
                 case "scroll":
                     if (s.Value.Length == 0) return ToolOutcome.Fail("scroll takes up, down, left or right; to scroll inside a list, add in with its ref");
-                    if (s.Words.Length > 0 && (err = Place(ctx, s.Words, false, window, patience, out r, out note)) != null) return ToolOutcome.Fail(err);
+                    if (s.Words.Length > 0 && (err = Place(ctx, s.Words, false, window, patience, out r, out note)) != null && (r = Under(State(ctx).Body, s.Words)).Length == 0) return ToolOutcome.Fail(err);
                     a["direction"] = s.Value;
                     if (r.Length > 0) { a["ref"] = r; a.Remove("window"); } else if (s.At) { a["x"] = s.X; a["y"] = s.Y; }
                     return scroll.Run(ctx, a);
+                case "size": return Size(ctx, a, s.Value);
                 case "wait":
                 case "gone": return Wait(ctx, s, window);
             }
             return ToolOutcome.Fail(s.Do + " is not something a program step does");
+        }
+
+        static string Under(string body, string words)
+        {
+            string[] lines = (body ?? "").Split('\n');
+            string q = Plain(words), first = "";
+            if (q.Length > 0) for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].IndexOf('[') >= 0 || Plain(lines[i]).IndexOf(q, StringComparison.Ordinal) < 0) continue;
+                for (int j = i + 1; j < lines.Length && j < i + 16; j++)
+                {
+                    Match m = Regex.Match(lines[j], @"\[(a\d+) (\w+)");
+                    if (!m.Success) continue;
+                    if (Regex.IsMatch(m.Groups[2].Value, "item$|^cell$|^row$")) return m.Groups[1].Value;
+                    if (first.Length == 0) first = m.Groups[1].Value;
+                }
+                if (first.Length > 0) break;
+            }
+            return first;
+        }
+
+        ToolOutcome Size(ToolContext ctx, Dictionary<string, object> a, string to)
+        {
+            string err;
+            AppWindow w = Find(ctx, a, out err);
+            if (w == null) return ToolOutcome.Fail(err);
+            string g = Waiting(ctx, w) ?? Gate(ctx, w, true);
+            if (g != null) return ToolOutcome.Fail(g);
+            Match m = Regex.Match(to, @"^(\d{2,5})\s*[x\u00D7,; ]\s*(\d{2,5})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            bool full = Regex.IsMatch(to, "max|full", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), back = Regex.IsMatch(to, "normal|restore", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!m.Success && !full && !back) return ToolOutcome.Fail("size takes a width and a height like 850x620, maximized or normal");
+            AppControl.Resize(w.Hwnd, m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0, m.Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0, full);
+            Rectangle r = AppControl.Bounds(w.Hwnd);
+            return After(ctx, w, 400, "The window is now " + r.Width + " x " + r.Height + (m.Success && (Math.Abs(r.Width - int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)) > 2 || Math.Abs(r.Height - int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)) > 2) ? ", as close as the program allows" : ""));
         }
 
         ToolOutcome Wait(ToolContext ctx, UseStep s, string window)
@@ -406,16 +655,27 @@ namespace MinGent
             DateTime from = DateTime.UtcNow;
             string says = "\u201C" + StepReader.Cut(s.Words, 60) + "\u201D";
             ctx.Ui.Phase(s.Do == "wait" ? "Waiting for " + says : "Waiting until " + says + " is gone");
+            Watching eye = new Watching(s.Words, Math.Max(6, s.Seconds / 2));
             try
             {
                 while (true)
                 {
+                    DateTime begun = DateTime.UtcNow;
                     ToolOutcome o = read.Run(ctx, window.Length > 0 ? Json.O("window", window) : new Dictionary<string, object>());
                     if (o.Error) return o;
-                    bool there = (st.Body ?? "").IndexOf(s.Words, StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (there == (s.Do == "wait")) { o.Text = says + (there ? " came" : " is gone") + " after " + (DateTime.UtcNow - from).TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s.\n" + st.Body; o.Summary = "Waited"; st.Head = o.Text.Split('\n')[0]; return o; }
+                    int rest = (int)Math.Max(150, Math.Min(900, (DateTime.UtcNow - begun).TotalMilliseconds));
+                    bool listed = (st.Body ?? "").IndexOf(s.Words, StringComparison.OrdinalIgnoreCase) >= 0, there = listed;
+                    string still = null;
+                    if (!listed)
+                    {
+                        AppWindow at = Current(ctx, window);
+                        if (at != null) still = eye.Look(at, All(ctx), st.Body, ctx.Ct);
+                        there = eye.Drawn;
+                    }
+                    if (there == (s.Do == "wait")) { o.Text = says + (there ? " came" : " is gone") + " after " + (DateTime.UtcNow - from).TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s" + (there && !listed ? ", drawn in the window's picture" : "") + ".\n" + st.Body; o.Summary = "Waited"; st.Head = o.Text.Split('\n')[0]; return o; }
+                    if (still != null && s.Do == "wait") return ToolOutcome.Fail(says + " did not come: " + still).Brief("It didn't come");
                     if ((DateTime.UtcNow - from).TotalSeconds >= most) return ToolOutcome.Fail(says + (there ? " is still there" : " did not come") + " after " + most.ToString("0", CultureInfo.InvariantCulture) + " s");
-                    if (!ctx.Ct.Sleep(150)) return ToolOutcome.Fail("Stopped.");
+                    if (!ctx.Ct.Sleep(rest)) return ToolOutcome.Fail("Stopped.");
                 }
             }
             finally { ctx.Ui.Phase(""); }
@@ -476,7 +736,7 @@ namespace MinGent
             return (DateTime.UtcNow - from).TotalSeconds;
         }
 
-        static int[] Sampled(Bitmap b)
+        internal static int[] Sampled(Bitmap b)
         {
             const int step = 5;
             int w = b.Width / step, h = b.Height / step;
@@ -495,7 +755,7 @@ namespace MinGent
             return s;
         }
 
-        static bool Apart(int[] a, int[] b)
+        internal static bool Apart(int[] a, int[] b)
         {
             if (a.Length != b.Length || a[a.Length - 1] != b[b.Length - 1]) return true;
             int off = 0;
@@ -506,11 +766,33 @@ namespace MinGent
 
         static bool Needs(UseStep s) { return s.Words.Length > 0 || s.ToWords.Length > 0 || s.HasInto && StepReader.IsRef(s.Into) == null || s.Do == "wait" || s.Do == "gone"; }
 
+        static readonly object Turn = new object();
+
+        static bool TakeTurn(ToolContext ctx)
+        {
+            bool mine = Monitor.TryEnter(Turn, 150);
+            if (mine) return true;
+            DateTime until = DateTime.UtcNow.AddSeconds(90);
+            ctx.Ui.Phase("Waiting for another chat that is using the mouse");
+            while (!mine && DateTime.UtcNow < until && !ctx.Ct.IsCancelled) mine = Monitor.TryEnter(Turn, 150);
+            ctx.Ui.Phase("");
+            return mine;
+        }
+
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT) return ToolOutcome.Fail("app control only works on Windows");
+            bool acts = a != null && (a.ContainsKey("steps") || a.ContainsKey("step") || a.ContainsKey("actions"));
+            if (Monitor.IsEntered(Turn) || !acts && (a == null || !a.ContainsKey("app") || Regex.IsMatch(S(a, "app") ?? "", @"^\s*w\d+\s*$"))) return RunNow(ctx, a);
+            bool mine = TakeTurn(ctx);
+            try { return RunNow(ctx, a); }
+            finally { AppControl.Singles = false; if (mine && Monitor.IsEntered(Turn)) Monitor.Exit(Turn); }
+        }
+
+        ToolOutcome RunNow(ToolContext ctx, Dictionary<string, object> a)
+        {
             a = StepReader.Lift(a);
-            string wrong, look = Look(a), app = (S(a, "app") ?? "").Trim().Trim('"'), reason = (S(a, "reason") ?? "").Trim();
+            string wrong, look = Look(a), app = Unquoted((S(a, "app") ?? "").Trim()), reason = (S(a, "reason") ?? "").Trim();
             List<UseStep> steps = StepReader.Read(a, out wrong);
             if (wrong != null) return ToolOutcome.Fail(wrong);
             if (steps.Count == 0 && look == "programs") return Programs(ctx);
@@ -549,8 +831,18 @@ namespace MinGent
                 st.Soon = !final && s.Do != "scroll";
                 AppControl.Hurry = st.Soon;
                 missing = false;
+                bool lets = (s.Do == "wait" || s.Do == "gone") && (s.Words.Length > 0 || s.Seconds >= 2) && Monitor.IsEntered(Turn);
+                AppWindow on = Current(ctx, window);
+                AppControl.Singles = on != null && !OwnWork(ctx, on);
+                if (lets) Monitor.Exit(Turn);
                 try { last = Try(ctx, s, window, i > 0, reason, out note); }
-                finally { st.Quick = st.Soon = AppControl.Hurry = false; }
+                finally { st.Quick = st.Soon = AppControl.Hurry = false; if (lets) while (!Monitor.TryEnter(Turn, 150) && !ctx.Ct.IsCancelled) { } }
+                for (int k = 0; k < 2 && last.Error && !last.Denied && last.Text.IndexOf(" is in front of ", StringComparison.Ordinal) > 0 && ctx.Ct.Sleep(150); k++)
+                {
+                    on = Current(ctx, window);
+                    if (on == null || AppControl.Focus(on) != null || !ctx.Ct.Sleep(150)) break;
+                    last = Try(ctx, s, window, i > 0, reason, out note);
+                }
                 if (last.Error && !last.Denied && s.Maybe && missing)
                 {
                     last = ToolOutcome.Ok("Skipped: it isn\u2019t there.", "Skipped, not there");
@@ -581,8 +873,15 @@ namespace MinGent
                 }
             }
             if (steps.Count > 1) ctx.Ui.Phase("");
+            if (w.Failed && !w.Denied)
+            {
+                List<AppWindow> all = All(ctx);
+                AppWindow at = Current(ctx, window), over = at == null ? null : AppControl.BlockingDialog(at, all);
+                if (over != null) { window = over.Ref(all); st.Body = null; }
+            }
             if (steps.Count > 0) w.Sum = w.Failed ? steps.Count == 1 ? last.Summary : done + " of " + steps.Count + " steps, then: " + StepReader.Cut(Bare(last.Summary), 90) : steps.Count == 1 ? last.Summary : "Did " + done + " steps";
             w.Window = window;
+            if (!w.Denied && w.Look != "none") Unfold(ctx, w);
             return Finish(ctx, w, steps.Count, done);
         }
 
@@ -623,7 +922,13 @@ namespace MinGent
             string text = "";
             SeenText seen = null;
             bool wants = w.Look == "controls" || w.Look == "both" || w.Failed;
-            bool open = All(ctx).Count > 0;
+            List<AppWindow> all = All(ctx);
+            bool open = all.Count > 0;
+            if (steps > 0 && !w.Failed && !string.IsNullOrEmpty(w.Window) && open && !all.Exists(delegate(AppWindow x) { return x.Ref(all) == w.Window; }))
+            {
+                w.Said.Append("Window ").Append(w.Window).Append(" has closed.\n");
+                w.Window = "";
+            }
             if (wants && !w.Denied && (open || steps == 0))
             {
                 if (st.Body == null || w.Part > 1)
@@ -632,6 +937,7 @@ namespace MinGent
                     if (!string.IsNullOrEmpty(w.Window)) ask["window"] = w.Window;
                     if (w.Part > 1) ask["part"] = (double)w.Part;
                     ToolOutcome r = read.Run(ctx, ask);
+                    if (r.Error && steps > 0 && Closed(ctx, w)) { ask.Remove("window"); r = read.Run(ctx, ask); }
                     w.Take(ctx, r);
                     if (r.Error) { if (!w.Failed) { w.Failed = true; w.Sum = r.Summary; w.Said.Append(Bare(r.Text)).Append('\n'); } }
                     else
@@ -647,19 +953,22 @@ namespace MinGent
                 }
                 if (st.Body != null) text = Window(ctx, w, st, steps, out seen);
             }
-            if (!w.Failed && (w.Look == "picture" || w.Look == "both" || w.Look == "screen") && w.Pictures.Count == 0)
+            bool missed = w.Failed;
+            if ((!missed || steps > 0 && open && !w.Denied) && (w.Look == "picture" || w.Look == "both" || w.Look == "screen") && w.Pictures.Count == 0)
             {
                 Dictionary<string, object> ask = new Dictionary<string, object>();
                 if (!string.IsNullOrEmpty(w.Window)) ask["window"] = w.Window;
                 string zr = StepReader.IsRef(w.Zoom);
                 if (zr != null) { ask["ref"] = zr; ask.Remove("window"); } else if (w.Zoom.Length > 0) ask["zoom"] = w.Zoom;
                 ToolOutcome p = w.Look == "screen" ? screen.Run(ctx, ask) : picture.Run(ctx, ask);
+                if (p.Error && steps > 0 && w.Look != "screen" && w.Zoom.Length == 0 && Closed(ctx, w)) { ask.Remove("window"); p = picture.Run(ctx, ask); }
                 w.Take(ctx, p);
-                w.Said.Append(Bare(p.Text)).Append('\n');
-                if (p.Error) { w.Failed = true; w.Sum = p.Summary; }
+                if (!missed || !p.Error) w.Said.Append(Bare(p.Text)).Append('\n');
+                if (missed) { }
+                else if (p.Error) { w.Failed = true; w.Sum = p.Summary; }
                 else if (steps == 0 && w.Sum == null) w.Sum = p.Summary;
             }
-            string said = w.Said.ToString().Trim();
+            string said = Gone(ctx, w.Said.ToString().Trim());
             ToolOutcome o = new ToolOutcome();
             o.Text = (w.Failed ? "Error: " : "") + said + (said.Length > 0 && text.Length > 0 ? "\n\n" : "") + text;
             o.Error = w.Failed;
@@ -672,6 +981,29 @@ namespace MinGent
             ctx.AppOwn = w.Any && w.Own;
             if (seen != null) { o.Seen = seen; seen.Give(); }
             return o;
+        }
+
+        static bool Closed(ToolContext ctx, Work w)
+        {
+            if (string.IsNullOrEmpty(w.Window)) return false;
+            List<AppWindow> all = All(ctx);
+            if (all.Count == 0 || all.Exists(delegate(AppWindow x) { return x.Ref(all) == w.Window; })) return false;
+            if (w.Said.ToString().IndexOf(" closed.", StringComparison.Ordinal) < 0) w.Said.Append("Window ").Append(w.Window).Append(" has closed.\n");
+            w.Window = "";
+            return true;
+        }
+
+        static readonly Regex AlsoOpened = new Regex(@" ?The program also opened (?:another window, |a pop-up, |\d+ other windows: )(?<which>(?:w\d+(?: ""[^""\n]*"")?(?:, )?)+)[^\n]*?(?:app=""w\d+""|Read (?:it|one) with app=""w\d+"")\.?", RegexOptions.CultureInvariant);
+
+        static string Gone(ToolContext ctx, string said)
+        {
+            if (said.IndexOf("The program also opened", StringComparison.Ordinal) < 0) return said;
+            List<AppWindow> all = All(ctx);
+            return AlsoOpened.Replace(said, delegate(Match m)
+            {
+                foreach (Match r in Regex.Matches(m.Groups["which"].Value, @"\bw\d+\b")) if (all.Exists(delegate(AppWindow x) { return !x.Veiled && x.Ref(all) == r.Value; })) return m.Value;
+                return "";
+            }).Trim();
         }
 
         static string Window(ToolContext ctx, Work w, AppSession st, int steps, out SeenText seen)
@@ -707,6 +1039,68 @@ namespace MinGent
             seen = new SeenText { Where = where, Title = head, Lines = now, Whole = rest.Length };
             session.WindowsSeen[where] = seen;
             return head + "\n" + rest;
+        }
+    }
+
+    sealed class Watching
+    {
+        readonly string words;
+        readonly double calm;
+        int[] last;
+        int count = -1;
+        IntPtr on;
+        string body;
+        DateTime still = DateTime.UtcNow, read = DateTime.MinValue, next = DateTime.MinValue;
+        bool fresh = true, mute;
+        public bool Drawn;
+
+        public Watching(string words, double calm) { this.words = Plain(words); this.calm = calm; }
+
+        static string Plain(string s) { return " " + Regex.Replace((s ?? "").ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim() + " "; }
+
+        static double Work(int pid)
+        {
+            try { using (System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById(pid)) return p.TotalProcessorTime.TotalSeconds; }
+            catch (Exception) { return -1; }
+        }
+
+        public string Look(AppWindow w, List<AppWindow> all, string text, CancelToken ct)
+        {
+            AppWindow over = AppControl.BlockingDialog(w, all), at = over ?? w;
+            bool asks = over != null || all.Exists(delegate(AppWindow x) { AppWindow d = AppControl.BlockingDialog(x, all); return d != null && d.Hwnd == w.Hwnd; });
+            DateTime t = DateTime.UtcNow;
+            using (Bitmap b = AppControl.Exists(at.Hwnd) ? AppControl.Capture(at, false) : null)
+            {
+                int[] now = b == null ? null : ProgramTool.Sampled(b);
+                bool moved = now == null || last == null || at.Hwnd != on || all.Count != count || text != body || ProgramTool.Apart(now, last);
+                last = now;
+                on = at.Hwnd;
+                count = all.Count;
+                body = text;
+                if (moved) { still = t; fresh = true; }
+                if (b != null && fresh && !mute && words.Length > 2 && (!moved || (t - read).TotalMilliseconds > 900))
+                {
+                    fresh = moved;
+                    read = t;
+                    Drawn = false;
+                    try
+                    {
+                        StringBuilder sb = new StringBuilder();
+                        string used;
+                        using (MemoryStream ms = new MemoryStream()) { b.Save(ms, ImageFormat.Png); foreach (OcrLine l in WinRt.Ocr(ms.ToArray(), null, out used)) sb.Append(l.Text).Append(' '); }
+                        Drawn = Plain(sb.ToString()).Contains(words);
+                    }
+                    catch (Exception) { mute = true; }
+                }
+                if (moved || Drawn) return null;
+            }
+            double quiet = (t - still).TotalSeconds;
+            if (asks && quiet > 1.5) return "the program shows the dialog \"" + at.Title + "\" and waits for an answer.";
+            if (w.Terminal || quiet < calm || t < next) return null;
+            next = t.AddSeconds(2);
+            double was = Work(at.Pid);
+            if (was < 0 ? quiet < calm * 2 : !ct.Sleep(500) || Work(at.Pid) - was > 0.06) return null;
+            return "nothing in the window has changed for " + quiet.ToString("0", CultureInfo.InvariantCulture) + " s and the program isn't working on anything, so the step before may have done nothing. If it only needs more time, wait again and give seconds.";
         }
     }
 }

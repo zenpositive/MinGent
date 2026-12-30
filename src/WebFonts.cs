@@ -20,7 +20,11 @@ namespace MinGent
             public bool Italic, Wide;
             public readonly List<int> Weights = new List<int>();
             public readonly HashSet<string> Subsets = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "latin", "latin-ext" };
+
+            public void Add(List<int> more) { foreach (int n in more) if (!Weights.Contains(n)) Weights.Add(n); }
         }
+
+        static readonly Regex Old = new Regex(@"@font-face \{ font-family: ""([^""]*)""; font-style: ([^;]*); font-weight: ([^;]*)(?:; font-stretch: ([^;]*))?;[^}]*?(?:src: url\(""([^""]*)""\))[^}]*\}\r?\n?", RegexOptions.CultureInvariant);
 
         sealed class Face
         {
@@ -58,8 +62,34 @@ namespace MinGent
                 w.Name = string.Join(" ", name.ToArray());
                 l.Add(w);
             }
-            foreach (Want w in l) { if (w.Weights.Count == 0) w.Weights.Add(400); w.Weights.Sort(); }
+            foreach (Want w in l) if (w.Weights.Count == 0) w.Weights.Add(400);
+            for (int i = 0; i < l.Count; i++)
+            {
+                Want w = l[i];
+                for (int k = l.Count - 1; k > i; k--)
+                {
+                    if (l[k].Wide != w.Wide || !string.Equals(l[k].Name, w.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                    w.Add(l[k].Weights);
+                    w.Italic |= l[k].Italic;
+                    w.Subsets.UnionWith(l[k].Subsets);
+                    l.RemoveAt(k);
+                }
+                w.Weights.Sort();
+            }
             return l;
+        }
+
+        static void Before(Want w, string css)
+        {
+            foreach (Match m in Old.Matches(css))
+            {
+                if (!string.Equals(m.Groups[1].Value, w.Name, StringComparison.OrdinalIgnoreCase) || (m.Groups[4].Value.Length > 0) != w.Wide) continue;
+                List<int> had = new List<int>();
+                foreach (string n in m.Groups[3].Value.Split(' ')) { int v; if (int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out v)) had.Add(v); }
+                w.Add(had);
+                w.Italic |= m.Groups[2].Value == "italic";
+            }
+            w.Weights.Sort();
         }
 
         static string Ask(Want w, int width, bool plain)
@@ -215,10 +245,11 @@ namespace MinGent
             return l;
         }
 
-        static string Joined(string old, string css, IEnumerable<string> names)
+        static string Joined(string old, string css)
         {
-            foreach (string name in names) old = Regex.Replace(old, @"@font-face \{ font-family: """ + Regex.Escape(name) + @""";[^}]*\}\r?\n?", "");
-            return old + css;
+            HashSet<string> now = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in Old.Matches(css)) { now.Add(m.Groups[1].Value + "|" + m.Groups[4].Value); now.Add(m.Groups[5].Value); }
+            return Old.Replace(old, delegate(Match m) { return now.Contains(m.Groups[1].Value + "|" + m.Groups[4].Value) || now.Contains(m.Groups[5].Value) ? "" : m.Value; }) + css;
         }
 
         internal static string Beside(ToolContext ctx, string folder, string sheet)
@@ -239,9 +270,7 @@ namespace MinGent
                     File.Copy(Path.Combine(from, m.Groups[1].Value), at, true);
                     ctx.Changes.Part(at, false);
                 }
-                List<string> names = new List<string>();
-                foreach (Match m in Regex.Matches(css, @"font-family: ""([^""]+)""")) if (!names.Contains(m.Groups[1].Value)) names.Add(m.Groups[1].Value);
-                File.WriteAllText(to, Joined(File.Exists(to) ? File.ReadAllText(to) : "", css, names));
+                File.WriteAllText(to, Joined(File.Exists(to) ? File.ReadAllText(to) : "", css));
                 ctx.Changes.Part(to, false);
                 foreach (SavedFace k in ctx.Session.Faces) if (string.Equals(k.Sheet, sheet, StringComparison.OrdinalIgnoreCase)) k.Sheet = to;
                 return to;
@@ -265,7 +294,10 @@ namespace MinGent
             if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
             string no = WebAccess.Allow(ctx, "Download " + string.Join(" and ", all.ConvertAll(delegate(Want w) { return w.Name; }).ToArray()) + " from Google Fonts");
             if (no != null) { ToolOutcome d = ToolOutcome.Fail(no); d.Denied = true; return d; }
-            string dir = string.IsNullOrEmpty(folder) ? "fonts" : folder;
+            string dir = string.IsNullOrEmpty(folder) ? "fonts" : folder, odd, kept0 = AgentPaths.Resolve(Path.Combine(dir, "fonts.css"), ctx.Workspace, out odd);
+            try { if (kept0 != null && File.Exists(kept0) && ctx.CheckRead(kept0) == null) { string had = File.ReadAllText(kept0); foreach (Want w in all) Before(w, had); } }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             StringBuilder css = new StringBuilder(), told = new StringBuilder();
             List<string> paths = new List<string>(), missing = new List<string>(), done = new List<string>();
             List<SavedFace> saved = new List<SavedFace>();
@@ -287,7 +319,7 @@ namespace MinGent
                     foreach (int n in f.Weights) if (!got.Contains(n)) got.Add(n);
                     if (f.Style == "italic") slanted = true;
                     bool several = faces.Exists(delegate(Face x) { return x != f && x.Subset == f.Subset && x.Style == f.Style; });
-                    string name = Slug(w.Name) + (f.Style == "italic" ? "-italic" : "") + (several && f.Weights.Count > 0 ? "-" + f.Weights[0] : "") + "-" + f.Subset + ".woff2";
+                    string name = Slug(w.Name) + (w.Wide ? "-wide" : "") + (f.Style == "italic" ? "-italic" : "") + (several && f.Weights.Count > 0 ? "-" + f.Weights[0] : "") + "-" + f.Subset + ".woff2";
                     ToolOutcome fail;
                     string full = FileJobTool.Output(ctx, Path.Combine(dir, name), null, out fail);
                     if (full == null) return fail;
@@ -321,7 +353,7 @@ namespace MinGent
             if (sheet == null) return bad;
             try
             {
-                File.WriteAllText(sheet, Joined(File.Exists(sheet) ? File.ReadAllText(sheet) : "", css.ToString(), done));
+                File.WriteAllText(sheet, Joined(File.Exists(sheet) ? File.ReadAllText(sheet) : "", css.ToString()));
             }
             catch (Exception e) { return ToolOutcome.Fail("could not save " + sheet + ": " + e.Message); }
             paths.Add(sheet);

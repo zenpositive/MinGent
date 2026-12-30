@@ -113,7 +113,7 @@ namespace MinGent
                     if (r.NodeType != XmlNodeType.Element) continue;
                     if (r.LocalName == "row") { int n; row = int.TryParse(r.GetAttribute("r"), out n) ? n : row + 1; col = -1; continue; }
                     if (r.LocalName != "c") continue;
-                    string at = r.GetAttribute("r"), t = r.GetAttribute("t"), v = null, text = null, f = null, kind = null, si = null, area = null;
+                    string at = r.GetAttribute("r"), t = r.GetAttribute("t"), cm = r.GetAttribute("cm"), v = null, text = null, f = null, kind = null, si = null, area = null;
                     int c0, r0, style;
                     if (at != null && BookEdit.ParseRef(at, out c0, out r0)) { col = c0; row = r0; } else col++;
                     int.TryParse(r.GetAttribute("s"), out style);
@@ -162,11 +162,12 @@ namespace MinGent
                         }
                     }
                     if (string.IsNullOrEmpty(f)) continue;
-                    c.Formula = f;
+                    c.Formula = XlsxWriter.Said(f);
                     c.Was = c.Value;
                     if (kind == "array")
                     {
                         c.Array = true;
+                        c.Dynamic = !string.IsNullOrEmpty(cm) && cm != "0";
                         string[] p = (area ?? "").Split(':');
                         int c1, r1, c2, r2;
                         if (p.Length == 2 && BookEdit.ParseRef(p[0], out c1, out r1) && BookEdit.ParseRef(p[1], out c2, out r2)) { c.SpanCols = Math.Min(2000, c2 - c1 + 1); c.SpanRows = Math.Min(20000, r2 - r1 + 1); }
@@ -198,23 +199,90 @@ namespace MinGent
         {
             foreach (SheetGrid g in Calc.Sheets)
                 foreach (SheetCell c in g.Cells.Values)
-                    if (c.Formula != null && c.Was != null && !(c.Was is XlError) && (c.Value is XlError || c.Problem != null)) { c.Value = c.Was; if (c.Problem == null) c.Problem = "it gives an error here, the file holds a value"; }
+                    if (c.Formula != null && c.Was != null && !(c.Was is XlError) && (c.Value is XlError || c.Problem != null))
+                    {
+                        c.Value = c.Was;
+                        if (c.Problem == null) c.Problem = "it gives an error here, the file holds a value";
+                        if (!c.Dynamic || c.Old == null) continue;
+                        c.SpanRows = c.Old[0];
+                        c.SpanCols = c.Old[1];
+                        foreach (SheetCell o in g.Cells.Values) if (o.Of == c) o.Value = o.Was;
+                    }
         }
 
         public bool Missing { get { foreach (SheetGrid g in Calc.Sheets) foreach (SheetCell c in g.Cells.Values) if (c.Formula != null && c.Was == null) return true; return false; } }
 
         public void Keep()
         {
+            string cm = null;
             for (int i = 0; i < Parts.Count; i++)
             {
                 bool any = false;
-                foreach (SheetCell c in Calc.Sheets[i].Cells.Values) if (c.Formula != null) { any = true; break; }
-                if (any) Pkg.Put(Parts[i], Rewrite(Pkg.Bytes(Parts[i]), Calc.Sheets[i]));
+                foreach (SheetCell c in Calc.Sheets[i].Cells.Values)
+                {
+                    any |= c.Formula != null;
+                    if (c.Dynamic) { if (cm == null) cm = SheetArrays.Meta(Pkg); break; }
+                }
+                if (any) Pkg.Put(Parts[i], Rewrite(Pkg.Bytes(Parts[i]), Calc.Sheets[i], cm));
             }
         }
 
-        static byte[] Rewrite(byte[] b, SheetGrid g)
+        static void Added(XmlWriter w, XmlDocument doc, string prefix, int row, SortedDictionary<int, SheetCell> cells, int before)
         {
+            foreach (int k in new List<int>(cells.Keys))
+            {
+                if (k >= before) break;
+                XmlElement c = doc.CreateElement(prefix, "c", S);
+                c.SetAttribute("r", BookEdit.Name(k, row));
+                Say(c, cells[k].Value);
+                c.WriteTo(w);
+                cells.Remove(k);
+            }
+        }
+
+        static void AddedRows(XmlWriter w, XmlDocument doc, string prefix, SortedDictionary<int, SortedDictionary<int, SheetCell>> rows, int before)
+        {
+            foreach (int n in new List<int>(rows.Keys))
+            {
+                if (n >= before) break;
+                w.WriteStartElement(prefix, "row", S);
+                w.WriteAttributeString("r", n.ToString(CultureInfo.InvariantCulture));
+                Added(w, doc, prefix, n, rows[n], int.MaxValue);
+                w.WriteEndElement();
+                rows.Remove(n);
+            }
+        }
+
+        static void Ranged(XmlElement c, SheetCell s, int col, int row, string cm)
+        {
+            XmlElement f = OfficeXml.Child(c, S, "f");
+            if (f == null) return;
+            if (!s.Dynamic)
+            {
+                string[] p = f.GetAttribute("ref").Split(':');
+                int c1, r1, c2, r2;
+                if (!BookEdit.ParseRef(p[0], out c1, out r1) || c1 == col && r1 == row) return;
+                if (p.Length < 2 || !BookEdit.ParseRef(p[1], out c2, out r2)) { c2 = c1; r2 = r1; }
+                f.SetAttribute("ref", BookEdit.Name(col, row) + (p.Length > 1 ? ":" + BookEdit.Name(col + c2 - c1, row + r2 - r1) : ""));
+                return;
+            }
+            f.SetAttribute("t", "array");
+            f.SetAttribute("ref", BookEdit.Name(col, row) + (s.SpanCols * (long)s.SpanRows > 1 ? ":" + BookEdit.Name(col + s.SpanCols - 1, row + s.SpanRows - 1) : ""));
+            if (cm != null) c.SetAttribute("cm", cm);
+        }
+
+        static byte[] Rewrite(byte[] b, SheetGrid g, string cm)
+        {
+            SortedDictionary<int, SortedDictionary<int, SheetCell>> more = new SortedDictionary<int, SortedDictionary<int, SheetCell>>();
+            foreach (KeyValuePair<long, SheetCell> kv in g.Cells)
+            {
+                if (!kv.Value.Spilled || kv.Value.Value == null) continue;
+                int at = (int)(kv.Key >> 20);
+                SortedDictionary<int, SheetCell> l;
+                if (!more.TryGetValue(at, out l)) more[at] = l = new SortedDictionary<int, SheetCell>();
+                l[(int)(kv.Key & 0xFFFFF)] = kv.Value;
+            }
+            string prefix = "";
             XmlDocument doc = new XmlDocument { PreserveWhitespace = true, XmlResolver = null };
             using (MemoryStream to = new MemoryStream())
             {
@@ -225,7 +293,33 @@ namespace MinGent
                     int row = 0, col = -1;
                     while (!r.EOF)
                     {
-                        if (r.NodeType == XmlNodeType.Element && r.LocalName == "row") { int n; row = int.TryParse(r.GetAttribute("r"), out n) ? n : row + 1; col = -1; }
+                        SortedDictionary<int, SheetCell> here = null;
+                        if (r.NodeType == XmlNodeType.Element && r.LocalName == "row")
+                        {
+                            int n;
+                            row = int.TryParse(r.GetAttribute("r"), out n) ? n : row + 1;
+                            col = -1;
+                            prefix = r.Prefix;
+                            if (more.Count > 0)
+                            {
+                                AddedRows(w, doc, prefix, more, row);
+                                if (more.TryGetValue(row, out here))
+                                {
+                                    bool none = r.IsEmptyElement;
+                                    w.WriteStartElement(r.Prefix, r.LocalName, r.NamespaceURI);
+                                    while (r.MoveToNextAttribute()) if (r.LocalName != "spans") w.WriteAttributeString(r.Prefix, r.LocalName, r.NamespaceURI, r.Value);
+                                    r.MoveToElement();
+                                    if (none) { Added(w, doc, prefix, row, here, int.MaxValue); more.Remove(row); w.WriteEndElement(); }
+                                    r.Read();
+                                    continue;
+                                }
+                            }
+                        }
+                        if (more.Count > 0 && r.NodeType == XmlNodeType.EndElement)
+                        {
+                            if (r.LocalName == "row" && more.TryGetValue(row, out here)) { Added(w, doc, prefix, row, here, int.MaxValue); more.Remove(row); }
+                            else if (r.LocalName == "sheetData") AddedRows(w, doc, prefix, more, int.MaxValue);
+                        }
                         if (r.NodeType == XmlNodeType.Element && r.LocalName == "c" && r.NamespaceURI == S)
                         {
                             XmlElement c = (XmlElement)doc.ReadNode(r);
@@ -233,6 +327,8 @@ namespace MinGent
                             if (BookEdit.ParseRef(c.GetAttribute("r"), out c0, out r0)) { col = c0; row = r0; } else col++;
                             SheetCell s = g.At(col, row);
                             if (s != null && (s.Formula != null && s.State == 2 && s.Problem == null || s.Spilled)) Say(c, s.Value);
+                            if (s != null && s.Formula != null && s.Array) Ranged(c, s, col, row, cm);
+                            if (more.TryGetValue(row, out here)) { Added(w, doc, prefix, row, here, col); here.Remove(col); }
                             c.WriteTo(w);
                             continue;
                         }

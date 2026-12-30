@@ -189,15 +189,18 @@ namespace MinGent
             if (hangul * 4 > letters) return "ko";
             if (han * 4 > letters) return "zh";
             double[] score = new double[Common.Length];
+            int words = 0;
+            int[] hits = new int[Common.Length];
             foreach (Match m in Word.Matches(t))
             {
                 string w = m.Value.Replace('\u0130', 'i').ToLowerInvariant();
+                words++;
                 float[] f;
                 Weights.Value.TryGetValue(w, out f);
                 for (int l = 0; l < score.Length; l++)
                 {
-                    if (f != null) score[l] += f[l];
-                    if (!Fits(l, w)) score[l] -= 3;
+                    if (f != null) { score[l] += f[l]; if (f[l] > 0.3) hits[l] += w.Length > 3 ? 2 : 1; }
+                    if (!Fits(l, w)) score[l] -= l == 0 ? 0.4 : 3;
                 }
             }
             int[] order = new int[score.Length];
@@ -207,6 +210,7 @@ namespace MinGent
             bool north = best == "nb" || best == "da";
             double top = score[order[0]], second = score[order[north && (next == "nb" || next == "da") ? 2 : 1]];
             bool clear = top - second >= 2 && (top >= 2 || top - second >= 6), alone = second <= 0 && top >= 0.7;
+            if (words > 2 && hits[order[0]] < 2 && top - second < 6) return "";
             if (!clear && !alone) return "";
             if (north)
             {
@@ -214,6 +218,18 @@ namespace MinGent
                 if (d != 0) best = d > 0 ? "da" : "nb";
             }
             return best;
+        }
+
+        public static bool Suits(string text, string lang)
+        {
+            if (lang.Length != 2) return false;
+            int l = Array.FindIndex(Common, delegate(string c) { return c.StartsWith(lang + " ", StringComparison.Ordinal); }), words = 0, odd = 0;
+            bool foreign = false;
+            foreach (char c in text) if (c > 0x7F && char.IsLetter(c)) { foreign = true; break; }
+            if (l < 0) return false;
+            if (!foreign) return true;
+            foreach (Match m in Word.Matches(Skip.Replace(text, " "))) { words++; if (!Fits(l, m.Value.ToLowerInvariant())) odd++; }
+            return odd * 6 <= words && (odd == 0 || lang != "en");
         }
 
         static string Name(int lang) { return Common[lang].Substring(0, 2); }

@@ -638,6 +638,7 @@ namespace MinGent
                            "edits", edits, false,
                            "output", P("string", "Save the changed file here instead of over the original"), false,
                            "track", P("boolean", "Word: make text changes as tracked changes"), false,
+                           "what_if", P("boolean", "Excel: show what the edits would change, like other numbers in the inputs, and save nothing"), false,
                            "sheet", P("string", "Reading Excel: only this sheet"), false,
                            "range", P("string", "Reading Excel: only these cells, like A1:H200"), false,
                            "from", P("integer", "Reading Word: start at this paragraph number"), false);
@@ -726,9 +727,19 @@ namespace MinGent
             List<string> texts = new List<string>();
             List<int> places = new List<int>();
             List<string> touched = new List<string>();
-            try { outBytes = Edit(pkg, kind, edits, said, out after, kind == "excel" ? touched : texts, places, B(a, "track", false)); }
+            bool only = kind == "excel" && B(a, "what_if", false);
+            List<string> turned = new List<string>();
+            try { outBytes = Edit(pkg, kind, edits, said, out after, kind == "excel" ? touched : texts, places, B(a, "track", false), only ? 60 : 8, turned); }
             catch (OfficeException e) { return ToolOutcome.Fail(e.Message + OfficeGuide.Once(ctx, kind)); }
             catch (XmlException e) { return ToolOutcome.Fail(Path.GetFileName(input) + " is damaged: " + e.Message); }
+            if (only)
+            {
+                string look;
+                ToolOutcome tried = ToolOutcome.Ok("", "Tried, not saved");
+                tried.Images = SheetShots.For(ctx, outBytes, new HashSet<string>(turned.Count > 0 ? turned : touched, StringComparer.OrdinalIgnoreCase), 1, out look);
+                tried.Text = "Nothing was saved. With these changes:\n" + after + look;
+                return tried;
+            }
             try { File.WriteAllBytes(outFull, outBytes); }
             catch (IOException ex) { return ToolOutcome.Fail("could not save " + Path.GetFileName(outFull) + " (" + ex.Message.TrimEnd('.') + "). If it is open in Word, Excel or PowerPoint, close it there and try again."); }
             StringBuilder sb = new StringBuilder();
@@ -755,7 +766,7 @@ namespace MinGent
             return o;
         }
 
-        static string Turned(byte[] old, OfficePackage now, BookEdit book)
+        static string Turned(byte[] old, OfficePackage now, BookEdit book, int most, List<string> where)
         {
             if (book.Moved || old.Length > 12 * 1024 * 1024) return "";
             SheetBook a = new SheetBook(new OfficePackage(old)), b = new SheetBook(now);
@@ -774,9 +785,10 @@ namespace MinGent
                     SheetCell c = g.Cells[k], was;
                     if (c.Formula == null || rows != null && rows.Contains((int)(k >> 20)) || !h.Cells.TryGetValue(k, out was) || was.Value == null || c.Value == null || was.Formula == null) continue;
                     if (c.Value is double && was.Value is double ? Math.Abs((double)c.Value - (double)was.Value) <= Math.Abs((double)was.Value) * 1e-9 : c.Value.Equals(was.Value) || c.Value.ToString() == was.Value.ToString()) continue;
-                    if (l.Count >= 8) { more++; continue; }
+                    if (where != null && !where.Contains(g.Name)) where.Add(g.Name);
+                    if (l.Count >= most) { more++; continue; }
                     string code = c.Style < b.Formats.Count ? b.Formats[c.Style] : "General", color;
-                    l.Add((b.Calc.Sheets.Count > 1 ? g.Name + "!" : "") + BookEdit.Name((int)(k & 0xFFFFF), (int)(k >> 20)) + " " + CellFormat.Show(was.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim() + " \u2192 " + CellFormat.Show(c.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim());
+                    l.Add((b.Calc.Sheets.Count > 1 ? g.Name + "!" : "") + BookEdit.Name((int)(k & 0xFFFFF), (int)(k >> 20)) + " " + CellFormat.Show(was.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim() + " \u2192 " + CellFormat.Show(c.Value, code, CultureInfo.InvariantCulture, out color).Replace("\u0002", "").Trim() + (c.SpanRows * (long)c.SpanCols > 1 ? " (fills " + BookEdit.Name((int)(k & 0xFFFFF), (int)(k >> 20)) + ":" + BookEdit.Name((int)(k & 0xFFFFF) + c.SpanCols - 1, (int)(k >> 20) + c.SpanRows - 1) + ")" : ""));
                 }
             }
             return l.Count == 0 ? "" : "Results that changed: " + string.Join(", ", l.ToArray()) + (more > 0 ? " and " + more + " more" : "") + "\n";
@@ -799,9 +811,9 @@ namespace MinGent
             return new BookEdit(pkg).Inspect(sheet, range, null) + check;
         }
 
-        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after) { return Edit(pkg, kind, edits, said, out after, null, null, false); }
+        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after) { return Edit(pkg, kind, edits, said, out after, null, null, false, 8); }
 
-        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after, List<string> texts, List<int> places, bool track)
+        internal static byte[] Edit(OfficePackage pkg, string kind, List<Dictionary<string, object>> edits, List<string> said, out string after, List<string> texts, List<int> places, bool track, int most, List<string> turned = null)
         {
             WordEdit word = kind == "word" ? new WordEdit(pkg) : null;
             BookEdit book = kind == "excel" ? new BookEdit(pkg) : null;
@@ -830,7 +842,7 @@ namespace MinGent
             foreach (string part in check.Parts)
                 if (part.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || part.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)) check.Xml(part);
             if (word != null) after = word.Inspect(1, new HashSet<XmlElement>(word.Touched)) + (track ? word.Review() : "");
-            else if (book != null) { after = book.Rows.Count == 0 ? checkedBook : new BookEdit(check).Inspect(null, null, new HashSet<string>(book.Rows.Keys, StringComparer.OrdinalIgnoreCase), book.Rows) + Turned(old, check, book) + checkedBook; if (texts != null) { book.Changed.UnionWith(book.Touched); texts.AddRange(book.Changed); } }
+            else if (book != null) { after = book.Rows.Count == 0 ? checkedBook : new BookEdit(check).Inspect(null, null, new HashSet<string>(book.Rows.Keys, StringComparer.OrdinalIgnoreCase), book.Rows) + Turned(old, check, book, most, turned) + checkedBook; if (texts != null) { book.Changed.UnionWith(book.Touched); texts.AddRange(book.Changed); } }
             else { DeckEdit now = new DeckEdit(check); after = now.Inspect(deck.Touched); if (places != null) places.AddRange(now.Places(deck.Touched)); }
             if (word != null && texts != null) foreach (XmlElement t in word.Touched) if (texts.Count < 12 && t.InnerText.Trim().Length > 3) texts.Add(t.InnerText);
             return outBytes;
@@ -880,7 +892,13 @@ namespace MinGent
                     case "append_rows": case "add_rows": return book.InsertRows(e, true);
                     case "delete_rows": return book.DeleteRows(e);
                     case "chart": case "add_chart": return book.Chart(e);
-                    case "add_sheet": return book.AddSheet(e);
+                    case "add": case "new_sheet": case "add_sheet":
+                        {
+                            object inner;
+                            Dictionary<string, object> d = e.TryGetValue("sheet", out inner) ? inner as Dictionary<string, object> : null;
+                            if (d != null) foreach (KeyValuePair<string, object> kv in d) e[kv.Key] = kv.Value;
+                            return book.AddSheet(e);
+                        }
                     case "format": case "style": return book.Style(e);
                     case "size": case "sizes": case "column_width": case "resize": return book.Size(e);
                     case "merge": return book.Merge(e, false);

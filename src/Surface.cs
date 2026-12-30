@@ -24,6 +24,27 @@ namespace MinGent.Workspace
 
         public int Count { get { return G.Length; } }
 
+        Mark sign;
+        bool signed;
+
+        public Mark Sign
+        {
+            get
+            {
+                if (signed) return sign;
+                Mark m = Mark.Of(V.Length);
+                foreach (Vec3 v in V) m.Add(v);
+                m.Add(T.Length);
+                for (int i = 0; i + 1 < T.Length; i += 2) m.Add((ulong)(uint)T[i] << 32 | (uint)T[i + 1]);
+                if (T.Length % 2 == 1) m.Add(T[T.Length - 1]);
+                foreach (int g in G) m.Add(g);
+                foreach (Facet f in F) { m.Add(f.N); m.Add(f.W); m.Add(f.Color); m.Add(f.Part); }
+                sign = m;
+                signed = true;
+                return m;
+            }
+        }
+
         public Box3 Bounds
         {
             get
@@ -1369,6 +1390,15 @@ namespace MinGent.Workspace
         }
 
         public static Surface Run(Surface a, Surface b, int op)
+        {
+            if (a.Count + b.Count < 300) return Made(a, b, op);
+            Mark key = Mark.Of(100 + op);
+            key.Add(a.Sign);
+            key.Add(b.Sign);
+            return ShapeShelf.Take(key, delegate { return Made(a, b, op); }, delegate(Surface s) { return s.Count; });
+        }
+
+        static Surface Made(Surface a, Surface b, int op)
         {
             Surface best = new Weave(a, b, op).Build(op);
             if (Surface.Balanced(best.T)) return best;

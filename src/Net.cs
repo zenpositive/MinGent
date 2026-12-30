@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -16,6 +17,19 @@ namespace MinGent
     {
         public static volatile bool Offline, KeepLog;
         public const string OfflineMessage = "Offline mode is on (the user turned it on in Settings > Privacy), so Mingent makes no internet connections. Work with what is on this PC, or ask the user to turn offline mode off.";
+
+        public static string Ascii(string url)
+        {
+            Match h = Regex.Match(url ?? "", @"^(\s*https?://(?:[^/?#@]*@)?)([^/?#:]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!h.Success) return url;
+            foreach (char c in h.Groups[2].Value)
+                if (c > 127)
+                {
+                    try { return h.Groups[1].Value + new IdnMapping().GetAscii(h.Groups[2].Value) + url.Substring(h.Length); }
+                    catch (ArgumentException) { return url; }
+                }
+            return url;
+        }
 
         public static string Blocked(string url)
         {

@@ -247,10 +247,8 @@ namespace MinGent
         readonly List<ScrollHost> pages = new List<ScrollHost>();
         readonly Button ok, cancel;
 
-        InputBox customUrl, customKey, customModel, workspace, instructions, dictWords, memoryBox;
+        InputBox customUrl, customKey, customModel, workspace, instructions, memoryBox;
         ApiKeyRow anthropicKey, openaiKey, geminiKey, openrouterKey;
-        SwitchRow geminiWeb;
-        string geminiBrowser;
         string memoryOriginal = "";
         ThemedCombo engineCtx, engineKv, quickKey, dictMode, dictModel, dictCloud, speechMode, speechLocal, speechCloud, speechVoice, speechPace;
         readonly Dictionary<string, string> voiceOf = new Dictionary<string, string>();
@@ -267,7 +265,7 @@ namespace MinGent
         string AccentChoice { get { return accentBox.SelectedIndex == 1 ? "windows" : "green"; } }
 
         public const string ResetPrompt = "Reset every setting to its default?\n\nEverything on these pages goes back to how Mingent comes. Your chats, memory, API keys, instructions, models and offline mode stay.";
-        SwitchRow moves, bigCards, offline, netLog, errorLog, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, sandbox, consoleFree, otherApps, restrictedApps;
+        SwitchRow moves, bigCards, offline, netLog, errorLog, updateCheck, autoSave, openFiles, showThinking, sendContext, web, browserOn, guard, appsOn, sideBySide, memoryOn, helpersOn, autoReview, captcha, adBlock, sandbox, consoleFree, otherApps, restrictedApps;
         readonly Dictionary<string, SwitchRow> autoAsk = new Dictionary<string, SwitchRow>();
         readonly List<string> pageTitles = new List<string>();
         ThemedCombo autoLevel;
@@ -531,14 +529,6 @@ namespace MinGent
 
         static string Protect(string key) { return string.IsNullOrEmpty(key) ? "" : Secret.Protect(key); }
 
-        static string HelperNote()
-        {
-            if (!GeminiHelper.SetUp) return "Not set up";
-            if (!GeminiBridge.Running) return "Runs while the switch above is on";
-            bool good;
-            return GeminiHelper.StatusLine(out good);
-        }
-
         static string Words(int tokens) { return "about " + (tokens * 3 / 4).ToString("N0", Program.Regional) + " words"; }
 
         static int Round(int tokens) { return Math.Max(50, (int)Math.Round(tokens / 50.0) * 50); }
@@ -660,25 +650,6 @@ namespace MinGent
             openrouterKey = KeyRow(c, "OpenRouter API key", "One key for many providers.", "openrouter", "https://openrouter.ai/settings/keys", s.KeyOpenRouter);
             Place(p, c);
 
-            Section(p, GeminiWeb.Title, "Your account\u2019s models without an API key. Google didn\u2019t make this and its terms may not allow it, so it can stop working.");
-            c = NewCard(p);
-            geminiWeb = Switch(c, "Use Gemini through my browser", "The models of your account show up in the model menu. Your messages and the files the agent reads go to Google under that account.", s.GeminiWeb);
-            PillButton setUp = new PillButton(GeminiHelper.SetUp ? "Set up again..." : "Set up...", Th, false);
-            FieldRow helperRow = Row(c, "Helper extension", "Works in Brave, Chrome, Edge, Vivaldi and Opera.", setUp, UI.S(150));
-            helperRow.SetNote(HelperNote());
-            setUp.Click += delegate
-            {
-                GeminiSetupDialog.Begin(this, Th, setUp, delegate (string exe)
-                {
-                    geminiBrowser = exe;
-                    geminiWeb.Checked = true;
-                    helperRow.SetNote(HelperNote());
-                    setUp.Text = "Set up again...";
-                    setUp.Invalidate();
-                });
-            };
-            Place(p, c);
-
             if (s.CustomUrl.Length > 0)
             {
                 Section(p, "Your own server", null);
@@ -728,11 +699,6 @@ namespace MinGent
             Action dictChanged = delegate { Later(delegate { dictRow.SetNote(DictNote()); }); };
             Dictation.Changed += dictChanged;
             FormClosed += delegate { Dictation.Changed -= dictChanged; };
-
-            Section(p, "Names and words", "Dictation writes these the way they stand here. Separate them with commas. When you correct a name before sending a dictated message, it is added.");
-            dictWords = MakeField(string.Join(", ", SpokenWords.Parse(s.DictationWords)), false, true);
-            dictWords.Box.AccessibleName = "Names and words for dictation";
-            PlaceArea(p, dictWords, UI.S(74));
 
             Section(p, "Read aloud", null);
             c = NewCard(p);
@@ -862,7 +828,8 @@ namespace MinGent
             c = NewCard(p);
             web = Switch(c, "Web search and web pages", "Also reads YouTube videos. Takes " + Tokens(new WebSearchTool()) + " of the context.", s.AiWeb);
             browserOn = Switch(c, "Built-in browser", "The agent opens pages, clicks and types in Mingent\u2019s own browser. Takes " + Tokens(AgentToolbox.BrowserTools(true)) + " and is off when the context is under 16K.", s.AiBrowser);
-            captcha = Switch(c, "Try CAPTCHAs (experimental)", "After five tries it hands the CAPTCHA to you.", s.AiCaptcha);
+            adBlock = Switch(c, "Block ads and trackers", "In Mingent\u2019s own browser. Pages load faster and the agent reads less junk. The browser\u2019s three dots allow ads for a single site.", s.AdBlock);
+            captcha = Switch(c, "Try CAPTCHAs (experimental)", "After five tries it asks you. If nobody is there, it goes on without that page.", s.AiCaptcha);
             appsOn = Switch(c, "Use programs it opens", "The agent reads, clicks and types in them. It asks before opening one unless Safety says otherwise. Takes " + Tokens(AgentToolbox.AppTools(true)) + " and is off when the context is under 24K.", s.AiApps);
             otherApps = Switch(c, "Use programs you opened", "It asks for each program in each chat, even in Full auto. Browsers, File Explorer, terminals and code editors it can only look at. Mail and chat programs stay closed to it.", s.AiOtherApps);
             restrictedApps = Switch(c, "Use restricted programs too", "Lifts the limits of the row above after your OK for each program. Password managers, money and remote access programs and Windows' security prompts stay closed.", s.AiRestrictedApps);
@@ -889,10 +856,11 @@ namespace MinGent
             memoryOn = Switch(c, "Remember things between chats", "Such as your hardware, your projects and how you like things done. It can also look things up in your earlier chats. Passwords and keys are never saved, and all of it is kept on this PC.", s.AiMemory);
             Place(p, c);
 
-            Section(p, "Saved facts", "One fact per line.");
+            Section(p, "Saved facts", "One fact in each line.");
             List<string> items = MemoryStore.Load();
             memoryOriginal = string.Join("\r\n", items.ToArray());
             memoryBox = MakeField(memoryOriginal, false, true);
+            new Bullets(memoryBox.Box, Th);
             memoryBox.Box.AccessibleName = "Saved facts";
             memoryBox.Box.AccessibleDescription = "One fact per line";
             PlaceArea(p, memoryBox, UI.S(210));
@@ -1142,7 +1110,6 @@ namespace MinGent
             s.Dictation = dictMode.SelectedIndex == 1 ? "local" : dictMode.SelectedIndex == 2 ? "cloud" : "off";
             s.DictationModel = SpeechModels.All[Math.Max(0, dictModel.SelectedIndex)].Id;
             s.DictationCloud = SpeechModels.CloudIds[Math.Max(0, dictCloud.SelectedIndex)];
-            s.DictationWords = string.Join(", ", SpokenWords.Parse(dictWords.Box.Text));
             s.Speech = SpeechId();
             s.SpeechVoice = voiceOf[s.Speech] = PickedVoice();
             s.SpeechLocal = VoiceModels.LocalIds[Math.Max(0, speechLocal.SelectedIndex)];
@@ -1155,8 +1122,6 @@ namespace MinGent
             s.KeyOpenAi = pOpenAi;
             s.KeyGemini = pGemini;
             s.KeyOpenRouter = pOpenRouter;
-            s.GeminiWeb = geminiWeb.Checked;
-            if (geminiBrowser != null) s.GeminiBrowser = geminiBrowser;
             if (customUrl != null)
             {
                 s.CustomUrl = customUrl.Box.Text.Trim().TrimEnd('/');
@@ -1186,6 +1151,7 @@ namespace MinGent
             s.QuickKey = QuickEntry.Keys[Math.Max(0, Math.Min(QuickEntry.Keys.Length - 1, quickKey.SelectedIndex))];
             s.AiWebGuard = guard.Checked;
             s.AiCaptcha = captcha.Checked;
+            s.AdBlock = adBlock.Checked;
             s.AiSandbox = sandbox.Checked;
             s.AiConsoleFree = consoleFree.Checked;
             s.UpdateCheck = updateCheck.Checked;

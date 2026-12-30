@@ -46,8 +46,9 @@ namespace MinGent
             foreach (DataShelf d in old) if (Monitor.TryEnter(d)) { try { d.Dispose(); } finally { Monitor.Exit(d); } }
         }
 
-        public Db Load(List<string> files, List<string> tables)
+        public Db Load(List<string> files, List<string> tables, string sql, CancelToken ct)
         {
+            if (ct != null) ct.Register(Halt);
             if (db == null) { db = Db.Open(); loaded.Clear(); names.Clear(); }
             foreach (string f in files)
             {
@@ -57,13 +58,51 @@ namespace MinGent
                 {
                     string stem = Values.SqlName(Path.GetFileNameWithoutExtension(f)), name = stem;
                     for (int k = 2; Taken(f, name); k++) name = stem + "_" + k;
-                    names[f] = db.Import(f, name);
+                    bool whole = false;
+                    try { names[f] = db.Import(f, name); whole = true; }
+                    catch (System.Xml.XmlException ex) { throw new InvalidDataException(Path.GetFileName(f) + " is damaged or is not what its name says (" + ex.Message + ")"); }
+                    finally { if (!whole) loaded.Remove(f); if (Thread.CurrentThread.ThreadState.HasFlag(System.Threading.ThreadState.AbortRequested)) { db.Dispose(); db = null; } }
                     loaded[f] = v;
                 }
-                if (tables != null) tables.AddRange(names[f]);
             }
+            if (!string.IsNullOrEmpty(sql)) foreach (string f in files) Mean(f, files, sql);
+            foreach (string f in files) tables.AddRange(names[f]);
             used = DateTime.UtcNow;
             return db;
+        }
+
+        void Halt() { Db d = db; if (d != null) d.Interrupt(); }
+
+        static bool Named(string sql, string table) { return Regex.IsMatch(sql, @"(?<!\w)" + Regex.Escape(table) + @"(?!\w)", RegexOptions.IgnoreCase); }
+
+        static string Stem(string file) { return Values.SqlName(Path.GetFileNameWithoutExtension(file)); }
+
+        string Owner(string table)
+        {
+            foreach (KeyValuePair<string, List<string>> kv in names) if (kv.Value.Count == 1 && string.Equals(kv.Value[0], table, StringComparison.OrdinalIgnoreCase)) return kv.Key;
+            return null;
+        }
+
+        void Mean(string file, List<string> files, string sql)
+        {
+            string stem = Stem(file), mine = names[file][0], other;
+            if (names[file].Count != 1 || string.Equals(mine, stem, StringComparison.OrdinalIgnoreCase) || !Named(sql, stem) || Named(sql, mine)) return;
+            if ((other = Owner(stem)) == null || files.Exists(delegate(string f) { return string.Equals(f, other, StringComparison.OrdinalIgnoreCase); }) || !db.Swap(stem, mine)) return;
+            names[file] = new List<string> { stem };
+            names[other] = new List<string> { mine };
+        }
+
+        public string Apart(List<string> files, string workspace)
+        {
+            List<string> said = new List<string>(), stems = new List<string>();
+            foreach (string f in files) if (!stems.Contains(Stem(f))) stems.Add(Stem(f));
+            foreach (string stem in stems)
+            {
+                List<string> same = new List<string>();
+                foreach (KeyValuePair<string, List<string>> kv in names) if (kv.Value.Count == 1 && Stem(kv.Key) == stem) same.Add(kv.Value[0] + " is " + ToolKit.Rel(kv.Key, workspace));
+                if (same.Count > 1) said.AddRange(same);
+            }
+            return said.Count > 0 ? string.Join(", ", said.ToArray()) + "." : null;
         }
 
         bool Taken(string file, string name)
@@ -274,7 +313,15 @@ namespace MinGent
             foreach (char c in (title ?? "").ToLowerInvariant()) sb.Append(char.IsLetterOrDigit(c) ? c : '-');
             string s = Regex.Replace(sb.ToString(), "-+", "-").Trim('-');
             if (s.Length > 48) { int cut = s.LastIndexOf('-', 48); s = s.Substring(0, cut > 16 ? cut : 48); }
-            return "charts/" + (s.Length == 0 ? "chart" : s) + ".png";
+            return (s.Length == 0 ? "chart" : s) + ".png";
+        }
+
+        public static string Kept(ToolContext ctx, string title)
+        {
+            string root = Path.Combine(Program.DataDir ?? Path.GetTempPath(), "chats"), dir = string.IsNullOrEmpty(ctx.Cfg.ChatPath) ? Path.Combine(Program.TempDir ?? Path.GetTempPath(), "charts") : Path.Combine(Path.Combine(root, "pictures"), Path.GetFileNameWithoutExtension(ctx.Cfg.ChatPath)), name = FileFor(title), file = Path.Combine(dir, name);
+            Directory.CreateDirectory(dir);
+            for (int i = 2; File.Exists(file); i++) file = Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + "-" + i + ".png");
+            return file;
         }
     }
 
@@ -290,7 +337,8 @@ namespace MinGent
             if (g == null) { fail = ToolOutcome.Fail("The chart can't be drawn: " + problem + "."); return false; }
             string want = S(spec, "file");
             if (!string.IsNullOrEmpty(want) && Path.GetExtension(want).Length == 0) want += ".png";
-            string file = Output(ctx, want, ChartDraw.FileFor(g.Title), out fail);
+            bool shown = string.IsNullOrEmpty(want);
+            string file = shown ? ChartDraw.Kept(ctx, g.Title) : Output(ctx, want, null, out fail);
             if (file == null) return false;
             string ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext != ".png" && ext != ".svg" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp") { fail = ToolOutcome.Fail("A chart is saved as .png, .svg or .jpg."); return false; }
@@ -298,11 +346,12 @@ namespace MinGent
             List<string> told = new List<string>();
             if (g.Accent.Length == 0 && !g.Dark && g.Ground.Length == 0) g.Accent = "";
             GraphFile.Save(g, file, double.IsNaN(w) && double.IsNaN(h) ? 0 : (int)(double.IsNaN(w) ? h * 1.6 : w), double.IsNaN(h) ? 0 : (int)h, "en", told);
-            string rel = Rel(ctx, file);
-            sb.Append("Drew ").Append(rel).Append(ctx.Cfg.Vision && ext != ".svg" ? " (shown below)" : "").Append(". Put it into your answer with ![").Append(g.Title.Length > 0 ? g.Title.Replace("[", "(").Replace("]", ")") : "Chart").Append("](").Append(file.IndexOf(' ') >= 0 || file.IndexOf('(') >= 0 ? "<" + file + ">" : file).Append("): in the chat it is alive, with hovering and a table view.\n");
+            sb.Append("Drew ").Append(shown ? "the chart" : Rel(ctx, file)).Append(ctx.Cfg.Vision && ext != ".svg" ? " (shown below)" : "").Append(". Put it into your answer with ![").Append(g.Title.Length > 0 ? g.Title.Replace("[", "(").Replace("]", ")") : "Chart").Append("](").Append(file.IndexOf(' ') >= 0 || file.IndexOf('(') >= 0 ? "<" + file + ">" : file).Append(") on a line of its own: in the chat it is alive, with hovering, a table view and copying").Append(shown ? ", so say nothing about a file" : "").Append(". ").Append(g.Series.Count > 1 ? "Its colours follow the user's theme there: in your text call the series by their names, never by colour.\n" : "\n");
             sb.Append(GraphCheck.Report(g, told, true));
+            if (!shown) sb.Append("Its colours, for what it goes into: ").Append(GraphPaint.Inks(g)).Append(".\n");
             List<ImageData> seen = ext == ".svg" ? null : Show(ctx, new List<string> { file }, 1, 900);
             if (seen != null) { if (o.Images == null) o.Images = seen; else o.Images.AddRange(seen); }
+            if (shown) return true;
             if (o.Paths == null) o.Paths = new List<string>();
             o.Paths.Add(file);
             return true;
@@ -422,26 +471,25 @@ namespace MinGent
                 lock (shelf)
                 {
                     List<string> names = new List<string>();
-                    Db db = shelf.Load(full, names);
                     string sql = S(a, "sql");
+                    Db db = shelf.Load(full, names, sql, ctx.Ct);
+                    string apart = shelf.Apart(full, ctx.Workspace);
                     Dictionary<string, object> chart = Object(a, "chart"), test = Object(a, "test");
                     if (string.IsNullOrEmpty(sql) && (chart != null || test != null) && names.Count == 1) sql = "select * from " + Db.Name(names[0]);
                     if (string.IsNullOrEmpty(sql))
                     {
+                        if (apart != null) sb.Append(apart).Append('\n');
                         foreach (string t in names)
                         {
-                            Table all = db.Whole(t);
                             if (sb.Length > 0) sb.Append('\n');
-                            sb.Append(TableLook.Describe(all, t, DateTime.Now));
-                            sb.Append("First rows:\n");
-                            Table few = new Table(all.Columns);
-                            for (int i = 0; i < Math.Min(names.Count > 3 ? 2 : 4, all.Count); i++) few.Rows.Add(all.Rows[i]);
-                            sb.Append(few.ToMarkdown(5));
+                            sb.Append(TableLook.Describe(db, t, DateTime.Now));
+                            sb.Append("First rows:\n").Append(db.Query("select * from " + Db.Name(t) + " limit " + (names.Count > 3 ? 2 : 4)).ToMarkdown(5));
                         }
                         o.Text = sb.ToString();
                         o.Summary = "Looked at " + files.Count + (files.Count == 1 ? " file" : " files");
                         return o;
                     }
+                    if (apart != null) sb.Append(apart).Append('\n');
                     List<Table> results = new List<Table>();
                     int silent = 0;
                     string error = null;
@@ -549,7 +597,7 @@ namespace MinGent
                            "forecast", P("integer", "This many steps ahead, worked out from the past, with a range and a test of how far off the method was"), false,
                            "split", P("boolean", "A small chart for each series"), false,
                            "source", P("string", "Where the numbers are from"), false,
-                           "file", P("string", ".png, .svg or .jpg (default: charts/title.png)"), false,
+                           "file", P("string", "Only when the picture is needed as a file: the user asked for one, or it goes into a page, a document or slides. .png, .svg or .jpg"), false,
                            "width", P("integer", "Only for a fixed size"), false,
                            "height", P("integer", ""), false,
                            "options", P("object", "More: bands, log, trend, own_scales, values_shown, bins, decimals, from, to, colors, x_unit, x_title, y_title, names, low, high, language, dark, font, accent, ground"), false,
@@ -586,8 +634,8 @@ namespace MinGent
                     lock (shelf)
                     {
                         List<string> names = new List<string>();
-                        Db db = shelf.Load(full, names);
                         string sql = S(a, "sql");
+                        Db db = shelf.Load(full, names, sql, ctx.Ct);
                         if (string.IsNullOrEmpty(sql)) { if (names.Count != 1) return ToolOutcome.Fail("Say in sql which rows to draw. Tables: " + db.Describe().Trim()); sql = "select * from " + Db.Name(names[0]); }
                         try { t = db.Query(sql); }
                         catch (IOException e) { return ToolOutcome.Fail(e.Message + "\nTables: " + db.Describe().Trim()); }

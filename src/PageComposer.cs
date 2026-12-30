@@ -28,7 +28,7 @@ namespace MinGent
         }
     }
 
-    sealed class SavedPicture { public string File, Shows; public FreePicture From; public bool Told; }
+    sealed class SavedPicture { public string File, Shows; public FoundPicture From; public bool Told; }
 
     sealed class PageLayout { public string Name, Vars, Css, Html, Js = "", Id = "", Entry = "", Nav = "", Kind = "", Code, Used, Skin, Part, Page; public List<object> Badge; public double Score; }
 
@@ -182,7 +182,16 @@ namespace MinGent
             if (paper != null && headline.Length == 0) return ToolOutcome.Fail("headline is missing: one to seven words, set huge.");
             string tone = Tone(S(want, "look"));
             if (paper == null && headline.Length == 0) return ToolOutcome.Fail("headline is missing: a few words that say what it is.");
-            if (paper == null && tone == null) return ToolOutcome.Fail("Say with look how loud this page is, and send the same call again: loud (one picture or huge letters fill the first screen; for what wants to be noticed: an event, a brand, food, travel), plain (a title of normal size and what people need at once; for what they look up: a club, a clinic, a school, a service, hosting, a shop) or quiet (for reading: a guide, documentation, a blog).");
+            if (paper == null && tone == null)
+            {
+                Dictionary<string, object> mild = want as Dictionary<string, object>;
+                if (mild == null) return ToolOutcome.Fail("look is missing: loud, plain or quiet.");
+                mild = new Dictionary<string, object>(mild);
+                mild["look"] = "plain";
+                ToolOutcome made0 = Run(ctx, mild, path, parts);
+                if (!made0.Error) made0.Text += "\nlook wasn't given, so this is plain: a title of normal size and what people need at once. Send the call again with look loud (one picture or huge letters fill the first screen) or quiet (for reading) if that suits the subject better.";
+                return made0;
+            }
             bool calm = paper == null && tone != "loud";
             List<object> groups = paper != null && !paper.Slide || calm ? SheetList.Read(Lines(want, "list")) : null;
             int pages;
@@ -192,6 +201,7 @@ namespace MinGent
             string pic = S(want, "picture"), full = null;
             List<object> colours = new List<object>();
             foreach (Match m in Regex.Matches(S(want, "colours") + " " + S(want, "colors"), @"#[0-9a-fA-F]{6}\b")) if (colours.Count < 4) colours.Add(m.Value);
+            if (colours.Count == 0) foreach (string h in Shades.Named(S(want, "brief").Length > 0 ? S(want, "brief") : ctx.Session.DesignBrief)) colours.Add(h);
             bool bare = Regex.IsMatch(pic, @"^(no|none|without|-|no picture|no photo(graph)?)$", RegexOptions.IgnoreCase);
             if (pic.Length == 0 || bare)
             {
@@ -271,7 +281,7 @@ namespace MinGent
                 if (pick < 0)
                 {
                     if (!string.IsNullOrEmpty(path) && made.File == null) { string wrong; made.File = AgentPaths.Resolve(path, ctx.Workspace, out wrong); }
-                    ToolOutcome no = ToolOutcome.Ok("None of the layouts works with this picture, says a second designer who saw them: " + said + "\nTake another picture and send the call again" + (made.Layouts.Count > 0 ? ", or choose one from the sheet with {\"layout\": N}." : "."), "No layout is good enough with this picture");
+                    ToolOutcome no = ToolOutcome.Ok("None of the layouts works" + (made.Picture == null ? "" : " with this picture") + ", says a second designer who saw them: " + said + "\nTake " + (made.Picture == null ? "a" : "another") + " picture and send the call again" + (made.Layouts.Count > 0 ? ", or choose one from the sheet with {\"layout\": N}." : "."), "No layout is good enough" + (made.Picture == null ? "" : " with this picture"));
                     if (ctx.Cfg.Vision && sheet != null) no.Images = new List<ImageData> { sheet };
                     return no;
                 }
@@ -576,7 +586,7 @@ namespace MinGent
             foreach (SavedPicture p in ctx.Session.Taken)
             {
                 if (p.From == null || (used != null && !used.Exists(delegate(string u) { return string.Equals(u, p.File, StringComparison.OrdinalIgnoreCase); }))) continue;
-                FreePicture f = p.From;
+                FoundPicture f = p.From;
                 string by = Regex.Replace(f.By.Length > 0 ? f.By : f.From, @"^(.+?) (\S+)$", delegate(Match m) { return string.Equals(m.Groups[1].Value.Replace(" ", ""), m.Groups[2].Value.Trim('@', '(', ')'), StringComparison.OrdinalIgnoreCase) ? m.Groups[1].Value : m.Value; }), s = "<a href=\"" + Esc(f.Page) + "\">" + Esc(by) + "</a>" + (f.Owed ? ", " + (f.RightsUrl.Length > 0 ? "<a href=\"" + Esc(f.RightsUrl) + "\">" + Esc(f.Rights) + "</a>" : Esc(f.Rights)) : "");
                 if (!l.Contains(s)) l.Add(s);
             }
@@ -747,7 +757,7 @@ namespace MinGent
             foreach (string n in wanted)
             {
                 string html, css, js;
-                if (DesignParts.Piece(n, out html, out css, out js)) sb.Append("\n\n=== ").Append(n).Append(" ===\n").Append(html);
+                if (DesignParts.Piece(n, out html, out css, out js)) sb.Append("\n\n=== ").Append(n).Append(" ===\n").Append(DesignParts.About(n)).Append(html);
             }
             return sb.ToString();
         }

@@ -34,7 +34,7 @@ namespace MinGent
         public static bool Draw(string name, Graphics g, Rectangle r, Color c)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            if (LineIcons.Draw(name, g, r, c)) return true;
+            if (AppIcons.Draw(name, g, r, c)) return true;
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float s = Math.Min(r.Width, r.Height);
@@ -132,10 +132,11 @@ namespace MinGent
 
         public const int Still = 14;
 
-        public static void Lit(string name, Graphics g, Rectangle r, Color c, bool on, int phase, bool moving)
+        public static void Lit(string name, Graphics g, Rectangle r, Color ink, Color still, float t, float enter, bool moving)
         {
-            if (on && moving) c = Color.FromArgb((int)Math.Round(255 * (0.7 + 0.3 * Math.Cos(phase * Math.PI / 8))), c);
-            Draw(name, g, r, c);
+            if (moving && AppIcons.Play(name, g, r, ink, t, enter)) return;
+            if (moving) still = Color.FromArgb((int)Math.Round(255 * (0.7 + 0.3 * Math.Cos(t * 2 * Math.PI / 1.44))), still);
+            Draw(name, g, r, still);
         }
 
         public static void Spinner(Graphics g, Rectangle r, Color c, int phase)
@@ -281,11 +282,57 @@ namespace MinGent
 
     static class Menus
     {
+        public static int Room(Control chip, int gap, bool down)
+        {
+            Rectangle wa = Screen.FromControl(chip).WorkingArea;
+            int top = chip.PointToScreen(Point.Empty).Y, rim = UI.S(8);
+            return down ? wa.Bottom - rim - top - chip.Height - gap : top - gap - wa.Top - rim;
+        }
+
+        public static int Beside(Control chip, int gap, int wide, out int x)
+        {
+            Rectangle wa = Screen.FromControl(chip).WorkingArea;
+            int rim = UI.S(8), left = chip.PointToScreen(Point.Empty).X;
+            x = left - gap - wide;
+            if (x < wa.Left + rim) x = left + chip.Width + gap;
+            return x + wide > wa.Right - rim ? 0 : wa.Height - 2 * rim;
+        }
+
         public static void Open(ToolStripDropDown m, Control chip, int gap, bool down)
         {
-            try { down &= (m.AutoSize ? m.GetPreferredSize(Size.Empty).Height : m.Height) <= Screen.FromControl(chip).WorkingArea.Bottom - chip.PointToScreen(new Point(0, chip.Height + gap)).Y; }
+            try
+            {
+                Size full = m.AutoSize ? m.GetPreferredSize(Size.Empty) : m.Size;
+                int above = Room(chip, gap, false), below = Room(chip, gap, true), tall = full.Height, x, whole = tall > above && tall > below ? Beside(chip, gap, full.Width, out x) : x = 0;
+                if (whole > Math.Max(above, below))
+                {
+                    Rectangle wa = Screen.FromControl(chip).WorkingArea;
+                    int top = chip.PointToScreen(Point.Empty).Y, h = Math.Min(tall, whole), y = down ? top : top + chip.Height - h;
+                    if (tall > whole && m is ThemedMenu) m.MaximumSize = new Size(m.MaximumSize.Width, whole);
+                    m.Show(new Point(x, Math.Max(wa.Top + UI.S(8), Math.Min(wa.Bottom - UI.S(8) - h, y))));
+                    return;
+                }
+                if (down ? tall > below : tall > above) down = tall <= (down ? above : below) ? !down : below > above;
+                if (tall > (down ? below : above) && m is ThemedMenu) m.MaximumSize = new Size(m.MaximumSize.Width, Math.Max(UI.S(160), down ? below : above));
+            }
             catch (Exception) { down = false; }
-            m.Show(chip, new Point(chip.Width, down ? chip.Height + gap : -gap), down ? ToolStripDropDownDirection.BelowLeft : ToolStripDropDownDirection.AboveLeft);
+            Drop(m, chip, chip.ClientRectangle, gap, down);
+        }
+
+        public static void Drop(ToolStripDropDown m, Control host, Rectangle at, int gap, bool down)
+        {
+            bool right = false;
+            try
+            {
+                Rectangle room = Screen.FromControl(host).WorkingArea, b = host.RectangleToScreen(at);
+                Form f = host.FindForm();
+                if (f != null) room = Rectangle.Intersect(room, f.Bounds);
+                int wide = (m.AutoSize ? m.GetPreferredSize(Size.Empty) : m.Size).Width;
+                right = Math.Max(0, b.Left + wide - room.Right) < Math.Max(0, room.Left - (b.Right - wide));
+            }
+            catch (Exception) { }
+            Point p = new Point(right ? at.Left : at.Right, down ? at.Bottom + gap : at.Top - gap);
+            m.Show(host, p, down ? right ? ToolStripDropDownDirection.BelowRight : ToolStripDropDownDirection.BelowLeft : right ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.AboveLeft);
         }
 
         public static ContextMenuStrip Create(Theme t)
@@ -487,7 +534,18 @@ namespace MinGent
             seen = new Tween(this, 0, Invalidate);
         }
 
-        protected override Padding DefaultPadding { get { return new Padding(UI.S(6), UI.S(6), UI.S(6), UI.S(6)); } }
+        protected override Padding DefaultPadding { get { return new Padding(UI.S(12), UI.S(6), UI.S(6), UI.S(6)); } }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg >= 0x200 && m.Msg <= 0x209 && Items.Count > 0)
+            {
+                long at = m.LParam.ToInt64();
+                int x = (short)(at & 0xFFFF);
+                if (x >= UI.S(6) && x < Padding.Left) m.LParam = new IntPtr((at & 0xFFFF0000L) | (uint)(Padding.Left + 1));
+            }
+            base.WndProc(ref m);
+        }
 
         void Aim()
         {

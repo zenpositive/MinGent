@@ -518,8 +518,8 @@ namespace MinGent
         static readonly Fall[] PopDark = { new Fall(2, 6, 0, 0.3), new Fall(18, 40, -14, 0.65) };
         static readonly Fall[] PopLight = { new Fall(2, 6, 0, 0.06), new Fall(16, 36, -14, 0.22) };
 
-        static readonly Fall[] WindowDark = { new Fall(2, 21, 0, 0.37), new Fall(32, 64, 0, 0.37) };
-        static readonly Fall[] WindowLight = { new Fall(2, 21, 0, 0.147), new Fall(32, 64, 0, 0.188) };
+        static readonly Fall[] WindowDark = { new Fall(-4, 22, 0, 0.31), new Fall(30, 40, 0, 0.52) };
+        static readonly Fall[] WindowLight = { new Fall(-4, 22, 0, 0.125), new Fall(30, 40, 0, 0.26) };
 
         public const int Box = 0, Card = 1, Said = 2, Small = 3, Pop = 4, Window = 5;
 
@@ -568,7 +568,7 @@ namespace MinGent
 
         static Bitmap Whole(int w, int h, int radius, int pad, int kind, bool dark)
         {
-            int cap = 2 * (radius + pad) + 3, sw = Math.Min(w, cap), sh = Math.Min(h, cap);
+            int cap = 2 * (radius + pad + (kind == Window ? UI.S(44) : 0)) + 3, sw = Math.Min(w, cap), sh = Math.Min(h, cap);
             string key = sw + "x" + sh + "r" + radius + "k" + kind + dark;
             Core c;
             if (!cores.TryGetValue(key, out c)) { if (cores.Count > 40) cores.Clear(); cores[key] = c = Cast(sw, sh, radius, pad, Falls(kind, dark)); }

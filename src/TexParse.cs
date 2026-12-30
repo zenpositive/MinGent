@@ -1898,7 +1898,9 @@ namespace MinGent
                         case 't': if (!sup) m = '\u209C'; break;
                         case 'j': if (!sup) m = '\u2C7C'; break;
                         case 'r': if (!sup) m = '\u1D63'; break;
-                        case '\u2032': case '\u2033': if (sup) m = c; break;
+                        case '\u2032': case '\u2033': case '*': case '\u2020': if (sup) m = c; break;
+                        case '\u2217': if (sup) m = '*'; break;
+                        case '\u2218': case '\u00B0': if (sup) m = '\u00B0'; break;
                     }
                 if (m == '\0') return null;
                 sb.Append(m);

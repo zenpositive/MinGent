@@ -349,7 +349,7 @@ namespace MinGent
         Color Mark(ChatInfo c)
         {
             if (Waiting(c)) return th.Dark ? Color.FromArgb(0xF5, 0xA5, 0x24) : Color.FromArgb(0xD9, 0x7A, 0x06);
-            if (Working(c)) return th.Accent;
+            if (Working(c)) return th.Mark;
             return Done;
         }
 
@@ -358,6 +358,9 @@ namespace MinGent
         public Color Sign { get { return waiting.Count > 0 ? th.Dark ? Color.FromArgb(0xF5, 0xA5, 0x24) : Color.FromArgb(0xD9, 0x7A, 0x06) : finished.Count > 0 ? Done : Color.Empty; } }
 
         public void FocusSearch() { search.Focus(); }
+
+        public string UpdateText { get { return updateText; } }
+        public event Action<string> UpdateSeen;
 
         public void SetUpdate(string text, string hint) { SetUpdate(text, hint, -1); }
 
@@ -380,6 +383,7 @@ namespace MinGent
                 updatePart = part;
                 if (hoverZone == ZUpdate) hoverZone = 0;
                 Invalidate();
+                if (!first && !unseen && UpdateSeen != null) UpdateSeen(text);
             };
             if (!first) { if (!unseen) rise.To(1, 220); Soft.Fade(this, UpdateRect, 160, change); return; }
             change();
@@ -406,6 +410,7 @@ namespace MinGent
             unseen = false;
             rise.To(1, 460, true, Curve.Out);
             land.To(1, 1100, true, Curve.Flat);
+            if (UpdateSeen != null) UpdateSeen(updateText);
         }
 
         int M { get { return UI.S(10); } }
@@ -542,7 +547,7 @@ namespace MinGent
             Color sf = SearchFill;
             if (th.HighContrast) Glyphs.DrawRound(g, search.Focused ? SystemColors.Highlight : th.Border, new Rectangle(sr.X, sr.Y, sr.Width - 1, sr.Height - 1), UI.S(9));
             else if (search.Focused) Relief.Fill(g, sr, Relief.Round, sf, sf, th.Dark ? Color.Empty : th.Edge, th.Shine);
-            Glyphs.Draw("search", g, new Rectangle(sr.X + UI.S(9), sr.Y, UI.S(18), sr.Height), th.ChromeDim);
+            Glyphs.Draw("search", g, new Rectangle(sr.X + UI.S(9), sr.Y, UI.S(18), sr.Height), th.ChromeFore);
             PaintList(g);
             if (ShowArchived) PaintAction(g, ArchivedRect, archiveView ? "back" : "archive", archiveView ? "Back to chats" : "Archived chats", archiveView ? null : archivedCount.ToString(CultureInfo.CurrentCulture), hoverZone == ZArchived || actionFocus && Focused);
             if (updateText != null && rise.Value > 0) PaintUpdate(g, UpdateRect, hoverZone == ZUpdate);
@@ -688,7 +693,7 @@ namespace MinGent
                         bool moreHot = chosen || hoverZone == ZMore;
                         if (moreHot && th.HighContrast) Glyphs.DrawRound(g, active ? SystemColors.HighlightText : SystemColors.Highlight, new Rectangle(mr.X, mr.Y, mr.Width - 1, mr.Height - 1), UI.S(6));
                         else if (!th.HighContrast) Glyphs.Hover(g, th, Theme.Blend(active ? th.SideSel : th.SideHover, th.ChromeFore, 0.1), mr, UI.S(6), chosen ? 1 : dots[row.Chat.Path], push[row.Chat.Path + "|"]);
-                        Glyphs.Draw("more", g, mr, th.HighContrast ? (active ? SystemColors.HighlightText : th.ChromeFore) : moreHot ? th.ChromeFore : th.ChromeDim);
+                        Glyphs.Draw("more", g, mr, th.HighContrast && active ? SystemColors.HighlightText : th.ChromeFore);
                     }
                     else if (Working(row.Chat) || Waiting(row.Chat) || Finished(row.Chat))
                     {

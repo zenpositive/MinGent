@@ -437,7 +437,7 @@ namespace MinGent
                 string on = screens.Count < 2 || l.On.Count == 0 ? "" : l.On.Count == screens.Count ? "every screen" : string.Join(" and ", l.On.ToArray()), at = !both || l.Phone && l.Desktop ? "" : l.Phone ? "phone" : "desktop";
                 return on.Length + at.Length == 0 ? "" : on + (on.Length > 0 && at.Length > 0 ? ", " : "") + at + ": ";
             };
-            StringBuilder sb = new StringBuilder("Checked " + name + (paper != null ? ": " + Papers(paper) : " at " + string.Join(" and ", looks.FindAll(delegate(PageLook l) { return l.Screen == looks[0].Screen; }).ConvertAll(delegate(PageLook l) { return l.Width + " px (" + (l.Phone ? "phone" : "desktop") + (screens.Count > 1 ? "" : ", " + Math.Round(l.Height) + " px long") + ")"; }).ToArray())) + (screens.Count > 1 ? ", all " + screens.Count + " screens: " + string.Join(", ", screens.ToArray()) : "") + ".\n");
+            StringBuilder sb = new StringBuilder("Checked " + name + (paper != null ? ": " + Papers(paper) : " at " + string.Join(" and ", looks.FindAll(delegate(PageLook l) { return l.Screen == looks[0].Screen; }).ConvertAll(delegate(PageLook l) { return l.Width + " px (" + (l.Phone ? "phone, set to reduced motion" : "desktop") + (screens.Count > 1 ? "" : ", " + Math.Round(l.Height) + " px long") + ")"; }).ToArray())) + (screens.Count > 1 ? ", all " + screens.Count + " screens: " + string.Join(", ", screens.ToArray()) : "") + ".\n");
             List<Line> first = lines.FindAll(delegate(Line l) { return l.Rank < Serious; }), rest = lines.FindAll(delegate(Line l) { return l.Rank >= Serious; });
             faults = first.Count;
             left = first.Count == 0 ? null : "- " + string.Join("\n- ", first.GetRange(0, Math.Min(8, first.Count)).ConvertAll(delegate(Line l) { return where(l) + l.Text; }).ToArray());
@@ -508,14 +508,14 @@ namespace MinGent
                         bool phone = w < 700;
                         int most = phone ? 2400 : 2000, normal = phone ? 844 : 900;
                         err = CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", normal, "deviceScaleFactor", 1, "mobile", phone), ct, out res);
-                        if (err != null) return err;
+                        if (err != null) return Late(err, "setting the page to " + w + " px", ct);
                         CdpCall("Emulation.setTouchEmulationEnabled", Json.O("enabled", phone), ct, out res);
                         CdpCall("Emulation.setEmulatedMedia", Json.O("features", Json.A(Json.O("name", "prefers-reduced-motion", "value", phone ? "reduce" : "no-preference"))), ct, out res);
                         err = Arrive(url, ct);
-                        if (err != null) return err;
+                        if (err != null) return Late(err, "opening the page at " + w + " px", ct);
                         if (userDialogOpen) return "the page opened a dialog that waits for an answer (\"" + userDialogText + "\"), so it can't be checked";
                         err = Frames(ct);
-                        if (err != null) return err;
+                        if (err != null) return Late(err, "waiting for the first pictures of the page at " + w + " px", ct);
                         if (!phone) { strip = Opening(w, ct); Share(url, w, normal, ct); }
                         List<object> screens = CdpCall("Runtime.evaluate", Json.O("expression", PageScript.Rooms, "returnByValue", true), ct, out res) == null ? Json.Get(res, "result", "value") as List<object> : null;
                         for (int s = 0; s < Math.Max(1, screens == null ? 0 : screens.Count); s++)
@@ -529,7 +529,7 @@ namespace MinGent
                             bool longer = more > 40;
                             if (longer) CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", w, "height", Math.Min(most, normal + (int)Math.Ceiling(more)), "deviceScaleFactor", 1, "mobile", phone), ct, out res);
                             err = CdpCall("Runtime.evaluate", Json.O("expression", "(" + PageScript.Check + ")(" + (phone ? "true" : "false") + "," + Json.Write(close ?? "") + ")", "awaitPromise", true, "returnByValue", true), 60000, ct, out res);
-                            if (err != null) return err;
+                            if (err != null) return Late(err, "measuring the page at " + w + " px", ct);
                             object found = Json.Get(res, "result", "value");
                             if (!(found is Dictionary<string, object>)) return "the page could not be checked: " + (Json.Str(res, "exceptionDetails", "exception", "description") ?? "it gave no answer").Split('\n')[0];
                             PageLook look = new PageLook(w, phone, found);
@@ -545,7 +545,7 @@ namespace MinGent
                                 using (MemoryStream ms = new MemoryStream(Convert.FromBase64String(data))) using (Image img = Image.FromStream(ms)) return new Bitmap(img);
                             };
                             look.Shoot(shot);
-                            if (failed != null) return failed;
+                            if (failed != null) return Late(failed, "taking pictures of the page at " + w + " px", ct);
                             double[] at = Box(Json.List(found, "close"));
                             if (at != null && near == null)
                             {
@@ -568,6 +568,14 @@ namespace MinGent
                     Busy(false);
                 }
             }
+        }
+
+        internal const string Slow = "the browser did not respond in time";
+
+        string Late(string err, string doing, CancelToken ct)
+        {
+            if (err != Slow || ct.IsCancelled) return err;
+            return Slow + " while " + doing + ". " + (StopIfBusy() ?? "The page answers again now. It may draw too much in every frame for this PC: let it draw less, or stand still while nothing changes, and check again");
         }
 
         const string WholePage = "(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=Math.max(d.scrollWidth,b.scrollWidth),H=Math.max(d.scrollHeight,b.scrollHeight),box=q=>({x:q.x+scrollX,y:q.y+scrollY,w:q.width,h:q.height});"
@@ -708,8 +716,9 @@ namespace MinGent
             }
         }
 
-        public string InspectPaper(string url, string save, string close, CancelToken ct, List<PageLook> looks, OfficeArt art, out object paper, out byte[] pdf, out List<byte[]> pictures, out object office)
+        public string InspectPaper(string url, string save, string close, CancelToken ct, List<PageLook> looks, OfficeArt art, out object paper, out byte[] pdf, out List<byte[]> pictures, out object office, out ImageData near)
         {
+            near = null;
             paper = null;
             Fields = 0;
             office = null;
@@ -772,6 +781,13 @@ namespace MinGent
                             using (MemoryStream ms = new MemoryStream(d)) using (Image img = Image.FromStream(ms)) return new Bitmap(img);
                         });
                         if (failed != null) return failed;
+                    }
+                    double[] at = save == null ? Box(Json.List(look.Found, "close")) : null;
+                    if (at != null)
+                    {
+                        double x0 = Math.Max(0, at[0] - 24), y0 = Math.Max(0, at[1] - 24), wide = Math.Min(Math.Max(across - x0, 40), Math.Max(at[2] + 48, 320)), high = Math.Min(Math.Max(at[3] + 48, 200), 1600);
+                        byte[] d = grab(x0, y0, wide, high, Math.Min(2, 1500 / Math.Max(wide, high)), "jpeg");
+                        if (d != null) using (MemoryStream ms = new MemoryStream(d)) using (Image img = Image.FromStream(ms)) using (Bitmap b = new Bitmap(img)) near = ImageTools.Encode(b, 1500);
                     }
                     if (save == ".png")
                     {
@@ -867,7 +883,10 @@ namespace MinGent
         {
             object res;
             pdf = null;
+            bool faded = CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Fade + ")(1)", "awaitPromise", true, "returnByValue", true), 20000, ct, out res) == null && Json.Num(res, "result", "value") > 0;
             string err = CdpCall("Page.printToPDF", Json.O("printBackground", true, "preferCSSPageSize", true, "generateTaggedPDF", true, "generateDocumentOutline", true), 90000, ct, out res);
+            object none;
+            if (faded) CdpCall("Runtime.evaluate", Json.O("expression", "(" + OfficeScript.Fade + ")(0)", "awaitPromise", true, "returnByValue", true), 10000, ct, out none);
             if (err != null) return err;
             string data = Json.Str(res, "data");
             if (string.IsNullOrEmpty(data)) return "the PDF could not be made";

@@ -187,7 +187,7 @@ namespace MinGent
                 case "loading": return "The video has not loaded yet. If it does not start by itself, start it with a click on the video, then try again.";
                 case "broken": return "The browser can't play this video. It plays MP4, WebM, MOV, M4V and OGV files with common encodings.";
                 case "live": return "This is a live stream, or its length is unknown, so there are no moments to pick. A picture of the page (look=picture) shows what it shows right now.";
-                case "ad": return "The page is showing an ad in place of the video. Wait for it to end or skip it with a click, then try again.";
+                case "ad": return "Advertisements keep playing in place of the video.";
             }
             return "The video could not be read (" + code + ").";
         }

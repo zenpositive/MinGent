@@ -11,13 +11,14 @@ using System.Threading;
 
 namespace MinGent
 {
-    sealed class FreePicture
+    sealed class FoundPicture
     {
-        public string Title = "", By = "", Rights = "", RightsUrl = "", Page = "", Thumb = "", Full = "", From = "", File;
+        public string Title = "", By = "", Rights = "", RightsUrl = "", Page = "", Thumb = "", Full = "", From = "", Lasts = "", When = "", File;
+        public bool Marked, Made;
         public int Width, Height, Praise;
         public double Fit;
-        public FreePicture Copy() { return (FreePicture)MemberwiseClone(); }
-        public bool Owed { get { return !Rights.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) && Rights.IndexOf("public domain", StringComparison.OrdinalIgnoreCase) < 0; } }
+        public FoundPicture Copy() { return (FoundPicture)MemberwiseClone(); }
+        public bool Owed { get { return Rights.Length > 0 && !Rights.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) && Rights.IndexOf("public domain", StringComparison.OrdinalIgnoreCase) < 0; } }
 
         public string Credit
         {
@@ -41,30 +42,39 @@ namespace MinGent
         static readonly Regex Space = new Regex(@"\b(space|moon|mars|nebula|galax\w+|rocket|planet\w*|stars?|earth|orbit|astronaut|satellite|aurora|comet|saturn|jupiter|cosmos)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Old = new Regex(@"\b(etching|engraving|print|painting|statue|sculpture|bust|botanical|woodcut|drawing|illustration|map|manuscript|vase|marble|antique|medieval|ink|lithograph|tapestry|armou?r)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        static readonly Dictionary<string, List<FreePicture>> known = new Dictionary<string, List<FreePicture>>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, List<FoundPicture>> known = new Dictionary<string, List<FoundPicture>>(StringComparer.OrdinalIgnoreCase);
         static readonly object one = new object();
         static DateTime rest = DateTime.MinValue;
         static readonly Regex Bared = new Regex(@"\b(nipples?|nudes?|naked|nudity|nudist\w*|vulva\w*|vagina\w*|penis\w*|breasts?|topless|erotic\w*|porn\w*|genital\w*|labia\w*|scrotum|testic\w*|anus|sexy|fetish\w*|bdsm|masturbat\w*|corpses?|cadaver\w*|autopsy)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         const string Pro = " hastemplate:Unsplash|Pixabay|Pexels", Chosen = " filetype:bitmap haswbstatement:P6731=Q63348049|P6731=Q63348069";
 
-        public static List<FreePicture> Find(string what, bool named, CancelToken ct, out bool part)
+        public static List<FoundPicture> Find(string what, bool named, CancelToken ct, out bool part, bool free = true, BrowserPane pane = null, string size = "custom_1600_900")
         {
             int before = refused;
-            List<FreePicture> l = Find(what, named, ct);
+            if (!free)
+            {
+                string q = Regex.Replace(what, @"\s+", " ").Trim();
+                List<FoundPicture> w = WebShow.Pictures(q, "", !named && !Old.IsMatch(q), 16, ct, pane, size);
+                part = false;
+                if (w.Count > 5 || ct.IsCancelled) return w;
+                w.AddRange(Find(what, named, ct));
+                return w;
+            }
+            List<FoundPicture> l = Find(what, named, ct);
             part = refused > before;
             return l;
         }
 
-        static List<FreePicture> Find(string what, bool named, CancelToken ct)
+        static List<FoundPicture> Find(string what, bool named, CancelToken ct)
         {
             string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim();
             string core, other;
             List<string> main = MainWords(q), subject = Subject(q, out core, out other);
             string head = named ? main[0] : subject[0], full = named ? q : string.Join(" ", main.ToArray());
             if (named) core = main.Count > 1 ? main[0] + " " + main[1] : head;
-            lock (known) { List<FreePicture> l; if (known.TryGetValue(q, out l)) return l.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
+            lock (known) { List<FoundPicture> l; if (known.TryGetValue(q, out l)) return l.ConvertAll(delegate(FoundPicture p) { return p.Copy(); }); }
             bool old = Old.IsMatch(q);
-            List<FreePicture> pro = new List<FreePicture>(), best = new List<FreePicture>(), near = new List<FreePicture>(), shelf = new List<FreePicture>(), press = null, art = null, sky = null, spare = null;
+            List<FoundPicture> pro = new List<FoundPicture>(), best = new List<FoundPicture>(), near = new List<FoundPicture>(), shelf = new List<FoundPicture>(), press = null, art = null, sky = null, spare = null;
             All(ct,
                 delegate
                 {
@@ -103,16 +113,16 @@ namespace MinGent
                     if (press.Count == 0 && core != full) { press = FromPress(core, 5, ct); fit = 3; }
                     if (press.Count == 0 && other != null && !named) { press = FromPress(other, 5, ct); fit = 2.4; }
                     if (press.Count == 0 && head != core) { press = FromPress(head, 5, ct); fit = 1; }
-                    foreach (FreePicture p in press) p.Fit = p.Fit > 0.99 ? fit : 1;
+                    foreach (FoundPicture p in press) p.Fit = p.Fit > 0.99 ? fit : 1;
                 },
                 delegate { if (old) art = FromCleveland(q, 7, ct); },
                 delegate { if (Space.IsMatch(q)) sky = FromNasa(q, 6, ct); });
-            List<FreePicture> all = new List<FreePicture>();
+            List<FoundPicture> all = new List<FoundPicture>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Action<List<FreePicture>, int> add = delegate(List<FreePicture> l, int most)
+            Action<List<FoundPicture>, int> add = delegate(List<FoundPicture> l, int most)
             {
                 int n = 0;
-                foreach (FreePicture p in l == null ? new FreePicture[0] : l.ToArray())
+                foreach (FoundPicture p in l == null ? new FoundPicture[0] : l.ToArray())
                 {
                     if (n == most || all.Count == 16) return;
                     if (Bared.IsMatch(p.Title) && !Bared.IsMatch(q)) continue;
@@ -135,29 +145,35 @@ namespace MinGent
             }
             add(pro, 6); add(best, 3); add(near, 5); add(shelf, 4); add(press, 3); add(art, 3);
             if (!named && !old) all = Ranked(all, subject);
-            if (all.Count > 5) lock (known) { if (known.Count > 60) known.Clear(); known[q] = all.ConvertAll(delegate(FreePicture p) { return p.Copy(); }); }
+            if (all.Count > 5) lock (known) { if (known.Count > 60) known.Clear(); known[q] = all.ConvertAll(delegate(FoundPicture p) { return p.Copy(); }); }
             return all;
         }
 
-        public static List<FreePicture> More(string what, List<FreePicture> had, CancelToken ct)
+        public static List<FoundPicture> More(string what, List<FoundPicture> had, CancelToken ct, bool free = true, BrowserPane pane = null)
         {
+            if (!free)
+            {
+                HashSet<string> old = new HashSet<string>(had.ConvertAll<string>(delegate(FoundPicture p) { return p.Full; }), StringComparer.OrdinalIgnoreCase);
+                return WebShow.Pictures(what + " photo", "", true, 30, ct, pane).FindAll(delegate(FoundPicture p) { return old.Add(p.Full); });
+            }
             string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim(), core, other;
             List<string> main = MainWords(q);
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             if (DateTime.UtcNow > rest) l.AddRange(FromOpenverse(string.Join(" ", main.ToArray()), "&source=stocksnap,wordpress,nappy,rawpixel,flickr&license=cc0,pdm,by&category=photograph", 12, ct));
             string head = Subject(q, out core, out other)[0];
             foreach (string s in core == head ? new[] { head } : new[] { core, head }) if (l.Count < 4 && DateTime.UtcNow > rest && s != string.Join(" ", main.ToArray())) l.AddRange(FromOpenverse(s, "&source=stocksnap,wordpress,nappy,rawpixel,flickr&license=cc0,pdm,by&category=photograph", 12, ct));
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (FreePicture p in had) seen.Add(p.Page);
-            return l.FindAll(delegate(FreePicture p) { return p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page); });
+            foreach (FoundPicture p in had) seen.Add(p.Page);
+            return l.FindAll(delegate(FoundPicture p) { return p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page); });
         }
 
-        public static List<FreePicture> Lone(string what, List<FreePicture> had, CancelToken ct)
+        public static List<FoundPicture> Lone(string what, List<FoundPicture> had, CancelToken ct, bool free = true, BrowserPane pane = null)
         {
             string q = Regex.Replace(what, @"[^\p{L}\p{N}' -]+", " ").Trim(), core, other;
             string full = string.Join(" ", MainWords(q).ToArray()), head = Subject(q, out core, out other)[0];
-            List<FreePicture> found = new List<FreePicture>(), l = new List<FreePicture>();
-            lock (one)
+            List<FoundPicture> found = new List<FoundPicture>(), l = new List<FoundPicture>();
+            if (!free) found.AddRange(WebShow.Pictures(what + " white background", "", true, 14, ct, pane));
+            else lock (one)
                 foreach (string s in new[] { full + " \"white background\"", full + " isolated", head + " \"white background\"", head + " \"black background\"" })
                 {
                     if (found.Count >= 14 || ct != null && ct.IsCancelled) break;
@@ -166,7 +182,7 @@ namespace MinGent
                 }
             found.AddRange(had);
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (FreePicture p in found) if (l.Count < 26 && p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page) && seen.Add(p.Title)) l.Add(p);
+            foreach (FoundPicture p in found) if (l.Count < 26 && p.Thumb.Length > 0 && p.Full.Length > 0 && (!Bared.IsMatch(p.Title) || Bared.IsMatch(q)) && seen.Add(p.Page) && seen.Add(p.Title)) l.Add(p);
             double[] plain = new double[l.Count];
             int next = -1;
             ThreadStart look = delegate
@@ -178,7 +194,7 @@ namespace MinGent
             for (int i = 0; i < l.Count; i++) order.Add(i);
             Func<int, int> rank = delegate(int i) { return plain[i] >= 0.93 ? 0 : plain[i] >= 0.8 ? 1 : 2; };
             order.Sort(delegate(int a, int b) { int c = rank(a).CompareTo(rank(b)); return c != 0 ? c : a.CompareTo(b); });
-            return order.ConvertAll<FreePicture>(delegate(int i) { return l[i]; });
+            return order.ConvertAll<FoundPicture>(delegate(int i) { return l[i]; });
         }
 
         internal static double Even(Bitmap b, out int ground)
@@ -244,11 +260,11 @@ namespace MinGent
         {
             public string Query;
             public int Most;
-            public List<FreePicture> Into;
+            public List<FoundPicture> Into;
             public Func<bool> Wanted;
             public double Fit;
-            public Step(string query, int most, List<FreePicture> into, Func<bool> wanted) { Query = query; Most = most; Into = into; Wanted = wanted; }
-            public Step(string query, int most, List<FreePicture> into, Func<bool> wanted, double fit) : this(query, most, into, wanted) { Fit = fit; }
+            public Step(string query, int most, List<FoundPicture> into, Func<bool> wanted) { Query = query; Most = most; Into = into; Wanted = wanted; }
+            public Step(string query, int most, List<FoundPicture> into, Func<bool> wanted, double fit) : this(query, most, into, wanted) { Fit = fit; }
         }
 
         static void Run(List<Step> left, Func<int> count, int enough, ThreadStart shelf, CancelToken ct)
@@ -263,8 +279,8 @@ namespace MinGent
                     bool busy;
                     object got = Once(SearchUrl(s.Query, s.Most), ct, out busy);
                     if (busy) { again.Add(s); continue; }
-                    List<FreePicture> found = CommonsList(got, s.Most);
-                    foreach (FreePicture p in found) p.Fit = s.Fit;
+                    List<FoundPicture> found = CommonsList(got, s.Most);
+                    foreach (FoundPicture p in found) p.Fit = s.Fit;
                     s.Into.AddRange(found);
                 }
                 if (round == 0 && count() < enough) shelf();
@@ -326,22 +342,22 @@ namespace MinGent
             return l;
         }
 
-        static List<FreePicture> Ranked(List<FreePicture> all, List<string> subject)
+        static List<FoundPicture> Ranked(List<FoundPicture> all, List<string> subject)
         {
-            List<KeyValuePair<double, FreePicture>> l = new List<KeyValuePair<double, FreePicture>>();
-            HashSet<FreePicture> astray = new HashSet<FreePicture>();
-            foreach (FreePicture p in all)
+            List<KeyValuePair<double, FoundPicture>> l = new List<KeyValuePair<double, FoundPicture>>();
+            HashSet<FoundPicture> astray = new HashSet<FoundPicture>();
+            foreach (FoundPicture p in all)
             {
                 HashSet<string> title = new HashSet<string>(Regex.Split(p.Title.ToLowerInvariant(), @"[^\p{L}\p{N}]+"));
                 double s = p.Fit, named = 0;
                 for (int i = 0; i < subject.Count; i++) foreach (string w in Forms(subject[i])) if (title.Contains(w)) { named += i == 0 ? 1.6 : i == 1 ? 1.2 : 0.8; break; }
                 s += named > 0 ? named : -1.2;
                 if (named == 0 && p.Fit < 2 && subject.Count > 1) astray.Add(p);
-                l.Add(new KeyValuePair<double, FreePicture>(s - l.Count * 0.02, p));
+                l.Add(new KeyValuePair<double, FoundPicture>(s - l.Count * 0.02, p));
             }
-            l.Sort(delegate(KeyValuePair<double, FreePicture> a, KeyValuePair<double, FreePicture> b) { return b.Key.CompareTo(a.Key); });
-            if (l.Count - astray.Count >= 6) l.RemoveAll(delegate(KeyValuePair<double, FreePicture> x) { return astray.Contains(x.Value); });
-            return l.ConvertAll(delegate(KeyValuePair<double, FreePicture> x) { return x.Value; });
+            l.Sort(delegate(KeyValuePair<double, FoundPicture> a, KeyValuePair<double, FoundPicture> b) { return b.Key.CompareTo(a.Key); });
+            if (l.Count - astray.Count >= 6) l.RemoveAll(delegate(KeyValuePair<double, FoundPicture> x) { return astray.Contains(x.Value); });
+            return l.ConvertAll(delegate(KeyValuePair<double, FoundPicture> x) { return x.Value; });
         }
 
         static List<string> Forms(string w)
@@ -356,7 +372,7 @@ namespace MinGent
             return l;
         }
 
-        static List<FreePicture> FromShelves(List<string> main, int most, CancelToken ct)
+        static List<FoundPicture> FromShelves(List<string> main, int most, CancelToken ct)
         {
             List<string> first = Forms(main[0]), second = main.Count > 1 ? Forms(main[1]) : new List<string>(), ask = new List<string>(first);
             foreach (string a in first) foreach (string b in second) ask.Add(a + " " + b);
@@ -364,7 +380,7 @@ namespace MinGent
             Dictionary<string, double> score = new Dictionary<string, double>();
             foreach (string p in ask)
             {
-                if (ct != null && ct.IsCancelled) return new List<FreePicture>();
+                if (ct != null && ct.IsCancelled) return new List<FoundPicture>();
                 object got = Read(Commons + "?action=query&format=json&list=allcategories&acprop=size&aclimit=" + (p.IndexOf(' ') > 0 ? 20 : 100) + "&acprefix=" + Uri.EscapeDataString(char.ToUpperInvariant(p[0]) + p.Substring(1)), ct);
                 foreach (object o in Json.List(Json.Get(got, "query"), "allcategories") ?? new List<object>())
                 {
@@ -375,20 +391,20 @@ namespace MinGent
             }
             List<string> names = new List<string>(score.Keys);
             names.Sort(delegate(string a, string b) { return score[b].CompareTo(score[a]); });
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             for (int i = 0; i < names.Count && i < 3 && l.Count < most; i++) Members(names[i], 2000, most, l, ct);
             return l;
         }
 
-        static void Members(string category, int least, int most, List<FreePicture> l, CancelToken ct)
+        static void Members(string category, int least, int most, List<FoundPicture> l, CancelToken ct)
         {
             object got = Read(Commons + "?action=query&format=json&generator=categorymembers&gcmtype=file&gcmlimit=50&gcmtitle=" + Uri.EscapeDataString("Category:" + category) +
                 "&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist%7CAssessments", ct);
-            List<FreePicture> here = CommonsList(got, 50);
-            here.RemoveAll(delegate(FreePicture p) { return Math.Max(p.Width, p.Height) < least || !Regex.IsMatch(p.Full, @"\.jpe?g$", RegexOptions.IgnoreCase); });
-            here.Sort(delegate(FreePicture a, FreePicture b) { int c = b.Praise.CompareTo(a.Praise); return c != 0 ? c : Math.Min(24, b.Width * b.Height / 1000000).CompareTo(Math.Min(24, a.Width * a.Height / 1000000)); });
+            List<FoundPicture> here = CommonsList(got, 50);
+            here.RemoveAll(delegate(FoundPicture p) { return Math.Max(p.Width, p.Height) < least || !Regex.IsMatch(p.Full, @"\.jpe?g$", RegexOptions.IgnoreCase); });
+            here.Sort(delegate(FoundPicture a, FoundPicture b) { int c = b.Praise.CompareTo(a.Praise); return c != 0 ? c : Math.Min(24, b.Width * b.Height / 1000000).CompareTo(Math.Min(24, a.Width * a.Height / 1000000)); });
             Dictionary<string, int> by = new Dictionary<string, int>();
-            foreach (FreePicture p in here)
+            foreach (FoundPicture p in here)
             {
                 int n;
                 by.TryGetValue(p.By, out n);
@@ -398,9 +414,9 @@ namespace MinGent
             }
         }
 
-        static List<FreePicture> FromPlace(string q, int most, CancelToken ct)
+        static List<FoundPicture> FromPlace(string q, int most, CancelToken ct)
         {
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             string[] w = q.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             for (int n = Math.Min(3, w.Length); n > 0 && l.Count < 4; n--)
             {
@@ -509,9 +525,9 @@ namespace MinGent
             return q > 0 ? url.Substring(0, q) : url ?? "";
         }
 
-        static List<FreePicture> CommonsList(object got, int most)
+        static List<FoundPicture> CommonsList(object got, int most)
         {
-            List<KeyValuePair<int, FreePicture>> l = new List<KeyValuePair<int, FreePicture>>();
+            List<KeyValuePair<int, FoundPicture>> l = new List<KeyValuePair<int, FoundPicture>>();
             Dictionary<string, object> pages = Json.Get(got, "query", "pages") as Dictionary<string, object>;
             if (pages != null)
                 foreach (object page in pages.Values)
@@ -519,7 +535,7 @@ namespace MinGent
                     List<object> info = Json.List(page, "imageinfo");
                     if (info == null || info.Count == 0) continue;
                     object i = info[0], m = Json.Get(i, "extmetadata");
-                    FreePicture p = new FreePicture { From = "Wikimedia Commons" };
+                    FoundPicture p = new FoundPicture { From = "Wikimedia Commons" };
                     p.File = Json.Str(page, "title") ?? "";
                     p.Title = Plain(Regex.Replace(p.File, @"^File:|\.\w{3,4}$", "").Replace('_', ' '));
                     p.Rights = Json.Str(m, "LicenseShortName", "value") ?? "";
@@ -533,23 +549,23 @@ namespace MinGent
                     p.Thumb = Bare(Json.Str(i, "thumburl"));
                     p.Full = Bare(Json.Str(i, "url"));
                     if (!Free.IsMatch(p.Rights) || Math.Max(p.Width, p.Height) < 1200) continue;
-                    l.Add(new KeyValuePair<int, FreePicture>(Json.Int(page, "index"), p));
+                    l.Add(new KeyValuePair<int, FoundPicture>(Json.Int(page, "index"), p));
                 }
-            l.Sort(delegate(KeyValuePair<int, FreePicture> a, KeyValuePair<int, FreePicture> b) { return a.Key.CompareTo(b.Key); });
+            l.Sort(delegate(KeyValuePair<int, FoundPicture> a, KeyValuePair<int, FoundPicture> b) { return a.Key.CompareTo(b.Key); });
             if (l.Count > most) l.RemoveRange(most, l.Count - most);
-            return l.ConvertAll(delegate(KeyValuePair<int, FreePicture> x) { return x.Value; });
+            return l.ConvertAll(delegate(KeyValuePair<int, FoundPicture> x) { return x.Value; });
         }
 
-        static List<FreePicture> FromPress(string q, int most, CancelToken ct)
+        static List<FoundPicture> FromPress(string q, int most, CancelToken ct)
         {
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             HttpResult r = Http.Get(Press + "?per_page=" + most + "&_embed=wp:featuredmedia&_fields=link,title,photo-thumbnail-url,_links,_embedded&search=" + Uri.EscapeDataString(q), Me, 15000, ct);
             foreach (object o in (r.Ok ? r.Json as List<object> : null) ?? new List<object>())
             {
                 List<object> media = Json.List(o, "_embedded", "wp:featuredmedia");
                 if (media == null || media.Count == 0) continue;
                 object m = media[0];
-                FreePicture p = new FreePicture { From = "WordPress Photo Directory", Rights = "CC0" };
+                FoundPicture p = new FoundPicture { From = "WordPress Photo Directory", Rights = "CC0" };
                 p.Title = Plain(Json.Str(o, "title", "rendered"));
                 p.Page = Json.Str(o, "link") ?? "";
                 p.Full = Json.Str(m, "source_url") ?? "";
@@ -568,16 +584,16 @@ namespace MinGent
             return l;
         }
 
-        static List<FreePicture> FromOpenverse(string q, string filter, int most, CancelToken ct)
+        static List<FoundPicture> FromOpenverse(string q, string filter, int most, CancelToken ct)
         {
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             HttpResult got = Http.Get(Openverse + "?format=json&mature=false&page_size=" + most * 2 + "&q=" + Uri.EscapeDataString(q) + filter, Me, 15000, ct);
             if (got.Status == 429) rest = DateTime.UtcNow.AddHours(6);
             foreach (object o in Json.List(got.Ok ? got.Json : null, "results") ?? new List<object>())
             {
                 string lic = (Json.Str(o, "license") ?? "").ToLowerInvariant(), v = Json.Str(o, "license_version") ?? "", from = Json.Str(o, "source") ?? "";
                 if (lic != "cc0" && lic != "pdm" && lic != "by" && lic != "by-sa") continue;
-                FreePicture p = new FreePicture();
+                FoundPicture p = new FoundPicture();
                 p.Title = Plain(Json.Str(o, "title"));
                 p.By = Plain(Json.Str(o, "creator"));
                 p.Rights = lic == "cc0" ? "CC0" : lic == "pdm" ? "Public domain" : "CC " + lic.ToUpperInvariant() + " " + v;
@@ -595,14 +611,14 @@ namespace MinGent
             return l;
         }
 
-        static List<FreePicture> FromCleveland(string q, int most, CancelToken ct)
+        static List<FoundPicture> FromCleveland(string q, int most, CancelToken ct)
         {
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             foreach (object o in Json.List(Read(Cleveland + "?cc0=1&has_image=1&fields=title,creators,creation_date,images,url,type&limit=" + most + "&q=" + Uri.EscapeDataString(q), ct), "data") ?? new List<object>())
             {
                 object print = Json.Get(o, "images", "print") ?? Json.Get(o, "images", "web");
                 List<object> by = Json.List(o, "creators");
-                FreePicture p = new FreePicture { From = "Cleveland Museum of Art", Rights = "CC0" };
+                FoundPicture p = new FoundPicture { From = "Cleveland Museum of Art", Rights = "CC0" };
                 p.Title = Plain(Json.Str(o, "title") + (string.IsNullOrEmpty(Json.Str(o, "type")) ? "" : " (" + Json.Str(o, "type").ToLowerInvariant() + ", " + Json.Str(o, "creation_date") + ")"));
                 p.By = by != null && by.Count > 0 ? Plain(Regex.Replace(Json.Str(by[0], "description") ?? "", @"\s*\(.*$", "")) : "";
                 p.Page = Json.Str(o, "url") ?? "";
@@ -615,14 +631,14 @@ namespace MinGent
             return l;
         }
 
-        static List<FreePicture> FromNasa(string q, int most, CancelToken ct)
+        static List<FoundPicture> FromNasa(string q, int most, CancelToken ct)
         {
-            List<FreePicture> l = new List<FreePicture>();
+            List<FoundPicture> l = new List<FoundPicture>();
             foreach (object o in Json.List(Json.Get(Read(Nasa + "?media_type=image&page_size=" + most + "&q=" + Uri.EscapeDataString(q), ct), "collection"), "items") ?? new List<object>())
             {
                 List<object> data = Json.List(o, "data"), links = Json.List(o, "links");
                 if (data == null || data.Count == 0 || links == null) continue;
-                FreePicture p = new FreePicture { From = "NASA", Rights = "Public domain" };
+                FoundPicture p = new FoundPicture { From = "NASA", Rights = "Public domain" };
                 p.Title = Plain(Json.Str(data[0], "title"));
                 p.By = Plain(Json.Str(data[0], "secondary_creator") ?? Json.Str(data[0], "photographer") ?? "");
                 p.Page = "https://images.nasa.gov/details/" + Json.Str(data[0], "nasa_id");
@@ -639,25 +655,51 @@ namespace MinGent
             return l;
         }
 
-        static Bitmap Load(string url, int maxBytes, CancelToken ct, out byte[] raw)
+        static Bitmap Load(string url, int maxBytes, CancelToken ct, out byte[] raw, int most = 60000)
         {
-            HttpResult r = Http.SendBytes(url.Replace(" ", "%20"), "GET", Me, null, 60000, ct, maxBytes, true);
+            HttpResult r = Http.SendBytes(url.Replace(" ", "%20"), "GET", Me, null, most, ct, maxBytes, true);
             raw = r.Ok ? r.Bytes : null;
             if (raw == null) return null;
             try { using (Workspace.Picture p = Workspace.Picture.FromBytes(raw, Path.GetExtension(new Uri(url).AbsolutePath))) return new Bitmap(p.Bitmap); }
             catch (Exception) { return null; }
         }
 
-        public static Bitmap Sheet(List<FreePicture> l, int first, CancelToken ct)
+        public static Bitmap Sheet(List<FoundPicture> l, int first, CancelToken ct)
+        {
+            List<string> names = new List<string>();
+            for (int i = 0; i < l.Count; i++) names.Add((first + i).ToString(CultureInfo.InvariantCulture));
+            return Sheet(l, names, ct);
+        }
+
+        public static Bitmap Sheet(List<FoundPicture> l, List<string> names, CancelToken ct)
         {
             const int W = 372, H = 268, Gap = 8;
             Bitmap[] small = new Bitmap[l.Count];
-            int next = -1;
-            ThreadStart pull = delegate
+            int next = -1, done = 0;
+            for (int k = 0; k < Math.Min(8, l.Count); k++)
             {
-                for (int i = Interlocked.Increment(ref next); i < l.Count; i = Interlocked.Increment(ref next)) { byte[] raw; small[i] = Load(l[i].Thumb, 4000000, ct, out raw); }
-            };
-            All(ct, pull, pull, pull, pull, pull);
+                Thread t = new Thread(delegate()
+                {
+                    for (int i = Interlocked.Increment(ref next); i < l.Count; i = Interlocked.Increment(ref next))
+                    {
+                        byte[] raw;
+                        try { small[i] = Load(l[i].Thumb, 4000000, ct, out raw, 9000); }
+                        catch (Exception) { }
+                        Interlocked.Increment(ref done);
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+            DateTime from = DateTime.UtcNow, most = DateTime.MaxValue;
+            while (Volatile.Read(ref done) < l.Count && (ct == null || !ct.IsCancelled))
+            {
+                DateTime now = DateTime.UtcNow;
+                if (most == DateTime.MaxValue && Volatile.Read(ref done) * 10 >= l.Count * 7) most = now;
+                if (most != DateTime.MaxValue && (now - most).TotalSeconds > 1.2 || (now - from).TotalSeconds > 9) break;
+                Thread.Sleep(20);
+            }
+            small = (Bitmap[])small.Clone();
             int columns = l.Count < 5 ? Math.Max(1, l.Count) : 4, rows = (l.Count + columns - 1) / columns;
             Bitmap sheet = new Bitmap(columns * (W + Gap) + Gap, rows * (H + Gap) + Gap, PixelFormat.Format24bppRgb);
             using (Graphics g = Graphics.FromImage(sheet))
@@ -677,7 +719,7 @@ namespace MinGent
                             int w = (int)(b.Width * s), h = (int)(b.Height * s);
                             g.DrawImage(b, new Rectangle(x + (W - w) / 2, y + (H - h) / 2, w, h));
                         }
-                    string n = (first + i).ToString(CultureInfo.InvariantCulture);
+                    string n = names[i];
                     SizeF size = g.MeasureString(n, f);
                     g.FillRectangle(Brushes.Black, x, y, size.Width + 8, size.Height + 2);
                     g.DrawString(n, f, Brushes.White, x + 4, y + 1);
@@ -686,7 +728,7 @@ namespace MinGent
             return sheet;
         }
 
-        public static string FileName(FreePicture p)
+        public static string FileName(FoundPicture p)
         {
             StringBuilder sb = new StringBuilder();
             foreach (char c in p.Title.Normalize(NormalizationForm.FormD).ToLowerInvariant())
@@ -699,7 +741,7 @@ namespace MinGent
             return (s.Length < 3 ? "picture" : s) + ".jpg";
         }
 
-        public static byte[] Fetch(FreePicture p, int wide, CancelToken ct, out string told, out string trouble)
+        public static byte[] Fetch(FoundPicture p, int wide, CancelToken ct, out string told, out string trouble)
         {
             told = "";
             trouble = null;

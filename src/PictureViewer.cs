@@ -295,6 +295,17 @@ namespace MinGent
             return new Rectangle(ClientSize.Width - UI.S(16) - (l.Count - l.IndexOf(icon)) * (s + UI.S(2)) + UI.S(2), y, s, s);
         }
 
+        List<AccPart> AccParts()
+        {
+            List<AccPart> l = new List<AccPart>();
+            if (full) return l;
+            foreach (string i in Tools) { string k = i; l.Add(new AccPart(IconRect(k), Tip(k), AccessibleRole.PushButton, delegate { Do(k); })); }
+            if (all.Count > 1) foreach (string i in new[] { "left", "right" }) if (Can(i)) { string k = i; l.Add(new AccPart(IconRect(k), Tip(k), AccessibleRole.PushButton, delegate { Do(k); })); }
+            return l;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new PartsAccessible(this, AccParts); }
+
         string IconAt(Point p)
         {
             if (full) return null;
@@ -451,7 +462,7 @@ namespace MinGent
             Rectangle r = IconRect(i);
             if (!on) { Glyphs.Draw(i, g, r, Theme.Blend(th.Back, th.ChromeDim, 0.45f)); return; }
             Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8), glow[i], push[i]);
-            Glyphs.Draw(i, g, r, Theme.Blend(th.ChromeDim, th.Fore, glow[i]));
+            Glyphs.Draw(i, g, r, th.ChromeFore);
         }
 
         protected override void OnResize(EventArgs e)

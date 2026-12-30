@@ -928,9 +928,14 @@ namespace MinGent.Workspace
             return r2;
         }
 
-        public static List<Vec2> Gear(double mod, int teeth, double pa, double shift, double clearance, double backlash, bool inside)
+        public static List<Vec2> Gear(double mod, int teeth, double pa, double shift, double clearance, double backlash, bool inside, int planet = 0)
         {
             Tooth t = new Tooth(mod, teeth, pa, shift, clearance, backlash, inside);
+            if (inside && planet > 0 && planet < teeth)
+            {
+                double reach = mod * (teeth - planet) / 2 * Math.Sin(pa * Rad);
+                t.Root = Math.Min(t.Rp - 0.4 * mod, Math.Max(t.Root, Math.Sqrt(t.Rb * t.Rb + reach * reach) + 0.02 * mod));
+            }
             List<double[]> flank = Flank(t, mod);
             double[] top = flank[flank.Count - 1];
             List<Vec2> p = new List<Vec2>();
@@ -945,6 +950,14 @@ namespace MinGent.Workspace
                 if (gap > t.Pitch * 0.03) for (int i = 1; i < land; i++) { double a = from + gap * i / land; p.Add(new Vec2(t.Root * Math.Cos(a), t.Root * Math.Sin(a))); }
             }
             return p;
+        }
+
+        public static double BevelTip(double mod, int teeth, double cone, double pa, double clearance, double backlash, double backing)
+        {
+            double c = Math.Cos(cone * Rad), s = Math.Sin(cone * Rad), rp = mod * teeth / 2;
+            Tooth t = new Tooth(mod, teeth / c, pa, 0, clearance, backlash, false);
+            double ded = t.Rp - t.Root;
+            return rp / Math.Tan(cone * Rad) + (ded + Math.Max(0.2, Math.Min(backing, (rp - ded * c) / c * 0.8))) * s;
         }
 
         public static Solid Bevel(double mod, int teeth, double cone, double face, double pa, double clearance, double backlash, double bore, double backing)

@@ -1412,7 +1412,9 @@ namespace MinGent
             return r;
         }
 
-        public static string Extract(byte[] data, StringBuilder sb, int maxChars, CancelToken ct, out int pageCount)
+        public static string Extract(byte[] data, StringBuilder sb, int maxChars, CancelToken ct, out int pageCount) { return Extract(data, sb, maxChars, ct, out pageCount, null); }
+
+        public static string Extract(byte[] data, StringBuilder sb, int maxChars, CancelToken ct, out int pageCount, DocInfo about)
         {
             pageCount = 0;
             int head = PdfFile.Find(data, "%PDF", 0);
@@ -1436,7 +1438,7 @@ namespace MinGent
                     CollectPages(f, pd, null, null, null, pages, seen, 0);
             pageCount = pages.Count;
             if (pages.Count == 0) return header ? "the PDF is damaged (Mingent could not find its pages)" : "this is not a PDF file";
-            int start = sb.Length, withText = 0, problems = 0;
+            int start = sb.Length, withText = 0, problems = 0, letters = 0, drawn = 0;
             string limit = null;
             PageText pt = new PageText(f, sb, maxChars, ct);
             Dictionary<string, object> form = root != null ? f.Dict(f.Get(root, "AcroForm")) : null;
@@ -1454,20 +1456,31 @@ namespace MinGent
                 catch (LimitException ex) { problem = ex.Message + ", so Mingent stopped here"; limit = ex.Message; stop = true; }
                 catch (Exception) { problem = "part of this page could not be read"; }
                 bool any = false;
-                for (int k = before; k < sb.Length && !any; k++) if (!char.IsWhiteSpace(sb[k])) any = true;
+                int said = 0;
+                for (int k = before; k < sb.Length; k++) if (!char.IsWhiteSpace(sb[k])) { any = true; said++; }
                 if (any) withText++;
                 else sb.Length = before;
+                letters += said;
+                if (pt.Covered > 0 || pt.Strokes > 20) drawn++;
+                bool seen2 = said < 200 && pt.Unseen < Math.Max(1, said / 2) && (pt.Covered > .25 || pt.Strokes > 300 && said < 80);
+                if (seen2 && about != null) about.Pictured.Add(i + 1);
                 if (problem != null)
                 {
                     problems++;
                     if (sb.Length > before && sb[sb.Length - 1] != '\n') sb.Append('\n');
                     sb.Append('(').Append(char.ToUpperInvariant(problem[0])).Append(problem, 1, problem.Length - 1).Append(".)\n");
                 }
-                else if (!any) sb.Append("(no text on this page)\n");
+                else if (!any) sb.Append(seen2 ? "(no text on this page, it is a picture)\n" : "(no text on this page)\n");
+                else if (seen2)
+                {
+                    if (sb[sb.Length - 1] != '\n') sb.Append('\n');
+                    sb.Append("(Most of this page is a picture. Words in the picture are missing here.)\n");
+                }
                 if (sb[sb.Length - 1] != '\n') sb.Append('\n');
                 sb.Append('\n');
                 if (stop) break;
             }
+            if (about != null) about.Bare = letters < 200 && drawn == 0 && problems == 0 && limit == null && form == null;
             if (withText > 0) return null;
             sb.Length = start;
             if (limit != null) return limit;
@@ -2288,6 +2301,20 @@ namespace MinGent
             size = 12;
             leading = charSpace = wordSpace = 0;
             scale = 1;
+            unseen = false;
+        }
+
+        bool unseen;
+        public double Covered;
+        public int Strokes, Unseen;
+
+        void Cover()
+        {
+            if (box == null || hideFrom >= 0) return;
+            double x0 = Math.Min(ctm[4], ctm[4] + ctm[0]) + Math.Min(0, ctm[2]), x1 = Math.Max(ctm[4], ctm[4] + ctm[0]) + Math.Max(0, ctm[2]);
+            double y0 = Math.Min(ctm[5], ctm[5] + ctm[1]) + Math.Min(0, ctm[3]), y1 = Math.Max(ctm[5], ctm[5] + ctm[1]) + Math.Max(0, ctm[3]);
+            double wide = Math.Min(x1, box[2]) - Math.Max(x0, box[0]), high = Math.Min(y1, box[3]) - Math.Max(y0, box[1]), all = (box[2] - box[0]) * (box[3] - box[1]);
+            if (wide > 0 && high > 0 && all > 0) Covered += wide * high / all;
         }
 
         public void Run(PdfPage page)
@@ -2304,6 +2331,9 @@ namespace MinGent
             extra.Clear();
             notes.Clear();
             inAnnot = false;
+            Covered = 0;
+            Strokes = 0;
+            Unseen = 0;
             try
             {
                 object contents = f.Get(page.Dict, "Contents");
@@ -2584,6 +2614,7 @@ namespace MinGent
                     case "TL": leading = Num(args, n - 1); break;
                     case "Tc": charSpace = Num(args, n - 1); break;
                     case "Tw": wordSpace = Num(args, n - 1); break;
+                    case "Tr": unseen = (int)Num(args, n - 1) == 3; break;
                     case "Tz": scale = Num(args, n - 1) / 100.0; break;
                     case "Tj": if (n >= 1) Show(args[n - 1] as PdfStr); break;
                     case "'": NextLine(); if (n >= 1) Show(args[n - 1] as PdfStr); break;
@@ -2631,12 +2662,15 @@ namespace MinGent
                         {
                             PdfName xn = n >= 1 ? args[n - 1] as PdfName : null;
                             PdfStream xs = xn != null && xobjs != null ? f.Get(xobjs, xn.V) as PdfStream : null;
+                            if (xs != null && f.NameOf(xs.Dict, "Subtype") == "Image" && !(xs.Dict.ContainsKey("OC") && !Visible(xs.Dict["OC"], 0))) Cover();
                             if (xs == null || hideFrom >= 0 || f.NameOf(xs.Dict, "Subtype") != "Form" || formDepth >= 12) break;
                             if (xs.Dict.ContainsKey("OC") && !Visible(xs.Dict["OC"], 0)) break;
                             if (forms.Add(xs)) Form(xs, res);
                             break;
                         }
+                    case "m": case "l": case "c": case "v": case "y": case "re": Strokes++; break;
                     case "BI":
+                        Cover();
                         while (!lx.AtEnd)
                         {
                             PdfOp to = lx.Read() as PdfOp;
@@ -2679,8 +2713,8 @@ namespace MinGent
 
         object[] State(bool full)
         {
-            if (!full) return new object[] { ctm, font, size, leading, charSpace, wordSpace, scale };
-            return new object[] { ctm, font, size, leading, charSpace, wordSpace, scale, tm, tlm, formDepth, marked, hideFrom };
+            if (!full) return new object[] { ctm, font, size, leading, charSpace, wordSpace, scale, unseen };
+            return new object[] { ctm, font, size, leading, charSpace, wordSpace, scale, unseen, tm, tlm, formDepth, marked, hideFrom };
         }
 
         void Restore(object[] s)
@@ -2692,12 +2726,13 @@ namespace MinGent
             charSpace = (double)s[4];
             wordSpace = (double)s[5];
             scale = (double)s[6];
+            unseen = (bool)s[7];
             if (s.Length < 10) return;
-            tm = (double[])s[7];
-            tlm = (double[])s[8];
-            formDepth = (int)s[9];
-            marked = (int)s[10];
-            hideFrom = (int)s[11];
+            tm = (double[])s[8];
+            tlm = (double[])s[9];
+            formDepth = (int)s[10];
+            marked = (int)s[11];
+            hideFrom = (int)s[12];
         }
 
         bool Visible(object oc, int depth)
@@ -2795,6 +2830,7 @@ namespace MinGent
             double ul = Math.Sqrt(ux * ux + uy * uy);
             if (ul > 0 && !Bad(ul)) { ux /= ul; uy /= ul; } else { ux = 1; uy = 0; ul = 1; }
             List<int> codes = fnt.Codes(s.B);
+            if (unseen) Unseen += codes.Count;
             piece.Length = 0;
             cs.Clear();
             ce.Clear();

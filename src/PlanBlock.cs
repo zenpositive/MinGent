@@ -78,11 +78,10 @@ namespace MinGent
                 string mark = m.Groups[1].Value;
                 TodoItem t = new TodoItem();
                 t.Content = m.Groups[2].Value;
-                t.Status = mark.Length == 0 ? "pending" : "xX\u2713\u2714\u2705".IndexOf(mark, StringComparison.Ordinal) >= 0 ? "completed" : "pending";
-                if (mark.Length > 0 && t.Status == "pending") t.Status = "in_progress";
+                t.Status = mark.Length == 0 ? "pending" : "xX\u2713\u2714\u2705".IndexOf(mark, StringComparison.Ordinal) >= 0 ? "completed" : ">~*/=.\u2192\u25b6\u25ba\u2026\u25cf\u25d0".IndexOf(mark, StringComparison.Ordinal) >= 0 ? "in_progress" : "pending";
                 items.Add(t);
             }
-            return items.Count > 0 ? items : null;
+            return items.Count > 0 ? TodoTool.OneAtATime(items) : null;
         }
 
         public static string With(string text, string plan)

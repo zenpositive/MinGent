@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
-[assembly: AssemblyInformationalVersion("2.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyInformationalVersion("2.1.0")]
 
 namespace MinGent
 {
@@ -328,6 +328,30 @@ namespace MinGent
         }
     }
 
+    static class Crash
+    {
+        public static string Told(string what, Exception ex)
+        {
+            Program.LogError(ex);
+            return " crashed: " + ex.Message + Place(ex) + " This is a fault in Mingent, not in the call. Try it in smaller steps or another way.";
+        }
+
+        public static bool Fault(Exception ex) { return ex is NullReferenceException || ex is IndexOutOfRangeException || ex is InvalidCastException || ex is ArgumentException || ex is System.Collections.Generic.KeyNotFoundException || ex is DivideByZeroException || ex is OverflowException; }
+
+        public static string Place(Exception ex)
+        {
+            string at = "";
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(ex.StackTrace ?? "", @"MinGent\.(?:Workspace\.)?([\w<>/+`.]+)\s*\("))
+            {
+                string name = System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value, @"<>c__\w+[.+/]|<(\w+)>\w+", "$1");
+                if (at.IndexOf(name, StringComparison.Ordinal) >= 0) continue;
+                at += (at.Length > 0 ? ", from " : "") + name;
+                if (at.Split(',').Length == 3) break;
+            }
+            return at.Length > 0 ? " (in " + at + ")" : "";
+        }
+    }
+
     static class UI
     {
         public static float Scale = 1f, Grow = 1f;
@@ -635,6 +659,15 @@ namespace MinGent
                 SetWindowThemeAttribute(f.Handle, 1, ref o, Marshal.SizeOf(typeof(ThemeOptions)));
             }
             catch { }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadImageW(IntPtr module, IntPtr name, int type, int w, int h, int flags);
+
+        public static Icon OwnIcon(int size)
+        {
+            IntPtr h = LoadImageW(GetModuleHandleW(null), new IntPtr(32512), 1, size, size, 0);
+            return h == IntPtr.Zero ? null : Icon.FromHandle(h);
         }
 
         public static void SetIcons(Form f, Icon small, Icon big)

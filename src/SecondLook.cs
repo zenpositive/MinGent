@@ -11,8 +11,15 @@ namespace MinGent
         public ImageData Best;
     }
 
+    sealed class Aside
+    {
+        public string Text = "";
+        public volatile bool Done;
+    }
+
     static class SecondLook
     {
+        [ThreadStatic] public static string Wished;
         public const string Lead = "A second designer who saw only the request and the pictures says:";
         const int Rounds = 1, Seconds = 150;
         public const string IdeaLead = "A proposal from a second designer for this job. The user's own words and any look the project already has come first; otherwise build this, or something better:";
@@ -54,6 +61,14 @@ namespace MinGent
             if (kind == "video") return FilmGuide.Idea();
             if (kind == "picture")
                 return "Say in at most 90 words what a picture editor should do with this picture so that people stop and look: what it is about, the crop, the light, the colour, what goes. No effects, nothing people would notice as edited. If the user asked for one exact change, say only how to do that well.";
+            if (kind == "document")
+                return "Plan this document in at most 150 words, so that someone can set it. It is paper for people who read it to know or decide something: black on white, one or two typefaces, order by space, alignment and the weight of the type. No title picture, no coloured or tinted ground, no boxes, no columns of three, no numbers like 01 in front of things. Say:\n" +
+                    "- the first lines, word for word: what came out or what is asked for\n" +
+                    "- then the order of the rest, one line each, and which form each takes: a sentence, a table (which columns) or a chart (of what, and what it should show). A chart only where the shape of the figures matters\n" +
+                    "- the one thing that is found first, and what makes it so: its size, its weight or its place\n" +
+                    "- how many pages, and what belongs at the foot of the last one\n" +
+                    "- one strong colour from the subject or the sender as hex, and the one or two places for it, or none\n" +
+                    "The user's own words and the look of papers they already have come first. Invent no facts and no figures, no introduction, no alternatives.";
             string what = kind == "sheet" ? "printed sheet or post" : kind == "slides" ? "slide deck" : kind == "document" ? "document" : "page";
             string space = kind == "sheet" ? "sheet" : kind == "slides" ? "slide" : "screen";
             return "Think of three quite different ideas for how this " + what + " could look, each taken from the subject's own world and none of them the usual one. Choose the one that makes people stop and look and that comes out beautiful with real photographs or prints, type, colour and space alone. Describe only that one, in at most 190 words, so that someone can build it:\n" +
@@ -92,7 +107,7 @@ namespace MinGent
             if (ctx == null || ctx.Session == null || ctx.Cfg.Backend == null || ctx.Cfg.ContextTokens < 16000 || ctx.Cfg.Model == null) return false;
             if (ctx.Session.SilentLooks > 1 || ctx.Session.HelperKind == "review" || ctx.Session.HelperKind == "explore") return false;
             string p = ctx.Cfg.Model.Provider;
-            return p != "engine" && p != "lmstudio" && p != GeminiWeb.Provider;
+            return p != "engine" && p != "lmstudio";
         }
 
         public static bool Wanted(ToolContext ctx, string name)
@@ -111,13 +126,6 @@ namespace MinGent
             string said = Ask(ctx, who, ask, (again ? Two : "") + about, all, "Reviewing how " + it + " looks");
             if (said == null) return "";
             s.Times++;
-            if (it == "the film")
-            {
-                Match gone = Regex.Match(said.Substring(0, Math.Min(60, said.Length)), @"\bLOST\b[\W_]*", RegexOptions.CultureInvariant);
-                if (gone.Success) said = said.Remove(gone.Index, gone.Length).Trim();
-                Match point = gone.Success ? Regex.Match(said, @"^\s*(?:[-*]|\d+[.)])\s*(.*\bplan\b.*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : Match.Empty;
-                ctx.Session.FilmLost = !gone.Success ? null : point.Success ? OfficeXml.Short(point.Groups[1].Value.Replace("**", "").Trim(), 600) : "";
-            }
             Match m = again ? Regex.Match(said, @"\A\W*(BEFORE|AFTER)\b[\W_]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : Match.Empty;
             bool worse = m.Success && string.Equals(m.Groups[1].Value, "before", StringComparison.OrdinalIgnoreCase);
             if (m.Success) said = said.Substring(m.Length).Trim();
@@ -125,6 +133,36 @@ namespace MinGent
             string note = "\n" + (worse ? "A second designer who saw both versions would rather have the one before this. Go back to its code and change only what was wrong with it. About this one:" : Lead) + "\n" + (said.Length == 0 ? "Good as it is." : said) + "\n";
             if (said.Length < 60 && said.IndexOf("Good as it is", StringComparison.OrdinalIgnoreCase) >= 0) return note;
             return note + "You know the task and the numbers, so skip a point that is wrong or goes against the user's wishes. Put the rest right without giving up the idea" + (again ? ". A point that comes back wasn't solved by making it smaller: change it for good, or take that part out" : "") + ". Then check again.\n";
+        }
+
+        public static bool Beside(ToolContext ctx) { return Able(ctx) && Helpers.Parallel(ctx.Cfg) && ctx.RunCt != null; }
+
+        public static string Soon(ToolContext ctx, string name, string it, string who, string ask, string about, List<ImageData> pictures, Func<ToolContext, string> more)
+        {
+            bool look = name != null;
+            if (look)
+            {
+                if (ctx.Session.Looks.Count > 5) ctx.Session.Looks.Clear();
+                ctx.Session.Looks[name] = new Seen { Times = 1 };
+            }
+            ToolContext own = ctx.CopyFor(ctx.Call);
+            own.Ct = ctx.RunCt;
+            List<ImageData> all = pictures == null ? null : new List<ImageData>(pictures);
+            string file = look ? name.TrimEnd('/', '\\') : "";
+            file = file.Substring(file.LastIndexOfAny(new[] { '/', '\\' }) + 1);
+            ctx.Session.Beside(Wish(ctx), delegate
+            {
+                string rest = "", wished = Wished;
+                System.Threading.Thread other = more == null || !look ? null : new System.Threading.Thread(delegate() { Wished = wished; try { rest = more(own) ?? ""; } catch (Exception) { } });
+                if (other != null) { other.IsBackground = true; other.Start(); }
+                else if (more != null) rest = more(own) ?? "";
+                string said = look ? Ask(own, who, ask, about, all, null) : null;
+                if (other != null) while (!other.Join(200)) if (own.Ct.IsCancelled) return "";
+                if (said != null && said.Length < 60 && said.IndexOf("Good as it is", StringComparison.OrdinalIgnoreCase) >= 0) said = null;
+                return (said == null ? "" : "Meanwhile a second designer, who saw only the request and the pictures, has looked at " + it + (file.Length > 0 && it.IndexOf(file, StringComparison.OrdinalIgnoreCase) < 0 ? " (" + file + ")" : "") + " as it was at that check, and says:\n" + AgentSession.Defang(said)
+                    + "\nYou know the task, the numbers and what has changed since, so skip a point that is wrong, goes against the user's wishes or is put right already. Put the rest right without giving up the idea.") + (rest.Trim().Length > 0 ? (said == null ? "" : "\n\n") + rest.Trim() : "");
+            });
+            return "\nA second designer is looking at " + it + " too. What they say comes with one of your next results, so go on with what you see yourself.\n";
         }
 
         public static string Idea(ToolContext ctx, string who, string ask, string brief, string more) { return Idea(ctx, who, ask, brief, more, null); }
@@ -191,15 +229,19 @@ namespace MinGent
 
         internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase, bool quick) { return Ask(ctx, who, ask, about, pictures, phase, quick, quick ? 4 : 8); }
 
+        static string Wish(ToolContext ctx)
+        {
+            string wish = "";
+            foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden && !string.IsNullOrEmpty(m.Text)) wish = m.Text;
+            if (!wish.StartsWith("[", StringComparison.Ordinal)) return wish;
+            int end = wish.IndexOf('\n');
+            return end > 0 && wish.Substring(0, end).TrimEnd().EndsWith("]", StringComparison.Ordinal) ? wish.Substring(end).Trim() : wish;
+        }
+
         internal static string Ask(ToolContext ctx, string who, string ask, string about, List<ImageData> pictures, string phase, bool quick, int least)
         {
-            string wish = null;
-            if (!quick) foreach (Msg m in ctx.Session.History.ToArray()) if (m.Role == "user" && !m.Hidden && !string.IsNullOrEmpty(m.Text)) wish = m.Text;
-            if (wish != null && wish.StartsWith("[", StringComparison.Ordinal))
-            {
-                int end = wish.IndexOf('\n');
-                if (end > 0 && wish.Substring(0, end).TrimEnd().EndsWith("]", StringComparison.Ordinal)) wish = wish.Substring(end).Trim();
-            }
+            string wish = quick ? null : Wished ?? Wish(ctx);
+            if (wish != null && wish.Length == 0) wish = null;
             StringBuilder sb = new StringBuilder();
             if (wish != null) sb.Append("What the customer asked for:\n").Append(wish.Length > 3000 ? wish.Substring(0, 3000) + " ..." : wish).Append("\n\n");
             if (!string.IsNullOrEmpty(about)) sb.Append(about).Append("\n\n");
@@ -210,14 +252,16 @@ namespace MinGent
             req.System = who;
             req.Messages = new List<Msg> { q };
             string effort = ctx.Cfg.Effort;
-            req.MaxTokens = Math.Max(6000, Math.Min(ctx.Cfg.MaxOutput, 24000));
-            req.Effort = quick ? ctx.Cfg.Model == null ? effort : EffortLevels.Nearest("low", ctx.Cfg.Model.ReasoningOptions) ?? effort : effort == "max" || effort == "xhigh" || effort == "high" ? "medium" : effort;
+            List<string> levels = ctx.Cfg.Model == null ? null : ctx.Cfg.Model.ReasoningOptions;
+            string middle = levels != null && !levels.Contains("medium") && levels.Contains("low") ? "low" : "medium";
+            req.MaxTokens = Math.Max(6000, Math.Min(ctx.Cfg.MaxOutput, phase == null ? 48000 : 24000));
+            req.Effort = quick ? ctx.Cfg.Model == null ? effort : EffortLevels.Nearest("low", levels) ?? effort : effort == "max" || effort == "xhigh" || effort == "high" ? middle : effort;
             req.ShowThinking = false;
             CancelToken stop = new CancelToken();
             if (ctx.Ct != null) ctx.Ct.Register(stop.Cancel);
-            using (new System.Threading.Timer(delegate { stop.Cancel(); }, null, Seconds * 1000, System.Threading.Timeout.Infinite))
+            using (new System.Threading.Timer(delegate { stop.Cancel(); }, null, (phase == null ? 2 : 1) * Seconds * 1000, System.Threading.Timeout.Infinite))
             {
-                if (ctx.Ui != null) ctx.Ui.Phase(phase);
+                if (ctx.Ui != null && phase != null) ctx.Ui.Phase(phase);
                 try
                 {
                     LlmResult r = ctx.Cfg.Backend.Stream(req, null, stop);
@@ -226,7 +270,7 @@ namespace MinGent
                     return t.Length < least ? null : t.Length > 4000 ? t.Substring(0, 4000) + " ..." : t;
                 }
                 catch (Exception) { ctx.Session.SilentLooks++; return null; }
-                finally { if (ctx.Ui != null) ctx.Ui.Phase(""); }
+                finally { if (ctx.Ui != null && phase != null) ctx.Ui.Phase(""); }
             }
         }
     }

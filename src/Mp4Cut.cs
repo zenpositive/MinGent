@@ -215,6 +215,62 @@ namespace MinGent
             return Make("trak", head, Make("edts", Make("elst", edit)), Make("mdia", media.ToArray()));
         }
 
+        static readonly Dictionary<string, long[]> known = new Dictionary<string, long[]>();
+
+        public static long[] Uneven(string path)
+        {
+            string key;
+            long[] l = null;
+            try { key = Path.GetFullPath(path).ToLowerInvariant() + "|" + File.GetLastWriteTimeUtc(path).Ticks; }
+            catch (Exception) { return null; }
+            lock (known) if (known.TryGetValue(key, out l)) return l;
+            try { l = Times(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IndexOutOfRangeException) { }
+            catch (ArgumentException) { }
+            catch (OverflowException) { }
+            lock (known) { if (known.Count > 200) known.Clear(); known[key] = l; }
+            return l;
+        }
+
+        static long[] Times(string path)
+        {
+            using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+            {
+                byte[] head = new byte[16];
+                for (long at = 0, size; at + 8 <= f.Length; at += size)
+                {
+                    f.Position = at;
+                    if (f.Read(head, 0, 16) < 16) return null;
+                    size = U32(head, 0);
+                    if (size == 1) size = U64(head, 8);
+                    if (size == 0) size = f.Length - at;
+                    if (size < 8 || at + size > f.Length) return null;
+                    if (head[4] != 'm' || head[5] != 'o' || head[6] != 'o') continue;
+                    if (head[7] != 'v' || size > 100000000) return null;
+                    byte[] d = new byte[size];
+                    f.Position = at;
+                    for (int got = 0, n; got < d.Length; got += n) if ((n = f.Read(d, got, d.Length - got)) <= 0) return null;
+                    Box moov = Parse(d, 0, d.Length)[0], mvhd = moov.Kid("mvhd");
+                    if (mvhd == null || moov.Kid("mvex") != null) return null;
+                    foreach (Box b in moov.Kids)
+                    {
+                        Track t = b.Name != "trak" ? null : Read(b, d[mvhd.Body] == 1 ? U32(d, mvhd.Body + 20) : U32(d, mvhd.Body + 12), f.Length);
+                        if (t == null || !t.Video) continue;
+                        long[] l = new long[t.Count];
+                        for (int i = 0; i < l.Length; i++) l[i] = (long)Math.Round((t.Starts[i] + (t.Offsets2 == null ? 0 : t.Offsets2[i])) * 1e7 / t.Scale);
+                        Array.Sort(l);
+                        long least = long.MaxValue, most = 0;
+                        for (int i = 1; i < l.Length; i++) { least = Math.Min(least, l[i] - l[i - 1]); most = Math.Max(most, l[i] - l[i - 1]); }
+                        return l.Length < 3 || most - least < 20000 ? null : l;
+                    }
+                    return null;
+                }
+            }
+            return null;
+        }
+
         static bool Plain(Track t)
         {
             Box b = t.Trak.Kid("mdia/minf/stbl/stsd");

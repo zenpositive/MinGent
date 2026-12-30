@@ -338,7 +338,7 @@ namespace MinGent
                 SheetCell cell = page.Cells.At(ac, ar);
                 SheetJoin j;
                 if (page.Joined.TryGetValue(SheetGrid.Key(ac, ar), out j)) cell = page.Cells.At(j.C1, j.R1);
-                string color, say = cell == null ? "" : cell.Formula != null ? "=" + cell.Formula.Replace("_xlfn.", "").Replace("_xlws.", "") : cell.Value is double ? CellFormat.IsDate(look.Of(cell.Style).Format) ? CellFormat.Show(cell.Value, look.Of(cell.Style).Format, CultureInfo.CurrentCulture, out color) : ((double)cell.Value).ToString("R", CultureInfo.CurrentCulture) : cell.Value == null ? "" : cell.Value.ToString().Replace("\r", "").Replace('\n', ' ');
+                string color, say = cell == null ? "" : cell.Formula != null ? "=" + XlsxWriter.Said(cell.Formula) : cell.Value is double ? CellFormat.IsDate(look.Of(cell.Style).Format) ? CellFormat.Show(cell.Value, look.Of(cell.Style).Format, CultureInfo.CurrentCulture, out color) : ((double)cell.Value).ToString("R", CultureInfo.CurrentCulture) : cell.Value == null ? "" : cell.Value.ToString().Replace("\r", "").Replace('\n', ' ');
                 int x = UI.S(24), w = Math.Max(UI.S(64), TextRenderer.MeasureText(Where(s), Fonts.Semi, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + UI.S(20)), y = HeadH - UI.S(6);
                 TextRenderer.DrawText(g, Where(s), Fonts.Semi, new Rectangle(x, y, w, Line), th.ChromeDim, plain);
                 TextRenderer.DrawText(g, say.Length > 2000 ? say.Substring(0, 2000) : say, Font, new Rectangle(x + w, y, Math.Max(1, ClientSize.Width - x - w - UI.S(24)), Line), th.Fore, plain);
@@ -364,7 +364,7 @@ namespace MinGent
             {
                 Rectangle r = IconRect(i);
                 Glyphs.Hover(g, th, th.ButtonHover, r, UI.S(8), glow[i], push[i]);
-                Glyphs.Draw(i, g, r, Theme.Blend(th.ChromeDim, th.Fore, glow[i]));
+                Glyphs.Draw(i, g, r, th.ChromeFore);
             }
         }
 

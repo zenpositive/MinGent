@@ -142,22 +142,29 @@ namespace MinGent
             "Leave alone: facts, names, numbers, prices, quotations, contracts and legal lines, addresses and contact lines, labels, the customer's own wording, gaps like [price], and every line that is fine. The entries of a CV, a form, a table, a programme or a price list are short and need no verb (\"Repair of packaging machines, Finland and Estonia\"). Never add a fact. Stay at about the same length, so that it still fits its place. If a line has nothing to say, put - and it is taken out.\n" +
             "Answer only with the lines you change, each as its number, a colon and the new text. If all of it reads well, answer only: Good as it is.";
 
-        public static string Edit(ToolContext ctx, string kind, List<WordLine> lines)
+        public static string Edit(ToolContext ctx, string kind, List<WordLine> lines) { return Edit(ctx, kind, lines, "Checking how the text reads"); }
+
+        public static string Edit(ToolContext ctx, string kind, List<WordLine> lines, string phase)
         {
             if (!SecondLook.Able(ctx)) return "";
             List<WordLine> todo = new List<WordLine>();
             int room = Room, words = 0;
+            HashSet<string> read;
+            lock (ctx.Session.Read) read = new HashSet<string>(ctx.Session.Read);
             foreach (WordLine l in lines)
             {
-                if (l.Text.Length < 3 || !Regex.IsMatch(l.Text, @"\p{L}{2}") || ctx.Session.Read.Contains(l.Text)) continue;
+                if (l.Text.Length < 3 || !Regex.IsMatch(l.Text, @"\p{L}{2}") || read.Contains(l.Text)) continue;
                 if (todo.Count == Most || (room -= l.Text.Length + 14) < 0) break;
                 if (todo.Exists(delegate(WordLine x) { return x.Text == l.Text; })) continue;
                 todo.Add(l);
                 words += l.Text.Split(' ').Length;
             }
             if (words < 12) return "";
-            if (ctx.Session.Read.Count > 4000) ctx.Session.Read.Clear();
-            foreach (WordLine l in todo) ctx.Session.Read.Add(l.Text);
+            lock (ctx.Session.Read)
+            {
+                if (ctx.Session.Read.Count > 4000) ctx.Session.Read.Clear();
+                foreach (WordLine l in todo) ctx.Session.Read.Add(l.Text);
+            }
             StringBuilder sb = new StringBuilder("All the words of a " + kind + ", in reading order:\n");
             for (int i = 0; i < todo.Count; i++) sb.Append(i + 1).Append(" [").Append(todo[i].Kind).Append("] ").Append(todo[i].Text).Append('\n');
             if (todo.Exists(delegate(WordLine x) { return x.Kind == "voice"; }))
@@ -166,7 +173,7 @@ namespace MinGent
                 foreach (WordLine l in lines) if (l.Kind == "voice" && around.Length < 3000 && !todo.Exists(delegate(WordLine x) { return x.Text == l.Text; })) around.Append("- ").Append(l.Text).Append('\n');
                 if (around.Length > 0) sb.Append("\nThis is spoken in it too. It was read before and stays, so no other line says it again:\n").Append(around);
             }
-            string said = SecondLook.Ask(ctx, Editor, Ask, sb.ToString().TrimEnd(), null, "Checking how the text reads");
+            string said = SecondLook.Ask(ctx, Editor, Ask, sb.ToString().TrimEnd(), null, phase);
             if (said == null) return "";
             StringBuilder r = new StringBuilder();
             int n = 0;
@@ -177,7 +184,7 @@ namespace MinGent
                 string now = Regex.Replace(m.Groups[2].Value.Trim(), @"^\[\w+\]\s*", ""), old = todo[k - 1].Text;
                 if (now == old || now.Length > old.Length * 2.2 + 60 || old.Length > 160 && now.Length > 2 && now.Length < old.Length * 0.4) continue;
                 bool gone = now == "-" || now == "\u2013" || now == "\u2014";
-                if (!gone) ctx.Session.Read.Add(now);
+                if (!gone) lock (ctx.Session.Read) ctx.Session.Read.Add(now);
                 r.Append("- \"").Append(old).Append("\" -> ").Append(gone ? "take it out" : "\"" + now + "\"").Append('\n');
                 n++;
             }

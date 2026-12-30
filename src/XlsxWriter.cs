@@ -37,31 +37,25 @@ namespace MinGent
             if (problems != null) problems.Add("the sheet " + sheet + " was cut after " + rows.ToString(CultureInfo.InvariantCulture) + " rows, because a workbook made by Mingent holds at most 4 million cells");
         }
 
-        static readonly HashSet<string> SafeFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "ABS", "ACOS", "ACOSH", "AND", "ASIN", "ASINH", "ATAN", "ATAN2", "ATANH", "AVERAGE", "AVERAGEA", "AVERAGEIF", "AVERAGEIFS",
-            "CEILING", "CEILING.MATH", "CHAR", "CHOOSE", "CLEAN", "CODE", "COLUMN", "COLUMNS", "CONCAT", "CONCATENATE", "CORREL", "COS", "COSH",
-            "COUNT", "COUNTA", "COUNTBLANK", "COUNTIF", "COUNTIFS", "COVAR", "DATE", "DATEDIF", "DATEVALUE", "DAY", "DAYS", "DEGREES", "DOLLAR",
-            "EDATE", "EOMONTH", "EVEN", "EXACT", "EXP", "FACT", "FALSE", "FIND", "FIXED", "FLOOR", "FLOOR.MATH", "FORECAST", "FV", "GROWTH",
-            "HLOOKUP", "HOUR", "IF", "IFERROR", "IFNA", "IFS", "INDEX", "INT", "IPMT", "IRR", "ISBLANK", "ISERR", "ISERROR", "ISEVEN", "ISLOGICAL",
-            "ISNA", "ISNONTEXT", "ISNUMBER", "ISODD", "ISOWEEKNUM", "ISTEXT", "LARGE", "LEFT", "LEN", "LN", "LOG", "LOG10", "LOOKUP", "LOWER",
-            "MATCH", "MAX", "MAXA", "MAXIFS", "MEDIAN", "MID", "MIN", "MINA", "MINIFS", "MINUTE", "MOD", "MODE", "MODE.SNGL", "MONTH", "MROUND",
-            "N", "NA", "NETWORKDAYS", "NOT", "NOW", "NPER", "NPV", "ODD", "OR", "PERCENTILE", "PERCENTILE.INC", "PERCENTRANK", "PI", "PMT",
-            "POWER", "PPMT", "PRODUCT", "PROPER", "PV", "QUARTILE", "QUARTILE.INC", "QUOTIENT", "RADIANS", "RAND", "RANDBETWEEN", "RANK",
-            "RANK.AVG", "RANK.EQ", "RATE", "REPLACE", "REPT", "RIGHT", "ROUND", "ROUNDDOWN", "ROUNDUP", "ROW", "ROWS", "SEARCH", "SECOND",
-            "SIGN", "SIN", "SINH", "SLOPE", "SMALL", "SQRT", "STDEV", "STDEV.P", "STDEV.S", "STDEVA", "STDEVP", "SUBSTITUTE", "SUBTOTAL", "SUM",
-            "SUMIF", "SUMIFS", "SUMPRODUCT", "SUMSQ", "SWITCH", "T", "TAN", "TANH", "TEXT", "TEXTJOIN", "TIME", "TIMEVALUE", "TODAY", "TREND",
-            "TRIM", "TRUE", "TRUNC", "UPPER", "VALUE", "VAR", "VAR.P", "VAR.S", "VARP", "VLOOKUP", "WEEKDAY", "WEEKNUM", "WORKDAY", "XLOOKUP",
-            "XMATCH", "YEAR", "YEARFRAC"
-        };
+        static readonly HashSet<string> Never = Names("WEBSERVICE IMAGE RTD CALL REGISTER REGISTER.ID EXEC EVALUATE DDE SQL.REQUEST IMPORTCSV IMPORTTEXT PY COPILOT RUN FOPEN FREAD FREADLN FWRITE FWRITELN FCLOSE");
 
-        static readonly HashSet<string> Future = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "CEILING.MATH", "CONCAT", "DAYS", "FLOOR.MATH", "IFNA", "IFS", "ISOWEEKNUM", "MAXIFS", "MINIFS", "MODE.SNGL", "PERCENTILE.INC",
-            "QUARTILE.INC", "RANK.AVG", "RANK.EQ", "STDEV.P", "STDEV.S", "SWITCH", "TEXTJOIN", "VAR.P", "VAR.S", "XLOOKUP", "XMATCH"
-        };
+        static readonly HashSet<string> Future = Names("ACOT ACOTH AGGREGATE ANCHORARRAY ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT BITOR BITRSHIFT BITXOR BYCOL BYROW CEILING.MATH CEILING.PRECISE " +
+            "CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL DETECTLANGUAGE DROP ENCODEURL ERF.PRECISE " +
+            "ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FILTER FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT " +
+            "GAMMA GAMMA.DIST GAMMA.INV GAMMALN.PRECISE GAUSS GROUPBY HSTACK HYPGEOM.DIST IFNA IFS IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOMITTED ISOWEEKNUM LAMBDA LET LOGNORM.DIST LOGNORM.INV MAKEARRAY MAP " +
+            "MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NEGBINOM.DIST NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC PERCENTOF PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI PIVOTBY " +
+            "POISSON.DIST QUARTILE.EXC QUARTILE.INC RANDARRAY RANK.AVG RANK.EQ REDUCE REGEXEXTRACT REGEXREPLACE REGEXTEST RRI SCAN SEC SECH SEQUENCE SHEET SHEETS SINGLE SKEW.P SORT SORTBY STDEV.P STDEV.S STOCKHISTORY SWITCH T.DIST " +
+            "T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW TRANSLATE TRIMRANGE UNICHAR UNICODE UNIQUE VALUETOTEXT VAR.P VAR.S VSTACK WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST");
 
-        static readonly Regex StringLit = new Regex("\"(?:[^\"]|\"\")*\"", RegexOptions.CultureInvariant);
+        static HashSet<string> Names(string s) { return new HashSet<string>(s.Split(' '), StringComparer.OrdinalIgnoreCase); }
+
+        static readonly Regex StringLit = new Regex("\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'", RegexOptions.CultureInvariant);
+        static readonly Regex LinkTo = new Regex("(?<![A-Za-z0-9_.])HYPERLINK\\s*\\(\\s*\"\\s*(?:file:|\\\\\\\\|//|javascript:|vbscript:|data:)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        static readonly Regex Prefix = new Regex(@"_xlfn\.|_xlws\.|_xlpm\.", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        static readonly Regex SpillRef = new Regex(@"(?<![A-Za-z0-9_.$!])((?:\u0001\d+\u0001!|[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_.\u0080-\uFFFF]*!)?\$?[A-Za-z]{1,3}\$?\d{1,7})#", RegexOptions.CultureInvariant);
+        static readonly Regex Anchored = new Regex(@"ANCHORARRAY\(([^()]*)\)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        static readonly Regex Loose = new Regex(@"(?<![A-Za-z0-9_.\u0080-\uFFFF])\[@", RegexOptions.CultureInvariant);
+        static readonly Regex RowOf = new Regex(@"\[@\s*(?:\[([^\[\]]+)\]|([^\[\]]*))\]", RegexOptions.CultureInvariant);
         static readonly Regex FuncName = new Regex(@"(?<![A-Za-z0-9_.$])([A-Za-z_][A-Za-z0-9_.]*)\s*\(", RegexOptions.CultureInvariant);
         static readonly Regex PlainNumber = new Regex(@"^[-+]?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d{1,3})?$", RegexOptions.CultureInvariant);
         static readonly Regex Grouped = new Regex(@"^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$", RegexOptions.CultureInvariant);
@@ -74,20 +68,37 @@ namespace MinGent
         public static bool SafeFormula(string f, out string bad)
         {
             bad = null;
-            string s = StringLit.Replace(f, "\"\"");
-            if (s.IndexOf('[') >= 0 || s.IndexOf('|') >= 0 || s.IndexOf("://", StringComparison.Ordinal) >= 0 || s.IndexOf(":\\", StringComparison.Ordinal) >= 0 || s.IndexOf("\\\\", StringComparison.Ordinal) >= 0)
+            bool outer = LinkTo.IsMatch(f);
+            string s = StringLit.Replace(f, delegate(Match m) { if (m.Value[0] == '\'' && m.Value.IndexOf('[') >= 0) outer = true; return "\"\""; });
+            int deep = 0;
+            for (int i = 0; i < s.Length; i++)
+                if (s[i] == '[') { if (deep++ == 0 && !(i + 1 < s.Length && s[i + 1] == '@') && (i == 0 || !char.IsLetterOrDigit(s[i - 1]) && s[i - 1] != '_' && s[i - 1] != '.')) outer = true; }
+                else if (s[i] == ']') deep--;
+            if (outer || s.IndexOf('|') >= 0 || s.IndexOf("://", StringComparison.Ordinal) >= 0 || s.IndexOf(":\\", StringComparison.Ordinal) >= 0 || s.IndexOf("\\\\", StringComparison.Ordinal) >= 0)
             {
                 bad = "a link to another file or program";
                 return false;
             }
             foreach (Match m in FuncName.Matches(s))
             {
-                string n = m.Groups[1].Value;
-                if (n.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase)) n = n.Substring(6);
-                if (n.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase)) n = n.Substring(6);
-                if (!SafeFunctions.Contains(n)) { bad = n.ToUpperInvariant(); return false; }
+                string n = Prefix.Replace(m.Groups[1].Value, "");
+                if (Never.Contains(n) || n.StartsWith("CUBE", StringComparison.OrdinalIgnoreCase)) { bad = n.ToUpperInvariant(); return false; }
             }
             return true;
+        }
+
+        public static string Said(string f)
+        {
+            if (f == null || f.IndexOf("_xl", StringComparison.OrdinalIgnoreCase) < 0) return f;
+            return Anchored.Replace(Prefix.Replace(f, ""), "$1#");
+        }
+
+        static void Bound(SheetNode n, HashSet<string> names)
+        {
+            if (n == null || n.Args == null) return;
+            if (n.Kind == SheetNode.Call && (n.Text == "LET" || n.Text == "LAMBDA"))
+                for (int i = 0; i + 1 < n.Args.Length; i += n.Text == "LET" ? 2 : 1) if (n.Args[i].Kind == SheetNode.Name) names.Add(n.Args[i].Text);
+            foreach (SheetNode a in n.Args) Bound(a, names);
         }
 
         public static string Shape(string f, out string result)
@@ -131,6 +142,7 @@ namespace MinGent
             if (brace > 0) return "has a { without a matching }";
             string t = sb.ToString().Trim();
             if (t.Length == 0) return "is empty";
+            if (Loose.IsMatch(StringLit.Replace(t, "\"\""))) return "needs the name of its table in front of [@...], like Table1[@Price]";
             if ("+-*/^&=<>,:".IndexOf(t[t.Length - 1]) >= 0) return "ends with " + t[t.Length - 1];
             if ("*/^),:".IndexOf(t[0]) >= 0) return "starts with " + t[0];
             result = sb.ToString();
@@ -139,16 +151,29 @@ namespace MinGent
 
         internal static string Stored(string f)
         {
+            f = Prefix.Replace(f, "");
             List<string> saved = new List<string>();
             string s = StringLit.Replace(f, delegate(Match m) { saved.Add(m.Value); return "\u0001" + (saved.Count - 1).ToString(CultureInfo.InvariantCulture) + "\u0001"; });
-            s = FuncName.Replace(s, delegate(Match m)
+            HashSet<string> own = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (s.IndexOf("LET", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("LAMBDA", StringComparison.OrdinalIgnoreCase) >= 0) try { Bound(SheetParser.Parse(f, 0, 1), own); } catch (FormulaException) { }
+            s = RowOf.Replace(s, delegate(Match m) { string c = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value.Trim(); return c.Length == 0 ? "[#This Row]" : "[[#This Row],[" + c + "]]"; });
+            s = SpillRef.Replace(s, "ANCHORARRAY($1)");
+            int deep = 0;
+            StringBuilder sb = new StringBuilder(s.Length);
+            foreach (char c in s) { if (c == '[') deep++; else if (c == ']') deep--; if (c != '@' || deep > 0) sb.Append(c); }
+            s = FuncName.Replace(sb.ToString(), delegate(Match m)
             {
-                string n = m.Groups[1].Value;
-                if (n.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase)) return m.Value;
-                return Future.Contains(n) ? "_xlfn." + n.ToUpperInvariant() + m.Value.Substring(n.Length) : m.Value;
+                string n = m.Groups[1].Value, rest = m.Value.Substring(n.Length);
+                return !Future.Contains(n) || own.Contains(n) ? m.Value : (n.Equals("FILTER", StringComparison.OrdinalIgnoreCase) || n.Equals("SORT", StringComparison.OrdinalIgnoreCase) ? "_xlfn._xlws." : "_xlfn.") + n.ToUpperInvariant() + rest;
             });
-            s = Regex.Replace(s, "\u0001(\\d+)\u0001", delegate(Match m) { return saved[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]; });
-            return s;
+            if (own.Count > 0)
+            {
+                List<string> all = new List<string>();
+                foreach (string n in own) all.Add(Regex.Escape(n));
+                all.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+                s = Regex.Replace(s, @"(?<![A-Za-z0-9_.!$\u0080-\uFFFF\[])(" + string.Join("|", all.ToArray()) + @")(?![A-Za-z0-9_.!\u0080-\uFFFF\]])", "_xlpm.$1", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+            }
+            return Regex.Replace(s, "\u0001(\\d+)\u0001", delegate(Match m) { return saved[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]; });
         }
 
         public static XlsxCell Typed(string raw, bool decimalComma, string where, List<string> problems)

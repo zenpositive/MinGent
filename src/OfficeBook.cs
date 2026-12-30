@@ -229,7 +229,7 @@ namespace MinGent
         static string Formula(XmlElement c)
         {
             XmlElement f = OfficeXml.Child(c, S, "f");
-            return f != null && f.InnerText.Length > 0 ? f.InnerText : null;
+            return f != null && f.InnerText.Length > 0 ? XlsxWriter.Said(f.InnerText) : null;
         }
 
         static readonly Regex Plain = new Regex(@"^[-+]?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d{1,3})?$", RegexOptions.CultureInvariant);
@@ -239,6 +239,8 @@ namespace MinGent
             foreach (string drop in new[] { "f", "v", "is" })
                 foreach (XmlElement x in OfficeXml.Children(c, S, drop)) c.RemoveChild(x);
             c.RemoveAttribute("t");
+            c.RemoveAttribute("cm");
+            c.RemoveAttribute("vm");
             if (v == null) return;
             XmlDocument d = c.OwnerDocument;
             if (v is bool) { c.SetAttribute("t", "b"); Add(c, "v", (bool)v ? "1" : "0"); return; }
@@ -332,7 +334,7 @@ namespace MinGent
             List<object> block = OfficeArgs.List(e, "values");
             if (block != null)
             {
-                string at = OfficeArgs.Str(e, "range") ?? OfficeArgs.Str(e, "at") ?? "A1";
+                string at = OfficeArgs.Str(e, "range") ?? OfficeArgs.Str(e, "cell") ?? OfficeArgs.Str(e, "at") ?? "A1";
                 int c0, r0;
                 if (!ParseRef(at.Split(':')[0].Trim(), out c0, out r0)) throw new OfficeException("range should start with a cell like B4");
                 for (int i = 0; i < block.Count; i++)
@@ -341,8 +343,9 @@ namespace MinGent
                     for (int j = 0; j < row.Count; j++) { Put(data, c0 + j, r0 + i, Arg(row[j]), sh.Name); n++; }
                 }
             }
-            foreach (string one in new[] { "formula", "value" })
-                if (block == null && n == 0 && e.ContainsKey(one) && OfficeArgs.Str(e, "range") != null) n += Fill(data, OfficeArgs.Str(e, "range"), Arg(e[one]), sh.Name);
+            string spot = OfficeArgs.Str(e, "range") ?? OfficeArgs.Str(e, "cell") ?? OfficeArgs.Str(e, "at") ?? OfficeArgs.Str(e, "ref");
+            foreach (string one in new[] { "formula", "value", "text" })
+                if (block == null && n == 0 && e.ContainsKey(one) && spot != null) n += Fill(data, spot, Arg(e[one]), sh.Name);
             if (n == 0) throw new OfficeException("set needs cells ({\"B4\": 12.5, \"C4\": \"=B4*2\"}) or values with range");
             Done(sh, sd);
             return "Sheet " + sh.Name + ": set " + n + (n == 1 ? " cell" : " cells");
@@ -390,7 +393,7 @@ namespace MinGent
         }
 
         public readonly Dictionary<string, HashSet<int>> Rows = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
-        public readonly HashSet<string> New = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Fresh = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> New = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Fresh = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly List<Dictionary<string, object>> Later = new List<Dictionary<string, object>>();
         public bool Moved;
 
@@ -796,11 +799,12 @@ namespace MinGent
                     if (tc != null && tc.HasAttribute("s")) c.SetAttribute("s", tc.GetAttribute("s"));
                     nr.AppendChild(c);
                     if (given) Set(c, Arg(vals[j]), sh.Name + "!" + Name(col, r));
-                    else if (tf != null && (tfEl == null || tfEl.GetAttribute("t") != "array"))
+                    else if (tf != null && (tfEl == null || tfEl.GetAttribute("t") != "array" || tfEl.GetAttribute("ref").IndexOf(':') < 0))
                     {
-                        Add(c, "f", MoveFormula(tf, r - tplNow, 0));
+                        Add(c, "f", XlsxWriter.Stored(MoveFormula(tf, r - tplNow, 0)));
                         copied++;
                     }
+                    if (OfficeXml.Child(c, S, "f") != null) Copied.Add(sh.Name + "!" + SheetGrid.Key(col, r).ToString(CultureInfo.InvariantCulture));
                 }
             }
             Done(sh, sd);
@@ -978,7 +982,7 @@ namespace MinGent
             {
                 from = Named(parts[0], sh, out said);
                 List<int[]> l = new List<int[]>();
-                foreach (string p in parts) { string cells; int[] q = new int[4]; if (Named(p, from, out cells) != from || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("values should be ranges on one sheet, like D4:D15"); l.Add(q); }
+                foreach (string p in parts) { string cells; int[] q = new int[4]; if (Named(p, from, out cells).Part != from.Part || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("values should be ranges on one sheet, like D4:D15"); l.Add(q); }
                 across = l[0][3] == l[0][1] && l[0][2] > l[0][0];
                 first = across ? l[0][0] : l[0][1] - 1;
                 last = across ? l[0][2] : l[0][3] - 1;
@@ -987,7 +991,7 @@ namespace MinGent
                     if ((across ? q[0] : q[1] - 1) != first || (across ? q[2] : q[3] - 1) != last) throw new OfficeException("the ranges in values must cover the same " + (across ? "columns" : "rows"));
                     for (int i = across ? q[1] - 1 : q[0]; i <= (across ? q[3] - 1 : q[2]); i++) lines.Add(i);
                 }
-                if (names != null) { string cells; int[] q = new int[4]; if (Named(names, from, out cells) != from || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("labels should be a range beside the values, like A4:A15"); label = across ? q[1] - 1 : q[0]; }
+                if (names != null) { string cells; int[] q = new int[4]; if (Named(names, from, out cells).Part != from.Part || !Area(cells, out q[0], out q[1], out q[2], out q[3])) throw new OfficeException("labels should be a range beside the values, like A4:A15"); label = across ? q[1] - 1 : q[0]; }
                 data = Data(pkg.Xml(from.Part));
                 Number(data);
                 range = string.Join(", ", parts.ToArray());
@@ -1075,11 +1079,11 @@ namespace MinGent
             string drawing = null, place = OfficeArgs.Str(e, "at"), to = OfficeArgs.Str(e, "to");
             foreach (OfficePackage.Rel rel in pkg.Rels(sh.Part))
                 if (!rel.External && rel.Type.EndsWith("/drawing", StringComparison.Ordinal) && pkg.Has(rel.Part)) drawing = rel.Part;
-            double wide = Math.Max(200, Math.Min(2000, OfficeArgs.Num(e, "width", 560))), high = Math.Max(140, Math.Min(1600, OfficeArgs.Num(e, "height", 320)));
+            double wide = Math.Max(200, Math.Min(2000, Pixels(OfficeArgs.Num(e, "width", 560)))), high = Math.Max(140, Math.Min(1600, Pixels(OfficeArgs.Num(e, "height", 320))));
             int ac = Right(Data(sd)) + 2, ar = 1, tc = 0, tr = 0;
-            if (from == sh && parts.Count == 0) ar = r1;
+            if (from.Part == sh.Part && parts.Count == 0) ar = r1;
             if (!string.IsNullOrEmpty(place)) { if (!ParseRef(place.Trim().Replace("$", ""), out ac, out ar)) throw new OfficeException("at should be a cell like F2"); }
-            else { int next; if (below.TryGetValue(sh.Name, out next)) ar = next; below[sh.Name] = ar + (int)Math.Ceiling(high / 20) + 2; }
+            else { int next; if (below.TryGetValue(sh.Name, out next)) ar = next; ar = Free(drawing, ac, ar); below[sh.Name] = ar + (int)Math.Ceiling(high / 20) + 2; }
             if (!string.IsNullOrEmpty(to))
             {
                 if (!ParseRef(to.Trim().Replace("$", ""), out tc, out tr) || tc <= ac || tr <= ar) throw new OfficeException("to should be a cell right of and below at, like N18");
@@ -1090,6 +1094,8 @@ namespace MinGent
             }
             OfficeChartLook look = new OfficeChartLook { Width = wide * .75, Height = high * .75, Size = 1000, Strong = "1F2328", Face = "Calibri", Accent = Hex(OfficeArgs.Str(e, "accent"), "accent") };
             if (look.Accent != null) look.Accent = look.Accent.Substring(2);
+            bool instead = Vacate(drawing, ac, ar);
+            string lies = Under(sd, drawing, ac, ar, wide, high);
             string chartPart = pkg.NewName("xl/charts/chart{0}.xml");
             pkg.Put(chartPart, OfficeChart.Xml(spec, src, false, look));
             pkg.Override(chartPart, OfficeChart.ChartType);
@@ -1117,7 +1123,86 @@ namespace MinGent
             dd.DocumentElement.AppendChild(dd.ImportNode(frag.DocumentElement, true));
             pkg.Touch(drawing);
             Touched.Add(sh.Name);
-            return "Sheet " + sh.Name + ": added a " + type + " chart of " + range.ToUpperInvariant() + " at " + Name(ac, ar) + " (" + spec.Values.Count + " series, " + pts + " points" + (across ? ", one line of the chart per row" : "") + ")" + Highest(spec);
+            return "Sheet " + sh.Name + ": " + (instead ? "replaced the chart at " + Name(ac, ar) + " with a " + type + " chart of " + range.ToUpperInvariant() : "added a " + type + " chart of " + range.ToUpperInvariant() + " at " + Name(ac, ar)) + " (" + spec.Values.Count + " series, " + pts + " points" + (across ? ", one line of the chart per row" : "") + ", " + Math.Round(wide) + " x " + Math.Round(high) + " px)" + Highest(spec) + lies;
+        }
+
+        static double Pixels(double v) { return v > 0 && v <= 60 ? v * 96 / 2.54 : v; }
+
+        static bool Spot(XmlElement anchor, string side, out int col, out int row)
+        {
+            col = row = 0;
+            XmlElement at = OfficeXml.Child(anchor, XDR, side), c = at == null ? null : OfficeXml.Child(at, XDR, "col"), r = at == null ? null : OfficeXml.Child(at, XDR, "row");
+            return c != null && r != null && int.TryParse(c.InnerText, out col) && int.TryParse(r.InnerText, out row);
+        }
+
+        List<XmlElement> Placed(string drawing)
+        {
+            List<XmlElement> l = new List<XmlElement>();
+            if (drawing == null) return l;
+            foreach (XmlNode n in pkg.Xml(drawing).DocumentElement.ChildNodes)
+            {
+                XmlElement a = n as XmlElement;
+                if (a != null && a.LocalName.EndsWith("CellAnchor", StringComparison.Ordinal) && OfficeXml.All(a, C, "chart").Count > 0) l.Add(a);
+            }
+            return l;
+        }
+
+        static int Foot(XmlElement anchor, int top)
+        {
+            int c, r;
+            if (Spot(anchor, "to", out c, out r)) return r + 1;
+            XmlElement ext = OfficeXml.Child(anchor, XDR, "ext");
+            double cy;
+            return top + (ext != null && double.TryParse(ext.GetAttribute("cy"), NumberStyles.Float, CultureInfo.InvariantCulture, out cy) ? (int)Math.Ceiling(cy / 9525 / 20) : 16);
+        }
+
+        int Free(string drawing, int col, int row)
+        {
+            foreach (XmlElement a in Placed(drawing))
+            {
+                int c, r;
+                if (Spot(a, "from", out c, out r) && Math.Abs(c - col) < 8) row = Math.Max(row, Foot(a, r + 1) + 2);
+            }
+            return row;
+        }
+
+        bool Vacate(string drawing, int col, int row)
+        {
+            bool gone = false;
+            foreach (XmlElement a in Placed(drawing))
+            {
+                int c, r;
+                if (!Spot(a, "from", out c, out r) || c != col || r != row - 1) continue;
+                string id = OfficeXml.All(a, C, "chart")[0].GetAttribute("id", R);
+                foreach (OfficePackage.Rel rel in new List<OfficePackage.Rel>(pkg.Rels(drawing)))
+                    if (rel.Id == id) { pkg.RemoveRel(drawing, rel.Id); if (!rel.External && pkg.Has(rel.Part)) pkg.Remove(rel.Part); }
+                a.ParentNode.RemoveChild(a);
+                pkg.Touch(drawing);
+                gone = true;
+            }
+            return gone;
+        }
+
+        string Under(XmlDocument sheet, string drawing, int col, int row, double wide, double high)
+        {
+            int right = col, foot = row + (int)Math.Ceiling(high / 20);
+            for (double left = wide; left > 0 && right < col + 60; right++) left -= Px(sheet, right);
+            foreach (XmlElement a in Placed(drawing))
+            {
+                int c, r, tc, tr;
+                if (!Spot(a, "from", out c, out r)) continue;
+                int top = r + 1, end = Foot(a, top), far = c;
+                if (Spot(a, "to", out tc, out tr)) far = tc;
+                else
+                {
+                    XmlElement ext = OfficeXml.Child(a, XDR, "ext");
+                    double cx;
+                    if (ext == null || !double.TryParse(ext.GetAttribute("cx"), NumberStyles.Float, CultureInfo.InvariantCulture, out cx)) continue;
+                    for (double left = cx / 9525; left > 0 && far < c + 60; far++) left -= Px(sheet, far);
+                }
+                if (col < far && c < right && row < end && top < foot) return ". It lies over the chart at " + Name(c, top) + ": give another at, or send that one again with a smaller width or height";
+            }
+            return "";
         }
 
         bool IsYear(XmlElement c) { double v = c == null ? double.NaN : Num(c); return v >= 1900 && v <= 2100 && v == Math.Floor(v); }
@@ -1271,6 +1356,8 @@ namespace MinGent
                     keep.Add(row);
                 }
                 int limit = ranged ? 400 : changed != null ? 30 : 60, aboveRow = -1;
+                string wasTold = null;
+                int toldAt = 0, toldFrom = 0, toldTo = 0;
                 Dictionary<int, string> above = null;
                 for (int i = 0; i < keep.Count; i++)
                 {
@@ -1309,7 +1396,16 @@ namespace MinGent
                     above = now;
                     aboveRow = no;
                     if (cells.Count == 0) continue;
-                    sb.Append("  ").Append(RowNo(row)).Append(": ").Append(string.Join(" | ", cells.ToArray())).Append('\n');
+                    string told = string.Join(" | ", cells.ToArray());
+                    if (told == wasTold && RowNo(row) == toldTo + 1)
+                    {
+                        sb.Length = toldAt;
+                        sb.Append("  ").Append(toldFrom).Append('-').Append(RowNo(row));
+                    }
+                    else { toldAt = sb.Length; toldFrom = RowNo(row); sb.Append("  ").Append(toldFrom); }
+                    toldTo = RowNo(row);
+                    wasTold = told;
+                    sb.Append(": ").Append(told).Append('\n');
                     if (sb.Length > 16000) { sb.Append("  … (use range to see more)\n"); break; }
                 }
             }

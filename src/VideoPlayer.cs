@@ -277,7 +277,10 @@ namespace MinGent
 
         static readonly Color Bar = Color.FromArgb(24, 24, 24), Ink = Color.FromArgb(240, 240, 240), Dim = Color.FromArgb(168, 168, 168), Rail = Color.FromArgb(78, 78, 78);
         static bool muted;
+        static float loud = 1;
         static Cursor none;
+
+        public static float Loud { get { return loud; } set { loud = Math.Max(0, Math.Min(1, value)); } }
 
         readonly Theme th;
         readonly string path;
@@ -291,9 +294,10 @@ namespace MinGent
         MfPlayer player;
         Listener events;
         double at, length, from, aim = -1;
-        bool live, playing, ended, resting, seeking, dragging, broken, full, before;
+        bool live, playing, ended, resting, seeking, dragging, pulling, broken, full, before;
         int hover = -1;
-        DateTime moved = DateTime.UtcNow, awake;
+        DateTime moved = DateTime.UtcNow, awake, heard;
+        readonly Tween room;
         Point lastMouse;
 
         public bool Floating = true;
@@ -311,13 +315,16 @@ namespace MinGent
             AccessibleName = "Video " + Path.GetFileName(path);
             AccessibleRole = AccessibleRole.Animation;
             tip.Th = th;
+            room = new Tween(strip, 0, strip.Invalidate);
             Controls.Add(strip);
             Controls.Add(screen);
             strip.Paint += PaintStrip;
             strip.MouseDown += StripDown;
             strip.MouseMove += StripMove;
-            strip.MouseUp += delegate { dragging = false; };
-            strip.MouseLeave += delegate { if (hover >= 0) { hover = -1; tip.SetToolTip(strip, null); strip.Invalidate(); } };
+            strip.MouseUp += delegate(object o, MouseEventArgs e) { bool was = pulling; dragging = pulling = false; if (was) StripMove(o, e); };
+            strip.MouseLeave += delegate { if (hover >= 0) { hover = -1; tip.SetToolTip(strip, null); Room(); strip.Invalidate(); } };
+            strip.MouseWheel += delegate(object o, MouseEventArgs e) { Wheel(e, hover == 0 || hover == 1002 || full || !Floating); };
+            screen.MouseWheel += delegate(object o, MouseEventArgs e) { Wheel(e, full || !Floating); };
             screen.MouseDown += delegate(object o, MouseEventArgs e) { Focus(); if (e.Button == MouseButtons.Left && e.Clicks == 1) { before = playing; Toggle(); } };
             screen.MouseDoubleClick += delegate(object o, MouseEventArgs e)
             {
@@ -327,7 +334,7 @@ namespace MinGent
             };
             beat.Interval = 60;
             beat.Tick += delegate { Beat(); };
-            AddIcon("speaker", "Sound", delegate { Mute(!muted); });
+            AddIcon("speaker", "Sound", delegate { Mute(!muted && loud > 0); });
         }
 
         public double Position { get { return ended ? length : aim >= 0 ? aim : at; } }
@@ -382,6 +389,7 @@ namespace MinGent
             {
                 live = true;
                 length = Read(false);
+                player.SetVolume(loud * loud);
                 player.SetMute(muted ? 1 : 0);
                 if (from > 0.05) { aim = from; Send(); }
                 player.Play();
@@ -479,9 +487,36 @@ namespace MinGent
 
         public void Mute(bool on)
         {
+            if (!on && loud < 0.03f) { loud = 0.5f; if (player != null) player.SetVolume(loud * loud); }
             muted = on;
             if (player != null) player.SetMute(on ? 1 : 0);
             strip.Invalidate();
+        }
+
+        void Louder(float to, bool show)
+        {
+            loud = Math.Max(0, Math.Min(1, to));
+            if (loud < 0.03f) loud = 0;
+            muted = false;
+            if (player != null) { player.SetVolume(loud * loud); if (!resting) player.SetMute(0); }
+            if (show) { heard = DateTime.UtcNow; Room(); }
+            strip.Invalidate();
+        }
+
+        void Wheel(MouseEventArgs e, bool mine)
+        {
+            HandledMouseEventArgs h = e as HandledMouseEventArgs;
+            if (!mine || h == null || h.Handled) return;
+            h.Handled = true;
+            Louder((muted ? 0 : loud) + 0.05f * e.Delta / 120f, true);
+        }
+
+        int Wide { get { return strip.Width < UI.S(250) ? 0 : UI.S(66); } }
+
+        void Room()
+        {
+            float to = Wide > 0 && (pulling || hover == 0 || hover == 1002 || (DateTime.UtcNow - heard).TotalSeconds < 1.4) ? 1 : 0;
+            if (room.Target != to) room.To(to, to > 0 ? 180 : 140, !th.HighContrast);
         }
 
         void Beat()
@@ -491,7 +526,8 @@ namespace MinGent
             Point p = Cursor.Position;
             bool inside = Visible && RectangleToScreen(ClientRectangle).Contains(p);
             if (p != lastMouse) { lastMouse = p; if (inside) moved = DateTime.UtcNow; }
-            bool show = !Floating || !playing || dragging || (inside && (DateTime.UtcNow - moved).TotalSeconds < 2.2) || (strip.Visible && inside && strip.RectangleToScreen(strip.ClientRectangle).Contains(p));
+            Room();
+            bool show = !Floating || !playing || dragging || pulling || (DateTime.UtcNow - heard).TotalSeconds < 1.8 || (inside && (DateTime.UtcNow - moved).TotalSeconds < 2.2) || (strip.Visible && inside && strip.RectangleToScreen(strip.ClientRectangle).Contains(p));
             if (strip.Visible != show) { strip.Visible = show; if (!show) screen.Invalidate(); }
             if (full)
             {
@@ -522,6 +558,12 @@ namespace MinGent
             return new Rectangle(strip.Width - UI.S(5) - (icons.Count - i) * s, (StripH - s) / 2, s, s);
         }
 
+        Rectangle LoudRect { get { int w = (int)Math.Round(Wide * room.Value); return new Rectangle(IconRect(0).Left - w, 0, w, StripH); } }
+
+        RectangleF LoudLine { get { int w = Wide; return new RectangleF(IconRect(0).Left - w + UI.S(8), 0, w - UI.S(12), StripH); } }
+
+        void LoudTo(int x) { RectangleF r = LoudLine; if (r.Width > 1) Louder((x - r.X) / r.Width, false); }
+
         string Time { get { return VideoShots.Clock(Position) + " / " + VideoShots.Clock(length); } }
 
         Rectangle RailRect
@@ -530,7 +572,7 @@ namespace MinGent
             {
                 int x = PlayRect.Right + UI.S(6);
                 if (strip.Width > UI.S(250)) x += TextRenderer.MeasureText(VideoShots.Clock(length) + " / " + VideoShots.Clock(length), Fonts.Small, Size.Empty, TextFormatFlags.NoPadding).Width + UI.S(10);
-                return new Rectangle(x, 0, Math.Max(UI.S(20), IconRect(0).Left - UI.S(10) - x), StripH);
+                return new Rectangle(x, 0, Math.Max(UI.S(20), LoudRect.Left - UI.S(10) - x), StripH);
             }
         }
 
@@ -553,12 +595,25 @@ namespace MinGent
             if (part > 0) using (SolidBrush b = new SolidBrush(mark)) using (GraphicsPath p = Glyphs.RoundF(new RectangleF(line.X, line.Y, Math.Max(h, line.Width * part), h), h / 2f)) g.FillPath(b, p);
             float k = hover == 1001 || dragging ? UI.S(12) : UI.S(9);
             using (SolidBrush b = new SolidBrush(Ink)) g.FillEllipse(b, line.X + (line.Width - k) * part, (StripH - k) / 2f, k, k);
+            Rectangle open = LoudRect;
+            if (open.Width > 1)
+            {
+                RectangleF all = LoudLine;
+                float heard = muted ? 0 : loud, tall = UI.S(4), knob = pulling || hover == 1002 ? UI.S(11) : UI.S(9);
+                Region clip = g.Clip;
+                g.SetClip(open);
+                using (SolidBrush b = new SolidBrush(Rail)) using (GraphicsPath p = Glyphs.RoundF(new RectangleF(all.X, (StripH - tall) / 2f, all.Width, tall), tall / 2f)) g.FillPath(b, p);
+                if (heard > 0) using (SolidBrush b = new SolidBrush(Dim)) using (GraphicsPath p = Glyphs.RoundF(new RectangleF(all.X, (StripH - tall) / 2f, Math.Max(tall, all.Width * heard), tall), tall / 2f)) g.FillPath(b, p);
+                using (SolidBrush b = new SolidBrush(Ink)) g.FillEllipse(b, all.X + (all.Width - knob) * heard, (StripH - knob) / 2f, knob, knob);
+                g.Clip = clip;
+                clip.Dispose();
+            }
             g.SmoothingMode = was;
             for (int i = 0; i < icons.Count; i++)
             {
                 Rectangle r = IconRect(i);
                 if (hover == i) Glyphs.FillRound(g, Color.FromArgb(52, 52, 52), r, UI.S(7));
-                Glyphs.Draw(i == 0 && muted ? "speakeroff" : full && icons[i] == "expand" ? "shrink" : icons[i], g, r, hover == i ? Ink : Dim);
+                Glyphs.Draw(i == 0 && (muted || loud <= 0) ? "speakeroff" : full && icons[i] == "expand" ? "shrink" : icons[i], g, r, Ink);
             }
         }
 
@@ -566,6 +621,7 @@ namespace MinGent
         {
             if (PlayRect.Contains(p)) return 1000;
             for (int i = 0; i < icons.Count; i++) if (IconRect(i).Contains(p)) return i;
+            if (room.Target > 0 && Rectangle.Inflate(LoudRect, UI.S(4), 0).Contains(p)) return 1002;
             return Rectangle.Inflate(RailRect, UI.S(6), 0).Contains(p) ? 1001 : -1;
         }
 
@@ -576,6 +632,7 @@ namespace MinGent
             int h = HitAt(e.Location);
             if (h == 1000) Toggle();
             else if (h == 1001) { dragging = true; SeekTo(e.X); }
+            else if (h == 1002) { pulling = true; LoudTo(e.X); }
             else if (h >= 0) acts[h]();
         }
 
@@ -588,11 +645,13 @@ namespace MinGent
         void StripMove(object o, MouseEventArgs e)
         {
             if (dragging) { SeekTo(e.X); return; }
+            if (pulling) { LoudTo(e.X); return; }
             int h = HitAt(e.Location);
             if (h == hover) return;
             hover = h;
+            Room();
             strip.Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
-            tip.SetToolTip(strip, h == 1000 ? (playing ? "Pause (Space)" : "Play (Space)") : h == 0 ? (muted ? "Turn the sound on" : "Mute") : h > 0 && h < 1000 ? (full && icons[h] == "expand" ? "Leave full screen (Esc)" : tips[h]) : null);
+            tip.SetToolTip(strip, h == 1000 ? (playing ? "Pause (Space)" : "Play (Space)") : h == 0 ? (muted || loud <= 0 ? "Turn the sound on" : "Mute") : h > 0 && h < 1000 ? (full && icons[h] == "expand" ? "Leave full screen (Esc)" : tips[h]) : null);
             strip.Invalidate();
         }
 
@@ -605,7 +664,9 @@ namespace MinGent
                 case Keys.Left: Seek(Position - 5); return true;
                 case Keys.Right: Seek(Position + 5); return true;
                 case Keys.Home: Seek(0); return true;
-                case Keys.M: Mute(!muted); return true;
+                case Keys.Up: Louder((muted ? 0 : loud) + 0.05f, true); return true;
+                case Keys.Down: Louder((muted ? 0 : loud) - 0.05f, true); return true;
+                case Keys.M: Mute(!muted && loud > 0); return true;
             }
             return false;
         }
@@ -624,6 +685,7 @@ namespace MinGent
             {
                 beat.Stop();
                 beat.Dispose();
+                room.Dispose();
                 tip.Dispose();
                 if (events != null) events.Pane = null;
                 MfPlayer p = player;

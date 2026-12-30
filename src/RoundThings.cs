@@ -10,7 +10,7 @@ namespace MinGent.Workspace
 
         sealed class Found
         {
-            public bool Hole, Hex;
+            public bool Hole, Hex, Part;
             public double Wide, Long, From, To, Open;
             public int Axis;
             public Vec3 Mid, Dir;
@@ -18,7 +18,23 @@ namespace MinGent.Workspace
 
         const double Most = 61.5 * Math.PI / 180, Least = 0.6 * Math.PI / 180;
 
-        static List<Found> Find(Mesh m)
+        internal sealed class Bore { public double Wide, From, To; public Vec3 Mid, Dir; public bool Part; public double Core { get { return Wide * (Part ? 0.4 : 0.36); } } }
+
+        internal static List<Bore> Axes(Mesh m)
+        {
+            List<Bore> l = new List<Bore>();
+            foreach (Found f in Find(m)) if (!f.Hex && f.Long == 0) l.Add(new Bore { Wide = f.Hole ? f.Wide : -f.Wide, From = f.From, To = f.To, Mid = f.Mid + f.Dir * ((f.From + f.To) / 2 - f.Mid.Dot(f.Dir)), Dir = f.Dir });
+            return l;
+        }
+
+        internal static List<Bore> Bores(Mesh m, bool arcs = false)
+        {
+            List<Bore> l = new List<Bore>();
+            foreach (Found f in Find(m, arcs)) if (f.Hole && !f.Hex && f.Long == 0) l.Add(new Bore { Part = f.Part, Wide = f.Wide, From = f.From, To = f.To, Mid = f.Mid + f.Dir * ((f.From + f.To) / 2 - f.Mid.Dot(f.Dir)), Dir = f.Dir });
+            return l;
+        }
+
+        static List<Found> Find(Mesh m, bool arcs = false)
         {
             List<Found> all = new List<Found>();
             int n = m.Triangles.Count;
@@ -90,7 +106,7 @@ namespace MinGent.Workspace
                             if (seen.Add(s.B)) todo.Enqueue(s.B);
                         }
                     if (own.Count < 6) continue;
-                    foreach (Found f1 in Shapes(own))
+                    foreach (Found f1 in Shapes(own, arcs))
                     {
                         if (!f1.Hole && (f1.Long > 0 || f1.To - f1.From < 1)) continue;
                         if (f1.Hole)
@@ -110,10 +126,10 @@ namespace MinGent.Workspace
             return all;
         }
 
-        static List<Found> Shapes(List<Soft> own)
+        static List<Found> Shapes(List<Soft> own, bool arcs)
         {
             List<Found> l = new List<Found>();
-            Found whole = Shape(own);
+            Found whole = Shape(own, arcs);
             if (whole != null) { l.Add(whole); return l; }
             Vec3 d = own[0].Dir;
             Dictionary<string, List<Soft>> level = new Dictionary<string, List<Soft>>();
@@ -128,7 +144,7 @@ namespace MinGent.Workspace
             if (level.Count < 2) return l;
             foreach (List<Soft> part in level.Values)
             {
-                Found f = part.Count < 6 ? null : Shape(part);
+                Found f = part.Count < 6 ? null : Shape(part, arcs);
                 if (f == null) continue;
                 Found next = l.Find(delegate(Found o) { return o.Hex == f.Hex && Math.Abs(o.Wide - f.Wide) < 0.02 && Math.Abs(o.Long - f.Long) < 0.02 && (o.Mid - f.Mid - f.Dir * (o.Mid - f.Mid).Dot(f.Dir)).Length < 0.02 && (Math.Abs(o.To - f.From) < 0.02 || Math.Abs(f.To - o.From) < 0.02); });
                 if (next == null) { l.Add(f); continue; }
@@ -139,7 +155,7 @@ namespace MinGent.Workspace
             return l;
         }
 
-        static Found Shape(List<Soft> own)
+        static Found Shape(List<Soft> own, bool arcs)
         {
             double turned = 0, lo = double.MaxValue, hi = -double.MaxValue;
             Vec3 d = own[0].Dir;
@@ -155,7 +171,8 @@ namespace MinGent.Workspace
                 turned += s.Turn;
                 dots.Add(new[] { x, y });
             }
-            if (dots.Count < 6 || hi - lo < 0.2 || Math.Abs(turned - 2 * Math.PI) > 0.12) return null;
+            if (dots.Count < 6 || hi - lo < 0.2) return null;
+            if (Math.Abs(turned - 2 * Math.PI) > 0.12) return arcs && turned > 3.4 && turned < 2 * Math.PI ? Arc(own, dots, d, u, v, lo, hi) : null;
             double cx = 0, cy = 0, far = 0, ex = 1, ey = 0;
             for (int i = 0; i < dots.Count; i++)
                 for (int j = i + 1; j < dots.Count; j++)
@@ -182,7 +199,7 @@ namespace MinGent.Workspace
             {
                 List<double> round = dots.ConvertAll(delegate(double[] p) { return Math.Atan2(p[1] - cy, p[0] - cx); });
                 round.Sort();
-                for (int i = 0; i < round.Count; i++) if ((i + 1 < round.Count ? round[i + 1] : round[0] + 2 * Math.PI) - round[i] > Most + 0.02) return null;
+                for (int i = 0; i < round.Count; i++) if ((i + 1 < round.Count ? round[i + 1] : round[0] + 2 * Math.PI) - round[i] > Most + 0.02) return arcs ? Arc(own, dots, d, u, v, lo, hi) : null;
                 f.Hex = dots.Count == 6;
                 f.Wide = f.Hex ? 2 * r * Math.Cos(Math.PI / 6) : 2 * r;
                 return f;
@@ -197,6 +214,37 @@ namespace MinGent.Workspace
             f.Wide = wide;
             f.Long = length;
             return f;
+        }
+
+        static Found Arc(List<Soft> own, List<double[]> dots, Vec3 d, Vec3 u, Vec3 v, double lo, double hi)
+        {
+            int n = dots.Count;
+            double mx = 0, my = 0, xx = 0, yy = 0, xy = 0, xz = 0, yz = 0;
+            foreach (double[] p in dots) { mx += p[0] / n; my += p[1] / n; }
+            foreach (double[] p in dots)
+            {
+                double x = p[0] - mx, y = p[1] - my, z = x * x + y * y;
+                xx += x * x; yy += y * y; xy += x * y; xz += x * z; yz += y * z;
+            }
+            double det = xx * yy - xy * xy;
+            if (Math.Abs(det) < 1e-12) return null;
+            double cx = mx + (xz * yy - yz * xy) / (2 * det), cy = my + (yz * xx - xz * xy) / (2 * det), r = 0;
+            foreach (double[] p in dots) r += Math.Sqrt((p[0] - cx) * (p[0] - cx) + (p[1] - cy) * (p[1] - cy)) / n;
+            List<double> round = new List<double>();
+            foreach (double[] p in dots)
+            {
+                if (Math.Abs(Math.Sqrt((p[0] - cx) * (p[0] - cx) + (p[1] - cy) * (p[1] - cy)) - r) > 0.024 * r + 0.02) return null;
+                round.Add(Math.Atan2(p[1] - cy, p[0] - cx));
+            }
+            round.Sort();
+            double gap = 0, next = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double g = (i + 1 < n ? round[i + 1] : round[0] + 2 * Math.PI) - round[i];
+                if (g > gap) { next = gap; gap = g; } else next = Math.Max(next, g);
+            }
+            if (gap > 2.8 || next > 0.6) return null;
+            return new Found { Part = true, Hole = own[0].Hole, From = lo, To = hi, Dir = d, Wide = 2 * r, Axis = Math.Abs(d.X) > 0.9999 ? 0 : Math.Abs(d.Y) > 0.9999 ? 1 : Math.Abs(d.Z) > 0.9999 ? 2 : -1, Mid = u * cx + v * cy + d * ((lo + hi) / 2) };
         }
 
         static string Where(Found f)

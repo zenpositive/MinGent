@@ -57,7 +57,8 @@ namespace MinGent
             bool space = false;
             foreach (char ch in title ?? "")
             {
-                bool bad = ch < 32 || ch == 127 || "<>:\"/\\|?*".IndexOf(ch) >= 0 || !brackets && "()[]{}".IndexOf(ch) >= 0 || char.IsSurrogate(ch);
+                if (!brackets && "'\u2018\u2019`\u00b4".IndexOf(ch) >= 0) continue;
+                bool bad = ch < 32 || ch == 127 || "<>:\"/\\|?*".IndexOf(ch) >= 0 || !brackets && "()[]{}$%&#;=^~!\u201c\u201d\u201e".IndexOf(ch) >= 0 || char.IsSurrogate(ch);
                 if (bad || char.IsWhiteSpace(ch)) { space = sb.Length > 0; continue; }
                 if (space) { sb.Append(' '); space = false; }
                 sb.Append(ch);

@@ -476,9 +476,17 @@ namespace MinGent
                     }
                 }
                 char c = s[i];
+                if (c == '\u0001')
+                {
+                    int end = s.IndexOf('\u0002', i);
+                    string held = kept[int.Parse(s.Substring(i + 1, end - i - 1))];
+                    if (!held.StartsWith("//", StringComparison.Ordinal) && !held.StartsWith("/*", StringComparison.Ordinal)) fresh = false;
+                    i = end + 1;
+                    continue;
+                }
                 if (c == '{' || c == '(') deep++;
                 else if (c == '}' || c == ')') deep--;
-                if (!char.IsWhiteSpace(c) && c != '\u0001' && c != '\u0002') fresh = c == ';' || c == '}';
+                if (!char.IsWhiteSpace(c)) fresh = c == ';' || c == '}';
                 i++;
             }
             if (gone.Length == 0) return "";
@@ -518,7 +526,131 @@ namespace MinGent
                 }
                 lines[n] = line;
             }
-            return did ? string.Join("\n", lines) : null;
+            string all = string.Join("\n", lines);
+            foreach (Match m in Regex.Matches(errors ?? "", @"line (\d+), column \d+: CS0136 [^\n]*?['""\u2018\u201C](\w+)['""\u2019\u201D]"))
+            {
+                string other = Renamed(all, int.Parse(m.Groups[1].Value), m.Groups[2].Value);
+                if (other == null) continue;
+                all = other;
+                did = true;
+            }
+            return did ? all : null;
+        }
+
+        static string Renamed(string code, int line, string name)
+        {
+            char[] c = code.ToCharArray();
+            foreach (Piece p in Read(code)) for (int i = p.From; i < p.To; i++) if (c[i] != '\n' && c[i] != '\r') c[i] = ' ';
+            string b = new string(c);
+            int from = 0;
+            for (int n = 1; n < line; n++) { from = b.IndexOf('\n', from) + 1; if (from == 0) return null; }
+            int to = b.IndexOf('\n', from), at = -1;
+            string row = b.Substring(from, (to < 0 ? b.Length : to) - from);
+            foreach (Match m in Regex.Matches(row, @"(?<![\w.])(" + Type + @")\s+(" + name + @")\s*(?=[=;,)]|in\b)"))
+                if (!Regex.IsMatch(m.Groups[1].Value, @"^(?:return|new|else|in|out|ref|await|throw|case|is|as)$")) { at = from + m.Groups[2].Index; break; }
+            foreach (string way in new[] { @",\s*(" + name + @")\s*=(?![=>])", @"(?<![\w.])(" + name + @")\s*(?:=>|(?:,[^()=;]*)?\)\s*=>)" })
+            {
+                if (at >= 0) break;
+                Match m = Regex.Match(row, way);
+                if (m.Success) at = from + m.Groups[1].Index;
+            }
+            if (at < 0) return null;
+            string fresh = name + "_2";
+            for (int k = 3; Regex.IsMatch(b, @"\b" + fresh + @"\b"); k++) fresh = name + "_" + k;
+            return Swap(code, at, Scope(b, at, name.Length), name, fresh);
+        }
+
+        static int Scope(string b, int at, int length)
+        {
+            int open = -1, deep = 0;
+            for (int i = at - 1; i >= 0; i--)
+            {
+                if (b[i] == ')') deep++;
+                else if (b[i] == '(') { if (deep == 0) { open = i; break; } deep--; }
+                else if (deep == 0 && (b[i] == '{' || b[i] == '}')) break;
+            }
+            Regex arrow = new Regex(@"\G\s*=>\s*");
+            Match bare = arrow.Match(b, at + length);
+            if (bare.Success) return After(b, bare.Index + bare.Length);
+            if (open >= 0)
+            {
+                int close = Match(b, open, '(', ')');
+                if (close < 0) return b.Length;
+                string head = b.Substring(0, open);
+                if (Regex.IsMatch(head, @"\b(?:for|foreach|using|catch|fixed)\s*$")) return Done(b, close + 1);
+                Match past = arrow.Match(b, close + 1);
+                if (past.Success) return After(b, past.Index + past.Length);
+                if (Regex.IsMatch(head, @"\bdelegate\s*$")) return Done(b, close + 1);
+            }
+            deep = 0;
+            for (int i = at; i < b.Length; i++) if (b[i] == '{') deep++; else if (b[i] == '}' && --deep < 0) return i;
+            return b.Length;
+        }
+
+        static int After(string b, int i)
+        {
+            if (i < b.Length && b[i] == '{') { int close = Match(b, i, '{', '}'); return close < 0 ? b.Length : close + 1; }
+            int deep = 0;
+            for (; i < b.Length; i++)
+            {
+                char c = b[i];
+                if (c == '(' || c == '[' || c == '{') deep++;
+                else if (c == ')' || c == ']' || c == '}') { if (--deep < 0) return i; }
+                else if (deep == 0 && (c == ';' || c == ',')) return i;
+            }
+            return b.Length;
+        }
+
+        static int Done(string b, int i)
+        {
+            Regex other = new Regex(@"\G\s*else\b");
+            while (true)
+            {
+                int deep = 0;
+                for (; i < b.Length; i++)
+                {
+                    char c = b[i];
+                    if (c == '(' || c == '[') deep++;
+                    else if (c == ')' || c == ']') deep--;
+                    else if (deep == 0 && c == ';') { i++; break; }
+                    else if (deep == 0 && c == '{') { int close = Match(b, i, '{', '}'); if (close < 0) return b.Length; i = close + 1; break; }
+                }
+                Match m = other.Match(b, Math.Min(i, b.Length));
+                if (!m.Success) return Math.Min(i, b.Length);
+                i = m.Index + m.Length;
+            }
+        }
+
+        static string Swap(string code, int at, int end, string name, string fresh)
+        {
+            Regex word = new Regex(@"(?<![\w.])" + name + @"(?!\w)");
+            StringBuilder sb = new StringBuilder(code.Substring(0, at));
+            int i = at;
+            foreach (Piece p in Read(code))
+            {
+                if (p.To <= at) continue;
+                if (p.From >= end) break;
+                sb.Append(word.Replace(code.Substring(i, p.From - i), fresh));
+                string t = code.Substring(p.From, p.To - p.From);
+                if (p.Kind == '$' || p.Kind == '@')
+                {
+                    StringBuilder text = new StringBuilder();
+                    int k = 0;
+                    while (k < t.Length)
+                    {
+                        if (t[k] == '{' && k + 1 < t.Length && t[k + 1] == '{') { text.Append("{{"); k += 2; continue; }
+                        if (t[k] != '{') { text.Append(t[k++]); continue; }
+                        int shut = Hole(t, k + 1);
+                        string inner = t.Substring(k + 1, Math.Max(0, shut - k - 2));
+                        text.Append('{').Append(Swap(inner, 0, inner.Length, name, fresh)).Append(t, k + 1 + inner.Length, shut - k - 1 - inner.Length);
+                        k = shut;
+                    }
+                    t = text.ToString();
+                }
+                sb.Append(t);
+                i = p.To;
+            }
+            return sb.Append(word.Replace(code.Substring(i, Math.Max(0, end - i)), fresh)).Append(code.Substring(Math.Max(i, end))).ToString();
         }
     }
 }

@@ -35,7 +35,7 @@ With track: true text changes are tracked changes that somebody accepts or refus
 - append_rows {rows} (goes above a total row), insert_rows {before: row, rows, col}: formulas, sums, charts and tables below move along, a null value keeps the formula of the row next to it. delete_rows {rows: ""5-8""}
 - replace {find, with, all}, add_sheet {name, rows, and everything a sheet can have}
 - format, size, merge, view, condition, choices, name, inputs, print, chart: the options stand in guide ""excel"".
-Every change is worked out and checked, and the changed sheets are shown to you.
+Every change is worked out and checked, and the changed sheets are shown to you. what_if: true beside edits shows the results and saves nothing: right for trying a model with other numbers.
 ";
 
         const string Excel = @"# A workbook people can trust and change
@@ -46,6 +46,7 @@ What should somebody see first, and which numbers will they want to change? Plan
 - Numbers that may change stand once, in labelled cells (their own sheet when there are many), and everything else is a formula that points to them. Never type a result you worked out: write the formula, so the file goes on working when a number changes.
 - One table per block: headings in one row, one kind of thing per column, no empty rows or merged cells inside. Raw data on its own sheet, the answer on the first.
 - The same formula all along a row or column. Pin what must not move with $. Catch an empty cell or zero before dividing (IF). Totals with SUM over the whole block.
+- FILTER, SORT, UNIQUE, SEQUENCE and the like stand in one cell and fill the cells below and beside it by themselves: leave those empty, D2# means all of them. They, XLOOKUP and LET need Excel 2021, 365 or LibreOffice 24.8, so leave them out for somebody with an older one. =HYPERLINK(""https://..."", ""text"") makes a link.
 - A date as 2026-03-14, a share as 12.5%, money with its sign (€45.00): Mingent turns them into real dates and numbers, shown the way the user's PC writes them.
 
 ## Look
@@ -76,16 +77,61 @@ Everything but rows is optional. Rows can be objects too, then their keys are th
 - name: name, refers (""Inputs!B3""), then formulas can say =Tax*B4. In a new sheet: names {""Tax"": ""B3""}
 - inputs {range}: typed numbers blue, links green
 - print: landscape, fit (""width"" or ""page""), repeat (""1:3""), area, header, footer with {page} and {pages}
-- chart: type (column, bar, hbar, stacked, line, area, pie, donut, scatter), range with names in its first row and labels in its first column, or labels and values (one or several ranges); title, highlight (a label), at, to, width, height, format, colors. In a new sheet: charts.
+- chart: type (column, bar, hbar, stacked, line, area, pie, donut, scatter), range with names in its first row and labels in its first column, or labels and values (one or several ranges); title, highlight (a label), at, to, width and height in px, format, colors. A chart at the cell where one stands replaces it. In a new sheet: charts.
 
 ## Afterwards
-Mingent works out every formula, tells you what looks wrong and shows you the sheets. Fix it with office on the same file. Then tell the user what the numbers say, and which cells to change.
+Mingent works out every formula itself, new functions too, tells you what looks wrong and shows you the sheets, so the first file can be the real one: no test file is needed. Fix it with office on the same file. Then tell the user what the numbers say, and which cells to change.
 ";
+
+        static string here;
+
+        static string Seen(string key, string value)
+        {
+            foreach (Microsoft.Win32.RegistryView v in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
+                foreach (Microsoft.Win32.RegistryHive h in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
+                    try
+                    {
+                        using (Microsoft.Win32.RegistryKey b = Microsoft.Win32.RegistryKey.OpenBaseKey(h, v))
+                        using (Microsoft.Win32.RegistryKey k = b.OpenSubKey(key))
+                        {
+                            string s = k == null ? null : k.GetValue(value) as string;
+                            if (!string.IsNullOrEmpty(s)) return s;
+                        }
+                    }
+                    catch (Exception) { }
+            return null;
+        }
+
+        static string Here()
+        {
+            if (here != null) return here;
+            string name = null, exe = Seen(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe", ""), free = Seen(@"SOFTWARE\LibreOffice\UNO\InstallPath", "");
+            bool all = false;
+            try
+            {
+                if (exe != null && System.IO.File.Exists(exe.Trim('"')))
+                {
+                    string ids = Seen(@"SOFTWARE\Microsoft\Office\ClickToRun\Configuration", "ProductReleaseIds") ?? "";
+                    foreach (string y in new[] { "2024", "2021", "2019", "2016" }) if (name == null && ids.IndexOf(y, StringComparison.Ordinal) >= 0) name = "Excel " + y;
+                    if (name == null || ids.IndexOf("365", StringComparison.Ordinal) >= 0) name = ids.IndexOf("365", StringComparison.Ordinal) >= 0 ? "Excel from Microsoft 365" : System.Diagnostics.FileVersionInfo.GetVersionInfo(exe.Trim('"')).FileMajorPart >= 16 ? "Excel 2016" : "an old Excel";
+                    all = name.EndsWith("365", StringComparison.Ordinal) || name.EndsWith("2021", StringComparison.Ordinal) || name.EndsWith("2024", StringComparison.Ordinal);
+                }
+                else if (free != null && System.IO.File.Exists(System.IO.Path.Combine(free, "soffice.exe")))
+                {
+                    System.Diagnostics.FileVersionInfo v = System.Diagnostics.FileVersionInfo.GetVersionInfo(System.IO.Path.Combine(free, "soffice.exe"));
+                    name = "LibreOffice " + v.FileMajorPart + "." + v.FileMinorPart;
+                    all = v.FileMajorPart > 24 || v.FileMajorPart == 24 && v.FileMinorPart >= 8;
+                }
+            }
+            catch (Exception) { }
+            return here = name == null ? "No program for spreadsheets was found on this PC. Mingent shows workbooks itself and knows all of the functions above.\n" :
+                "On this PC workbooks open in " + name + (all ? ", which knows all of the functions above.\n" : ", which doesn't know FILTER, SORT, UNIQUE, SEQUENCE, XLOOKUP and LET.\n");
+        }
 
         public static string Of(string kind)
         {
             string k = (kind ?? "").Trim().ToLowerInvariant();
-            if (k.StartsWith("excel", StringComparison.Ordinal) || k.StartsWith("xls", StringComparison.Ordinal) || k.StartsWith("sheet", StringComparison.Ordinal) || k.StartsWith("spread", StringComparison.Ordinal) || k == "true") return Excel;
+            if (k.StartsWith("excel", StringComparison.Ordinal) || k.StartsWith("xls", StringComparison.Ordinal) || k.StartsWith("sheet", StringComparison.Ordinal) || k.StartsWith("spread", StringComparison.Ordinal) || k == "true") return Excel + Here();
             if (k.StartsWith("word", StringComparison.Ordinal) || k.StartsWith("doc", StringComparison.Ordinal)) return Word.Replace("this Word file", "a Word file");
             if (k.StartsWith("power", StringComparison.Ordinal) || k.StartsWith("ppt", StringComparison.Ordinal) || k.StartsWith("slide", StringComparison.Ordinal)) return Slides.Replace("this PowerPoint file", "a PowerPoint file");
             return null;

@@ -12,6 +12,17 @@ namespace MinGent
         public bool At, ToAt, HasInto;
         public double X, Y, ToX, ToY, Seconds = -1;
         public Dictionary<string, object> A = new Dictionary<string, object>();
+        public UseStep Swap(string old, string now)
+        {
+            UseStep c = (UseStep)MemberwiseClone();
+            if (c.Ref == old) c.Ref = now;
+            if (c.Words == old) c.Words = now;
+            if (c.Into == old) c.Into = now;
+            if (c.ToRef == old) c.ToRef = now;
+            if (c.ToWords == old) c.ToWords = now;
+            return c;
+        }
+
         public bool Maybe { get { return StepReader.Yes(A, "if_there") || StepReader.Yes(A, "optional") || StepReader.Yes(A, "if_present") || StepReader.Yes(A, "if_shown"); } }
 
         public string Name(string way)
@@ -363,6 +374,7 @@ namespace MinGent
                         return null;
                     }
                     s.Words = Bare(t);
+                    if (s.Do == "wait" && s.Words.Length < 3 && Array.TrueForAll(s.Words.ToCharArray(), delegate(char c) { return ",.;:'\"`{}[]()_-\u060C\u3001\u3002\uFF0C".IndexOf(c) >= 0; })) s.Words = "";
                     if (s.Words.Length == 0) { if (s.Do == "gone") return "waits for nothing: give the words that should go away"; s.Seconds = limit != null && Number(limit, out secs) ? Math.Min(120, secs) : 2; return null; }
                     if (limit != null && Number(limit, out secs)) s.Seconds = Math.Max(1, Math.Min(120, secs));
                     return null;

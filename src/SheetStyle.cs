@@ -199,7 +199,9 @@ namespace MinGent
             object v;
             List<string> l = new List<string>();
             if (!e.TryGetValue(k, out v) || v == null) return l;
-            if (v is List<object>) foreach (object o in (List<object>)v) l.Add(Convert.ToString(o, CultureInfo.InvariantCulture));
+            Dictionary<string, object> inside = v as Dictionary<string, object>;
+            if (inside != null) { foreach (string x in new[] { "range", "ranges", "cells", "ref" }) if (l.Count == 0) l.AddRange(Ranges(inside, x)); return l; }
+            if (v is List<object>) foreach (object o in (List<object>)v) { if (o is Dictionary<string, object>) l.AddRange(Ranges(new Dictionary<string, object> { { k, o } }, k)); else l.Add(Convert.ToString(o, CultureInfo.InvariantCulture)); }
             else l.AddRange(Convert.ToString(v, CultureInfo.InvariantCulture).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries));
             return l.ConvertAll<string>(delegate(string s) { s = s.Trim(); int cut = s.LastIndexOf('!'); return s.Substring(cut + 1).Replace("$", ""); });
         }
@@ -235,7 +237,10 @@ namespace MinGent
                 if (Array.IndexOf(Lines, x) >= 0) line = x;
                 else if (x == "none" || x == "false") line = "none";
                 else if (x == "all" || x == "true" || x == "rows" || x == "columns" || x == "outline" || x == "box" || x == "top" || x == "bottom" || x == "left" || x == "right") sides.Add(x == "box" ? "outline" : x == "true" ? "all" : x);
-                else if (x == "solid" || x == "1px") { }
+                else if (x == "solid" || x == "1px" || x == "light" || x == "fine" || x == "normal" || x == "regular" || x == "single" || x == "line") { }
+                else if (x == "heavy" || x == "bold" || x == "strong" || x == "2px") line = "medium";
+                else if (x == "dash") line = "dashed";
+                else if (x == "dot") line = "dotted";
                 else color = Hex(w, "border");
             }
             if (sides.Count == 0) sides.Add("all");
@@ -521,7 +526,7 @@ namespace MinGent
                     if (string.IsNullOrEmpty(f)) throw new OfficeException("condition of type formula needs formula, written for the first cell of the range, like =$D5<0");
                     if (!XlsxWriter.SafeFormula(f.TrimStart('='), out bad)) throw new OfficeException("the formula uses " + bad + ", which Mingent doesn't write");
                     rule.SetAttribute("type", "expression");
-                    form(f);
+                    form(XlsxWriter.Stored(f.TrimStart('=')));
                 }
                 else { root.RemoveChild(cf); throw new OfficeException("condition type is bar, scale, >, <, >=, <=, =, <>, between, text, duplicate, top, bottom or formula"); }
                 if (l.Color == null && l.Fill == null && l.Bold == null) { l.Color = "FFB42318"; l.Bold = true; }

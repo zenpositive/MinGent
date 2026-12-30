@@ -131,6 +131,30 @@ namespace MinGent
             return string.Join("\n", lines.ToArray()).Trim('\n');
         }
 
+        static void Listed(XmlNode n, StringBuilder sb)
+        {
+            foreach (XmlNode c in n.ChildNodes)
+            {
+                if (c.NodeType != XmlNodeType.Element) continue;
+                if (c.LocalName == "br") sb.Append('\u21b5');
+                else if (c.LocalName == "t") sb.Append(c.InnerText);
+                else if (c.LocalName == "r" || c.LocalName == "fld") Listed(c, sb);
+            }
+        }
+
+        static string Listed(Shape s)
+        {
+            if (s.Body == null) return "";
+            StringBuilder sb = new StringBuilder();
+            foreach (XmlElement p in OfficeXml.Children(s.Body, A, "p")) { if (sb.Length > 0) sb.Append('\n'); Listed(p, sb); }
+            return sb.ToString().Trim('\n');
+        }
+
+        static bool Holds(Shape s, string find)
+        {
+            return ShapeText(s).IndexOf(find, StringComparison.OrdinalIgnoreCase) >= 0 || Listed(s).Replace('\u21b5', ' ').IndexOf(find.Replace('\u21b5', ' '), StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public int Count(string find, StringComparison cmp, int slide)
         {
             int n = 0, k = 0;
@@ -149,7 +173,13 @@ namespace MinGent
             int n = Count(find, StringComparison.Ordinal, slide);
             if (n == 0)
             {
-                int loose = Count(find, StringComparison.OrdinalIgnoreCase, slide);
+                int loose = Count(find, StringComparison.OrdinalIgnoreCase, slide), at = 0;
+                foreach (Slide s in Slides())
+                {
+                    at++;
+                    if (slide > 0 && at != slide) continue;
+                    foreach (Shape sh in Shapes(pkg.Xml(s.Part))) if (loose == 0 && Holds(sh, find)) throw new OfficeException("\"" + OfficeXml.Short(find, 60) + "\" stands on slide " + at + " with a line break in it (\u21b5): replace the words before and after the break on their own, or set the lines of shape " + sh.Id + " with the text op");
+                }
                 throw new OfficeException("\"" + OfficeXml.Short(find, 60) + "\" is not on " + (slide > 0 ? "slide " + slide : "any slide") + (loose > 0 ? " (found " + loose + " with different capitals)" : ""));
             }
             if (n > 1 && !all) throw new OfficeException("\"" + OfficeXml.Short(find, 60) + "\" appears " + n + " times: add more of the text around it, give slide, or set all to replace every one");
@@ -189,7 +219,7 @@ namespace MinGent
             if (!string.IsNullOrEmpty(find))
             {
                 List<Shape> hits = new List<Shape>();
-                foreach (Shape sh in shapes) if (ShapeText(sh).IndexOf(find, StringComparison.OrdinalIgnoreCase) >= 0) hits.Add(sh);
+                foreach (Shape sh in shapes) if (Holds(sh, find)) hits.Add(sh);
                 if (hits.Count == 1) return hits[0];
                 if (hits.Count > 1) throw new OfficeException("\"" + OfficeXml.Short(find, 50) + "\" is in " + hits.Count + " shapes on slide " + no + ": give shape (its id or name). Shapes: " + List(hits));
                 throw new OfficeException("no shape on slide " + no + " contains \"" + OfficeXml.Short(find, 50) + "\". Its shapes: " + List(shapes));
@@ -570,7 +600,7 @@ namespace MinGent
                     else if (sh.Kind == "pic") sb.Append(": picture");
                     else
                     {
-                        string t = ShapeText(sh);
+                        string t = Listed(sh);
                         if (t.Length > 0) sb.Append(": ").Append(OfficeXml.Short(t.Replace("\n", " / "), 400));
                     }
                     sb.Append('\n');
@@ -578,7 +608,7 @@ namespace MinGent
                 foreach (OfficePackage.Rel r in pkg.Rels(s.Part))
                     if (!r.External && r.Type.EndsWith("/notesSlide", StringComparison.Ordinal) && pkg.Has(r.Part))
                         foreach (Shape sh in Shapes(pkg.Xml(r.Part)))
-                            if (sh.Ph == "body") { string t = ShapeText(sh); if (t.Trim().Length > 0) sb.Append("  Notes: ").Append(OfficeXml.Short(t.Replace("\n", " / "), 300)).Append('\n'); }
+                            if (sh.Ph == "body") { string t = Listed(sh); if (t.Trim().Length > 0) sb.Append("  Notes: ").Append(OfficeXml.Short(t.Replace("\n", " / "), 300)).Append('\n'); }
             }
             return sb.ToString();
         }

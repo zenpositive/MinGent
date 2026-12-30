@@ -16,14 +16,14 @@ namespace MinGent
         public const string Default = "hexgrad/kokoro-82m";
         public const string Wide = "google/gemini-3.8-flash-tts";
         public const string Eleven = "elevenlabs/eleven-flash-v2.5";
-        public static readonly string[] LocalIds = { "local/kokoro-82m", "local/lfm3-audio-2b", Windows };
-        public static readonly string[] LocalNames = { "Kokoro", "LFM3-Audio", "Windows voice" };
-        public static readonly string[] LocalNotes = { "natural English voices", "19 languages, for a fast processor", "sounds robotic" };
+        public static readonly string[] LocalIds = { "local/kokoro-82m", "local/phonon-31m", "local/lfm3-audio-2b", Windows };
+        public static readonly string[] LocalNames = { "Kokoro", "Phonon", "LFM3-Audio", "Windows voice" };
+        public static readonly string[] LocalNotes = { "natural English voices", "one English voice, the lightest", "19 languages, for a fast processor", "sounds robotic" };
         public static readonly string[] CloudIds = { Default, "google/gemini-3.8-flash-lite-tts", "mistralai/voxtral-mini-tts-3-0", Eleven };
         public static readonly string[] CloudNames = { "Kokoro", "Gemini 3.8 Flash Lite TTS", "Voxtral TTS 3", "ElevenLabs Flash v2.5" };
         public static readonly string[] CloudNotes = { "the cheapest, natural English voices", "many languages, steerable tone", "expressive", "the most natural, costs the most" };
         static readonly string[] KokoroVoices = { "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_alloy", "af_aoede", "af_jessica", "af_kore", "af_river", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis" };
-        static readonly string[] LfmVoices = { "female", "male" };
+        static readonly string[] LfmVoices = { "female", "male" }, PhononVoices = { "default" };
         static readonly string[][] cloudVoices = {
             KokoroVoices,
             new[] { "Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus" },
@@ -56,7 +56,7 @@ namespace MinGent
             if (id == Wide) id = CloudIds[1];
             id = Known(id);
             if (id == Windows) return WindowsVoice.Names();
-            return OnPc(id) ? id == LocalIds[0] ? KokoroVoices : LfmVoices : cloudVoices[Array.IndexOf(CloudIds, id)];
+            return OnPc(id) ? id == LocalIds[0] ? KokoroVoices : id == LocalIds[1] ? PhononVoices : LfmVoices : cloudVoices[Array.IndexOf(CloudIds, id)];
         }
 
         static readonly HashSet<string> Women = new HashSet<string>("female Kore Zephyr Leda Aoede Callirrhoe Autonoe sarah alice bella".Split(' '));
@@ -65,7 +65,7 @@ namespace MinGent
         {
             if (string.IsNullOrEmpty(voice)) return voice;
             if (id == Windows) return WindowsVoice.Label(voice);
-            if (voice == "female" || voice == "male") return Big(voice);
+            if (voice == "female" || voice == "male" || voice == "default") return Big(voice);
             string[] p = voice.Split('_');
             if (Array.IndexOf(KokoroVoices, voice) >= 0) return Big(p[1]) + " (" + (p[0][1] == 'm' ? "male" : "female") + ", " + (p[0][0] == 'b' ? "British" : "American") + ")";
             if (p.Length == 3) return Big(p[1]) + " (male, " + p[2] + ")";
@@ -1087,6 +1087,12 @@ namespace MinGent
         {
             string found = Phrases.Of(text);
             if (found.Length > 0) return found;
+            int words = 0, known = 0;
+            foreach (Match w in Words.Matches(text)) if (w.Length > 2) { words++; if (Common.Contains(w.Value.ToLowerInvariant())) known++; }
+            if (before != "en" && known > 0 && known * 2 >= words && Phrases.Suits(text, "en")) return "en";
+            if (before.Length > 0 && Phrases.Suits(text, before)) return before;
+            bool own = Regex.IsMatch(text, @"[^\x00-\x7F\W\d_]");
+            if (own) foreach (string home in SpeechModels.Homes) if (home != before && home != "en" && Phrases.Suits(text, home)) return home;
             if (before.Length > 0) return before;
             foreach (char c in text) if (c > 0x7F && char.IsLetter(c)) return IsEnglish(text) ? "en" : "";
             return "en";
@@ -2134,7 +2140,7 @@ namespace MinGent
             lock (gate)
             {
                 own = LocalVoice.Is(model);
-                if (talker != who || !after) tongue = "";
+                if (talker != who || !after) tongue = who is AiPanel ? ((AiPanel)who).Lang ?? "" : "";
                 talker = who;
                 tongue = lang = SpeechText.Tongue(Moods.Clean(markdown, false), tongue);
             }

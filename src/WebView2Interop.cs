@@ -250,6 +250,18 @@ namespace MinGent
     interface ICoreWebView2WebResourceRequest
     {
         [PreserveSig] int Uri(out IntPtr p0);
+        [PreserveSig] int SetUri([MarshalAs(UnmanagedType.LPWStr)] string p0);
+        [PreserveSig] int Method(out IntPtr p0);
+        [PreserveSig] int SetMethod([MarshalAs(UnmanagedType.LPWStr)] string p0);
+        [PreserveSig] int Content(out IntPtr p0);
+        [PreserveSig] int SetContent(IntPtr p0);
+        [PreserveSig] int Headers([MarshalAs(UnmanagedType.Interface)] out ICoreWebView2HttpRequestHeaders p0);
+    }
+
+    [ComImport, Guid("e86cac0e-5523-465c-b536-8fb9fc8c8c60"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICoreWebView2HttpRequestHeaders
+    {
+        [PreserveSig] int GetHeader([MarshalAs(UnmanagedType.LPWStr)] string p0, out IntPtr p1);
     }
 
     [ComImport, Guid("453e667f-12c7-49d4-be6d-ddbe7956f57a"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -258,6 +270,8 @@ namespace MinGent
         [PreserveSig] int Request([MarshalAs(UnmanagedType.Interface)] out ICoreWebView2WebResourceRequest p0);
         [PreserveSig] int Response(out IntPtr p0);
         [PreserveSig] int SetResponse(IntPtr p0);
+        [PreserveSig] int GetDeferral(out IntPtr p0);
+        [PreserveSig] int ResourceContext(out int p0);
     }
 
     [ComImport, Guid("ab00b74c-15f1-4646-80e8-e76341d25d71"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
