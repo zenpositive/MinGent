@@ -1506,7 +1506,7 @@ namespace MinGent
             if (text.Length == 0) return;
             ContextMenuStrip m = Menus.Create(th);
             m.Items.Add(Menus.Item("Copy this message", false, delegate { try { CopyBoard.SetText(Text + ": " + text); } catch { } }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             m.Show(this, at);
         }
 

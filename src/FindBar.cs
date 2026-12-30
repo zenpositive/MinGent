@@ -278,7 +278,7 @@ namespace MinGent
             Add(m, "Delete", "Del", sel && !ro, delegate { SelectedText = ""; });
             m.Items.Add(new ToolStripSeparator());
             Add(m, "Select all", "Ctrl+A", TextLength > 0, delegate { SelectAll(); });
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             m.Show(at);
         }
 

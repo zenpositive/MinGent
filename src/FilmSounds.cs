@@ -48,7 +48,7 @@ namespace MinGent
         static void Unpack()
         {
             if (files.Count > 0) return;
-            string dir = Path.Combine(Path.GetTempPath(), "MinGent", "foley");
+            string dir = Path.Combine(Program.ScratchDir, "foley");
             Directory.CreateDirectory(dir);
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("film.sounds"))
             using (ZipArchive z = new ZipArchive(s, ZipArchiveMode.Read))

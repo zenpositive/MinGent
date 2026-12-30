@@ -2562,6 +2562,8 @@ namespace MinGent
             userTouched = false;
         }
 
+        public bool Failed { get { return !lastNavOk && !loading && !HasDownload; } }
+
         public bool Showing { get { return IsHandleCreated && Visible && !Unshown; } }
 
         public string CloseForAgent(bool userAsked)
@@ -5476,7 +5478,7 @@ namespace MinGent
             ToolStripMenuItem dev = Menus.Detail("Developer tools", "F12", false, delegate { OpenDevTools(); });
             dev.Enabled = wv != null;
             m.Items.Add(dev);
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, bMore, bMore.ClientRectangle, UI.S(2), true);
         }
 

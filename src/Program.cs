@@ -12,9 +12,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Mingent - an AI agent for Windows with its own notepad and browser")]
 [assembly: AssemblyProduct("Mingent")]
 [assembly: AssemblyCopyright("Built locally from source")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
-[assembly: AssemblyInformationalVersion("2.1.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyInformationalVersion("2.2.0")]
 
 namespace MinGent
 {
@@ -115,6 +115,7 @@ namespace MinGent
                 try { BrowserData.FinishPendingWipe(); } catch { }
                 try { BrowserData.FinishTemporary(); } catch { }
                 try { Shell.SweepScripts(); } catch { }
+                ThreadPool.QueueUserWorkItem(delegate { try { Shell.SweepOld(); } catch (Exception) { } });
                 FixNameCase(AppDir);
             }
             UI.Init();
@@ -163,6 +164,8 @@ namespace MinGent
         public static string FilesDir { get { return AppDir == null ? null : Path.Combine(AppDir, "Files"); } }
 
         public static string TempDir { get { return DataDir == null ? null : Path.Combine(DataDir, "Temp"); } }
+
+        public static string ScratchDir { get { return TempDir ?? Path.Combine(Path.GetTempPath(), "MinGent"); } }
 
         public static string InstanceMutexName(string appDir, bool elevated)
         {

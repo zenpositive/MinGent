@@ -885,7 +885,7 @@ namespace MinGent
             m.Items.Add(Item("Preview in the browser", Keys.None, null, delegate { PreviewInBrowser(); }));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Item("Close tab", Keys.None, "Ctrl+W", delegate { CloseTab(active); }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, anchor, anchor.ClientRectangle, UI.S(2), true);
         }
 
@@ -1061,7 +1061,7 @@ namespace MinGent
             }
             ChoicePopup p = new ChoicePopup(theme, items, sel, false, UI.S(260));
             p.Picked += delegate (int i) { if (i >= 0 && i < Syntax.All.Count) SetLang(Syntax.All[i]); };
-            p.Closed += delegate { BeginInvoke(new Action(delegate { p.Dispose(); })); };
+            p.Closed += delegate { Menus.Drop(this, p); };
             p.Show(anchor, at, dir);
         }
 

@@ -380,7 +380,7 @@ namespace MinGent
             m.Items.Add(Menus.Item("Attach files or pictures...", false, delegate { BeginInvoke(new Action(Attach)); }));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item("Read replies aloud", settings.ReadAloud, delegate { SetReadAloud(!settings.ReadAloud); }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             bool down = chat.Items.Count == 0;
             m.Show(composer, down ? composer.AttachBelow : composer.AttachAnchor, down ? ToolStripDropDownDirection.BelowRight : ToolStripDropDownDirection.AboveRight);
         }
@@ -1846,7 +1846,7 @@ namespace MinGent
                 string level = o;
                 m.Items.Add(Menus.Choice(o == "off" || o == "none" ? "Off" : o == "on" ? "On" : EffortLevels.Name(o), LevelNote(o), o == cur, delegate { PickEffort(level); }));
             }
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Open(m, modelChip, UI.S(4), chat.Items.Count == 0);
         }
 
@@ -1856,7 +1856,7 @@ namespace MinGent
             RefreshConnection(true);
             FillModelMenu(m);
             modelMenu = m;
-            m.Closed += delegate { BeginInvoke(new Action(delegate { if (modelMenu == m) modelMenu = null; m.Dispose(); })); };
+            m.Closed += delegate { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(delegate { if (modelMenu == m) modelMenu = null; m.Dispose(); })); };
             Menus.Open(m, modelChip, UI.S(4), chat.Items.Count == 0);
         }
 
@@ -2034,7 +2034,7 @@ namespace MinGent
             ChoicePopup p = new ChoicePopup(th, items, sel, false, UI.S(300));
             if (list.Count > 12) p.MakeFilterable(UI.S(420));
             p.Picked += delegate (int i) { if (i >= 0 && i < list.Count) Choose(list[i].Ref); };
-            p.Closed += delegate { BeginInvoke(new Action(delegate { p.Dispose(); })); };
+            p.Closed += delegate { Menus.Drop(this, p); };
             p.LimitHeight(Math.Min(UI.S(520), Math.Max(UI.S(240), Math.Max(Menus.Room(modelChip, UI.S(4), false), Menus.Room(modelChip, UI.S(4), true)))));
             Menus.Open(p, modelChip, UI.S(4), chat.Items.Count == 0);
         }
@@ -6049,7 +6049,7 @@ namespace MinGent
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item("Keyboard shortcuts", false, delegate { BeginInvoke(new Action(delegate { using (ShortcutList d = new ShortcutList(th, settings.QuickKey.Length > 0 ? QuickEntry.Name(settings.QuickKey) : "")) d.ShowDialog(FindForm()); })); }));
             m.Items.Add(Menus.Item("Settings", false, delegate { host.ShowSettings(); }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, bMore, bMore.ClientRectangle, UI.S(2), true);
         }
 
@@ -6122,7 +6122,7 @@ namespace MinGent
             keep.Enabled = !running;
             m.Items.Add(keep);
             m.Items.Add(Menus.Choice("End it", "Starts a new chat", false, delegate { NewChat(); }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, bTemp, bTemp.ClientRectangle, UI.S(2), true);
         }
 
@@ -6221,7 +6221,7 @@ namespace MinGent
             ToolStripMenuItem n = Menus.Choice("New chat", "Starts with an empty context", false, delegate { NewChat(); });
             m.Items.Add(n);
             m.Items.Add(Menus.Hint("When it is full, older messages are summarized.", th));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, composer, composer.MeterAt, UI.S(2), false);
             composer.Invalidate();
         }

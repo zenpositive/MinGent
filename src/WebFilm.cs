@@ -51,8 +51,14 @@ const box = (P.best() || document.body).getBoundingClientRect(), list = [...docu
 for (const b of list) { const r = b.getBoundingClientRect(); if (r.width < 24 || r.height < 24 || r.bottom < 0 || b.closest('a[href]:not([href^=""#""])') || P.best() && P.best().readyState > 0) continue; if (box.width > 200 && (r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom)) continue; b.click(); return true; }
 return false;
 };
+P.name = () => {
+const t = (document.title || '').trim(), site = location.hostname.replace(/^(www|m)\./, '').split('.')[0].toLowerCase(), good = s => s && !s.toLowerCase().startsWith(site);
+if (good(t) || !t) return t;
+for (const q of ['[data-e2e=""browse-video-desc""]', 'meta[property=""og:title""]', 'h1']) { const e = document.querySelector(q), s = e ? (e.content || e.innerText || '').replace(/\s+/g, ' ').trim() : ''; if (good(s)) return s.slice(0, 140); }
+return t;
+};
 P.look = async () => {
-const out = { title: document.title, lists: [], frames: [] };
+const out = { title: P.name(), lists: [], frames: [] };
 const v = P.best();
 const seen = performance.getEntriesByType('resource').map(e => e.name);
 out.lists = seen.filter(u => /\.(m3u8|mpd)(\?|$)/i.test(u)).slice(0, 12);
@@ -298,7 +304,7 @@ return 1;
                     CdpCall("Emulation.setDeviceMetricsOverride", Json.O("width", 1920, "height", 1080, "deviceScaleFactor", 1, "mobile", false), ct, out res);
                     err = Go(url, ct);
                     if (err != null) return err;
-                    DateTime until = DateTime.UtcNow.AddSeconds(25), ads = DateTime.UtcNow.AddSeconds(100);
+                    DateTime until = DateTime.UtcNow.AddSeconds(Failed ? 4 : 25), ads = DateTime.UtcNow.AddSeconds(100);
                     int hops = 0, blank = 0, endless = 0;
                     bool told = false;
                     while (true)

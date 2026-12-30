@@ -882,7 +882,7 @@ namespace MinGent
             {
                 if (menuFor == c.Path) menuFor = null;
                 Invalidate();
-                BeginInvoke(new Action(delegate { m.Dispose(); }));
+                Menus.Drop(this, m);
             };
             m.Show(this, p);
             Invalidate();

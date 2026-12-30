@@ -240,7 +240,7 @@ namespace MinGent
 
         static string Temp(string kind)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "MinGent");
+            string dir = Program.ScratchDir;
             Directory.CreateDirectory(dir);
             return Path.Combine(dir, kind + "-" + Guid.NewGuid().ToString("N").Substring(0, 10) + ".png");
         }

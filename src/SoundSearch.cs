@@ -59,13 +59,13 @@ namespace MinGent
 
         static string Asked(string what, bool music) { return (music ? "music|" : "sound|") + Regex.Replace(what.ToLowerInvariant(), @"[^\p{L}\p{Nd}]+", " ").Trim(); }
 
-        public static KeptSound Get(string what, bool music, double seconds, int turn, CancelToken ct, Func<string> allowed, out string trouble)
+        public static KeptSound Get(string what, bool music, double seconds, int turn, bool free, CancelToken ct, Func<string> allowed, out string trouble)
         {
             trouble = null;
             if (string.IsNullOrEmpty(what) || what.Trim().Length == 0) { trouble = "say in a few words what it should sound like (find)"; return null; }
             lock (one)
             {
-                List<FreeSound> l = Mine(what, music, seconds);
+                List<FreeSound> l = Mine(what, music, seconds, free);
                 bool sure = l.Count > 0 && l[0].Score > 0.6;
                 if (sure)
                 {
@@ -81,10 +81,10 @@ namespace MinGent
                 if (Net.Offline) { trouble = Net.OfflineMessage; return null; }
                 trouble = allowed();
                 if (trouble != null) return null;
-                if (!sure) { List<FreeSound> far = Find(what, music, seconds, ct); far.AddRange(l); l = far; }
+                if (!sure) { List<FreeSound> far = Find(what, music, seconds, free, ct); far.AddRange(l); l = far; }
                 if (ct.IsCancelled) { trouble = "stopped"; return null; }
                 string kind = music ? "music" : "recording", why = null;
-                if (l.Count == 0) { trouble = "no free " + kind + " was found for \"" + what + "\". Use plainer English words for " + (music ? "its style and instruments, like \"calm piano\"" : "what makes the sound, like \"paper tearing\"") + ", or give a file with path"; return null; }
+                if (l.Count == 0) { trouble = "no " + kind + " was found for \"" + what + "\". Use plainer English words for " + (music ? "its style and instruments, like \"calm piano\"" : "what makes the sound, like \"paper tearing\"") + ", or give a file with path"; return null; }
                 Directory.CreateDirectory(Folder);
                 for (int i = 0; i < l.Count && i < 5; i++)
                 {
@@ -126,7 +126,7 @@ namespace MinGent
 
         static readonly string[][] Same = Array.ConvertAll(("notification: bell chime ding; ding: bell ding; ping: bell ding glockenspiel; success: chime bell ding; alert: alarm bell; sizzle: frying sizzle; fry: frying sizzle; shutter: camera shutter; photo: camera; keyboard: typing keyboard computer; type: typing keyboard; cash: cash coin register; money: coin cash; zip: zipper zip; kettle: boiling kettle; boil: boiling kettle; sea: sea ocean waves surf; ocean: ocean sea waves surf; beach: beach ocean waves; traffic: traffic roadway car; street: street traffic; city: city traffic; cafe: cafe murmur chatter restaurant; restaurant: restaurant murmur chatter cutlery; office: office typing printer; market: market crowd chatter; party: party murmur crowd chatter; playground: playground children; footstep: footsteps walk step; step: footsteps walk step; walk: footsteps walk; whoosh: whoosh swoosh swish; swoosh: whoosh swoosh swish; swish: whoosh swish swoosh; rip: tearing rip; pop: pop burst cork; cork: cork pop burst; clap: clapping applause; applause: applause clapping cheering; crowd: crowd people audience; storm: thunder thunderstorm storm; river: stream river brook; brook: stream brook; bird: bird chirp; plate: dishes plate; hit: thump thud slam hit; impact: thump thud slam impact; engine: engine motor; phone: telephone phone cellphone; vibrate: vibrating buzz; scribble: writing pencil; pencil: writing pencil; pen: writing pen; espresso: espresso coffee; steam: steam hiss frothing; froth: frothing steam; saucer: saucer dishes plate; tree: tree trees leaves; leaf: leaves rustling; cut: cut chop scissors; button: click button tap; laugh: laughter laugh giggle; scissors: scissors; paper: paper crumpling; unbox: packing cardboard box; fabric: cloth fabric; sew: sewing; calm: calm gentle soft peaceful; relax: calm gentle relax; peaceful: peaceful calm gentle; soft: gentle soft calm; quiet: quiet calm gentle; happy: happy upbeat bright; cheerful: cheerful happy upbeat; positive: positive upbeat bright; energetic: upbeat driving energetic; energy: energetic upbeat driving; upbeat: upbeat happy driving; sad: sad melancholic emotional; melancholy: melancholic sad nostalgic; emotional: emotional sad gentle; corporate: corporate upbeat podcast; business: corporate business; technology: electronic technology; tech: technology electronic; modern: electronic minimal technology; tense: tense suspense underscore; dramatic: epic dramatic tense; cinematic: cinematic epic orchestral; inspire: inspiring hope uplifting; motivational: motivational inspiring uplifting; uplifting: uplifting inspiring upbeat; hopeful: hopeful hope inspiring; warm: warm gentle; cozy: warm gentle calm; chill: chill lofi relaxed; lounge: lounge jazz chill; hop: hop beat; acoustic: acoustic guitar ukulele folk; folk: folk acoustic guitar; string: strings orchestral classical; orchestra: orchestral classical epic; synth: synth electronic; minimal: minimal ambient sparse; funky: funk groove; funk: funk groove; groovy: groove funk; fun: fun happy playful; funny: funny comedy playful; quirky: quirky playful comedy; curious: curious quirky; playful: playful fun quirky; autumn: autumn nostalgic folk warm; summer: summer sunny beach; winter: winter christmas snow; travel: travel journey adventure; nature: nature calm river; documentary: documentary thoughtful curious; explainer: explainer curious podcast; rock: rock guitar; retro: retro disco synthwave; dance: dance disco house; mysterious: mystery suspense; elegant: elegant classical piano; romantic: romantic gentle; children: children playful").Split(';'), delegate(string s) { return Array.ConvertAll(s.Trim().Split(new[] { ' ', ':' }, StringSplitOptions.RemoveEmptyEntries), delegate(string w) { return FilmSounds.Stem(w); }); });
 
-        static List<FreeSound> Mine(string what, bool music, double seconds)
+        static List<FreeSound> Mine(string what, bool music, double seconds, bool free)
         {
             List<IndexedSound> all = FilmSounds.Index.FindAll(delegate(IndexedSound s) { return s.Music == music; });
             List<FreeSound> l = new List<FreeSound>();
@@ -157,7 +157,7 @@ namespace MinGent
                 bool named = Array.Exists(like, delegate(string[] k) { return Array.Exists(k, delegate(string w) { return Array.IndexOf(s.Title, w) >= 0; }); });
                 double d = s.Seconds, extra = Math.Max(0, s.Title.Length - like.Length) * (music ? 0.015 : lasting ? 0.03 : 0.05) + (!music && s.Title.Length > like.Length + 4 ? 0.12 : 0) + (named || music || s.Title.Length == 0 ? 0 : lasting ? 0.2 : 0.12);
                 if (!music) foreach (string w in s.Title) if (!known.Contains(w) && Sources.Contains(w) && Array.IndexOf(s.Heads, w) < 0) { extra += 0.14; break; }
-                double fit = music ? (d < Math.Min(45, seconds * 0.6) ? -0.12 : 0) + (s.Owed ? -0.03 : 0) : lasting ? (d >= 12 ? 0.12 : d >= 8 ? 0 : -0.3) : going ? (d >= 3.5 ? 0.13 : d >= 2 ? 0 : -0.2) : d <= 3.2 ? 0.14 : d <= 7 ? 0.05 : d > 14 ? -0.16 : -0.04;
+                double fit = music ? (d < Math.Min(45, seconds * 0.6) ? -0.12 : 0) + (free && s.Owed ? -0.03 : 0) : lasting ? (d >= 12 ? 0.12 : d >= 8 ? 0 : -0.3) : going ? (d >= 3.5 ? 0.13 : d >= 2 ? 0 : -0.2) : d <= 3.2 ? 0.14 : d <= 7 ? 0.05 : d > 14 ? -0.16 : -0.04;
                 FreeSound f = new FreeSound { Title = s.Name, Seconds = d, Score = got + fit - extra, Kind = "mp3" };
                 if (music) { f.By = s.By; f.Rights = s.Owed ? "CC BY 4.0" : "CC0"; f.From = "archive.org"; f.Page = "https://archive.org/details/" + s.Item; f.Url = "https://archive.org/download/" + s.Item + "/" + string.Join("/", Array.ConvertAll(s.File.Split('/'), delegate(string p) { return Uri.EscapeDataString(p); })); }
                 else { f.Rights = "CC0"; f.From = "Freesound"; f.Page = "https://freesound.org/s/" + s.Id.ToString(CultureInfo.InvariantCulture) + "/"; }
@@ -226,7 +226,7 @@ namespace MinGent
             return r.Ok ? r.Json : null;
         }
 
-        internal static List<FreeSound> Find(string what, bool music, double seconds, CancelToken ct)
+        internal static List<FreeSound> Find(string what, bool music, double seconds, bool free, CancelToken ct)
         {
             List<FreeSound> l = new List<FreeSound>(), wiki = new List<FreeSound>();
             List<string> words = new List<string>();
@@ -236,7 +236,7 @@ namespace MinGent
             HttpResult r;
             if (DateTime.UtcNow > rest)
             {
-                object j = Ask(Openverse + "?format=json&page_size=20&license=cc0,by&q=" + Uri.EscapeDataString(q) + (music ? "&source=jamendo,wikimedia_audio" : "&source=freesound,wikimedia_audio") + "&mature=false", ct, out r);
+                object j = Ask(Openverse + "?format=json&page_size=20" + (free ? "&license=cc0,by" : "") + "&q=" + Uri.EscapeDataString(q) + (music ? "&source=jamendo,wikimedia_audio" : "&source=freesound,wikimedia_audio") + "&mature=false", ct, out r);
                 if (r.Status == 429)
                 {
                     double wait = 900;
@@ -266,7 +266,7 @@ namespace MinGent
                         List<object> i = Json.List(p, "videoinfo");
                         if (i == null || i.Count == 0) continue;
                         string rights = Json.Str(i[0], "extmetadata", "LicenseShortName", "value") ?? "", url = Json.Str(i[0], "url") ?? "", mime = Json.Str(i[0], "mime") ?? "", kind = Path.GetExtension(url.Split('?')[0]).TrimStart('.').ToLowerInvariant();
-                        if (!Regex.IsMatch(rights, @"^(CC0|CC BY(-SA)? \d|Public domain|PDM|No restrictions)", RegexOptions.IgnoreCase) || mime.Contains("midi")) continue;
+                        if (free && !Regex.IsMatch(rights, @"^(CC0|CC BY(-SA)? \d|Public domain|PDM|No restrictions)", RegexOptions.IgnoreCase) || mime.Contains("midi")) continue;
                         foreach (object d in Json.List(i[0], "derivatives") ?? new List<object>()) { string src = Json.Str(d, "src") ?? ""; if (src.Split('?')[0].EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) { url = src; kind = "mp3"; break; } }
                         if (kind == "oga") kind = "ogg";
                         wiki.Add(new FreeSound { Title = Regex.Replace((Json.Str(p, "title") ?? "").Replace("File:", ""), @"\.\w{3,4}$", "").Replace('_', ' '), By = Plain(Json.Str(i[0], "extmetadata", "Artist", "value")), Rights = rights, Page = Json.Str(i[0], "descriptionurl") ?? "", Url = url, Kind = kind, Words = Plain(Json.Str(i[0], "extmetadata", "ImageDescription", "value")) + " " + (Json.Str(i[0], "extmetadata", "Categories", "value") ?? "").Replace('|', ' '), Seconds = Json.Num(i[0], "duration"), Bytes = (long)Json.Num(i[0], "size"), From = "Wikimedia Commons" });
@@ -287,7 +287,7 @@ namespace MinGent
                 s.Score *= 0.4 + 0.6 * hit / Math.Max(1, words.Count);
                 if (Wrong.IsMatch(s.Title) && !Wrong.IsMatch(what)) s.Score -= 4;
                 else if (Wrong.IsMatch(s.Words) && !Wrong.IsMatch(what)) s.Score -= 1.2;
-                if (!s.Owed) s.Score += music ? 0.8 : 1.4;
+                if (!free || !s.Owed) s.Score += music ? 0.8 : 1.4;
                 if (s.From == "Freesound" || s.From == "Jamendo") s.Score += 0.6;
                 double d = s.Seconds;
                 if (music) s.Score += d < 20 ? -6 : d < Math.Min(60, seconds) ? -1.5 : d > 480 ? -1.2 : 0.8;

@@ -455,7 +455,7 @@ namespace MinGent
             ToolStripMenuItem clear = Menus.Item("Clear the console", false, delegate { if (ClearRequested != null) ClearRequested(this, EventArgs.Empty); });
             clear.Enabled = rows.Count > 0;
             m.Items.Add(clear);
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             m.Show(this, at);
         }
     }

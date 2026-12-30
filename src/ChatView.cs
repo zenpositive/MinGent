@@ -3253,7 +3253,7 @@ namespace MinGent
             if (m.Items.Count > 0 && !(m.Items[m.Items.Count - 1] is ToolStripSeparator)) m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Menus.Item("Select all", false, delegate { SelectAll(); }));
             m.Items.Add(Menus.Item("Copy the whole conversation", false, delegate { SetClipboard(Transcript()); }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             m.Show(this, p);
         }
 

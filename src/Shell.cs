@@ -331,7 +331,30 @@ namespace MinGent
             catch (Exception) { return false; }
         }
 
-        public static string ScriptDir { get { return Program.TempDir ?? Path.Combine(Path.GetTempPath(), "MinGent"); } }
+        public static string ScriptDir { get { return Program.ScratchDir; } }
+
+        static void Drop(string dir, string pattern, double hours)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (string f in Directory.GetFiles(dir, pattern))
+                try { if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalHours >= hours) File.Delete(f); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+        }
+
+        public static void SweepOld()
+        {
+            string temp = Path.GetTempPath(), old = Path.Combine(temp, "MinGent"), now = Program.ScratchDir;
+            foreach (string dir in new[] { old, now })
+                foreach (string kind in new[] { "film-*.png", "frames-*.png", "photos-*.png" }) Drop(dir, kind, 6);
+            Drop(Path.Combine(old, "frames"), "*.png", 24);
+            Drop(Path.Combine(now, "heard"), "*.json", 24 * 60);
+            if (!string.Equals(old, now, StringComparison.OrdinalIgnoreCase)) { Drop(Path.Combine(old, "heard"), "*.json", 6); Drop(Path.Combine(old, "foley"), "*.mp3", 6); }
+            foreach (string d in new[] { Path.Combine(old, "frames"), Path.Combine(old, "heard"), Path.Combine(old, "foley"), old, Path.Combine(temp, "mingent-pages"), Path.Combine(temp, "mingent-pdf") })
+                try { if (Directory.Exists(d) && Directory.GetFileSystemEntries(d).Length == 0) Directory.Delete(d); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+        }
 
         public static void SweepScripts()
         {

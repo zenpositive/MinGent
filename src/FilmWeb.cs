@@ -294,7 +294,7 @@ namespace MinGent
             {
                 string none;
                 ctx.Ui.Phase("Looking for music");
-                KeptSound k = SoundSearch.Get(what, true, 60, turn, ctx.Ct, delegate { return May(ctx, what, true); }, out none);
+                KeptSound k = SoundSearch.Get(what, true, 60, turn, ctx.Session.FreeOnly, ctx.Ct, delegate { return May(ctx, what, true); }, out none);
                 if (k == null || !had.Add(k.Path)) continue;
                 sb.Append(k.Path).Append("  ").Append(k.Told(ctx.Session.FreeOnly)).Append(", ").Append(MediaSheet.Stamp(k.Seconds)).Append(". ").Append(Told(MusicTrack.Read(k.Path, 0.001, ctx.Ct, out none), 0)).Append('\n');
             }

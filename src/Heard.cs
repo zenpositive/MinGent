@@ -47,7 +47,7 @@ namespace MinGent
             if (stop != null && stop()) throw new MediaException("stopped");
             h.Talk = SoundShape.Talk(h.Mono, stop);
             h.Pieces();
-            using (MD5 md = MD5.Create()) h.kept = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MinGent", "heard", BitConverter.ToString(md.ComputeHash(Encoding.UTF8.GetBytes(id))).Replace("-", "").ToLowerInvariant() + ".json");
+            using (MD5 md = MD5.Create()) h.kept = System.IO.Path.Combine(Program.ScratchDir, "heard", BitConverter.ToString(md.ComputeHash(Encoding.UTF8.GetBytes(id))).Replace("-", "").ToLowerInvariant() + ".json");
             h.Recall();
             lock (known)
             {

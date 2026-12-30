@@ -113,7 +113,7 @@ namespace MinGent
                     for (int i = 0, k = 0; i < shots.Count && k < 3; i += per, k++)
                         using (Bitmap b = Contact(shots, names, upright, i, Math.Min(per, shots.Count - i))) { string f = Temp("frames"); b.Save(f, ImageFormat.Png); made.Insert(k, f); }
                 }
-                if (made.Count > 0) o.Images = Show(ctx, made, 6);
+                if (made.Count > 0) o.Images = Once(ctx, made, 6);
                 return o;
             }
             finally { foreach (Bitmap b in shots) b.Dispose(); }

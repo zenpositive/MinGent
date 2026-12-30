@@ -237,7 +237,7 @@ namespace MinGent
                 if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
                 m.Items.Add(Menus.Item("Copy details", false, delegate { try { CopyBoard.SetText(text); } catch { } }));
             }
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             m.Show(this, at);
         }
 
@@ -934,7 +934,7 @@ namespace MinGent
             {
                 ContextMenuStrip stop = Menus.Create(Th);
                 stop.Items.Add(Menus.Item("Cancel", false, delegate { StopEngine(); }));
-                stop.Closed += delegate { BeginInvoke(new Action(delegate { stop.Dispose(); })); };
+                stop.Closed += delegate { Menus.Drop(this, stop); };
                 Menus.Drop(stop, engineChip, engineChip.ClientRectangle, UI.S(4), true);
                 return;
             }
@@ -980,7 +980,7 @@ namespace MinGent
                 if (err != null) Alert.Show(this, Th, "Could not remove the engine: " + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ShowEngine();
             }));
-            m.Closed += delegate { BeginInvoke(new Action(delegate { m.Dispose(); })); };
+            m.Closed += delegate { Menus.Drop(this, m); };
             Menus.Drop(m, engineChip, engineChip.ClientRectangle, UI.S(4), true);
         }
 

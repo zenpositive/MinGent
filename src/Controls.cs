@@ -1769,7 +1769,7 @@ namespace MinGent
                 popup = null;
                 Invalidate();
                 AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
-                if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(delegate { p.Dispose(); }));
+                Menus.Drop(this, p);
             };
             Invalidate();
             bool wide = p.Width > Width;

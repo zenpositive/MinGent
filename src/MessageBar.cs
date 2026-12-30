@@ -387,7 +387,7 @@ namespace MinGent
                 bool over = false;
                 try { over = levelChip.ClientRectangle.Contains(levelChip.PointToClient(Control.MousePosition)); } catch (Exception) { }
                 if (ce.CloseReason == ToolStripDropDownCloseReason.AppClicked && over) menuShut = Environment.TickCount;
-                BeginInvoke(new Action(delegate { m.Dispose(); }));
+                Menus.Drop(this, m);
             };
             Menus.Open(m, levelChip, UI.S(2), Down);
         }

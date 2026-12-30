@@ -112,6 +112,19 @@ namespace MinGent
             }
             return l.Count > 0 ? l : null;
         }
+
+        protected static List<ImageData> Once(ToolContext ctx, List<string> files, int most)
+        {
+            try { return Show(ctx, files, most); }
+            finally
+            {
+                foreach (string f in files)
+                    if (Program.Inside(f, Program.ScratchDir))
+                        try { File.Delete(f); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     class PdfTool : FileJobTool

@@ -16,7 +16,7 @@ namespace MinGent
             {
                 string none;
                 job.Phase("Looking for music");
-                KeptSound k = SoundSearch.Get(job.Music.Find, true, about, PageComposer.Seed(job.Name + Path.GetFileName(job.Plan.Output)), ctx.Ct, delegate { return May(ctx, job.Music.Find, true); }, out none);
+                KeptSound k = SoundSearch.Get(job.Music.Find, true, about, PageComposer.Seed(job.Name + Path.GetFileName(job.Plan.Output)), ctx.Session.FreeOnly, ctx.Ct, delegate { return May(ctx, job.Music.Find, true); }, out none);
                 if (k == null) job.Trouble.Add("music: " + none);
                 else { job.Music.Path = k.Path; job.Music.Credit = k.Told(ctx.Session.FreeOnly); if (k.Owed && ctx.Session.FreeOnly) job.Credits.Add(k.Credit); }
             }
@@ -38,7 +38,7 @@ namespace MinGent
             job.Used.TryGetValue(what, out turn);
             job.Used[what] = turn + 1;
             job.Phase("Looking for the sound of " + what);
-            KeptSound k = SoundSearch.Get(what, false, s.Length > 0 ? s.Length : about, turn, ctx.Ct, delegate { return May(ctx, what, false); }, out none);
+            KeptSound k = SoundSearch.Get(what, false, s.Length > 0 ? s.Length : about, turn, ctx.Session.FreeOnly, ctx.Ct, delegate { return May(ctx, what, false); }, out none);
             if (k == null) { job.Trouble.Add("sound: " + none); return; }
             s.Path = k.Path;
             job.Notes.Add("Sound of \"" + what + "\": " + k.Told(ctx.Session.FreeOnly) + ".");

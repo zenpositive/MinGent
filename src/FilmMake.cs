@@ -1621,7 +1621,7 @@ namespace MinGent
             int per = job.Upright ? 18 : 12;
             for (int i = 0; i < shots.Count && files.Count < 3; i += per)
                 using (Bitmap b = Contact(shots, names, job.Upright, i, Math.Min(per, shots.Count - i))) { string f = Temp("film"); b.Save(f, ImageFormat.Png); files.Add(f); }
-            return Show(ctx, files, 3);
+            return Once(ctx, files, 3);
         }
 
         void Times(FilmJob job, List<double> times, List<string> names, int most)

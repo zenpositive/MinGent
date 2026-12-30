@@ -5369,6 +5369,27 @@ namespace MinGent
             return o;
         }
 
+        ToolOutcome Elsewhere(ToolContext ctx, Dictionary<string, object> a, string src)
+        {
+            if (ctx.Ct.IsCancelled || !Regex.IsMatch(src, "^https?://", RegexOptions.IgnoreCase)) return null;
+            Dictionary<string, object> look = Json.O("path", src);
+            foreach (string k in new[] { "times", "from", "to" }) if ((S(a, k) ?? "").Trim().Length > 0) look[k] = a[k];
+            ToolOutcome o = new EditMediaTool().Run(ctx, look);
+            return o != null && !o.Error && !o.Denied ? o : null;
+        }
+
+        static void Back(ToolContext ctx, BrowserPane pane, bool open, string before)
+        {
+            if (pane == null || ctx.Ct.IsCancelled) return;
+            try
+            {
+                string said;
+                if (open && before.Length > 0 && before != "about:blank") pane.Navigate(before, ctx.Ct, out said);
+                else pane.CloseForAgent(false);
+            }
+            catch (Exception) { }
+        }
+
         ToolOutcome Online(ToolContext ctx, Dictionary<string, object> a, string src)
         {
             if (!ctx.Cfg.Vision) return ToolOutcome.Fail("The current model cannot see pictures, so it can't watch a video. For a YouTube video, web_fetch reads what is said in it.");
@@ -5379,10 +5400,20 @@ namespace MinGent
                 new WebFetchTool().Run(ctx, Json.O("url", src));
                 if (ctx.Ct.IsCancelled) return ToolOutcome.Fail("Stopped.");
             }
+            BrowserPane pane = ctx.Browser as BrowserPane;
+            bool open = pane != null && pane.Showing, went = false;
+            string before = ctx.Browser.CurrentUrl ?? "";
             if (src.Length > 0 && (id == null || ctx.Session.BrowserMovedTo != null || YouTube.VideoId(ctx.Browser.CurrentUrl ?? "") != id))
             {
                 ToolOutcome opened = new BrowserNavigateTool().Run(ctx, Json.O("url", src));
-                if (opened.Error || opened.Denied) return opened;
+                if (opened.Denied) return opened;
+                went = true;
+                if (opened.Error)
+                {
+                    ToolOutcome other = pane == null || !pane.Failed ? Elsewhere(ctx, a, src) : null;
+                    Back(ctx, pane, open, before);
+                    return other ?? opened;
+                }
             }
             ToolOutcome stale = Stale(ctx);
             if (stale != null) return stale;
@@ -5402,14 +5433,10 @@ namespace MinGent
             string err = ctx.Browser.VideoFrame(-1, ctx.Ct, out none, out info);
             if (err != null)
             {
-                ToolOutcome other = null;
-                if (Regex.IsMatch(src, "^https?://", RegexOptions.IgnoreCase) && !ctx.Ct.IsCancelled)
-                {
-                    Dictionary<string, object> look = Json.O("path", src);
-                    foreach (string k in new[] { "times", "from", "to" }) if ((S(a, k) ?? "").Trim().Length > 0) look[k] = a[k];
-                    other = new EditMediaTool().Run(ctx, look);
-                }
-                return other != null && !other.Error && !other.Denied ? other : ToolOutcome.Fail(err);
+                bool lost = went && pane != null && pane.Failed;
+                ToolOutcome other = lost ? null : Elsewhere(ctx, a, src);
+                if (lost) Back(ctx, pane, open, before);
+                return other ?? ToolOutcome.Fail(err + (lost ? " The address gave an error page, so the browser is back where it was." : ""));
             }
             bool close = times.Count > 0;
             if (close)

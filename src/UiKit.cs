@@ -356,6 +356,11 @@ namespace MinGent
 
         static readonly List<ToolStripDropDown> open = new List<ToolStripDropDown>();
 
+        public static void Drop(Control owner, ToolStripDropDown m)
+        {
+            if (owner.IsHandleCreated && !owner.IsDisposed) owner.BeginInvoke(new Action(delegate { m.Dispose(); }));
+        }
+
         public static void Track(ToolStripDropDown m)
         {
             m.Opened += delegate { if (!open.Contains(m)) open.Add(m); };

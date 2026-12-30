@@ -133,6 +133,7 @@ namespace MinGent
         const string Ask = "Read it the way a customer would. Change a line only when it sounds like advertising or like a machine:\n" +
             "- it first says what the thing is not, or counts up what is missing (\"not just X, but Y\", \"No X. No Y. Just Z.\", \"more than an X\")\n" +
             "- it sounds deep, announces something or praises, and gives no fact (\"at its core\", \"where X meets Y\", \"Meet\", \"Whether you're\", seamless, effortless, crafted, thoughtful, genuine, elevate, unlock)\n" +
+            "- it tells a little story or builds up to a punchline where the fact would do (\"Somebody sent in a fix. The fix was a backdoor.\", \"If you count them all, it's more than 1,500\"): the fact comes first\n" +
             "- three words stand in a row only because three sound good, or a clause at the end only comments (\", ensuring ...\")\n" +
             "- it repeats the heading above it, or it could stand in front of any other business\n" +
             "- every point of a list has the same shape (a short claim, then a sentence that reassures), or a selling point has no verb (\"720p to 4K, built for low delay\")\n" +
