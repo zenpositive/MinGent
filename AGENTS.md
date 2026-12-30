@@ -42,13 +42,16 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `AiPanel.cs`, `MessageBar.cs`, `ChatView.cs`, `Markdown.cs` | Chat pane, message box, how answers are drawn |
 | `ChatLook.cs`, `ChatScene.cs`, `PanelScene.cs`, `ChatNames.cs` | How the chat looks, the movements inside it and on the way from the start page to a chat, the names of chats |
 | `Motion.cs`, `Stage.cs`, `Sheet.cs` | Movement: the frame clock, curves and scroll bars; pictures that Windows' DirectComposition moves; how windows, menus and small parts come and go |
+| `Entrance.cs` | How the main window comes in when Mingent starts |
 | `ChatWindows.cs` | Which windows belong to which chat: they hide with it and come back with it |
-| `AppShell.cs`, `WindowFrame.cs`, `LineIcons.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, and the wave of voice mode and dictation |
+| `AppShell.cs`, `WindowFrame.cs`, `AppIcons.cs`, `IconMoves.cs`, `SoundView.cs` | The panes of the main window, its frame without a title bar, the icons, how the icon of a running step moves, and the wave of voice mode and dictation |
 | `Cat.cs`, `Moods.cs` | The cat: its pixels in two sizes and all icon sizes, its expressions, which one fits what is happening or being said, and how it lives on the start page |
 | `Phrases.cs` | Labels next to answers and the lines read aloud, in 19 languages |
+| `AskWords.cs`, `CommandFacts.cs`, `Bullets.cs`, `ZoomSign.cs`, `ChatExport.cs` | Permission prompts and questions in the language of the chat; what a command does, in words; lists of points in the memory field; the zoom shown for a moment; a chat saved with all its steps |
 | `ChatFiles.cs`, `ModelViewer.cs`, `PictureViewer.cs` | Cards for the files an answer made, pictures kept per message, the 3D viewer, and the picture window with zoom and the original while a button is held |
 | `Attachments.cs` | Files and pictures attached to a message: cards, previews, pasting, and the list the agent gets |
 | `AgentCore.cs` | Agent loop, system prompt, permission levels, protected paths |
+| `SideReply.cs` | The quick answer to a message sent while the agent works: a second request beside the work, and what the work is told about it |
 | `AgentTools.cs` | The tools: files, commands, web search and fetch, browser tools |
 | `WebTools.cs`, `WebReader.cs` | Web search and pages: opening the best results side by side, the main text, tables and code of a page, and the passages that answer a question |
 | `BrowseTool.cs`, `ProgramTool.cs`, `Steps.cs`, `PageTrim.cs`, `NetUse.cs` | The `browser` and `app` tools that take several steps in one call: finding what a step means, waiting until things rest, and telling only what changed; whether a program can go online |
@@ -57,6 +60,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `AgentHelpers.cs` | Helper agents (explorer, reviewer) |
 | `ReviewPlace.cs` | The throw-away copy of the work folder a reviewer works in |
 | `AgentExtras.cs` | Memory, desktop program control, secure file erase |
+| `Uia.cs`, `WindowShot.cs`, `WinRt.cs` | What is in a window (UI Automation), pictures of windows that fill the screen (Windows.Graphics.Capture), and the parts of Windows reached through WinRT: text recognition, PDF pages, networks |
 | `Shell.cs` | Running commands, `CommandSafety`, `TerminalRules` (ssh and read-only server commands) |
 | `Terminal.cs` | The agent's own terminal windows: the command line it typed, the check before Enter, ssh detection, reading the terminal's text |
 | `Llm.cs` | Model providers: OpenAI-compatible servers, Anthropic, Gemini |
@@ -65,8 +69,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Browser.cs`, `BrowserWindows.cs`, `WebView2Interop.cs` | Built-in browser on WebView2 |
 | `BrowserScripts.cs` | JavaScript the browser tools run, as C# strings |
 | `BrowserConsole.cs`, `ConsoleDrawer.cs` | The browser console: console messages from the DevTools protocol, the check on code the agent runs there, and the console under the page |
-| `GeminiWeb.cs` | Gemini web (experimental): the requests Gemini's own site makes, the prompt that carries tools as console commands in a script, the model provider |
-| `GeminiHelper.cs`, `helper/` | The link to the helper extension in the user's browser (a WebSocket on 127.0.0.1), finding Chromium browsers, the setup window. `helper/` is the extension itself, embedded in Mingent.exe by `Build-Mingent.bat`. Raise the version in `helper/manifest.json` whenever its scripts change, so installed helpers reload |
+| `AdBlock.cs`, `AdRules.cs`, `AdHide.cs`, `AdScripts.cs`, `AdStand.cs` | The ad and tracker blocker of the built-in browser: fetching the public lists, the rules and how a request is judged, what is hidden on a page, the helpers a list may ask for by name, and harmless stand-ins for blocked scripts. Code out of a list is never run |
 | `Net.cs`, `Eraser.cs` | Offline mode, connection list, erase everything |
 | `Http.cs`, `Json.cs` | HTTP and JSON |
 | `Skills.cs` | Skills: the how-tos in the Skills folder, their line in the system prompt, the template for a new one |
@@ -74,6 +77,7 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Projects.cs` | WorkFolders: each chat's own folder in Files, and which folders can be work folders |
 | `Charts.cs`, `Graph.cs`, `GraphPlan.cs`, `GraphPaint.cs`, `GraphCheck.cs`, `GraphFile.cs`, `GraphGuide.cs` | Charts: reading a chart, choosing scales and labels, drawing it in the chat and into files, the check of what it says, its numbers inside the picture, and the guide |
 | `Numbers.cs`, `TableLook.cs`, `Chance.cs`, `Forecast.cs` | The `query_data` and `chart` tools, the first look at a table that finds what is wrong with it, tests for real or chance, and forecasts that are tried on the past |
+| `BigText.cs` | Text files of any size: an index of their lines, reading parts of them, searching them |
 | `Sheet*.cs`, `CellFormat.cs`, `OfficeGuide.cs` | Spreadsheets: working out formulas, number formats, the check for mistakes, the look of new workbooks, drawing sheets, and the viewer |
 | `TableOrder.cs` | Sorting tables in answers |
 | `OldSharp.cs` | Newer C# in `run_code`, turned into what the compiler of Windows understands |
@@ -99,13 +103,17 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `Strength.cs`, `Assembly.cs` | The strength check (finite elements on a grid, with finer zooms at the weakest spots), how parts fit, and whether a moving part hits anything |
 | `ScadAttach.cs`, `Stock.cs`, `Together.cs` | Parts placed on each other the way BOSL2 does it; boards, sheets and bought parts with their cut lists, plans and outlines; the order of building and its pictures |
 | `Render3D.cs`, `ModelShot.cs` | 3D pictures and print checks. The `model_3d` tool is in `WorkspaceTools.cs` |
+| `ModelPhoto.cs` | A picture of the finished part on a table or a wall that looks like a photo |
+| `StepCad.cs`, `StepCadShapes.cs`, `StepFile.cs` | Makers' CAD files (STEP): reading their parts with their places, and writing a part as one |
+| `BambuProject.cs`, `Filaments.cs` | Projects for Bambu Studio with a filament for every part, and the colours filament is sold in |
+| `Contacts.cs`, `Drive.cs`, `RoundThings.cs`, `Water.cs`, `NameTags.cs` | Checks of finished models: where parts touch, what turns and drives what, holes and shafts, where water stays; and names in pictures that don't lie on each other |
 | `ModelGuide.cs`, `ModelExamples.cs`, `SecondLook.cs` | The design guide and worked examples the agent gets when a design starts, and the second designer (a proposal, then a critique that compares versions) |
 | `DesignTool.cs`, `DesignGuide.cs`, `DesignParts.cs` | The `design` tool: plan, pictures, typefaces, ready blocks and the check of pages, sheets, slides, documents and program windows; the guide for each kind; the blocks |
 | `PageComposer.cs`, `ComposeScript.cs` | First screens, posters and title slides worked out from a photograph: the script measures the picture and the typeface in the browser pane and lays them out, the composer cuts the subject out, shows the layouts to the second designer and writes the file |
 | `PageIcons.cs`, `icons.bin` | The line icons for pages and app menus (Tabler Icons, MIT license): found by name, by what they show and by typical labels in many languages, drawn into a page by the check |
 | `AppScreens.cs`, `Signs.cs`, `Tongues.cs` | Screens of web apps and windows of Windows programs from the same script, their symbols, and the words on their buttons: `ComposeScript.Words` has eleven languages, any other is translated once by the model and kept in Data\words |
 | `PageCheck.cs`, `PageScript.cs` | Opening a page or sheet at its sizes, measuring it, the pictures of it and the report. `PageScript.cs` holds the scripts that run in the page |
-| `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Free pictures from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
+| `PictureSearch.cs`, `WebFonts.cs`, `Cutout.cs` | Pictures from the web; free ones from Wikimedia Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art and NASA with their credits when the user asks for that; typefaces from Google Fonts saved beside a page; freeing the subject of a photograph |
 | `ImageTool.cs`, `Studio.cs`, `PhotoGuide.cs` | The `image` tool: what it is called with, one picture, folders, PDFs and icon sets; `Studio` runs the changes in their order and knows every one of them (`Studio.All`); the guide has how retouchers decide and the reference of all changes, so a new change goes into both |
 | `Photo.cs`, `Develop.cs`, `Mend.cs`, `Judge.cs` | A picture as linear numbers, light and colour, noise, sharpness, recolouring and matching, and what is measured before anything is touched (cast, tilt, leaning walls, `auto`) |
 | `Areas.cs`, `Matte.cs`, `Compose.cs` | Which part a change is for (subject, sky, faces, light, boxes), the fine edge with hair, and putting something on another ground with its shadow, light and blur |
@@ -116,17 +124,19 @@ The TPM key is named `MinGentRelease`. It lives in that laptop's TPM, under its 
 | `MediaTool.cs`, `MediaLook.cs`, `FilmTool.cs` | The `edit_media` tool: what it is called with, looking into recordings (frames, shots, every sentence with its time, loudness, beat), and reading the clips of a film |
 | `FilmMake.cs`, `FilmScore.cs`, `FilmVoice.cs`, `FilmCast.cs`, `FilmGuide.cs` | Making a film: cutting by what is said, taking out pauses, pictures over speech, the storyboard and what is measured in it, the mix of speech, music and sounds, the recorded voice and captions; the guide the agent gets for films |
 | `Film.cs`, `InsetFeed.cs`, `ComposeScript.cs` | Filming pages picture by picture in the browser pane, with recordings inside them (shared memory of WebView2). The scripts are in `ComposeScript.cs`: `Film` (ready scenes), `Player`, `Clock` (a page's time moved by hand) and `Stage` (what a page gets as `film`) |
+| `Material.cs`, `FilmWeb.cs`, `WebShow.cs`, `PageMedia.cs`, `WebStream.cs`, `Mp4Join.cs`, `WebFilm.cs` | Footage from the web: finding videos and pictures, what a page plays, fetching it in pieces and joining them, and recording a player while it plays. The page script comes from `WebFilm.cs` |
+| `FlatCheck.cs` | Films and pages of slides are looked at for signs of a generated design |
 | `MediaFoundation.cs`, `MediaEdit.cs`, `Scaler.cs`, `Hdr.cs`, `Grade.cs`, `Faces.cs` | Decoding, composing and encoding with Windows Media Foundation, scaling frames on all cores, HDR recordings to ordinary colours, light and colour of recordings, finding faces |
 | `FilmEye.cs` | Looks at a film the way a viewer does: where something happens in a recording (so that words keep off it), words that can't be read or are crossed by a line, words over faces, signs of a generated design |
 | `FilmFit.cs`, `Gif.cs`, `Mp4Cut.cs` | Small video jobs: MP4 files cut without encoding, a file of at most so many megabytes, GIFs, single pictures, crop and black bars, and when a plain cut leaves size and sound alone |
-| `FilmPhotos.cs` | Photographs for films from a few plain words: searches the free pictures, has the best one picked from a contact sheet, saves it with its credit |
+| `FilmPhotos.cs` | Photographs for films from a few plain words: searches, has the best one picked from a contact sheet and saves it |
 | `FilmBeside.cs`, `FilmTouch.cs`, `FilmScreen.cs`, `MediaShift.cs` | What a clip can be given besides its cut: two recordings at once, a second camera or a separate microphone lined up by the sound, a logo, a timelapse; hiding faces and places with a blur that follows them, steadying, following a person; green screens; the time shifts written in mp4 files, which Windows passes over |
 | `Retouch.cs` | The picture tool inside videos: light and colour worked out on a few frames and laid over all of them as one table, noise taken out between frames, and `Patch`, which puts what was behind a removed thing into every frame, fitted to a moving camera and behind whatever passes in front |
 | `Heard.cs`, `WordTimes.cs`, `FilmSound.cs`, `VoiceClean.cs` | What is said in a recording and when, to a few hundredths of a second for every word, loudness, tempo and changing speed without changing pitch, taking noise out of speech |
 | `FilmSounds.cs`, `SoundSearch.cs`, `sounds.bin` | Recorded sounds that come with Mingent (Kenney, CC0), the index of free recordings on Freesound and free music on archive.org, and the search in it |
 | `NumberWords.cs` | Figures written out in 19 languages, for voices that can't read them |
 | `LocalVoice.cs` | The voice that runs on the user's PC (LFM3-Audio): asking it, and hearing when it falls into a loop |
-| `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs`, `SpokenWords.cs`, `Pace.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone; the user's own names and words, fillers and spoken orders; the speed of a voice without changing its pitch |
+| `Dictation.cs`, `ReadAloud.cs`, `HandsFree.cs`, `SpokenWords.cs`, `Pace.cs` | Dictation, reading replies aloud, and hands-free talking with the echo-free microphone; fillers and spoken orders; the speed of a voice without changing its pitch |
 | `SpeechDetector.cs`, `voice/` | Tells speech from noise: the network's math in C#, its trained numbers (Silero VAD) and their license |
 | `EditorView.cs`, `Document.cs`, `TabStrip.cs`, `FindBar.cs`, `Syntax.cs` | Notes editor |
 | `SettingsDialog.cs`, `ScheduleWindow.cs`, `Sidebar.cs`, `Controls.cs`, `UiKit.cs`, `Theme.cs`, `AppHighlight.cs` | Settings, chat list, controls, theme |

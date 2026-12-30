@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 2.0.0. Report problems at
+This is version 2.1.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -80,8 +80,7 @@ themselves. Each of those is a way in: a hijacked maintainer account or a
 look-alike package runs its code on your PC, next to your files, keys and
 sign-ins. Mingent has none of that.
 - No packages. It uses only the .NET Framework that comes with Windows. All
-  of it is in "src": about 225,000 lines of C# you can read, and the
-  optional Gemini helper for your browser, about 300 lines of JavaScript.
+  of it is in "src": about 231,000 lines of C# you can read.
 - No prebuilt programs. A release is the source code and Build-Mingent.bat,
   which compiles it with csc.exe from Windows itself.
 - No automatic updates, plugins, extensions or telemetry. A new version
@@ -111,7 +110,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-2.0.0.zip
+In PowerShell: Get-FileHash .\MinGent-2.1.0.zip
 
 
 THE WINDOW
@@ -181,7 +180,8 @@ CHATS
   bottom of the chat and the agent reads them at its next step, so you can add
   details or change direction without stopping it. When it reads one, the
   steps it took before fold away above your message, and what it says back
-  shows under it in the open. Until it reads one, a waiting message has a
+  shows under it in the open. A question it answers right away, and then goes on
+  with its work. Until it reads one, a waiting message has a
   pencil to edit it and a bin to remove it (Up in the empty message box edits
   the last one). While you edit, the agent keeps working but doesn't read that
   message, or the ones after it, until you save. If it finishes in the
@@ -202,6 +202,9 @@ CHATS
   pastes into Excel, Word or Google Sheets as a table. Error messages and
   notices can be selected and copied too,
   and error dialogs have a Copy button.
+- "Save it with all steps" in the three dots at the top right writes the whole
+  chat into a file: what you wrote, the answers, and every step with what went
+  in and what came out. Passwords and keys are left out of it.
 - Bigger jobs get a plan, shown as a checklist above the message box. While
   the agent works, the step it is on shows next to its status; click the
   checklist to fold it away or open it again.
@@ -394,7 +397,7 @@ models..." for the full list.
   leaves room for 128K tokens of chat (or the model's longest, if shorter),
   and says how many tokens fit. So a big card gets Q8, while a card where Q8
   would squeeze the chat gets a smaller size; only when nothing leaves room
-  for 128K does it settle for a shorter chat. "Other sizes" lists the rest,
+  for 128K does it settle for a shorter chat. "All sizes" lists every one with the best one marked,
   each marked "Fits your GPU", "Partly in RAM, slower" or "Too big for this
   PC" ("Fits in memory" or "Tight on memory" on a PC that runs models from
   RAM). Results carry a badge: "Official" (a well-known model maker publishing
@@ -435,29 +438,6 @@ models..." for the full list.
   from many makers; Mingent lists those that can use tools, most popular
   first, with their prices, and the model menu's "All N models..." list has a
   search box.
-- Gemini web (experimental): the models of your own Gemini account, without
-  an API key, through a small helper extension in your browser (Brave,
-  Chrome, Edge, Vivaldi or Opera). In Settings > Models, "Set up" opens that
-  browser and shows three steps. You paste the address of its Extensions
-  page, which Mingent has copied for you, switch on Developer mode there,
-  and drag the helper's folder from Mingent onto the page. The steps are
-  yours because no program may add an extension to a browser by itself.
-  From then on the helper finds Mingent whenever both are running, and
-  Mingent starts the browser when it isn't.
-  The models your plan includes show up in the model menu with their
-  thinking levels, read from your account each time, so new models appear by
-  themselves. The context length follows your plan (32K, 128K or 1M). They
-  work like any other model: tools, pictures, long chats. Requests run in a
-  Gemini tab of that browser under your own sign-in (the helper opens a
-  pinned one when none is open), so your Google cookies never leave the
-  browser. Not signed in to Gemini there, only its basic model works.
-  What to know before you use it: this is not an official Google API. It can
-  stop working when Google changes its site, tools go through short scripts
-  the model writes, which is less strict than a real API, and Google's terms
-  may not allow automated use, so it is at your own risk. The helper is
-  plain JavaScript in src\helper, about 300 lines. To remove it, turn the
-  switch off and remove "Mingent Gemini helper" on the browser's Extensions
-  page.
 - LM Studio is found by itself once its server runs (Developer tab there), and
   its models then show up in the model menu.
 - Every chat keeps its own model. Click the model's name under the message
@@ -488,12 +468,6 @@ Dictation
 - Mingent writes down speech, not noise: typing, a door or a fan is left out
   before the model hears it. "Um", "uh" and their relatives in other languages
   are left out too.
-- Names and words (Settings > Voice): a list of names and terms you say often.
-  Dictation writes them the way they stand there. Models that take hints,
-  Qwen3-ASR and most of those at OpenRouter, get the list and listen for them;
-  with the others Mingent puts the spelling right afterwards. When you correct a
-  name before you send a dictated message, it goes on the list by itself and
-  the chat says so.
 - Said on their own, between two pauses, "new line", "new paragraph" and
   "scratch that" do what they say. That works in English, Finnish, Swedish,
   German, Dutch, French, Spanish, Portuguese, Italian and Polish.
@@ -517,8 +491,8 @@ Read replies aloud
 - Settings > Voice picks the model and the voice, on this PC or on
   OpenRouter, and remembers your pick for each.
   On this PC, free and offline, on the processor only: Kokoro has natural
-  English voices (a 270 MB download), and LFM3-Audio speaks 19 languages
-  (1.4 GB, for a fast processor). They run in the same llama.cpp engine as
+  English voices (a 270 MB download), LFM3-Audio speaks 19 languages
+  (1.4 GB, for a fast processor), and Phonon is small and quick on any PC. They run in the same llama.cpp engine as
   dictation and are checked against checksums built into Mingent.
   With your OpenRouter key: Kokoro costs about $1 per million characters, a
   tenth of a cent for a typical reply, and Gemini, Voxtral and ElevenLabs
@@ -594,9 +568,9 @@ Made for local models
   usually takes three to five seconds. When Google answers with a CAPTCHA,
   Mingent asks you to solve it in the browser pane and carries on with Google
   once you're through; "Skip Google" searches with Bing instead and doesn't ask
-  again for 30 minutes. From a page the agent gets the main text, the tables
-  and the code, or only the passages about what it looks for, and several pages
-  at once. It also reads PDF, Word, Excel and PowerPoint files, and shows a
+  again for 30 minutes. When nobody is at the PC, it goes on with Bing after a
+  short wait. From a page the agent gets the main text, the tables and the code,
+  or only the passages about what it looks for, and several pages at once. It also reads PDF, Word, Excel and PowerPoint files, and shows a
   picture to models that can see pictures. Searches use the built-in browser's
   own sign-ins: if you signed in to Google there, they show up in that
   account's search history like your own. When the browser is off, searches go
@@ -707,10 +681,10 @@ Data, PDFs, pictures and programs
   Decks can use a light, dark, warm or ocean theme with an accent color.
 - Design: websites, app screens, Windows programs, posters, flyers, social
   posts, slides and documents. The agent gets a design guide and a proposal
-  from a second designer first. It finds free photographs and old prints on
-  Wikimedia Commons, in the WordPress Photo Directory, on Openverse, in the
-  Cleveland Museum of Art and at NASA, and puts the credit where the license
-  asks for it. From the photograph Mingent works out several layouts for the
+  from a second designer first. It finds photographs and old prints on the web.
+  Ask for pictures that are free to use, and it takes only those, from Wikimedia
+  Commons, the WordPress Photo Directory, Openverse, the Cleveland Museum of Art
+  and NASA, with the credit where the license asks for it. From the photograph Mingent works out several layouts for the
   first screen of a website, a poster or a title slide, with the subject cut
   out and the colours taken from the picture, and a second designer chooses
   one. Sections and slides that follow the same lines are ready to be filled.
@@ -780,8 +754,11 @@ Data, PDFs, pictures and programs
   separate microphone are lined up by their sound, a green or blue screen is
   replaced by your picture or video, and a logo stays in a corner. A folder of
   pictures becomes a timelapse. All of this is worked out on your PC.
+  It finds footage on the web as well: it looks at the shots of several videos
+  with their times and takes the best of them. What only plays inside a page is
+  recorded while it plays.
   What has to be explained it designs as a page of its own and films it picture
-  by picture, with your recordings and free photographs inside it. A program or
+  by picture, with recordings and photographs inside it. A program or
   website of yours it films by using it: the mouse really clicks and types, and
   the camera follows. What the program saves in the browser meanwhile stays in
   the film, your own data in it aren't touched. Captions come by themselves,
@@ -806,11 +783,10 @@ Data, PDFs, pictures and programs
   which takes seconds. A long one then begins at the closest key frame, a few
   seconds early at most, and the agent tells you. HDR recordings are turned into
   the colours of ordinary screens.
-  About 60 recorded sounds come with Mingent. For others, and for music, it has
-  a list of free recordings on Freesound and free music on archive.org and
-  downloads the one it uses. If nothing on the list fits, it asks Openverse and
-  Wikimedia Commons. All of it is in the public domain or asks only for the
-  author's name, and the agent tells you whom to name.
+  About 60 recorded sounds come with Mingent. For others, and for music, it
+  searches the web, and it has a list of recordings on Freesound and music on
+  archive.org. Ask for sounds and music that are free to use, and it takes only
+  those and tells you whom to name.
 - Math, QR codes and barcodes: its programs solve equations, optimize, fit
   curves, integrate, convert units and work with matrices, and make and read
   QR codes and barcodes.
@@ -819,7 +795,7 @@ Data, PDFs, pictures and programs
   pages, PDFs and programs the agent checked show a picture of themselves. A
   3D model gets a picture that opens a viewer to turn it. A video plays right
   in the chat: click it to play or pause, double-click to open it in a window,
-  and press F there for full screen. Videos play with the codecs in Windows;
+  and press F there for full screen. The volume is beside the time. Videos play with the codecs in Windows;
   one it can't play opens in your video program.
 
 Helpers
@@ -1050,6 +1026,10 @@ Programs on your PC
   front to do so, and moves the windows after you allow it.
   Settings > Agent > "Put Mingent and the program side by side" turns this
   off.
+- A program that fills the whole screen, such as a game, stays that way while the
+  agent uses it: Mingent looks at its picture and clicks and types into it. "Small
+  window on top" in the three dots of the chat makes Mingent as small as a phone
+  and keeps it in a corner above everything.
 - While it uses a program, that window has an outline in your accent color
   and a small "Mingent" tag. Clicks go straight through the outline, it
   shows in your screenshots and screen recordings but never in the agent's,
@@ -1276,12 +1256,20 @@ THE BROWSER
   using stays open unless you ask. Settings > Privacy >
   "Wipe browser data" signs you out of every site and erases the profile's
   history, cache and site data.
+- It blocks ads and trackers, also in front of videos. The rules come from the
+  public lists that other blockers use (uBlock Origin's lists, EasyList and one
+  for your language), and Mingent fetches them again by itself every few days.
+  It reads them as lists: code in them is never run. Settings > Agent > Tools
+  switches the blocker off, and the three dots of the browser do it for one
+  site. When a site refuses to open because of it, Mingent lets that site
+  through by itself.
 - When a site answers with a bot check or blocks automated access, the agent
   is told what happened and what else it can try, and "verify you are human"
   checks get a few seconds to finish by themselves. CAPTCHAs are left to you:
   the agent stops and asks you to complete them. (Settings > Agent has an
   experimental switch that lets the agent try them itself, the way a person
-  does: from what it sees, with clicks and typing. Its screenshots then
+  does: from what it sees, with clicks and typing, also when it meets one while
+  it looks something up. Its screenshots then
   zoom in on the CAPTCHA, or add a zoomed picture of one that sits
   inside the page. It picks several picture tiles and Verify in one step,
   types the characters of a text CAPTCHA, and sees the CAPTCHA again after
@@ -1477,8 +1465,8 @@ Everything Mingent keeps is in the folder it runs from, next to Mingent.exe:
                             in Settings > Memory)
   Data\scheduled.json       your scheduled tasks
   Data\Browser\             the built-in browser's profile
-  Data\GeminiHelper\        the Gemini helper extension and its secret, if
-                            you set up Gemini web
+  Data\Ad lists\            the lists of the ad blocker
+  Data\Web\                 footage and music from the web while a film is made
   Data\engine\              the built-in engine, if you set it up
   Data\models\              models downloaded in the model library (or the
                             folder you picked in Settings > Models >
@@ -1524,7 +1512,8 @@ PRIVACY
   releases and sends nothing about you; switch it off in Settings > General.
   With a local model your
   chats stay on your PC; only the web searches and pages the agent uses go
-  out.
+  out. The ad blocker fetches its lists, which tells their servers nothing but
+  that somebody fetches them.
 - Settings > Privacy > Offline mode: Mingent makes no internet connections -
   no cloud models, web search, web pages, update checks or downloads. Local
   models and pages on this PC or your local network keep working. The
@@ -1554,9 +1543,7 @@ PRIVACY
   and the engine and models (kept unless you switch them on; they are
   downloads, not your data). Files in your other folders stay, and so does
   anything else you put in Mingent's folder. A copy that runs from a git
-  checkout keeps its program files. If you set up the Gemini helper, its
-  folder is erased with the rest, but the browser still lists it: remove
-  "Mingent Gemini helper" on the browser's Extensions page.
+  checkout keeps its program files.
 - A chat that used Claude, OpenAI, Gemini or OpenRouter was also sent to
   that provider (through OpenRouter, also to the model's maker), which keeps
   its own copy under its own rules; deleting the chat here can't reach that.
@@ -1598,17 +1585,11 @@ SECURITY / ATTACK SURFACE
   the three networks, OpenRouter's picture models when you allow a new picture,
   OpenRouter's speech models
   when you dictate through OpenRouter or when a film or recording needs a
-  language that the voice or speech model on your PC doesn't know,
-  gemini.google.com through your own browser when you use Gemini web, and
+  language that the voice or speech model on your PC doesn't know, and
   api.github.com when Mingent looks for an update for itself or the engine
   (when it starts and twice a day, unless you switched that off), or when you
   click "Check for updates". Notes itself makes no network connections.
   Settings > Privacy > Connections shows each one.
-- Gemini web, off until you set it up: Mingent listens on one port on
-  127.0.0.1 only, for its helper extension. A connection has to come from a
-  browser extension and prove it knows the secret in the helper's folder,
-  and Mingent proves the same back; the secret itself is never sent. The
-  helper only calls Gemini's own addresses, from a Gemini tab.
 - The built-in engine is llama.cpp's server, pinned to one release and checked
   against SHA-256 checksums built into Mingent before it is unpacked (with
   protection against malicious archive paths). A newer release you choose to

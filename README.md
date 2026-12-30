@@ -2,7 +2,7 @@
 
 An AI agent for Windows that can run on models on your own PC. You build it yourself from the source in this repository, with the C# compiler that comes with Windows.
 
-It works in your files, runs commands, searches the web and has its own browser, and you can follow every step. Everything it changes in your files can be undone.
+It works in your files, runs commands, searches the web and has its own browser, which blocks ads and trackers. You can follow every step. Everything it changes in your files can be undone.
 
 It designs parts for your 3D printer: it calculates how much a part holds, tries out whether lids and hinges move, and tells you when something won't print. Shelves, boxes and birdhouses it builds from boards, from sheets for a laser cutter and from parts you buy, with a cut list, a shopping list and a picture of every step.
 
@@ -14,17 +14,17 @@ Letters, invoices, contracts, CVs, reports and forms are laid out for paper and 
 
 It repairs photos: light and colours, a crooked horizon, a stranger in the background. It cuts people and things out with their hair, makes small pictures bigger, turns the photo of a receipt into a clean PDF, and covers names on a screenshot. You hold a button to compare with the original. All of that is worked out on your PC, with three trained networks that are fetched once.
 
-It edits video too. It watches your recordings, cuts them by what is said, films the scenes it designs itself, and adds captions, music and recorded sounds. Small jobs take one sentence: cut an hour of video in seconds, make it small enough for Discord, or turn a moment into a GIF. Nothing has to be installed for that.
+It makes and edits videos. It finds footage on the web or takes your recordings, looks at every shot, cuts by what is said, films scenes it designs itself, and adds captions, music and recorded sounds. Small jobs take one sentence: cut an hour of video in seconds, make it small enough for Discord, or turn a moment into a GIF. Nothing has to be installed for that.
 
-You can talk to it. It writes down what you say, also names it has learned from you, reads its answers aloud and has a voice mode for whole conversations. All of that can run on your own PC.
+You can talk to it. It writes down what you say, reads its answers aloud and has a voice mode for whole conversations. All of that can run on your own PC.
 
 ## Models
 
-Mingent downloads open models and runs them on your PC with llama.cpp, offline if you like. Claude, OpenAI, Gemini and OpenRouter work with your own key. There is also an experimental way to use the models of your Gemini account without a key, through a small helper extension in your own browser.
+Mingent downloads open models and runs them on your PC with llama.cpp, offline if you like. Claude, OpenAI, Gemini and OpenRouter work with your own key.
 
 ## Security
 
-Many agents bring hundreds of packages with them, and an attacker only needs to get into one. Mingent has none. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
+Mingent uses no packages. Many agents bring hundreds of them, and an attacker only needs to get into one. It updates only when you click Check for updates, and only to a release signed with two keys: one sits in the developer's TPM chip, the other is a security key that somebody has to touch.
 
 In Manual mode it asks before it runs a command or opens a website. In Auto mode it still asks before it installs software, unless you switch that off. The settings show every internet address it connects to, and there is an offline mode and a button that erases everything it stored.
 

@@ -1,6 +1,180 @@
 Mingent - what changed
 ======================
 
+Version 2.1.0
+- Films are made from moving pictures. The agent finds videos on the web, looks
+  at every shot, and cuts them together with your own recordings, music and
+  recorded sounds. A video that only plays inside a page is recorded while it
+  plays. Films no longer come out as slide shows unless you ask for slides.
+- Pictures, footage and sounds are chosen by what fits best. Material that is
+  free to use is what you get when you ask for it. Pictures made by AI come last
+  and are named as such, and posters get pictures large enough to print.
+- The built-in browser blocks ads and trackers, also in front of videos. The
+  rules come from the public lists that other blockers use and are refreshed by
+  themselves. The switch is in Settings > Agent, and the browser's three dots
+  turn it off for one site.
+- Much faster in the browser, in programs and on the web. Each step brings back
+  what the next one needs, waiting ends the moment the page or program is
+  ready, and several searches run at the same time.
+- In programs the agent notices when nothing is going to happen and stops
+  waiting. Buttons a program draws itself can be pressed, text that is only
+  part of a picture can be read, and a window can be made any size.
+- When a program the agent has made crashes, it gets the error and the line of
+  code at once, and it no longer waits for a program that has already ended.
+  Errors in the console of a page of your own come with the step that caused
+  them.
+- Pages that run on your PC can open WebSockets, event streams and WebRTC
+  connections in Mingent's browser. That failed, so live reload and lists that
+  update by themselves did not work there.
+- When the agent looks at an open page again without doing anything, it sees
+  what the page shows now. It could get the picture from its last look.
+- A page on which one thing never finishes loading no longer holds the agent up
+  for half a minute at every step, and reading a live stream comes to an end.
+- An icon made for a program is saved under the file name that was asked for.
+- A second pair of eyes looks at designs and 3D parts while the agent goes on
+  working, and what it finds comes in on the way.
+- Thinking that runs into a model's limit is kept and carried on from there.
+- Cookie questions on websites are turned down by themselves. Mingent never
+  accepts one and never presses a button that costs money.
+- A page that has moved is found on its own site, prices and products in lists
+  keep their links, and addresses with letters like ä and ö work. When a site or
+  a data service turns a request down and says why, the agent reads the reason.
+- Films are made faster: pieces from the web are recorded side by side and kept
+  for the next time, several pages draw the texts at once, and a missing file
+  is noticed before anything is recorded.
+- Clips from phones and from the web keep every one of their own pictures in a
+  film, at its own time, so they don't stutter. Colours come out exactly as in
+  the clip, and a long film no longer fills the memory.
+- 3D models are made faster. Parts that did not change are kept, and new
+  colours on a finished model no longer build it again.
+- Finished files stand next to the sentence that names them, and links that are
+  already in the text get no card of their own.
+- New icons in the whole app, as bright as the text beside them. The icon of the
+  step the agent is at moves: the box turns, the pencil writes, and while it
+  thinks, a gear turns in the cat's head.
+- The cat in the taskbar and on the program file can be recognised when it is
+  small.
+- Prompts and questions, with their buttons, are in the language of the chat.
+- When you write to the agent while it works, it answers you right away and
+  then goes on. The finished line stands above its answer.
+- Stop also stops tools that would have kept going.
+- The thinking level belongs to the chat, like the model. A new chat starts
+  with what you used last.
+- The panel with the steps stays closed once you have closed it.
+- Programs that fill the whole screen, such as games, can be controlled without
+  being pulled out of full screen. "Small window on top" in the three dots
+  keeps Mingent in a corner above them.
+- Save a chat with all its steps as a file, in the three dots. Passwords and
+  keys are left out.
+- One notice, once, when a better model for this PC has come out. The library
+  marks the best one in the full list as well.
+- Voice: a small voice model for any PC (Phonon), ranges and short forms are
+  read out right, volume in the video player, and voice mode ends when its chat
+  is deleted or you open another one. Dictation keeps to the languages you speak
+  and no longer writes something twice.
+- The names and words list in the voice settings is gone.
+- 3D: bevel gears, a check of what turns and drives what, clear texts about
+  thin walls, and a part that falls into loose pieces is noticed. A model taken
+  apart has its own colours, and the names stand beside the parts, in the
+  preview you can turn as well as in the picture.
+- 3D: when one part pushes another, like a pin a wheel, a cam its follower or
+  one gear the next, the check works out how far it goes, when it stands still,
+  its play and where it jams.
+- 3D: gears stand in mesh by themselves, also the planets of a planetary set,
+  and the check lets them go round with their carrier. A strength test names the
+  part that breaks and says how much thicker it has to be, and it can test
+  bought parts such as a steel shaft.
+- 3D: a hose, a seal or foam may be squeezed, and you hear by how much and what
+  is left of it. A hole that doesn't take its shaft along is noticed when it
+  isn't fully round as well, and so is a cut that misses the part.
+- 3D: one part can be printed with more walls or infill than the others, for
+  example the arm that carries and not its cover. It is set in the project for
+  Bambu Studio, and a strength test for one part sets it by itself.
+- 3D: a piece that stands beside its part without touching it is found, however
+  small the gap is.
+- 3D: after a change the agent hears which parts are different now and which are
+  as they were, and when a change in the code did nothing to the model.
+- Photos of 3D models show clear lids, windows and hoses see-through, stand the
+  model on what carries it, like a pump on its motor, and hang on the wall what
+  belongs there.
+- In a PDF, pages that are only a picture are named, so nothing in a scan is
+  missed. How full a chat is stays visible when you open it again.
+- 3D: gear teeth and other short pieces that stick out are no longer reported as
+  needing support.
+- Excel: formulas can use nearly every function, also those that fill several
+  cells, such as FILTER, SORT and UNIQUE. Formulas that go through a whole list
+  at once are saved the way Excel expects them, links in cells work, and the
+  agent can try a workbook with other numbers without changing it.
+- Buttons and tick boxes that a website hides under its own drawing are seen and
+  can be pressed, and switches say whether they are on or off.
+- Searching inside the files of a big folder is faster, and files that are only
+  in the cloud are left there.
+- Files the agent has made are attached to its answer wherever it puts them,
+  also in a folder of their own.
+- Charts: notes and long names find a free place instead of lying on the bars
+  or on each other, and a chart asked for in the chat doesn't leave a file
+  behind.
+- With CAPTCHA mode on, the agent tries the check when it meets one while it
+  browses, instead of leaving the site. When it asks you to finish one and
+  nobody is at the PC, it goes on with other pages after a short wait.
+- The zoom level shows for a moment when you zoom in the browser, a chat or your
+  notes.
+- Memory is a list of points.
+- Models on this PC have no limit for the length of an answer any more.
+- Gemini through its website, and its browser extension, are gone. Gemini with
+  an API key stays.
+- The border of the window is there from the first moment.
+- When something goes wrong inside Mingent, the message says where, so it can
+  be found. A run that breaks off with an error says so, and you can continue it
+  later as well, also after a restart.
+- A web page is handed to the model when its content is there. Pages that first
+  show only their frame no longer cost extra steps.
+- A button or link that was drawn again on a page is found again by its name.
+- When several chats use programs at the same time, they take turns with the
+  mouse, and each brings its own window to the front first. The list of windows
+  shows a chat only its own programs.
+- Several quick clicks on the same spot of a program are no longer taken as a
+  double-click.
+- Programs that Mingent opens are ready to use sooner.
+- The design tool picks a calm look by itself when the model doesn't say one,
+  instead of asking for it, and it takes the colours you name.
+- A design that uses one typeface for headlines and text keeps all its weights.
+  Before, headlines could come out thin.
+- A line like "Figure 1" beside a picture becomes its caption in Word and PDF
+  documents, so the two stay together.
+- PowerPoint files keep pictures that are cut or turned as they are in the
+  design. Previews of PowerPoint, Word and PDF files show dark fades over
+  pictures, and charts in their real size.
+- Documents start as paper: an A4 page with margins, sizes, tables and page
+  numbers. Before, the design tool began them like a web page.
+- Made programs: the filter for what is low or due works when the entries have
+  no state of their own, and a double-click on a button in a row stays with the
+  button.
+- Small programs may be written in today's C#: Mingent turns the newer ways of
+  writing into what Windows can build by itself.
+- When a new version of a 3D model is saved, its old print files go away with
+  it.
+- Excel: a chart that is made again at the same cell replaces the old one, a
+  chart without a place goes under the others, and small sizes count as
+  centimetres. Mingent says when two charts lie on top of each other.
+- A program that a command has started is found by the app tool, so it isn't
+  opened a second time.
+- A file that a chat in the background wants to show in Notes opens there when
+  you come back to that chat.
+- Cards of 3D models, videos, PDFs and tables no longer stay on a loader when
+  you open their chat while another chat is working.
+- The model menu stays clear of its button and of the edge of the screen. When
+  space is tight it shows fewer models of each provider. Menus open towards the
+  side of the window that has room.
+- When the connection to a model goes silent, Mingent notices within about a
+  minute and tries again. Before, it could wait for half an hour. It also
+  reconnects by itself after the PC was asleep, and says so when a Wi-Fi wants
+  you to sign in first.
+- Files of any size: Mingent reads and searches parts of text files with
+  gigabytes, works with Excel files of hundreds of thousands of rows and CSV
+  files up to 1.2 GB. The search looks into PDF, Word, Excel and other
+  documents too, and says which files it could not search completely.
+
 Version 2.0.0
 - 3D parts are designed for what they have to do. Say what a part holds, fits or
   clears. Mingent measures it, tests it in the direction it is printed, moves it
