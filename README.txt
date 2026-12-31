@@ -38,7 +38,7 @@ The optional built-in engine is llama.cpp's prebuilt server (with NVIDIA's CUDA
 runtime on NVIDIA cards), downloaded with your first model, and the built-in
 browser is Microsoft Edge WebView2.
 
-This is version 2.3.0. Report problems at
+This is version 2.4.0. Report problems at
 https://github.com/zenpositive/Mingent/issues.
 
 Mingent is free to use, at home and at work, and comes with no warranty. Read
@@ -110,7 +110,7 @@ sign-ins. Mingent has none of that.
   Full auto asks nothing. The check reads the command; it can't see what a
   script does once it runs.
 To check a download, compare its SHA-256 with the one on the release page.
-In PowerShell: Get-FileHash .\MinGent-2.3.0.zip
+In PowerShell: Get-FileHash .\MinGent-2.4.0.zip
 
 
 THE WINDOW
@@ -429,6 +429,28 @@ models..." for the full list.
   model supports. Hover the ring under the message box to see how much of it a
   chat uses. Settings > Models also has fixed sizes, and "Compact" context
   memory (the default) fits about twice as much as full precision.
+- Connect OpenRouter: this button is on the start page while there is no model,
+  in the model menu and in Settings > Models. It opens openrouter.ai in your
+  own browser. You sign in there and allow Mingent, and the key comes back by
+  itself, so there is nothing to copy. The answer goes to a port on this PC
+  that only this PC can reach and that closes when the sign-in is over. The
+  code in it is worth nothing without a secret that never leaves Mingent
+  (PKCE). The key is encrypted and saved like the others, is called "Mingent"
+  on your OpenRouter account, and can be deleted there.
+- "Best free model" in the model menu picks one of OpenRouter's free models by
+  itself: the one with the best score as an agent on Artificial Analysis, as
+  long as it reaches half of what the best model of all reaches. Below that,
+  it is the most used one whose tool calls succeed at least 98 percent of the
+  time. After you connect, the start page says whether its host keeps what you
+  send. OpenRouter counts the requests to free models: 50 a day, or 1,000 once
+  you have bought credit for $10 (as of December 2026). Mingent asks the model
+  about 12 times for an ordinary job, 40 times for a big one. To stay within
+  that, the agent works alone with a free model: no helpers, no second opinion
+  on designs and no review of big changes. Free models are often busy. Mingent
+  then asks again after 2, 5 and 12 seconds, and after that the next free model
+  steps in for one answer, which the chat says. An account that has never
+  bought credit starts with this choice. When the credit for another model runs
+  out, the chat offers to go on with the free one.
 - Claude, OpenAI, Gemini or OpenRouter: paste your API key in Settings >
   Models. Mingent checks it right away and says whether it works, and a key
   pasted in another provider's row is not sent anywhere. The link next to
@@ -648,7 +670,8 @@ Data, PDFs, pictures and programs
   covered with solid colour, because blurred writing can be read again.
 - All of that is worked out on your PC. New pictures need a picture model: with
   an OpenRouter key Mingent can ask one, and it always tells you the price and
-  asks before. Pictures you give it to change then go to that model too.
+  asks before. You can give the exact size, like 1080 x 2400 for a phone.
+  Pictures you give it to change then go to that model too.
 - App icons in every size for Windows, websites, iPhone, Android and Mac from
   one picture, files of at most so many kilobytes, text in pictures, and other
   formats: it opens WebP, HEIC, AVIF, JPEG XL and camera RAW files through
@@ -808,6 +831,8 @@ Helpers
   afterwards, so its tests leave nothing behind and touch none of your data. A
   program with a window, made in the chat, it tries out by clicking and typing
   in it.
+- Helpers search the web in the built-in browser without showing it, like the
+  agent does.
 - Reviewers and general helpers check web pages in the built-in browser. A
   reviewer only opens pages on this PC or the local network there, so it
   can't change anything on websites you are signed in to. Mingent doesn't let
@@ -1640,9 +1665,9 @@ that cut out, fill in and enlarge use parts of Windows 10 and 11 that the build
 finds on its own; on a PC without them, Mingent builds without those features.
 For the browser: Microsoft Edge WebView2 Runtime (included in Windows 11 and
 current Windows 10; free download from Microsoft otherwise).
-For the agent: the built-in engine (a graphics card with enough memory for the
-model helps a lot), an Anthropic / OpenAI / Gemini / OpenRouter API key, or
-LM Studio.
+For the agent: an OpenRouter account (free models work), an Anthropic / OpenAI
+/ Gemini API key, the built-in engine (a graphics card with enough memory for
+the model helps a lot), or LM Studio.
 
 
 LICENSE AND YOUR OWN RISK

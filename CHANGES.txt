@@ -1,6 +1,41 @@
 Mingent - what changed
 ======================
 
+Version 2.4.0
+- "Connect OpenRouter" on the start page opens OpenRouter in your browser. Sign
+  in, allow Mingent, and it can start. There is no key to copy. The button is
+  also in the model menu and in Settings > Models. If you write a message
+  before there is a model, it is sent as soon as you are connected.
+- "Best free model" in the model menu picks the best of OpenRouter's free models
+  by itself. An account without credit starts with it. It used to get a paid
+  model and an error. When the credit for another model runs out, you can go on
+  with the free one.
+- A list of steps never moves. When you wrote something and the agent answered
+  while a step was still running, the list jumped down under your message with
+  all its old steps. Now it stays where it is, and the steps after your message
+  get a new list under it.
+- Helpers search the web in Mingent's own browser, like the agent. Search
+  engines took their plain requests for a bot and answered most of them with
+  unrelated pages.
+- New pictures come out in the exact size you ask for, such as 1080 x 2400 for
+  a phone. Before, the agent cut and scaled them with a program of its own.
+- When you ask about an older chat, the agent also finds what you picked or
+  answered there, and the chat that fits best comes first.
+- A scheduled task starts after five quiet minutes, also when a half-written
+  message is still in the box. It waited until the box was empty.
+- A finished design no longer waits up to three minutes for a second opinion.
+  After half a minute the answer comes without it.
+- Errors about the model or its settings have a "Try again" button.
+- Websites: the icon beside a price shows the currency of the price, all facts
+  in a row have an icon or none has one, and beige is no longer picked for
+  buttons. Buttons in dark olive or ochre have white writing instead of black.
+  The foot of a page with cards could come out dark with dark writing.
+- Pages that a server packs with "deflate", such as the weather data from
+  Open-Meteo, could not be read.
+- When every fact has its link beside it, the answer doesn't list the same links
+  again at the end.
+- A chat that was still running could lose its new name when it finished.
+
 Version 2.3.0
 - When the agent writes something long and then asks you a question, the steps
   after your answer get their own list right under it. They went into the list
