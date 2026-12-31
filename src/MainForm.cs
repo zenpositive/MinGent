@@ -1783,7 +1783,9 @@ namespace MinGent
             p.NotesClicked += delegate { if (p == aiPanel) ShowNotes(!shell.NotesOn, true); };
             p.BrowserClicked += delegate { if (p == aiPanel) ShowBrowser(!shell.BrowserOn, true); };
             p.ChatsChanged += delegate { RefreshSidebar(); };
+            p.KeysChanged += delegate { Dictation.Apply(settings); foreach (AiPanel x in panels.ToArray()) x.SettingsChanged(); };
             p.StateChanged += delegate { PanelState(p); };
+            p.NameFound += delegate(string path, string title) { (PanelWith(path) ?? p).GiveName(path, title); };
             p.RenameRequested += delegate { if (p.ActiveChatPath != null) RenameChat(p.ActiveChatPath); };
             p.DeleteRequested += delegate { if (p.ActiveChatPath != null) DeleteChat(p.ActiveChatPath); };
             p.ContextToggled += delegate { if (p == aiPanel) UpdateAiChip(); };

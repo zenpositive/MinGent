@@ -217,7 +217,7 @@ namespace MinGent
             req.Timeout = req.ReadWriteTimeout = 30000;
             req.MaximumAutomaticRedirections = 8;
             if (req.ServicePoint.ConnectionLimit < 8) req.ServicePoint.ConnectionLimit = 8;
-            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            req.AutomaticDecompression = DecompressionMethods.GZip;
             if (from != null) req.Referer = from;
             if (Net.IsLocal(url)) req.Proxy = null;
             return req;

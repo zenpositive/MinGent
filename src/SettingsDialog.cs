@@ -647,7 +647,7 @@ namespace MinGent
             anthropicKey = KeyRow(c, "Claude API key", "", "anthropic", "https://platform.claude.com/settings/keys", s.KeyAnthropic);
             openaiKey = KeyRow(c, "OpenAI API key", "", "openai", "https://platform.openai.com/api-keys", s.KeyOpenAi);
             geminiKey = KeyRow(c, "Gemini API key", "Free keys work, with daily limits.", "gemini", "https://aistudio.google.com/apikey", s.KeyGemini);
-            openrouterKey = KeyRow(c, "OpenRouter API key", "One key for many providers.", "openrouter", "https://openrouter.ai/settings/keys", s.KeyOpenRouter);
+            openrouterKey = KeyRow(c, "OpenRouter API key", "Many models, some of them free.", "openrouter", "https://openrouter.ai/settings/keys", s.KeyOpenRouter);
             Place(p, c);
 
             if (s.CustomUrl.Length > 0)
@@ -1256,9 +1256,29 @@ namespace MinGent
         readonly Timer debounce = new Timer();
         string current, removed, status = "";
         int tone;
-        bool editing;
+        bool editing, asking;
+        readonly bool signs;
         CancelToken pending;
         public Func<bool> OfflineOn;
+
+        void OnUi(Action a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { } }
+
+        void Connect()
+        {
+            string err = RouterSignIn.Begin(delegate(string key) { OnUi(delegate { asking = false; field.Box.Text = key; CheckTyped(); }); });
+            asking = err == null;
+            SetStatus(err ?? "Go on in your browser.", err == null ? 0 : 2);
+        }
+
+        void OnSignIn()
+        {
+            OnUi(delegate
+            {
+                if (!asking || RouterSignIn.Waiting) return;
+                asking = false;
+                SetStatus(RouterSignIn.Said ?? "", RouterSignIn.Said == null ? 0 : 2);
+            });
+        }
 
         public void SetTheme(Theme t) { th = t; Invalidate(); }
 
@@ -1281,9 +1301,11 @@ namespace MinGent
             field.Box.AccessibleName = title;
             change = Button("Change", "Change the " + title);
             remove = Button("Remove", "Remove the " + title);
-            getKey = Button("Get a key", "Open the page where you create a key");
+            signs = provider == "openrouter";
+            getKey = Button("Get a key", signs ? "Sign in to OpenRouter in your browser, which gives Mingent a key" : "Open the page where you create a key");
             getKey.Glyph = "external";
             getKey.Width = getKey.PreferredWidth;
+            if (signs) getKey.Text = "Connect";
             cancelEdit = Button("Cancel", "Keep the saved key");
             undo = Button("Undo", "Keep the key");
             field.TabIndex = 0;
@@ -1343,7 +1365,8 @@ namespace MinGent
                 if (!editing) change.Focus();
                 Check(current);
             };
-            getKey.Click += delegate { BrowserPane.OpenExternally(this.page); };
+            getKey.Click += delegate { if (signs) Connect(); else BrowserPane.OpenExternally(this.page); };
+            if (signs) RouterSignIn.Changed += OnSignIn;
             MouseUp += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) ShowMenu(e.Location); };
             editing = current.Length == 0;
             Arrange();
@@ -1489,13 +1512,15 @@ namespace MinGent
             if (editing ? Clean(field.Box.Text) != key : key != current) return;
             if (c.Ok && editing && Clean(field.Box.Text) == key)
             {
-                bool had = field.Box.Focused;
+                Form f = FindForm();
+                Control at = f == null ? null : f.ActiveControl;
+                bool had = field.Box.Focused || at != null && (at == getKey || at == field || field.Contains(at));
                 current = key;
                 removed = null;
                 editing = false;
                 field.Box.Text = "";
                 Arrange();
-                if (had) change.Focus();
+                if (had) change.Select();
             }
             SetStatus(c.Message, c.Ok ? 1 : c.Rejected ? 2 : 0);
         }
@@ -1539,6 +1564,8 @@ namespace MinGent
         {
             if (disposing)
             {
+                RouterSignIn.Changed -= OnSignIn;
+                if (asking) RouterSignIn.Cancel();
                 debounce.Stop();
                 debounce.Dispose();
                 if (pending != null) pending.Cancel();

@@ -17,6 +17,11 @@ namespace MinGent
         public string Path;
         public bool AnthropicAdaptive = true, AnthropicDisable, AnthropicBetweenTools, AnthropicEnabled, AnthropicBinding, AnthropicInterleaved;
         public List<string> EffortLevels;
+        public bool Free, Quiet;
+        public double Strength;
+        public List<string> Others, Spare;
+
+        public ModelEntry Copy() { return (ModelEntry)MemberwiseClone(); }
 
         public string Ref { get { return Provider + ":" + Id; } }
         static readonly Regex Leading = new Regex(@"claude-(?:opus|sonnet|fable|mythos)|\bgpt-(?:[5-9]|\d\d)(?!.*(?:mini|nano))|\bo[3-9](?!.*mini)|gemini-(?:[3-9]|\d\d)[\d.]*-(?:pro|ultra|deep)|grok-(?:[4-9]|\d\d)(?!.*(?:mini|fast))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -54,6 +59,19 @@ namespace MinGent
         public bool Configured, Reachable, NeedsKey;
         public string Status = "", Error;
         public string BaseUrl = "";
+        public bool FreeTier;
+        public int FreeLimit;
+        public List<string> Free = new List<string>(), Quiet = new List<string>(), Able = new List<string>();
+
+        public void FreeFrom(ProviderState o)
+        {
+            if (o == null || o == this) return;
+            FreeTier = o.FreeTier;
+            FreeLimit = o.FreeLimit;
+            Free = o.Free;
+            Quiet = o.Quiet;
+            Able = o.Able;
+        }
     }
 
     class CatalogSnapshot
@@ -72,6 +90,7 @@ namespace MinGent
         public ModelEntry Find(string modelRef)
         {
             if (string.IsNullOrEmpty(modelRef)) return null;
+            if (modelRef == ModelCatalog.FreeRef) return BestFree();
             int c = modelRef.IndexOf(':');
             string p = c < 0 ? modelRef : modelRef.Substring(0, c), id = c < 0 ? "" : modelRef.Substring(c + 1);
             if (p == "lmstudio" && id.Length == 0)
@@ -84,6 +103,31 @@ namespace MinGent
                 foreach (ModelEntry m in Models) if (m.Provider == p && m.Detail != null && string.Equals(m.Path, id, StringComparison.OrdinalIgnoreCase)) return m;
             return null;
         }
+
+        ModelEntry BestFree()
+        {
+            ProviderState st;
+            if (!States.TryGetValue("openrouter", out st)) return null;
+            ModelEntry first = null;
+            foreach (string id in st.Free)
+            {
+                ModelEntry m = Find("openrouter:" + id);
+                if (m == null) continue;
+                if (first == null)
+                {
+                    first = m.Copy();
+                    first.Quiet = st.Quiet.Contains(id);
+                    first.Others = new List<string>();
+                    first.Spare = new List<string>();
+                }
+                else if ((!first.Quiet || st.Quiet.Contains(id)) && (m.Vision || !first.Vision) && m.Context >= Math.Min(first.Context, 200000))
+                {
+                    List<string> l = st.Able.Contains(id) ? first.Others : first.Spare;
+                    if (l.Count < 2) l.Add(m.Id);
+                }
+            }
+            return first;
+        }
     }
 
     class ProviderKeys
@@ -92,11 +136,14 @@ namespace MinGent
         public string CustomUrl = "", CustomModel = "";
         public int LmLoadContext;
         public int EngineContext;
+        public bool Free;
     }
 
     static class ModelCatalog
     {
         public const int LmStudioDefaultPort = 1234;
+        public const string FreeRef = "openrouter:free";
+        public const double Strong = 0.5;
         public static string CustomUrl = "";
         static readonly object cacheGate = new object();
         static List<ModelEntry> anthropicCache, openaiCache, geminiCache, openrouterCache;
@@ -139,7 +186,7 @@ namespace MinGent
                 cloud("anthropic", k.Anthropic, wAn, delegate(Probe p) { ProbeAnthropic(k.Anthropic, p.Found, p.State, ct); }),
                 cloud("openai", k.OpenAi, wOa, delegate(Probe p) { ProbeOpenAi(k.OpenAi, p.Found, p.State, ct); }),
                 cloud("gemini", k.Gemini, wGe, delegate(Probe p) { ProbeGemini(k.Gemini, p.Found, p.State, ct); }),
-                cloud("openrouter", k.OpenRouter, wOr, delegate(Probe p) { ProbeOpenRouter(k.OpenRouter, p.Found, p.State, ct); }),
+                cloud("openrouter", k.OpenRouter, wOr, delegate(Probe p) { ProbeOpenRouter(k.OpenRouter, k.Free, p.Found, p.State, ct); }),
                 new Probe("custom", "No custom server set", string.IsNullOrEmpty(k.CustomUrl) ? (Action<Probe>)null : delegate(Probe p) { ProbeCustom(k, p.Found, p.State, ct); })
             };
             object gate = new object();
@@ -152,6 +199,7 @@ namespace MinGent
                     if (before != null) before.States.TryGetValue(p.Provider, out was);
                     List<ModelEntry> kept = before == null ? new List<ModelEntry>() : before.Models.FindAll(delegate(ModelEntry x) { return x.Provider == p.Provider; });
                     bool lost = p.Done && p.Found.Count == 0 && p.State.Error != null && !p.State.NeedsKey && ModelEntry.IsCloud(p.Provider);
+                    if (lost || p.State.Free.Count == 0) p.State.FreeFrom(lost ? was : null);
                     s.States[p.Provider] = p.Done ? p.State : was ?? new ProviderState { Provider = p.Provider, Configured = ModelEntry.IsCloud(p.Provider), Status = ModelEntry.IsCloud(p.Provider) ? "Loading" : "" };
                     s.Models.AddRange(p.Done && !lost ? p.Found : kept);
                 }
@@ -200,14 +248,24 @@ namespace MinGent
                 Dictionary<string, object> o = Json.O("p", m.Provider, "id", m.Id, "name", m.Display, "context", m.Context, "out", m.MaxOutput);
                 if (!string.IsNullOrEmpty(m.Detail)) o["detail"] = m.Detail;
                 if (!string.IsNullOrEmpty(m.Path)) o["path"] = m.Path;
-                string marks = (m.Vision ? "v" : "") + (m.ToolUse ? "t" : "") + (m.BudgetThinking ? "b" : "") + (m.AnthropicAdaptive ? "a" : "") + (m.AnthropicDisable ? "d" : "") + (m.AnthropicBetweenTools ? "w" : "") + (m.AnthropicEnabled ? "e" : "") + (m.AnthropicBinding ? "n" : "") + (m.AnthropicInterleaved ? "i" : "");
+                string marks = (m.Vision ? "v" : "") + (m.ToolUse ? "t" : "") + (m.BudgetThinking ? "b" : "") + (m.AnthropicAdaptive ? "a" : "") + (m.AnthropicDisable ? "d" : "") + (m.AnthropicBetweenTools ? "w" : "") + (m.AnthropicEnabled ? "e" : "") + (m.AnthropicBinding ? "n" : "") + (m.AnthropicInterleaved ? "i" : "") + (m.Free ? "f" : "");
                 o["marks"] = marks;
                 if (m.ReasoningOptions != null) o["thinking"] = m.ReasoningOptions.ConvertAll<object>(delegate(string x) { return x; });
                 if (m.EffortLevels != null) o["levels"] = m.EffortLevels.ConvertAll<object>(delegate(string x) { return x; });
                 l.Add(o);
             }
             if (l.Count == 0) return;
-            string text = Json.Write(Json.O("models", l));
+            Dictionary<string, object> all = Json.O("models", l);
+            ProviderState router;
+            if (s.States.TryGetValue("openrouter", out router) && router.Free.Count > 0)
+            {
+                all["free"] = router.Free.ConvertAll<object>(delegate(string x) { return x; });
+                all["quiet"] = router.Quiet.ConvertAll<object>(delegate(string x) { return x; });
+                all["able"] = router.Able.ConvertAll<object>(delegate(string x) { return x; });
+                all["tier"] = router.FreeTier;
+                all["limit"] = router.FreeLimit;
+            }
+            string text = Json.Write(all);
             lock (cacheGate)
             {
                 if (text == remembered) return;
@@ -231,7 +289,8 @@ namespace MinGent
             catch (UnauthorizedAccessException) { return null; }
             CustomUrl = k.CustomUrl ?? "";
             CatalogSnapshot s = new CatalogSnapshot { When = DateTime.MinValue };
-            foreach (object o in Json.List(Json.TryParse(text), "models") ?? new List<object>())
+            object root = Json.TryParse(text);
+            foreach (object o in Json.List(root, "models") ?? new List<object>())
             {
                 ModelEntry m = new ModelEntry { Provider = Json.Str(o, "p") ?? "", Id = Json.Str(o, "id") ?? "", Display = Json.Str(o, "name") ?? "", Detail = Json.Str(o, "detail") ?? "", Path = Json.Str(o, "path"), Context = Json.Int(o, "context"), MaxOutput = Json.Int(o, "out") };
                 string key = m.Provider == "anthropic" ? k.Anthropic : m.Provider == "openai" ? k.OpenAi : m.Provider == "gemini" ? k.Gemini : m.Provider == "openrouter" ? k.OpenRouter : m.Provider == "custom" ? k.CustomUrl : m.Provider == "engine" && m.Path != null && File.Exists(m.Path) ? m.Path : null;
@@ -246,12 +305,22 @@ namespace MinGent
                 m.AnthropicEnabled = marks.IndexOf('e') >= 0;
                 m.AnthropicBinding = marks.IndexOf('n') >= 0;
                 m.AnthropicInterleaved = marks.IndexOf('i') >= 0;
+                m.Free = marks.IndexOf('f') >= 0;
                 if (Json.List(o, "thinking") != null) m.ReasoningOptions = Strings(Json.List(o, "thinking"));
                 if (Json.List(o, "levels") != null) m.EffortLevels = Strings(Json.List(o, "levels"));
                 s.Models.Add(m);
                 ProviderState st = s.State(m.Provider);
                 st.Configured = st.Reachable = m.Provider != "engine" || Engine.Instance.Installed;
                 if (ModelEntry.IsCloud(m.Provider)) st.Status = "Connected";
+            }
+            ProviderState router;
+            if (s.States.TryGetValue("openrouter", out router))
+            {
+                router.Free = Strings(Json.List(root, "free"));
+                router.Quiet = Strings(Json.List(root, "quiet"));
+                router.Able = Strings(Json.List(root, "able"));
+                router.FreeTier = Json.Bool(root, "tier");
+                router.FreeLimit = Json.Int(root, "limit");
             }
             return s.Models.Count == 0 ? null : s;
         }
@@ -289,7 +358,7 @@ namespace MinGent
                     case "anthropic": ProbeAnthropic(key, list, st, ct); break;
                     case "openai": ProbeOpenAi(key, list, st, ct); break;
                     case "gemini": ProbeGemini(key, list, st, ct); break;
-                    case "openrouter": ProbeOpenRouter(key, list, st, ct); break;
+                    case "openrouter": ProbeOpenRouter(key, false, list, st, ct); break;
                     default: c.Message = "Unknown provider."; return c;
                 }
             }
@@ -706,21 +775,32 @@ namespace MinGent
             lock (cacheGate) { geminiCache = new List<ModelEntry>(list); geminiCacheKey = key; geminiWhen = DateTime.UtcNow; }
         }
 
-        static void ProbeOpenRouter(string key, List<ModelEntry> list, ProviderState st, CancelToken ct)
+        static ProviderState openrouterKnown;
+
+        static void ProbeOpenRouter(string key, bool free, List<ModelEntry> list, ProviderState st, CancelToken ct)
         {
             st.Configured = true;
+            Dictionary<string, string> h = new Dictionary<string, string>();
+            h["Authorization"] = "Bearer " + key;
             lock (cacheGate)
-            {
                 if (openrouterCache != null && openrouterCacheKey == key && (DateTime.UtcNow - openrouterWhen).TotalMinutes < 30)
                 {
                     list.AddRange(openrouterCache);
+                    st.FreeFrom(openrouterKnown);
                     st.Reachable = true;
                     st.Status = "Connected";
-                    return;
                 }
+            if (!st.Reachable && !ListOpenRouter(h, list, st, ct)) return;
+            if ((free || st.FreeTier) && st.Free.Count == 0) FreeOnes(h, list, st, ct);
+            lock (cacheGate)
+            {
+                if (openrouterCacheKey != key || openrouterCache == null || openrouterCache.Count != list.Count) { openrouterCache = new List<ModelEntry>(list); openrouterCacheKey = key; openrouterWhen = DateTime.UtcNow; }
+                openrouterKnown = st;
             }
-            Dictionary<string, string> h = new Dictionary<string, string>();
-            h["Authorization"] = "Bearer " + key;
+        }
+
+        static bool ListOpenRouter(Dictionary<string, string> h, List<ModelEntry> list, ProviderState st, CancelToken ct)
+        {
             HttpResult who = Http.Get(OpenRouterBase + "/key", h, 12000, ct);
             if (!who.Ok)
             {
@@ -728,7 +808,7 @@ namespace MinGent
                 st.Error = who.Error;
                 st.NeedsKey = who.Status == 401 || who.Status == 403;
                 st.Status = st.NeedsKey ? "The API key was rejected" : "Couldn't list models (" + who.Error + ")";
-                return;
+                return false;
             }
             HttpResult r = Http.Get(OpenRouterBase + "/models?supported_parameters=tools&sort=most-popular", h, 15000, ct);
             if (r.Status == 400 || r.Status == 422) r = Http.Get(OpenRouterBase + "/models?supported_parameters=tools", h, 15000, ct);
@@ -738,18 +818,46 @@ namespace MinGent
                 st.Reachable = !r.ConnectFailed;
                 st.Error = r.Error;
                 st.Status = "Couldn't list models (" + r.Error + ")";
-                return;
+                return false;
             }
             list.AddRange(OpenRouterModels(data));
+            object me = Json.Get(who.Json, "data");
+            st.FreeTier = Json.Bool(me, "is_free_tier");
+            st.FreeLimit = Json.Int(me, "free_model_daily_requests", "limit");
             st.Reachable = true;
             st.Status = list.Count > 0 ? "Connected" : "Connected, but it lists no models that can use tools";
-            lock (cacheGate) { openrouterCache = new List<ModelEntry>(list); openrouterCacheKey = key; openrouterWhen = DateTime.UtcNow; }
+            return true;
+        }
+
+        static void FreeOnes(Dictionary<string, string> h, List<ModelEntry> all, ProviderState st, CancelToken ct)
+        {
+            List<ModelEntry> free = all.FindAll(delegate(ModelEntry m) { return m.Free; }), strong = free.FindAll(delegate(ModelEntry m) { return m.Strength >= Strong; });
+            if (free.Count == 0) return;
+            strong.Sort(delegate(ModelEntry a, ModelEntry b) { return b.Strength.CompareTo(a.Strength); });
+            List<string> l = strong.ConvertAll(delegate(ModelEntry m) { return m.Id; });
+            st.Able = new List<string>(l);
+            foreach (string rate in new string[] { "0.98", "0.9" })
+            {
+                HttpResult r = Http.Get(OpenRouterBase + "/models?supported_parameters=tools&max_price=0&max_output_price=0&sort=most-popular&min_tool_success_rate=" + rate, h, 12000, ct);
+                List<object> some = r.Ok ? Json.List(r.Json, "data") : null;
+                if (some != null) foreach (ModelEntry m in OpenRouterModels(some)) if (m.Free && !l.Contains(m.Id)) l.Add(m.Id);
+                if (l.Count > 2) break;
+            }
+            foreach (ModelEntry m in free) if (!l.Contains(m.Id)) l.Add(m.Id);
+            HttpResult z = Http.Get(OpenRouterBase + "/endpoints/zdr", h, 15000, ct);
+            List<string> quiet = new List<string>();
+            foreach (object o in (z.Ok ? Json.List(z.Json, "data") : null) ?? new List<object>()) { string id = Json.Str(o, "model_id") ?? ""; if (l.Contains(id) && !quiet.Contains(id)) quiet.Add(id); }
+            st.Quiet = quiet;
+            st.Free = l;
         }
 
         public static List<ModelEntry> OpenRouterModels(List<object> data)
         {
             List<ModelEntry> list = new List<ModelEntry>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] kinds = { "coding_agent_index", "intelligence_index" };
+            double[] top = new double[kinds.Length];
+            foreach (object o in data) for (int i = 0; i < kinds.Length; i++) { double v = Json.Num(o, "benchmarks", "artificial_analysis", kinds[i]); if (v > top[i]) top[i] = v; }
             foreach (object o in data)
             {
                 string id = Json.Str(o, "id");
@@ -779,7 +887,10 @@ namespace MinGent
                         if (efforts.Count > 0 ? efforts.Contains(lv) : lv == "low" || lv == "medium" || lv == "high") opts.Add(lv);
                     if (opts.Count > 0 && !(opts.Count == 1 && opts[0] == "off")) m.ReasoningOptions = opts;
                 }
-                m.Detail = ContextText(m.Context) + " context" + OpenRouterPrice(o);
+                string price = OpenRouterPrice(o);
+                m.Free = price == ", free" && !id.StartsWith("openrouter/", StringComparison.Ordinal);
+                m.Detail = ContextText(m.Context) + " context" + price;
+                for (int i = 0; i < kinds.Length; i++) { double v = Json.Num(o, "benchmarks", "artificial_analysis", kinds[i]); if (v > 0 && top[i] > 0) m.Strength = Math.Max(m.Strength, v / top[i]); }
                 list.Add(m);
             }
             return list;
@@ -1022,6 +1133,9 @@ namespace MinGent
                         b.Provider = "openrouter";
                         b.OpenRouter = true;
                         b.SupportsVision = m.Vision;
+                        b.Others = m.Others;
+                        b.Spare = m.Spare;
+                        b.Quietly = m.Quiet;
                         return b;
                     }
                 case "gemini":

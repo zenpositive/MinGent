@@ -840,6 +840,7 @@ namespace MinGent
             double strong = Math.Sqrt(x * x + y * y), hue = (Math.Atan2(y, x) * 180 / Math.PI + 360) % 360;
             if (light > 0.85 && strong > 0.007 && strong < 0.062 && (hue < 115 || hue > 345)) return "cream";
             if (light > 0.9 && strong > 0.007 && strong < 0.028) return "wash";
+            if (light >= 0.62 && light < 0.87 && strong > 0.02 && strong < 0.085 && hue > 20 && hue < 115) return "cream";
             if (light > 0.15 && light < 0.62 && strong > 0.011 && hue > 20 && hue < 110 && strong < (hue < 35 ? 0.1 : 0.12)) return "mud";
             return "";
         }

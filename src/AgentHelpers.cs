@@ -466,10 +466,15 @@ namespace MinGent
 
         static string FirstLine(string s)
         {
-            string t = (s ?? "").Trim().TrimStart('#', '*', ' ');
-            int nl = t.IndexOf('\n');
-            if (nl > 0) t = t.Substring(0, nl);
-            t = t.Replace("**", "").Trim();
+            string t = "";
+            foreach (string line in (s ?? "").Split('\n'))
+            {
+                string l = line.Trim();
+                if (l.Length == 0 || l.Trim('-', '=', '*', '_').Length == 0) continue;
+                if (t.Length == 0 || l[0] != '#') t = l;
+                if (l[0] != '#') break;
+            }
+            t = System.Text.RegularExpressions.Regex.Replace(t.TrimStart('#', '*', '-', '>', ' '), @"\[([^\]]+)\]\([^)\s]+\)", "$1").Replace("**", "").Trim();
             return t.Length > 140 ? t.Substring(0, 140) + "..." : t;
         }
 
@@ -887,7 +892,7 @@ namespace MinGent
             else if (kind == "general")
                 sb.Append("Do the task completely, then test it the way a careful person would: run it, run its tests or build it, and fix what is wrong.\n\n");
             else
-                sb.Append("Find the information you were asked for and report it. Read, search and look things up only: don't change any files or settings.\n\n");
+                sb.Append("Find the information you were asked for and report it. Read, search and look things up only: don't change any files or settings. Stop as soon as you have it, usually after five to fifteen calls. What a few searches in different words don't turn up, you say so in the report: the assistant can work with a gap, not with a helper that never comes back.\n\n");
             sb.Append("# How you work\n");
             sb.Append("- Look before you act: find files with list_directory, find_files and search_text, then read them. Never guess paths, names, file contents or APIs.\n");
             sb.Append("- Call several independent tools in one turn when you can, for example to read three files at once.\n");

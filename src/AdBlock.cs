@@ -155,7 +155,7 @@ namespace MinGent
                 Http.Init();
                 HttpWebRequest q = (HttpWebRequest)WebRequest.Create(url);
                 q.UserAgent = "Mingent";
-                q.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                q.AutomaticDecompression = DecompressionMethods.GZip;
                 q.Timeout = q.ReadWriteTimeout = 60000;
                 if (tag.Length > 0) q.Headers["If-None-Match"] = tag;
                 using (HttpWebResponse r = (HttpWebResponse)q.GetResponse())

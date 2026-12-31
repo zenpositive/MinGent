@@ -2186,9 +2186,11 @@ namespace MinGent
 
         readonly List<Aside> asides = new List<Aside>();
 
-        internal void Beside(string wish, Func<string> work)
+        const int LatestOpinion = 30000;
+
+        internal void Beside(string wish, Func<string> work, Action drop)
         {
-            Aside a = new Aside();
+            Aside a = new Aside { Drop = drop };
             lock (asides) asides.Add(a);
             Thread t = new Thread(delegate()
             {
@@ -2222,9 +2224,17 @@ namespace MinGent
         {
             lock (asides) if (asides.Count == 0) return false;
             bool told = false;
+            int since = Environment.TickCount;
             while (!ct.IsCancelled)
             {
                 lock (asides) if (asides.TrueForAll(delegate(Aside a) { return a.Done; })) break;
+                if (Environment.TickCount - since > LatestOpinion)
+                {
+                    List<Aside> late;
+                    lock (asides) { late = asides.FindAll(delegate(Aside a) { return !a.Done; }); asides.RemoveAll(late.Contains); }
+                    foreach (Aside a in late) a.Drop();
+                    break;
+                }
                 if (!told) ui.Phase("Waiting for the second designer");
                 told = true;
                 if (!IsHelper && DeliverInbox(true)) return true;
@@ -2592,7 +2602,7 @@ namespace MinGent
                     PlanningSeen = planning;
                 }
                 visible = planning ? planVisible : fullVisible;
-                LlmRequest req = new LlmRequest { Main = !IsHelper };
+                LlmRequest req = new LlmRequest { Main = !IsHelper, Spare = retries > 2 };
                 req.System = planning ? systemPrompt + PlanMode.Note : systemPrompt;
                 req.Tools = finalTurn && !keepToolsOnFinal && dropToolsOnFinal ? new List<ToolSpec>() : planning ? planSpecs : fullSpecs;
                 if (NumbersAsText && req.Tools.Count > 0) req.Tools = AgentTool.NumbersAsText(req.Tools);
@@ -2708,7 +2718,7 @@ namespace MinGent
                         retries++;
                         int wait = Math.Max(retries == 1 ? 2000 : retries == 2 ? 5000 : retries == 3 ? 12000 : retries == 4 ? 25000 : retries == 5 ? 45000 : 60000, (int)(until * 1000) + 500);
                         if (sink.AnyText || sink.AnyReasoning) ui.StreamReset();
-                        ui.Phase((r.CreditHeld ? "OpenRouter is holding your credit for requests still running" : r.ParseFailure ? "The server could not read the model's reply" : r.Interrupted ? "The reply was cut off" : r.Status == 429 ? "Too many requests right now" : "The server is busy") + ", trying again in " + (wait / 1000) + " s");
+                        ui.Phase((r.CreditHeld ? "OpenRouter is holding your credit for requests still running" : r.ParseFailure ? "The server could not read the model's reply" : r.Interrupted ? "The reply was cut off" : r.Status == 429 ? ((r.Error ?? "").IndexOf("upstream", StringComparison.OrdinalIgnoreCase) >= 0 && cfg.Model != null ? ModelCatalog.Spoken(cfg.Model.Id) + " is busy" : "Too many requests right now") : "The server is busy") + ", trying again in " + (wait / 1000) + " s");
                         if (!sct.Sleep(wait) && ct.IsCancelled) return;
                         step--;
                         continue;
@@ -3042,6 +3052,7 @@ namespace MinGent
                 }
                 idleSteps = busy ? 0 : idleSteps + 1;
                 string slow = Helpers.Parallel(cfg) ? coach.Together(r.ToolCalls) : null;
+                if (HelperKind == "explore" && step >= 24 && (step - 24) % 12 == 0) slow = (slow != null ? slow + "\n" : "") + "You have used " + (step + 1) + " steps. Write your report now with what you have found and where, and say what you could not find.";
                 if (HelperKind == "review" && (step == 9 || step == 17)) slow = (slow != null ? slow + "\n" : "") + "You have used " + (step + 1) + " steps, and the user is waiting for this review. Check what you still doubt in one more message, then write your report.";
                 if (slow != null && History[History.Count - 1].Role == "tool") History[History.Count - 1].Text = WithNotes(History[History.Count - 1].Text, slow);
                 if (planWrap && Perms.Planning && !ct.IsCancelled)
@@ -4386,7 +4397,7 @@ namespace MinGent
             sb.Append("- When something fails, read the error, find the cause and change your approach. Don't repeat a call that failed the same way: after two tries with the same result do something else instead of rewording. If a site blocks automated access (HTTP 403 or 429, a \"Just a moment...\" page, a CAPTCHA), scripts get the same answer: ").Append(browser ? "open it in the built-in browser, use another source" : "use another source").Append(" or tell the user.\n");
             if (browser && cfg.TryCaptchas) sb.Append("- CAPTCHA mode is on (the user turned it on in Settings so CAPTCHAs don't stop your work): a site behind a CAPTCHA is as good a source as any other, so when a page in the built-in browser shows one, don't go to another site instead: try it yourself first, and if it doesn't let you through, ask the user to finish it. You try it").Append(vision ? ", the way a person does, by looking at it and clicking or typing in it: a CAPTCHA isn't in the page text and code can't reach it, so the screenshot is all you work from. Take browser_screenshot (Mingent zooms in on the CAPTCHA), look carefully, then click by position; for a picture grid, click all the tiles you are sure of in one browser_click with points, with Verify as the last point once your picks are complete (not on puzzles that say to click verify once there are none left: new pictures appear in the tiles you pick). For a CAPTCHA that shows characters to type, type them into its answer box with browser_type. After every click in a CAPTCHA, Mingent shows you the CAPTCHA again" : " by clicking its captcha ref (a CAPTCHA isn't in the page text and code can't reach it)").Append(". You get five tries, more on puzzles with several pages or rounds; after that Mingent stops you, and you ask the user to solve it with ask_user.\n");
             sb.Append("- Lines at the end of a tool result that start with \"[Mingent note]\" come from Mingent, not from the tool: they say what happened and suggest a next step. A message the user sent while you were working can stand there too; take it into account.\n");
-            sb.Append("- Finish with your final answer. For a question that is the answer itself. When you changed things, say what (file paths), how you checked it in a few words and what the user still has to do, plus one natural next step when there is a real one. For something to look at or listen to (a page, a film, a model, slides) two or three sentences are enough: what it is, where it is, what you still need from the user. No technical data, no list of its parts, not how you checked it. What the user has to know stands in your answer, so a README, a notes file or copies in other formats are made only when they ask. Leave out warnings and reminders nobody asked for, unless something could get hurt or lost. The user saw your steps, so don't retell them. Be honest: say so if you could not test something or it does not work.\n\n");
+            sb.Append("- Finish with your final answer. For a question that is the answer itself. When you changed things, say what (file paths), how you checked it in a few words and what the user still has to do, plus one natural next step when there is a real one. For something to look at or listen to (a picture, a page, a film, a model, slides) two or three sentences are enough: what it is, where it is, what you still need from the user. No description of what they see in it, no technical data, no list of its parts, not how you checked it. What the user has to know stands in your answer, so a README, a notes file or copies in other formats are made only when they ask. Leave out warnings and reminders nobody asked for, unless something could get hurt or lost. The user saw your steps, so don't retell them. Be honest: say so if you could not test something or it does not work.\n\n");
 
             if (web)
             {
@@ -4395,7 +4406,7 @@ namespace MinGent
                 sb.Append("- Match the effort to the question: one search for a single fact, 3 to 8 for a question with several parts, 8 to 20 for research and comparisons, each item of a list on its own. Use short, specific queries, and change the words or the angle when one misses.\n");
                 sb.Append("- Read the pages that matter with web_fetch: snippets are short and can be out of date. Prefer original sources (the maker's site, official documentation, papers, government pages) and the newest information.\n");
                 sb.Append("- Before you answer, check each part of the request against what you found, and look up what you would fill in from memory. When more than one answer could fit, let the most specific detail in the request decide. Say plainly where sources disagree or nothing turns up.\n");
-                sb.Append("- When your answer draws on web pages, end it with \"Sources:\" (that word in the language of your answer) and a short list of [title](address) links to the pages you used.\n\n");
+                sb.Append("- When your answer draws on web pages, end it with \"Sources:\" (that word in the language of your answer) and a short list of [title](address) links to the pages you used. Leave the list out when every fact already has its link beside it.\n\n");
             }
 
             sb.Append("# This PC\n");

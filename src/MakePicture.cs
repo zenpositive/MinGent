@@ -227,18 +227,41 @@ namespace MinGent
                 return Obj("prompt", P("string", "The picture in plain sentences: what is in it and where, kind of picture (photograph, gouache, flat vector), light, colours, what the camera or the hand would leave imperfect, and what must not be in it"), true,
                            "output", P("string", "Where to save it, like cover.png"), true,
                            "from", from, false,
-                           "shape", P("string", "16:9, 4:5, 1:1, 9:16, 3:2 and so on (default 1:1, or the shape of the first picture in from)"), false,
+                           "shape", P("string", "16:9, 4:5, 9:16 and so on, or the exact size in pixels it has to have, like 1080x2400 for a phone (default 1:1, or the shape of the first picture in from)"), false,
                            "size", P("string", "1K (default), 2K for covers and print, 4K"), false,
-                           "count", P("integer", "How many different ones, 1 to 4 (default 1); each costs"), false,
+                           "count", P("integer", "How many different ones, 1 to 4 (default 1). Each costs, so more than one only when the user wants a choice"), false,
                            "transparent", P("boolean", "Without a background, if the model can"), false,
+                           "description", P("string", "For the user, in their language: what it shows, in 2 to 6 words"), false,
                            "model", P("string", "good (default, about a cent), best (the strongest one there is, about 5 cents: for covers, people and anything that is the main thing), or the name of one the user wants; list shows them"), false);
             }
         }
 
         public override string Label(Dictionary<string, object> a)
         {
-            string p = (S(a, "prompt") ?? "").Trim();
+            string p = (S(a, "description") ?? "").Trim().TrimEnd('.');
+            if (p.Length == 0) p = (S(a, "prompt") ?? "").Trim();
             return Strings(a, "from").Count > 0 ? "Change " + ReadFileTool.Short(Strings(a, "from")[0]) + " with a picture model" : "Make a picture" + (p.Length > 0 ? ": " + (p.Length > 60 ? p.Substring(0, 60).TrimEnd() + "\u2026" : p) : "");
+        }
+
+        static readonly Regex Exact = new Regex(@"^\s*(\d{3,5})\s*[:\u00D7*]\s*(\d{3,5})\s*(?:p\:?|pixels?)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static Picture Cut(Picture p, string shape, int wide, int tall, CancelToken ct, out bool same, ref string soft)
+        {
+            same = true;
+            Match r = Regex.Match(shape, @"^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$");
+            if (!r.Success) return p;
+            double k = double.Parse(r.Groups[1].Value, CultureInfo.InvariantCulture) / double.Parse(r.Groups[2].Value, CultureInfo.InvariantCulture);
+            bool off = Math.Abs(Math.Log((double)p.Width / p.Height / k)) > 0.006;
+            if (!off && (wide == 0 || p.Width == wide && p.Height == tall)) return p;
+            same = false;
+            using (p)
+            using (Studio s = new Studio(p, null, null, ct))
+            {
+                if (off) s.Do("crop " + shape + " middle");
+                if (wide > 0 && s.W * 1.3 < wide) soft = s.W + "x" + s.H;
+                if (wide > 0) s.Do("resize " + wide + " " + tall);
+                return new Picture(s.Finish());
+            }
         }
 
         static string Nearest(List<string> have, string want, double k)
@@ -260,6 +283,17 @@ namespace MinGent
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
         {
             string prompt = (S(a, "prompt") ?? "").Trim(), output = (S(a, "output") ?? "").Trim(), shape = (S(a, "shape") ?? "").Trim().Replace('x', ':').Replace('/', ':'), size = (S(a, "size") ?? "").Trim().ToUpperInvariant(), wanted = (S(a, "model") ?? "").Trim(), err;
+            int wide = 0, tall = 0;
+            Match exact = Exact.Match(shape);
+            if (!exact.Success) { exact = Exact.Match(size.ToLowerInvariant().Replace('x', ':')); if (exact.Success) size = ""; }
+            if (exact.Success && int.Parse(exact.Groups[1].Value) >= 100 && int.Parse(exact.Groups[2].Value) >= 100)
+            {
+                wide = Math.Min(8000, int.Parse(exact.Groups[1].Value));
+                tall = Math.Min(8000, int.Parse(exact.Groups[2].Value));
+                shape = wide + ":" + tall;
+                string least = wide * (double)tall <= 1.1e6 ? "1K" : wide * (double)tall <= 4.6e6 ? "2K" : "4K";
+                if (size.Length == 0 || PictureModels.Edge(size) < PictureModels.Edge(least)) size = least;
+            }
             if (Net.Offline) { ToolOutcome off = ToolOutcome.Fail(Net.OfflineMessage); off.Denied = true; return off; }
             if (!PictureModels.Ready) return ToolOutcome.Fail("there is no OpenRouter key. The user can add one in Settings > Models; until then use photographs or type and colour.");
             List<PictureModel> all = PictureModels.All(ctx.Ct, out err);
@@ -305,6 +339,10 @@ namespace MinGent
             Match ratio = Regex.Match(shape, @"^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$");
             if (ratio.Success) k = double.Parse(ratio.Groups[1].Value, CultureInfo.InvariantCulture) / double.Parse(ratio.Groups[2].Value, CultureInfo.InvariantCulture);
             string form = Nearest(m.Shapes, ratio.Success ? shape : "", k);
+            Match given2 = Regex.Match(form ?? "", @"^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$");
+            double f2 = given2.Success ? double.Parse(given2.Groups[1].Value, CultureInfo.InvariantCulture) / double.Parse(given2.Groups[2].Value, CultureInfo.InvariantCulture) : k, lost = f2 > k ? (1 - k / f2) / 2 : (1 - f2 / k) / 2;
+            string told = prompt;
+            if (ratio.Success && lost > 0.005) told += "\n\nFraming: afterwards " + Math.Ceiling(lost * 100) + " percent is cut off " + (f2 > k ? "on the left and as much on the right" : "at the top and as much at the bottom") + ". Everything that matters stays well inside that, only background runs to those edges.";
             size = PictureModels.Closest(m, size);
             int count = Math.Max(1, Math.Min(4, I(a, "count", 1)));
             bool high = m.Sizes.Count == 0 && size != "1K" && m.Qualities.Contains("high");
@@ -323,11 +361,11 @@ namespace MinGent
             List<string> made = new List<string>();
             double cost = 0;
             ToolOutcome o = ToolOutcome.Ok("", "");
-            string wrong = null;
+            string wrong = null, soft = null, about = (S(a, "description") ?? "").Trim().TrimEnd('.');
             for (int turn = 0; made.Count < count && turn < count; turn++)
             {
-                if (ctx.Ui != null) ctx.Ui.Phase(count > 1 ? "Making picture " + (made.Count + 1) + " of " + count : "Making the picture");
-                Dictionary<string, object> body = Json.O("model", m.Id, "prompt", prompt);
+                if (ctx.Ui != null) ctx.Ui.Phase((count > 1 ? "Making picture " + (made.Count + 1) + " of " + count : "Making a picture") + (about.Length > 0 ? ": " + about : ""));
+                Dictionary<string, object> body = Json.O("model", m.Id, "prompt", told);
                 if (form != null) body["aspect_ratio"] = form;
                 if (m.Sizes.Count > 0) body["resolution"] = size;
                 if (m.Qualities.Contains("medium")) body["quality"] = high ? "high" : "medium";
@@ -365,9 +403,10 @@ namespace MinGent
                     string ext = Path.GetExtension(to).ToLowerInvariant(), own = kind.IndexOf("jpeg", StringComparison.OrdinalIgnoreCase) >= 0 ? ".jpg" : kind.IndexOf("webp", StringComparison.OrdinalIgnoreCase) >= 0 ? ".webp" : ".png";
                     try
                     {
-                        using (Picture p = Picture.FromBytes(raw, own))
+                        bool same;
+                        using (Picture p = Cut(Picture.FromBytes(raw, own), ratio.Success ? shape : "", wide, tall, ctx.Ct, out same, ref soft))
                         {
-                            File.WriteAllBytes(to, own == ext || own == ".jpg" && ext == ".jpeg" ? raw : ext == ".webp" ? WebPicture.Encode(ctx, p, 90) : p.Encode(ext, 94));
+                            File.WriteAllBytes(to, same && (own == ext || own == ".jpg" && ext == ".jpeg") ? raw : ext == ".webp" ? WebPicture.Encode(ctx, p, 90) : p.Encode(ext, 94));
                             made.Add(to);
                             if (from.Count > 0) ctx.Session.MadeFrom(to, from[0]);
                             if (ctx.Cfg.Vision) { if (o.Images == null) o.Images = new List<ImageData>(); if (o.Images.Count < 4) using (Bitmap flat = p.OnChecks()) o.Images.Add(ImageTools.Encode(flat, count > 1 ? 900 : 1400)); }
@@ -382,9 +421,10 @@ namespace MinGent
             StringBuilder sb = new StringBuilder("Saved ");
             for (int i = 0; i < made.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Rel(ctx, made[i]));
             sb.Append(" (").Append(o.Text).Append(" pixels), made with ").Append(m.Name).Append(cost > 0 ? " for " + PictureModels.Money(cost) : "").Append('.');
+            if (soft != null) sb.Append("\n").Append(m.Name).Append(" gave only ").Append(soft).Append(" pixels of it, so it was made bigger and looks softer.");
             int across = 0;
             foreach (Match n in Regex.Matches(o.Text, @"\d+")) across = Math.Max(across, int.Parse(n.Value));
-            if (across * 1.3 < PictureModels.Edge(asked))
+            if (wide == 0 && across * 1.3 < PictureModels.Edge(asked))
             {
                 PictureModel big = null;
                 foreach (PictureModel q in all) if (q != m && q.Sizes.Contains(asked) && PictureModels.Trusted(q) && PictureModels.Newer(q, big)) big = q;

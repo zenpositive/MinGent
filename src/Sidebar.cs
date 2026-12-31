@@ -39,8 +39,8 @@ namespace MinGent
                     foreach (object it in items)
                     {
                         int k = Json.Int(it, "k");
-                        if (k != (int)ChatKind.User && k != (int)ChatKind.Assistant) continue;
-                        string t = Json.Str(it, "t") ?? "";
+                        if (k != (int)ChatKind.User && k != (int)ChatKind.Assistant && k != (int)ChatKind.Question) continue;
+                        string t = (k == (int)ChatKind.Question ? (Json.Str(it, "l") ?? "") + "\n" : "") + (Json.Str(it, "t") ?? "");
                         if (sb.Length + t.Length > MaxText) { sb.Append(t, 0, Math.Max(0, MaxText - sb.Length)); break; }
                         sb.Append(t).Append('\n');
                     }

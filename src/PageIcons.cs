@@ -25,7 +25,7 @@ namespace MinGent
         const string Plain = "clock:open hours opening time times when today duration auki aukiolo aukioloajat aika aikataulu kesto oppet tid nar offnungszeiten geoffnet zeit wann dauer horaires ouvert heure quand horario abierto hora cuando orari aperto;" +
             "map-pin:where address place location area find missa osoite paikka sijainti adress plats var wo ort adresse lieu direccion donde lugar indirizzo dove luogo;" +
             "phone:phone call telephone tel puhelin soita telefon ring anruf telephone appel telefono llamar;mail:email mail sahkoposti epost mejl correo courriel;" +
-            "calendar:date day days season next dates paiva paivat paivamaara ajankohta kausi datum dag saison jour fecha dia data giorno;" +
+            "calendar:date day days season next dates booking bookings reservation reservations varaus varaukset bokning bestilling buchung reservierung reserva prenotazione paiva paivat paivamaara ajankohta kausi datum dag saison jour fecha dia data giorno;" +
             "coin-euro:price cost costs fee from membership rate hinta maksu jasenyys jasenmaksu pris avgift preis kosten prix tarif cout precio cuota prezzo costo;" +
             "parking:parking car pysakointi parkering parkplatz parkmoglichkeiten estacionamiento parcheggio;wheelchair:access accessible accessibility step-free entrance getting esteeton esteettomyys tillganglighet barrierefrei accessibilite accesible;" +
             "users:size group people players seats members capacity koko ryhma jasenet osallistujat pelaajat grupp gruppe groupe grupo gruppo;user:age ages for who contact ika ikaraja alter edad eta;" +
@@ -143,6 +143,30 @@ namespace MinGent
             return "";
         }
 
+        static readonly Regex Money = new Regex(@"(?<sign>[\u20AC\u00A3$\u00A5\u20B9])\s?\d|\d\s?(?<sign>[\u20AC\u00A3$\u00A5\u20B9])|\b(?<sign>EUR|GBP|USD|JPY|INR)\b", O);
+        static readonly Regex Coined = new Regex("^(?:coin|currency)(?:-|$)", O), Program = new Regex(@"<(script|style|svg)\b.*?</\1>", RegexOptions.IgnoreCase | RegexOptions.Singleline | O);
+
+        static PageIcon Coin(PageIcon p, string near)
+        {
+            if (p == null || !Coined.IsMatch(p.Name)) return p;
+            Match m = Money.Match(near ?? "");
+            string sign = m.Success ? m.Groups["sign"].Value : "", name = "tag";
+            if (sign == "\u20AC" || sign == "EUR") name = "coin-euro";
+            else if (sign == "\u00A3" || sign == "GBP") name = "coin-pound";
+            else if (sign == "$" || sign == "USD") name = "coin";
+            else if (sign == "\u00A5" || sign == "JPY") name = "coin-yen";
+            else if (sign == "\u20B9" || sign == "INR") name = "coin-rupee";
+            return All().Find(delegate(PageIcon x) { return x.Name == name; }) ?? p;
+        }
+
+        public static string Fact(string label, string value, string wanted)
+        {
+            string path = Draw(wanted);
+            if (path.Length == 0) path = Fact(label);
+            PageIcon p = path.Length == 0 ? null : Coin(All().Find(delegate(PageIcon x) { return x.Path == path; }), value);
+            return p == null ? path : p.Path;
+        }
+
         static string Symbol(string id, string path) { return "<symbol id=\"i-" + id + "\" viewBox=\"0 0 24 24\"><path d=\"" + path + "\"/></symbol>\n"; }
 
         public static string Fill(string html, List<string> more, List<string> added, List<string> unknown)
@@ -157,6 +181,7 @@ namespace MinGent
             {
                 List<PageIcon> l = Find(id, 1);
                 if (l.Count == 0) { unknown.Add(id); continue; }
+                if (Coined.IsMatch(l[0].Name) && html.Length > 0) l[0] = Coin(l[0], Program.Replace(html, " "));
                 sb.Append(Symbol(id, l[0].Path));
                 added.Add(l[0].Name == id ? id : id + " (" + l[0].Name + ")");
             }

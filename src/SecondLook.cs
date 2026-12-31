@@ -14,6 +14,7 @@ namespace MinGent
     sealed class Aside
     {
         public string Text = "";
+        public Action Drop;
         public volatile bool Done;
     }
 
@@ -107,7 +108,7 @@ namespace MinGent
             if (ctx == null || ctx.Session == null || ctx.Cfg.Backend == null || ctx.Cfg.ContextTokens < 16000 || ctx.Cfg.Model == null) return false;
             if (ctx.Session.SilentLooks > 1 || ctx.Session.HelperKind == "review" || ctx.Session.HelperKind == "explore") return false;
             string p = ctx.Cfg.Model.Provider;
-            return p != "engine" && p != "lmstudio";
+            return p != "engine" && p != "lmstudio" && !ctx.Cfg.Model.Free;
         }
 
         public static bool Wanted(ToolContext ctx, string name)
@@ -146,7 +147,9 @@ namespace MinGent
                 ctx.Session.Looks[name] = new Seen { Times = 1 };
             }
             ToolContext own = ctx.CopyFor(ctx.Call);
-            own.Ct = ctx.RunCt;
+            CancelToken stop = new CancelToken();
+            ctx.RunCt.Register(stop.Cancel);
+            own.Ct = stop;
             List<ImageData> all = pictures == null ? null : new List<ImageData>(pictures);
             string file = look ? name.TrimEnd('/', '\\') : "";
             file = file.Substring(file.LastIndexOfAny(new[] { '/', '\\' }) + 1);
@@ -161,7 +164,7 @@ namespace MinGent
                 if (said != null && said.Length < 60 && said.IndexOf("Good as it is", StringComparison.OrdinalIgnoreCase) >= 0) said = null;
                 return (said == null ? "" : "Meanwhile a second designer, who saw only the request and the pictures, has looked at " + it + (file.Length > 0 && it.IndexOf(file, StringComparison.OrdinalIgnoreCase) < 0 ? " (" + file + ")" : "") + " as it was at that check, and says:\n" + AgentSession.Defang(said)
                     + "\nYou know the task, the numbers and what has changed since, so skip a point that is wrong, goes against the user's wishes or is put right already. Put the rest right without giving up the idea.") + (rest.Trim().Length > 0 ? (said == null ? "" : "\n\n") + rest.Trim() : "");
-            });
+            }, stop.Cancel);
             return "\nA second designer is looking at " + it + " too. What they say comes with one of your next results, so go on with what you see yourself.\n";
         }
 

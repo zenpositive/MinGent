@@ -1660,7 +1660,7 @@ namespace MinGent
         public override string Label(Dictionary<string, object> a)
         {
             string p = (S(a, "path") ?? "").Trim().TrimEnd('/', '\\');
-            return "List " + (p.Length == 0 || p == "." ? "the work folder" : ReadFileTool.Short(p));
+            return "List " + (p.Length == 0 || p == "." || WorkFolders.Root != null && WorkFolders.IsOwnFolder(p, WorkFolders.Root) ? "the work folder" : ReadFileTool.Short(p));
         }
 
         public override ToolOutcome Run(ToolContext ctx, Dictionary<string, object> a)
@@ -3914,7 +3914,7 @@ namespace MinGent
                 req.UserAgent = name ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
                 req.Accept = "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.5";
                 req.Headers["Accept-Language"] = "en-US,en;q=0.8";
-                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                req.AutomaticDecompression = DecompressionMethods.GZip;
                 req.Timeout = req.ReadWriteTimeout = timeout;
                 req.MaximumAutomaticRedirections = 6;
                 req.AllowAutoRedirect = false;
@@ -6076,7 +6076,7 @@ namespace MinGent
             l.Add(new FindFilesTool());
             l.Add(new SearchTextTool());
             if (kind != "explore") { l.Add(new RunCommandTool()); l.Add(new CommandStatusTool()); l.Add(new RunCodeTool()); }
-            if (web && !Net.Offline) l.Add(new WebSearchTool());
+            if (web && !Net.Offline) l.Add(new WebSearchTool(true));
             l.Add(new WebFetchTool(browserOn && web && kind != "review"));
             if (browserOn) l.AddRange(BrowserTools(vision));
             if (windows) l.AddRange(AppTools(vision));

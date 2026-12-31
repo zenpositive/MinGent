@@ -148,7 +148,7 @@ namespace MinGent
         public int MaxTokens = 8192;
         public string Session;
         public string Effort;
-        public bool ShowThinking = true, NoCalls;
+        public bool ShowThinking = true, NoCalls, Spare;
     }
 
     class LlmResult
@@ -625,7 +625,8 @@ namespace MinGent
         public string BaseUrl = "", ApiKey = "";
         public bool OfficialOpenAi;
         public bool Gemini, GeminiBudget;
-        public bool OpenRouter;
+        public bool OpenRouter, Quietly;
+        public List<string> Others, Spare;
         bool routed;
         int affordable;
         public const string SkipSignature = "skip_thought_signature_validator";
@@ -884,7 +885,14 @@ namespace MinGent
             body["stream"] = true;
             if (OpenRouter && !string.IsNullOrEmpty(req.Session)) body["session_id"] = req.Session;
             routed = false;
-            if (OpenRouter && !ClaudeModel)
+            if (Others != null)
+            {
+                List<object> any = new List<object> { Model };
+                foreach (string o in Stand(req)) any.Add(o);
+                if (any.Count > 1) body["models"] = any;
+                if (Quietly) body["provider"] = Json.O("data_collection", "deny");
+            }
+            else if (OpenRouter && !ClaudeModel)
             {
                 Dictionary<string, object> to = Hosts.Route(Model, req.Session);
                 if (to != null) { body["provider"] = to; routed = true; }
@@ -948,6 +956,10 @@ namespace MinGent
 
         string RawTag { get { return "openrouter|" + Model; } }
 
+        static readonly Regex Dated = new Regex(@"-20\d{6}(?=:|$)", RegexOptions.CultureInvariant);
+
+        static bool SameModel(string asked, string said) { return string.Equals(asked, Dated.Replace(said ?? "", ""), StringComparison.OrdinalIgnoreCase); }
+
         public static void MergeDetail(List<object> into, object part)
         {
             Dictionary<string, object> d = part as Dictionary<string, object>;
@@ -999,7 +1011,7 @@ namespace MinGent
             public readonly StringBuilder Reasoning = new StringBuilder();
             public readonly List<ToolCall> Calls = new List<ToolCall>();
             public readonly List<StringBuilder> Args = new List<StringBuilder>();
-            public string Finish, Host = "";
+            public string Finish, Host = "", By = "";
             public double First = -1, Cost;
             public readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
             public bool Looped;
@@ -1031,6 +1043,14 @@ namespace MinGent
             return false;
         }
 
+        List<string> Stand(LlmRequest req)
+        {
+            List<string> l = new List<string>(Others);
+            if (req.Spare && Spare != null) l.AddRange(Spare);
+            if (l.Count > 2) l.RemoveRange(2, l.Count - 2);
+            return l;
+        }
+
         LlmResult StreamOnce(string body, LlmRequest req, IStreamSink sink, CancelToken ct)
         {
             Dictionary<string, string> h = new Dictionary<string, string>();
@@ -1045,11 +1065,18 @@ namespace MinGent
             LlmResult r;
             try { r = PostStream(BaseUrl.TrimEnd('/') + "/chat/completions", h, body, TimeoutMs, own, delegate (string ev, string data, LlmResult res) { OnData(ev, data, res, acc, sink); acc.Watch(); }); }
             finally { if (ct != null) ct.Unregister(link); }
-            if (OpenRouter && !ClaudeModel && r.Error == null) Hosts.Note(Model, req.Session, acc.Host, acc.First, r.InputTokens, r.CachedTokens, r.OutputTokens, acc.Cost);
+            string by = r.Error == null && Others != null ? Stand(req).Find(delegate(string x) { return SameModel(x, acc.By); }) : null;
+            if (by != null)
+            {
+                r.ServedFor = Model;
+                r.ServedBy = by;
+                r.ServedNote = ModelCatalog.Spoken(Model) + " was busy, so " + ModelCatalog.Spoken(by) + " answered.";
+            }
+            if (OpenRouter && Others == null && !ClaudeModel && r.Error == null) Hosts.Note(Model, req.Session, acc.Host, acc.First, r.InputTokens, r.CachedTokens, r.OutputTokens, acc.Cost);
             if (acc.Looped && (ct == null || !ct.IsCancelled)) { r.Cancelled = r.Interrupted = false; r.Error = null; r.Looped = true; acc.Finish = "length"; }
             acc.Split.Finish();
             r.Text = acc.Split.Visible.ToString();
-            if (OpenRouter && acc.Details.Count > 0) { r.RawProvider = RawTag; r.RawBlocks = acc.Details; }
+            if (OpenRouter && acc.Details.Count > 0) { r.RawProvider = by != null ? "openrouter|" + by : RawTag; r.RawBlocks = acc.Details; }
             string reasoning = acc.Reasoning.ToString();
             if (acc.Split.Thought.Length > 0) reasoning = reasoning.Length > 0 ? reasoning + "\n" + acc.Split.Thought : acc.Split.Thought.ToString();
             r.Reasoning = reasoning;
@@ -1149,6 +1176,7 @@ namespace MinGent
             if (OpenRouter)
             {
                 if (acc.Host.Length == 0) acc.Host = Json.Str(o, "provider") ?? "";
+                if (acc.By.Length == 0) acc.By = Json.Str(o, "model") ?? "";
                 object cost = Json.Get(o, "usage", "cost");
                 if (cost is double) acc.Cost = (double)cost;
             }

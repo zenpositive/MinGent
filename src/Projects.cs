@@ -7,6 +7,8 @@ namespace MinGent
 {
     static class WorkFolders
     {
+        public static volatile string Root;
+
         public static string Clean(string folder)
         {
             if (string.IsNullOrEmpty(folder) || folder.Trim().Length == 0) return null;

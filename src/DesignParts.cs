@@ -60,8 +60,8 @@ sup, sub { line-height: 0; }
 <div class=""dusk grain"">...</div>
 <style>
 :root {
-  --shade: color-mix(in oklch, var(--ink) 80%, var(--ground));
-  --lift: 0 0 0 1px color-mix(in oklch, var(--shade) 9%, transparent), 0 1px 2px color-mix(in oklch, var(--shade) 9%, transparent), 0 6px 14px -4px color-mix(in oklch, var(--shade) 10%, transparent), 0 22px 40px -14px color-mix(in oklch, var(--shade) 18%, transparent);
+  --cast: color-mix(in oklch, var(--ink) 80%, var(--ground));
+  --lift: 0 0 0 1px color-mix(in oklch, var(--cast) 9%, transparent), 0 1px 2px color-mix(in oklch, var(--cast) 9%, transparent), 0 6px 14px -4px color-mix(in oklch, var(--cast) 10%, transparent), 0 22px 40px -14px color-mix(in oklch, var(--cast) 18%, transparent);
 }
 .card { --pad: .625rem; --inner: max(calc(var(--radius) - var(--pad)), calc(var(--radius) / 2)); display: grid; gap: .75rem; padding: var(--pad); border-radius: var(--radius); background: var(--raised); box-shadow: var(--lift); }
 .card > img, .card > .button { width: 100%; border-radius: var(--inner); }

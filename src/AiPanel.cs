@@ -178,6 +178,7 @@ namespace MinGent
             composer.MicTip = delegate { return Dictation.Tip; };
             composer.MicVisible = settings.Dictation == "local" || settings.Dictation == "cloud";
             Dictation.Changed += OnDictationState;
+            RouterSignIn.Changed += OnRouterSignIn;
             ReadAloud.Configure(settings); PictureModels.Configure(settings);
             composer.SpeakOn = settings.ReadAloud;
             composer.SpeakClicked += delegate { SetReadAloud(!settings.ReadAloud); };
@@ -347,7 +348,7 @@ namespace MinGent
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { ReadAloud.Stop(this); Dictation.Changed -= OnDictationState; StopHandsFree(); if (talkTimer != null) talkTimer.Dispose(); AbortDictation(); pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
+            if (disposing) { ReadAloud.Stop(this); RouterSignIn.Changed -= OnRouterSignIn; Dictation.Changed -= OnDictationState; StopHandsFree(); if (talkTimer != null) talkTimer.Dispose(); AbortDictation(); pump.Dispose(); tip.Dispose(); if (cancel != null) cancel.Cancel(); }
             base.Dispose(disposing);
         }
 
@@ -912,7 +913,7 @@ namespace MinGent
         bool FreeForTask(bool away, int quietMs)
         {
             if (running || temporary || chat.Editing) return false;
-            if (composer.Text.Trim().Length > 0 || composer.HasAttachments) return false;
+            if ((composer.Text.Trim().Length > 0 || composer.HasAttachments) && quietMs < 300000) return false;
             if (chat.PendingPermission() != null || chat.PendingQuestion() != null) return false;
             return away || quietMs >= (chat.Items.Count > 0 ? 300000 : 60000);
         }
@@ -1356,24 +1357,138 @@ namespace MinGent
         {
             chat.EmptyTitle = temporary ? "Temporary chat" : "What should we work on?";
             chat.EmptyActions.Clear();
-            if (!HasAnyModel())
+            if (RouterSignIn.Waiting)
             {
-                chat.EmptyTitle = "Let\u2019s get you a model";
-                chat.EmptyActions.Add(new KeyValuePair<string, Action>("Download a free model", delegate { host.ShowModelLibrary(); }));
-                chat.EmptyActions.Add(new KeyValuePair<string, Action>("Use a cloud model", delegate { host.ShowSettings("Cloud models"); }));
-                chat.EmptyText = "Models from the library run on this PC, so nothing leaves it. With an API key, models from Claude, OpenAI, Gemini or OpenRouter work too.";
+                chat.EmptyTitle = "Go on in your browser";
+                chat.EmptyActions.Add(new KeyValuePair<string, Action>("Open the page again", RouterSignIn.Again));
+                chat.EmptyActions.Add(new KeyValuePair<string, Action>("Cancel", RouterSignIn.Cancel));
+                chat.EmptyText = "Sign in to OpenRouter there and allow Mingent. It goes on here by itself.";
+            }
+            else if (joined) chat.EmptyText = JoinedText();
+            else if (!HasAnyModel())
+            {
+                KeyValuePair<string, Action> connect = new KeyValuePair<string, Action>("Connect OpenRouter", ConnectRouter), download = new KeyValuePair<string, Action>("Download a model", delegate { host.ShowModelLibrary(); });
                 string refused = RejectedKey();
                 if (refused != null)
                 {
                     chat.EmptyTitle = "Your " + refused + " key was not accepted";
-                    chat.EmptyActions.Clear();
                     chat.EmptyActions.Add(new KeyValuePair<string, Action>("Check the key", delegate { host.ShowSettings("Cloud models"); }));
-                    chat.EmptyActions.Add(new KeyValuePair<string, Action>("Download a free model", delegate { host.ShowModelLibrary(); }));
+                    if (refused == "OpenRouter") chat.EmptyActions.Add(new KeyValuePair<string, Action>("Connect again", ConnectRouter));
+                    chat.EmptyActions.Add(download);
                     chat.EmptyText = refused + " rejected the saved API key, so its models can\u2019t be used. A key stops working when it is deleted, runs out or expires.";
+                }
+                else
+                {
+                    chat.EmptyTitle = "Let\u2019s get you a model";
+                    chat.EmptyActions.Add(connect);
+                    chat.EmptyActions.Add(download);
+                    chat.EmptyActions.Add(new KeyValuePair<string, Action>("Use an API key", delegate { host.ShowSettings("Cloud models"); }));
+                    chat.EmptyText = RouterSignIn.Said ?? "OpenRouter has free models with a daily limit. A downloaded model runs on this PC, so nothing leaves it. Keys from Claude, OpenAI and Gemini work too.";
                 }
             }
             else chat.EmptyText = temporary ? "Not saved to your chats, and memory stays off. It\u2019s gone, with the files it makes in its folder, when you start a new chat or close Mingent." : "";
             chat.Invalidate();
+        }
+
+        bool joined;
+        Action afterJoin;
+
+        ChatItem joinCard;
+        string joinSaid, joinLabel;
+        Action joinAct;
+
+        void OnRouterSignIn()
+        {
+            OnUi(delegate
+            {
+                if (!RouterSignIn.Waiting && !joined)
+                {
+                    if (joinCard != null) JoinCard(joinCard, joinSaid, joinLabel, joinAct, null, null);
+                    else if (RouterSignIn.Said != null && chat.Items.Count > 0) Notice(RouterSignIn.Said, 1);
+                    joinCard = null;
+                    afterJoin = null;
+                }
+                UpdateEmptyState();
+            });
+        }
+
+        void JoinCard(ChatItem card, string text, string label, Action act, string second, Action also)
+        {
+            card.Text = text;
+            card.ActionLabel = label;
+            card.Action = act;
+            card.SecondLabel = second;
+            card.Second = also;
+            chat.Changed(card);
+        }
+
+        void ConnectRouter() { ConnectRouter(null, null); }
+
+        void ConnectRouter(ChatItem card, Action then)
+        {
+            string err = RouterSignIn.Begin(delegate(string key) { OnUi(delegate { TakeRouterKey(key); }); });
+            joinCard = err == null ? card : null;
+            afterJoin = err == null ? then : null;
+            if (err != null) Notice(err, 1);
+            else if (card != null)
+            {
+                joinSaid = card.Text;
+                joinLabel = card.ActionLabel;
+                joinAct = card.Action;
+                JoinCard(card, "Go on in your browser. Sign in to OpenRouter there and allow Mingent, then it goes on here by itself.", "Open the page again", RouterSignIn.Again, "Cancel", RouterSignIn.Cancel);
+            }
+            else if (chat.Items.Count > 0) Notice("Sign in to OpenRouter in your browser and allow Mingent there.", 0);
+        }
+
+        void TakeRouterKey(string key)
+        {
+            string safe = Secret.Protect(key);
+            joinCard = null;
+            if (string.IsNullOrEmpty(safe)) { afterJoin = null; Notice("Windows could not encrypt the key, and Mingent never stores a key unencrypted. OpenRouter isn\u2019t connected.", 2); return; }
+            settings.KeyOpenRouter = safe;
+            settings.Save();
+            joined = true;
+            if (KeysChanged != null) KeysChanged(this, EventArgs.Empty);
+            if (chat.Items.Count > 0 && afterJoin == null) Notice("OpenRouter is connected. Its models are in the model menu.", 0);
+            Form f = FindForm();
+            if (f != null && Form.ActiveForm != f) FlashTaskbar(f);
+        }
+
+        public event EventHandler KeysChanged;
+
+        void Joined(CatalogSnapshot s)
+        {
+            ProviderState ps = s.State("openrouter");
+            if (!joined || !ps.Reachable || !s.Models.Exists(delegate(ModelEntry m) { return m.Provider == "openrouter"; })) return;
+            KeepFree(s);
+            Action go = afterJoin;
+            afterJoin = null;
+            if (chat.Items.Count > 0) joined = false;
+            if (go != null) go();
+        }
+
+        void KeepFree(CatalogSnapshot s)
+        {
+            if (MyModel.Length > 0 || AutoRef(s) != ModelCatalog.FreeRef) return;
+            settings.AiModel = ModelCatalog.FreeRef;
+            settings.Save();
+        }
+
+        string JoinedText()
+        {
+            ModelEntry m = SelectedEntry();
+            if (m == null) return "OpenRouter is connected. Getting its models.";
+            if (ModelRef() != ModelCatalog.FreeRef) return "OpenRouter is connected. You\u2019re using " + NameOf(m) + ", the other models are in the menu below.";
+            int most = catalog.State("openrouter").FreeLimit;
+            return "OpenRouter is connected. " + NameOf(m) + " is free" + (most > 0 ? ", with " + most + " requests a day" : "") + (m.Quiet ? ". Its host doesn\u2019t keep what you send." : ". Its host may keep what you send and train on it.");
+        }
+
+        static string NameOf(ModelEntry m)
+        {
+            string name = m.Display;
+            int maker = m.Provider == "openrouter" ? name.IndexOf(": ", StringComparison.Ordinal) : -1;
+            if (maker > 0) name = name.Substring(maker + 2);
+            return m.Free && name.EndsWith(" (free)", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 7) : name;
         }
 
         static string ShortPath(string p)
@@ -1505,6 +1620,7 @@ namespace MinGent
                 ChatItem x = chat.Items[i];
                 if (x.Kind == ChatKind.User || x.Kind == ChatKind.Question || ChatView.AskCard(x)) return;
                 if (x.Kind != ChatKind.Assistant || x.Under != null || x.Text.Trim().Length == 0) continue;
+                if (x.Front) return;
                 if (fin == null)
                 {
                     if (!x.Whole || x.Streaming || (earlier && (x.Draft || !Bare(x.Text)))) return;
@@ -1545,7 +1661,7 @@ namespace MinGent
                 ChatItem x = chat.Items[i];
                 if (x.Kind == ChatKind.User && !x.MidRun) break;
                 if (x.Kind != ChatKind.Assistant || x.Text.Trim().Length == 0) continue;
-                if (x.Whole && StatusWords.StatusOnly(x.Text)) continue;
+                if (x.Whole && StatusWords.StatusOnly(x.Text) || x.Front && !x.Whole) continue;
                 if (!x.Draft) return;
                 if (WorkAfter(i) > i)
                 {
@@ -1569,7 +1685,7 @@ namespace MinGent
             int at = chat.Items.IndexOf(draft), to = WorkAfter(at), from = at;
             while (from > 0 && chat.Items[from - 1].Kind == ChatKind.Assistant && chat.Items[from - 1].Draft && chat.Items[from - 1].Whole) from--;
             List<ChatItem> parts = chat.Items.GetRange(from, at - from + 1);
-            foreach (ChatItem x in parts) x.Draft = false;
+            foreach (ChatItem x in parts) { x.Draft = false; if (trailing) x.Surfaced = true; }
             if (to > at)
             {
                 chat.Items.RemoveRange(from, parts.Count);
@@ -1580,9 +1696,11 @@ namespace MinGent
 
         public bool Settled { get { return catalog != null || ModelRef().Length > 0; } }
 
+        bool refreshAgain;
+
         public void RefreshConnection(bool force)
         {
-            if (refreshing) return;
+            if (refreshing) { refreshAgain |= force; return; }
             if (!force && (DateTime.UtcNow - lastRefresh).TotalSeconds < 20) return;
             refreshing = true;
             lastRefresh = DateTime.UtcNow;
@@ -1608,6 +1726,8 @@ namespace MinGent
                 {
                     if (last) refreshing = false;
                     if (s != null) catalog = s;
+                    if (last && refreshAgain) { refreshAgain = false; RefreshConnection(true); }
+                    else if (last && s != null) Joined(s);
                     UpdateModelChip();
                     if (modelMenu == null || modelMenu.IsDisposed || !modelMenu.Visible || menuSign == MenuSign()) return;
                     FillModelMenu(modelMenu);
@@ -1651,6 +1771,7 @@ namespace MinGent
             k.CustomModel = settings.CustomModel;
             k.LmLoadContext = settings.LmContext;
             k.EngineContext = settings.EngineContext;
+            k.Free = MyModel == ModelCatalog.FreeRef;
             return k;
         }
 
@@ -1674,6 +1795,7 @@ namespace MinGent
             foreach (ModelEntry e in snap.Models) if (e.Provider == "anthropic") return e.Ref;
             foreach (ModelEntry e in snap.Models) if (e.Provider == "openai") return e.Ref;
             foreach (ModelEntry e in snap.Models) if (e.Provider == "gemini") return e.Ref;
+            if (snap.State("openrouter").FreeTier && snap.Find(ModelCatalog.FreeRef) != null) return ModelCatalog.FreeRef;
             foreach (ModelEntry e in snap.Models) if (e.Provider == "openrouter") return e.Ref;
             foreach (ModelEntry e in snap.Models) if (e.Provider == "custom") return e.Ref;
             return "";
@@ -1727,6 +1849,11 @@ namespace MinGent
                 int maker = provider == "openrouter" ? name.IndexOf(": ", StringComparison.Ordinal) : -1;
                 if (maker > 0) name = name.Substring(maker + 2);
                 state = m.Loaded || m.Cloud ? 1 : 0;
+            }
+            else if (r == ModelCatalog.FreeRef)
+            {
+                name = "Best free model";
+                state = 0;
             }
             else if (provider == "lmstudio" && r == "lmstudio:")
             {
@@ -1914,6 +2041,7 @@ namespace MinGent
             EngineRelease upd = EngineUpdates.Available;
             if (upd != null) m.Items.Add(Menus.Item("Update llama.cpp to " + upd.Version + "...", false, delegate { host.UpdateEngine(); }));
             m.Items.Add(Menus.Item("Models for this PC...", false, delegate { host.ShowModelLibrary(); }));
+            if (string.IsNullOrEmpty(settings.KeyOpenRouter)) m.Items.Add(Menus.Item("Connect OpenRouter...", false, delegate { ConnectRouter(); }));
             m.Items.Add(Menus.Item("API keys...", false, delegate { host.ShowSettings("Cloud models"); }));
             if (modelChip.Level.IsEmpty) AddThinking(m);
             m.ResumeLayout();
@@ -1936,6 +2064,11 @@ namespace MinGent
                 ModelEntry loaded = catalog.Find("lmstudio:");
                 ToolStripMenuItem auto = Menus.Item("Use the model loaded in LM Studio" + (loaded != null ? " (" + loaded.Display + ")" : ""), cur == "lmstudio:", delegate { Choose("lmstudio:"); });
                 m.Items.Add(auto);
+            }
+            if (provider == "openrouter" && list.Exists(delegate(ModelEntry x) { return x.Free; }))
+            {
+                ModelEntry best = catalog.Find(ModelCatalog.FreeRef);
+                m.Items.Add(Menus.Detail("Best free model", best != null ? "now " + NameOf(best) : "", cur == ModelCatalog.FreeRef, delegate { Choose(ModelCatalog.FreeRef); }));
             }
             List<ModelEntry> recent = provider == "openrouter" ? Recent(list) : new List<ModelEntry>();
             if (recent.Count > 0)
@@ -2044,8 +2177,9 @@ namespace MinGent
             bool wasLocal = LocalModelPicked();
             chatModel = modelRef;
             settings.AiModel = modelRef;
-            settings.NoteRecent(modelRef);
+            if (modelRef != ModelCatalog.FreeRef) settings.NoteRecent(modelRef);
             settings.Save();
+            if (modelRef == ModelCatalog.FreeRef && (catalog == null || catalog.Find(modelRef) == null)) RefreshConnection(true);
             UpdateModelChip();
             SaveSoon();
             if (running)
@@ -2060,6 +2194,8 @@ namespace MinGent
                 if (e != null && !e.Loaded) Notice(e.Display + " will be loaded in LM Studio when you send a message.", 0);
             }
         }
+
+        const string NoModelYet = "There\u2019s no model yet.";
 
         string PrepareModel(CancelToken ct, Action<string> progress, out ModelEntry model, out LlmBackend be)
         {
@@ -2077,9 +2213,9 @@ namespace MinGent
                 if (ct.IsCancelled) return "stopped";
                 r = AutoRef(snap);
                 if (r.Length == 0)
-                    return Engine.Instance.Installed
-                        ? "No model is set up yet. Download one from the model library, or add an API key in Settings."
-                        : "No model is set up yet. Download a free model from the model library, or add an API key in Settings.";
+                    return NoModelYet + " Connect OpenRouter for a free one, or download one that runs on this PC.";
+                CatalogSnapshot found = snap;
+                if (r == ModelCatalog.FreeRef) try { BeginInvoke(new Action(delegate { KeepFree(found); })); } catch { }
             }
             string provider = r.Substring(0, r.IndexOf(':') > 0 ? r.IndexOf(':') : r.Length);
             bool cloud = ModelEntry.IsCloud(provider);
@@ -2167,6 +2303,7 @@ namespace MinGent
                 if (provider == "openrouter" && string.IsNullOrEmpty(k.OpenRouter)) return "Add your OpenRouter API key in Settings to use OpenRouter models.";
                 if (ps.NeedsKey) return ModelEntry.ProviderTitle(provider) + " rejected the API key. Check it in Settings.";
                 if (!string.IsNullOrEmpty(ps.Error)) return ModelEntry.ProviderTitle(provider) + ": " + ps.Error;
+                if (r == ModelCatalog.FreeRef) return "OpenRouter has no free model that can do this right now. Choose another one.";
                 entry = new ModelEntry();
                 entry.Provider = provider;
                 entry.Id = r.Substring(provider.Length + 1);
@@ -3409,7 +3546,7 @@ namespace MinGent
             List<Skill> skills = Skills.Load(skillFolder);
             AgentSession sess = session;
             Bridge ui = new Bridge(this, run);
-            replyFirst = false;
+            replyFirst = newLine = false;
             session.InboxRead = delegate (List<int> ids) { ui.Post(delegate { OnInboxRead(ids); }); };
             session.SideSaid = delegate (int id, string more, bool done) { ui.Post(delegate { OnSideSaid(id, more, done); }); };
             bool localModel = LocalModelPicked();
@@ -3418,7 +3555,8 @@ namespace MinGent
             string toName = !temp && !titleSet && !named ? FirstSaid() : null, namePath = chatFile;
             if (toName != null) naming = new CancelToken();
             CancelToken nameStop = naming;
-            if (toName != null && !localModel) NameChat(namePath, toName, false, nameStop);
+            ModelEntry now = SelectedEntry();
+            if (toName != null && !localModel && (now == null || !now.Free)) NameChat(namePath, toName, false, nameStop);
             Thread t = new Thread(delegate ()
             {
                 string error = null;
@@ -3440,6 +3578,7 @@ namespace MinGent
                     cfg.MaxOutput = m.Cloud ? (m.MaxOutput > 0 ? Math.Min(m.MaxOutput, 64000) : 32000) : Math.Max(2048, Math.Min(16384, cfg.ContextTokens / 3));
                     cfg.Vision = m.Vision;
                     cfg.Workspace = ws;
+                    WorkFolders.Root = FilesRoot;
                     cfg.WorkspaceIsDefault = isDefault;
                     cfg.Effort = CurrentEffortFor(m);
                     cfg.ShowThinking = settings.AiShowThinking;
@@ -3466,7 +3605,7 @@ namespace MinGent
                     cfg.RunId = run;
                     cfg.ChatPath = namePath;
                     if (browserOk) browser.SnapshotChars = Math.Max(6000, Math.Min(24000, (int)(cfg.ContextTokens * 0.15 * 3.3)));
-                    bool helpersOk = settings.AiHelpers;
+                    bool helpersOk = settings.AiHelpers && !m.Free;
                     List<AgentTool> tools = AgentToolbox.Create(settings.AiWeb, browserOk, cfg.Vision, cfg.ContextTokens, memoryOn, appsOk, helpersOk, Helpers.Parallel(cfg));
                     AgentToolbox.UseSandbox(tools, cfg.Sandbox);
                     if (cfg.OtherApps) AgentToolbox.UseOtherApps(tools);
@@ -3475,7 +3614,7 @@ namespace MinGent
                     foreach (AgentTool at in tools) { BrowserConsoleTool bc = at as BrowserConsoleTool; if (bc != null) bc.Free = cfg.ConsoleFree; }
                     bool helperTools = false;
                     foreach (AgentTool at in tools) if (at.Name == "delegate") helperTools = true;
-                    sess.AutoReview = helperTools && settings.AiAutoReview;
+                    sess.AutoReview = helperTools && settings.AiAutoReview && !cfg.Model.Free;
                     bool appTools = false;
                     foreach (AgentTool at in tools) if (at.Name == "app") appTools = true;
                     bool browserTools = false;
@@ -3596,11 +3735,35 @@ namespace MinGent
                 ChatItem err = new ChatItem();
                 err.Kind = ChatKind.Error;
                 err.Text = error;
+                bool partial = session.History.Contains(msg) && session.History.Count > 0 && session.History[session.History.Count - 1] != msg;
+                ChatItem self = err;
+                string why = error;
+                Action again = delegate
+                {
+                    if (running) return;
+                    int at = chat.Items.IndexOf(self);
+                    for (int k = at + 1; at >= 0 && k < chat.Items.Count; k++)
+                    {
+                        if (chat.Items[k].Kind == ChatKind.User && !chat.Items[k].MidRun)
+                        {
+                            Notice("Only your latest message can be sent again. Type a new message instead.", 1);
+                            return;
+                        }
+                    }
+                    chat.Items.Remove(self);
+                    chat.Changed(self);
+                    Retry(msg, why);
+                };
                 bool libraryFix = error.IndexOf("model library", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool settingsFix = error.IndexOf("Settings", StringComparison.Ordinal) >= 0 || error.IndexOf("API key", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool modelFix = error.IndexOf("model menu", StringComparison.OrdinalIgnoreCase) >= 0 || error.IndexOf("Choose", StringComparison.Ordinal) >= 0;
                 bool freshFix = error.IndexOf("start a new chat", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (libraryFix) { err.ActionLabel = error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0 ? "Update the engine" : "Open the model library"; err.Action = delegate { if (error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0) host.UpdateEngine(); else host.ShowModelLibrary(); }; }
+                bool empty = ae != null && ae.Result != null && ae.Result.NoCredit && ModelRef().StartsWith("openrouter:", StringComparison.Ordinal) && ModelRef() != ModelCatalog.FreeRef;
+                bool spent = ae != null && ae.Result != null && UsedUp(ae.Result);
+                err.Plain = empty || spent || error.StartsWith(NoModelYet, StringComparison.Ordinal);
+                if (err.Plain && !empty && !spent) { err.ActionLabel = "Connect OpenRouter"; err.Action = delegate { if (!running) ConnectRouter(self, again); }; }
+                else if (empty) { err.ActionLabel = "Go on with a free model"; err.Action = delegate { if (running) return; Choose(ModelCatalog.FreeRef); again(); }; }
+                else if (libraryFix) { err.ActionLabel = error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0 ? "Update the engine" : "Open the model library"; err.Action = delegate { if (error.IndexOf("Update the engine", StringComparison.Ordinal) >= 0) host.UpdateEngine(); else host.ShowModelLibrary(); }; }
                 else if (freshFix) { err.ActionLabel = "New chat"; err.Action = delegate { if (!running) NewChat(); }; }
                 else if (settingsFix)
                 {
@@ -3612,27 +3775,10 @@ namespace MinGent
                 else if (modelFix) { err.ActionLabel = "Choose a model"; err.Action = delegate { ShowModelMenu(); }; }
                 else
                 {
-                    bool partial = session.History.Contains(msg) && session.History.Count > 0 && session.History[session.History.Count - 1] != msg;
                     err.ActionLabel = partial ? "Continue" : "Try again";
-                    ChatItem self = err;
-                    string why = error;
-                    err.Action = delegate
-                    {
-                        if (running) return;
-                        int at = chat.Items.IndexOf(self);
-                        for (int k = at + 1; at >= 0 && k < chat.Items.Count; k++)
-                        {
-                            if (chat.Items[k].Kind == ChatKind.User && !chat.Items[k].MidRun)
-                            {
-                                Notice("Only your latest message can be sent again. Type a new message instead.", 1);
-                                return;
-                            }
-                        }
-                        chat.Items.Remove(self);
-                        chat.Changed(self);
-                        Retry(msg, why);
-                    };
+                    err.Action = again;
                 }
+                if (empty || spent || modelFix || settingsFix && !freshFix) { err.SecondLabel = partial ? "Continue" : "Try again"; err.Second = again; }
                 chat.Add(err);
             }
             else if (stopped && !told) Notice("Stopped.", 0);
@@ -3664,6 +3810,13 @@ namespace MinGent
             PerformLayout();
             Form f = FindForm();
             if (f != null && Form.ActiveForm != f) FlashTaskbar(f);
+            string first = failed || stopped || temporary || titleSet || named || naming == null || LocalModelPicked() ? null : FirstSaid();
+            if (first != null)
+            {
+                naming.Cancel();
+                naming = new CancelToken();
+                NameChat(chatFile, first, false, naming);
+            }
             FlushQueue(!failed && !stopped && afterStop.Count == 0);
             if (StateChanged != null) StateChanged(this, EventArgs.Empty);
             if (!running) RunAfterStop();
@@ -3685,6 +3838,18 @@ namespace MinGent
             Begin(cont);
         }
 
+        static readonly System.Text.RegularExpressions.Regex Unlock = new System.Text.RegularExpressions.Regex(@"add (\d+) credits? to unlock (\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        static bool UsedUp(LlmResult r) { return r.Status == 429 && (r.Error ?? "").IndexOf("free-models-per-day", StringComparison.OrdinalIgnoreCase) >= 0; }
+
+        static string FreeUsedUp(LlmResult r)
+        {
+            DateTime again = r.Again > DateTime.UtcNow ? r.Again.ToLocalTime() : DateTime.UtcNow.Date.AddDays(1).ToLocalTime();
+            System.Text.RegularExpressions.Match more = Unlock.Match(r.Error ?? "");
+            return "Today\u2019s free requests on OpenRouter are used up. They start again " + (again.Date == DateTime.Today ? "at " : "tomorrow at ") + again.ToString("HH:mm") + "."
+                + (more.Success ? " Once you\u2019ve bought $" + more.Groups[1].Value + " of credit there, it\u2019s " + long.Parse(more.Groups[2].Value, CultureInfo.InvariantCulture).ToString("N0", CultureInfo.InvariantCulture) + " a day." : "") + " Choose another model to go on now.";
+        }
+
         static string Friendly(LlmResult r, bool lmStudio)
         {
             if (r == null) return "The model did not answer.";
@@ -3695,6 +3860,8 @@ namespace MinGent
             if (r.ConnectFailed) return lmStudio ? "Could not reach the model server. " + (r.Error ?? "") + "\nMake sure LM Studio\u2019s server is running (Developer tab)." : "No connection to the model. Check that this PC is online, then try again" + said + ".";
             if (r.ContextOverflow) return "The conversation is too long for this model\u2019s context window, even after summarizing. Start a new chat, or load the model with a larger context.";
             if (r.Filtered) return "The provider\u2019s content filter refused this request" + said + ". Something in this chat set it off, perhaps a page or file the agent read: start a new chat, or ask in other words.";
+            if (UsedUp(r)) return FreeUsedUp(r);
+            if (r.NoCredit && low.Contains("openrouter.ai")) return "Your OpenRouter account has no credit for this model. Add some on its website, or go on with a free model.";
             if (r.NoCredit) return "The provider says this account is out of credit" + said + ". Add credit on its website, then try again, or switch to another model.";
             if (r.Status == 429)
             {
@@ -4057,7 +4224,7 @@ namespace MinGent
             chat.Lang = todo.Lang = SpeechModels.Chat = Lang;
         }
 
-        bool replyFirst;
+        bool replyFirst, newLine;
         int replySteps;
 
         void ReplyFirst(ChatItem a)
@@ -4066,24 +4233,21 @@ namespace MinGent
             replyFirst = false;
             a.Draft = false;
             a.Front = true;
-            chat.Items.Remove(a);
-            chat.InsertBefore(a, curActivity);
         }
 
         void AnswerLast()
         {
-            int at = curActivity == null ? -1 : chat.Items.IndexOf(curActivity);
-            if (at < 1 || !chat.Items[at - 1].Front || chat.Items[at - 1].Kind != ChatKind.Assistant) return;
-            if (curActivity.Members != null && curActivity.Members.Exists(delegate(ChatItem m) { return m.Kind == ChatKind.Tool; })) return;
-            for (int i = at + 1; i < chat.Items.Count; i++)
-                if (chat.Items[i].Kind == ChatKind.Tool || chat.Items[i].Kind == ChatKind.Question || chat.Items[i].Kind == ChatKind.Permission || chat.Items[i].Kind == ChatKind.Assistant && chat.Items[i].Text.Trim().Length > 0) return;
-            ChatItem said = chat.Items[at - 1];
-            said.Front = false;
-            said.Whole = true;
-            chat.Items.RemoveAt(at);
-            chat.Items.Insert(at - 1, curActivity);
-            chat.Changed(curActivity);
-            chat.Changed(said);
+            for (int i = chat.Items.Count - 1; i >= 0; i--)
+            {
+                ChatItem x = chat.Items[i];
+                if (x == curActivity || x.Kind == ChatKind.Tool || x.Kind == ChatKind.Question || x.Kind == ChatKind.Permission || x.Kind == ChatKind.User) return;
+                if (x.Kind != ChatKind.Assistant || x.Text.Trim().Length == 0) continue;
+                if (!x.Front) return;
+                x.Front = false;
+                x.Whole = true;
+                chat.Changed(x);
+                return;
+            }
         }
 
         readonly Dictionary<int, ChatItem> beside = new Dictionary<int, ChatItem>();
@@ -4095,17 +4259,17 @@ namespace MinGent
             {
                 ChatItem u = queued.Find(delegate(ChatItem q) { return q.InboxId == id; });
                 if (u == null || more.Length == 0) return;
-                ChatItem before = curActivity != null && chat.Items.Contains(curActivity) ? curActivity : null;
                 queued.Remove(u);
                 u.Queued = false;
                 u.InboxId = 0;
                 if (chat.EditingItem == u) chat.CancelEdit();
                 u.Touch();
                 chat.Items.Remove(u);
-                chat.InsertBefore(u, before);
+                chat.Add(u);
                 a = new ChatItem { Kind = ChatKind.Assistant, Streaming = true, Front = true, Turn = curTurn };
                 beside[id] = a;
-                chat.InsertBefore(a, before);
+                chat.Add(a);
+                newLine = true;
                 UpdateQueueNotes();
                 chat.ScrollToEnd();
             }
@@ -4141,8 +4305,10 @@ namespace MinGent
             }
             if (running && curActivity != null && curActivity.Label.Length == 0)
             {
-                NextLine("Reading your message", null);
-                replyFirst = true;
+                curActivity.Phase = "Reading your message";
+                curActivity.DoingSeq = ++statusSeq;
+                chat.Changed(curActivity);
+                replyFirst = newLine = true;
                 replySteps = 0;
             }
             UpdateQueueNotes();
@@ -4163,6 +4329,7 @@ namespace MinGent
             next.DoingSeq = ++statusSeq;
             next.CurrentTask = was.CurrentTask;
             curActivity = next;
+            newLine = false;
             chat.Add(next);
             chat.Settle(next);
             if (!StillWorking(was)) StopActivity(was, false);
@@ -4247,17 +4414,15 @@ namespace MinGent
                 curAssistant = null;
                 if (replyFirst && ++replySteps > 6) replyFirst = false;
                 stepTools++;
+                bool asks = c.Name == "ask_user" || c.Name == PlanMode.Tool;
+                string doing = asks ? ChatView.AfterAnswer : c.Name == "todo_write" ? null : say != null ? StatusWords.One(StatusWords.Doing(say)) : StatusWords.Doing(label);
                 if (curActivity != null && running)
                 {
-                    if (c.Name == "ask_user" || c.Name == PlanMode.Tool)
+                    if (newLine && beside.Count == 0 && curActivity.Label.Length == 0) NextLine("", doing);
+                    if (doing != null)
                     {
-                        curActivity.LastDoing = ChatView.AfterAnswer;
-                        curActivity.Note = null;
-                        curActivity.DoingSeq = ++statusSeq;
-                    }
-                    else if (c.Name != "todo_write")
-                    {
-                        curActivity.LastDoing = say != null ? StatusWords.One(StatusWords.Doing(say)) : StatusWords.Doing(label);
+                        curActivity.LastDoing = doing;
+                        if (asks) curActivity.Note = null;
                         curActivity.DoingSeq = ++statusSeq;
                     }
                     curActivity.Phase = "";
@@ -5004,6 +5169,9 @@ namespace MinGent
 
         public void RenameChat(string path, string title) { SetName(path, title, true); }
 
+        public event Action<string, string> NameFound;
+        public void GiveName(string path, string title) { SetName(path, title, false); }
+
         void SetName(string path, string title, bool byUser)
         {
             title = (title ?? "").Trim();
@@ -5103,7 +5271,7 @@ namespace MinGent
                     if (PrepareModel(stop, delegate { }, out m, out be) != null || stop.IsCancelled) return;
                     string name = ChatNames.Of(be, m, said, stop);
                     if (name != null && !stop.IsCancelled) OnUi(delegate { SetName(path, name, false); });
-                    if (Interlocked.CompareExchange(ref oldOnes, 1, 0) == 0) NameOld(be, m, path, stop);
+                    if (!m.Free && Interlocked.CompareExchange(ref oldOnes, 1, 0) == 0) NameOld(be, m, path, stop);
                 }
                 catch (Exception) { }
                 finally { if (held) GiveModel(); }
@@ -5139,7 +5307,8 @@ namespace MinGent
             string[] names = ChatNames.Many(be, m, said, stop);
             OnUi(delegate
             {
-                for (int i = 0; i < which.Count; i++) if (names[i] != null) SetName(which[i], names[i], false);
+                for (int i = 0; i < which.Count; i++)
+                    if (names[i] != null) { if (NameFound != null) NameFound(which[i], names[i]); else GiveName(which[i], names[i]); }
             });
         }
 
@@ -5288,6 +5457,7 @@ namespace MinGent
                 if (it.Draft && (it.Kind == ChatKind.Notice || it.Kind == ChatKind.Assistant)) o["df"] = true;
                 if (it.Whole && it.Kind == ChatKind.Assistant) o["wh"] = true;
                 if (it.Pinned) o["pin"] = true;
+                if (it.Front) o["fr"] = true;
                 if (it.Kind == ChatKind.Assistant && it.Shots != null && it.Shots.Count > 0)
                 {
                     Dictionary<string, object> shots = new Dictionary<string, object>();
@@ -5528,6 +5698,7 @@ namespace MinGent
                     {
                         it.Whole = Json.Bool(o, "wh");
                         it.Pinned = Json.Bool(o, "pin");
+                        it.Front = Json.Bool(o, "fr");
                         Dictionary<string, object> shots = Json.Get(o, "sh") as Dictionary<string, object>;
                         if (shots != null) foreach (KeyValuePair<string, object> kv in shots) { string shot = OutFiles.Kept(PicturesOf(path), kv.Value as string); if (shot != null) KeepShot(it, kv.Key, shot); }
                     }
@@ -5651,7 +5822,7 @@ namespace MinGent
             {
                 if (it.Kind == ChatKind.User && !it.MidRun) { if (open != null) open.Stopped = true; open = null; }
                 else if (it.Kind == ChatKind.Activity && it.Label.Length == 0) { if (open != null) open.Stopped = false; open = it; }
-                else if (it.Kind == ChatKind.Footer || it.Kind == ChatKind.Assistant && (it.Text ?? "").Trim().Length > 0) open = null;
+                else if (it.Kind == ChatKind.Footer || it.Kind == ChatKind.Assistant && !it.Front && (it.Text ?? "").Trim().Length > 0) open = null;
             }
             if (open != null) open.Stopped = true;
         }

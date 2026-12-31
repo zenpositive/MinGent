@@ -379,6 +379,9 @@ static class MinGentRun
             foreach (string p in CodeBuild.Pictures(ctx.Workspace, start, 12)) if (shown.Count < 6 && !shown.Contains(p) && !ctx.Changes.AnnouncedSince(p, start) && !(before.ContainsKey(p) && before[p] == File.GetLastWriteTimeUtc(p))) shown.Add(p);
             if (shown.Count > 0)
             {
+                foreach (string f in ctx.Changes.CreatedFiles())
+                    if (ToolKit.IsImagePath(f) && !shown.Exists(delegate(string p) { return string.Equals(p, f, StringComparison.OrdinalIgnoreCase); }) && code.IndexOf(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0 && File.Exists(f) && File.GetLastWriteTimeUtc(f) < start)
+                        ctx.Changes.Used(f);
                 List<string> names = new List<string>();
                 foreach (string p in shown) names.Add(p.StartsWith(ctx.Workspace, StringComparison.OrdinalIgnoreCase) ? p.Substring(ctx.Workspace.Length).TrimStart('\\', '/') : p);
                 if (ctx.Cfg.Vision)

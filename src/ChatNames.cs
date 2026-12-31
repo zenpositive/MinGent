@@ -37,7 +37,7 @@ namespace MinGent
 
         static string Ask(LlmBackend be, ModelEntry m, string rule, string about, CancelToken ct)
         {
-            LlmRequest q = new LlmRequest();
+            LlmRequest q = new LlmRequest { Spare = true };
             q.System = rule;
             q.Messages.Add(new Msg("user", about));
             q.Effort = EffortLevels.Nearest("none", m.ReasoningOptions);

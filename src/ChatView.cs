@@ -635,16 +635,6 @@ namespace MinGent
             if (!anim.Enabled && AnyRunning()) anim.Start();
         }
 
-        public void InsertBefore(ChatItem it, ChatItem anchor)
-        {
-            int at = anchor != null ? Items.IndexOf(anchor) : -1;
-            if (at < 0) { Add(it); return; }
-            Items.Insert(at, it);
-            stir = true;
-            Relayout();
-            if (!anim.Enabled && AnyRunning()) anim.Start();
-        }
-
         public void Changed(ChatItem it)
         {
             it.Touch();
@@ -758,6 +748,7 @@ namespace MinGent
                 ChatItem it = Items[i];
                 if (it.Under != null) { it.Group = act; it.Hidden = !act.Expanded; continue; }
                 if (Replaced(i, e)) { it.Hidden = true; continue; }
+                if (it.Front && it.Kind == ChatKind.Assistant) continue;
                 bool said = it.Kind == ChatKind.Assistant && !it.Draft && it.Text.Trim().Length > 0, asks = it.Kind == ChatKind.Assistant && it.Text.Trim().Length > 0 && Asks(i, e) && !StatusWords.StatusOnly(it.Text);
                 if (said && !it.Surfaced && (Substantial(it.Text) || asks)) it.Surfaced = true;
                 if (said && !it.Pinned && Answer(i, e) && (it.Surfaced || !act.Running)) continue;
@@ -1489,10 +1480,11 @@ namespace MinGent
                     }
                 case ChatKind.Error:
                     {
-                        PaintCard(g, new Rectangle(x, y, w, it.H), Theme.Blend(CardBack, th.Error, th.HighContrast ? 1 : 0.4));
-                        Glyphs.Draw("warning", g, new Rectangle(x + UI.S(16), y + UI.S(18), UI.S(18), f.Body.Height + UI.S(4)), th.Error);
-                        PaintMd(g, it, idx, x, y, x + UI.S(46), y + UI.S(18), clip, false, -1, -1);
-                        int bx = x + UI.S(46), by = y + it.H - UI.S(18) - ButtonH;
+                        PaintCard(g, new Rectangle(x, y, w, it.H), it.Plain ? Color.Empty : Theme.Blend(CardBack, th.Error, th.HighContrast ? 1 : 0.4));
+                        int into = UI.S(it.Plain ? 18 : 46);
+                        if (!it.Plain) Glyphs.Draw("warning", g, new Rectangle(x + UI.S(16), y + UI.S(18), UI.S(18), f.Body.Height + UI.S(4)), th.Error);
+                        PaintMd(g, it, idx, x, y, x + into, y + UI.S(18), clip, false, -1, -1);
+                        int bx = x + into, by = y + it.H - UI.S(18) - ButtonH;
                         if (it.Action != null)
                         {
                             int bw = TextRenderer.MeasureText(g, it.ActionLabel, f.Body).Width + UI.S(30);

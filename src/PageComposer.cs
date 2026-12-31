@@ -505,9 +505,10 @@ namespace MinGent
                 string[] p = raw.Trim().TrimStart('-', '*').Trim().Split('|');
                 if (p.Length < 2 && raw.IndexOf(": ", StringComparison.Ordinal) > 0) p = raw.Split(new[] { ": " }, 2, StringSplitOptions.None);
                 if (p.Length < 2 || p[1].Trim().Length == 0 || l.Count == 6) continue;
-                string icon = p.Length > 2 ? PageIcons.Draw(p[2]) : "";
-                l.Add(Json.O("label", p[0].Trim(), "value", p[1].Trim(), "d", icon.Length > 0 ? icon : PageIcons.Fact(p[0])));
+                l.Add(Json.O("label", p[0].Trim(), "value", p[1].Trim(), "d", PageIcons.Fact(p[0], p[1], p.Length > 2 ? p[2] : "")));
             }
+            foreach (object o in l) if (((string)((Dictionary<string, object>)o)["d"]).Length == 0) ((Dictionary<string, object>)o)["d"] = PageIcons.Fact((string)((Dictionary<string, object>)o)["value"]);
+            if (l.Exists(delegate(object o) { return ((string)((Dictionary<string, object>)o)["d"]).Length == 0; })) foreach (object o in l) ((Dictionary<string, object>)o)["d"] = "";
             return l;
         }
 

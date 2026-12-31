@@ -245,8 +245,7 @@ namespace MinGent
                 Directory.CreateDirectory(Program.DataDir);
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, Json.Write(Json.O("tasks", items)), new UTF8Encoding(false));
-                if (File.Exists(FilePath)) File.Delete(FilePath);
-                File.Move(tmp, FilePath);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, true); else File.Move(tmp, FilePath);
                 if (Changed != null) Changed();
                 return true;
             }

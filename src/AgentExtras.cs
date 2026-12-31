@@ -135,12 +135,14 @@ namespace MinGent
             List<string> items = Load();
             if (items.Count == 0) return null;
             StringBuilder sb = new StringBuilder();
-            for (int i = items.Count - 1; i >= 0; i--)
+            int i = items.Count - 1;
+            for (; i >= 0; i--)
             {
                 string line = "- " + items[i] + "\n";
                 if (sb.Length + line.Length > maxChars) break;
                 sb.Insert(0, line);
             }
+            if (i >= 0) sb.Insert(0, i == 0 ? "(One older fact doesn't fit here. memory with action list shows all.)\n" : "(" + (i + 1) + " older facts don't fit here. memory with action list shows all.)\n");
             return sb.ToString();
         }
     }

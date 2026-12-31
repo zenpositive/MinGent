@@ -97,7 +97,7 @@ namespace MinGent
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
             req.UserAgent = UserAgent;
-            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            req.AutomaticDecompression = DecompressionMethods.GZip;
             req.KeepAlive = true;
             if (Net.IsLocal(url)) req.Proxy = null;
             if (Net.Offline) req.AllowAutoRedirect = false;

@@ -308,7 +308,7 @@ namespace MinGent
             if (put < 0) put = pick.FindIndex(delegate(string x) { return Ext(x) == ".exe" || Ext(x) == ".msi"; });
             if (put > 0) { string f = pick[put]; pick.RemoveAt(put); pick.Insert(0, f); }
             if (pick.Count == 0 && plain.Count <= 3) pick.AddRange(plain);
-            if (pick.Count == 0 && parts != null && parts.Count > 0) return Pick(changed, created, linked, shown, null);
+            if (pick.Count == 0 && parts != null && parts.Count > 0 && !all.Exists(seen.Contains)) return Pick(changed, created, linked, shown, null);
             List<OutFile> l = new List<OutFile>();
             foreach (string f in pick)
             {
